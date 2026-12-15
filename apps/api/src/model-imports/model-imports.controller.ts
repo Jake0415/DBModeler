@@ -1,10 +1,11 @@
 import { Body, Controller, Get, Headers, HttpCode, Param, Post, Put, Query, Req, Res, UseGuards } from '@nestjs/common';
-import { ApiAcceptedResponse, ApiBody, ApiConsumes, ApiHeader, ApiOkResponse, ApiOperation, ApiParam, ApiQuery } from '@nestjs/swagger';
+import { ApiAcceptedResponse, ApiBody, ApiConsumes, ApiCreatedResponse, ApiHeader, ApiOkResponse, ApiOperation, ApiParam, ApiQuery } from '@nestjs/swagger';
 import type { FastifyReply, FastifyRequest } from 'fastify';
 import type { Actor } from '@neodb/domain';
 import { Can, CurrentActor } from '../auth/guards.js';
 import { Errors } from '../common/error-meta.js';
-import { IdempotencyScope } from '../common/idempotency.interceptor.js';
+import { IdempotencyBody, IdempotencyScope } from '../common/idempotency.interceptor.js';
+import { DdlUploadService, ddlFingerprintBody } from './ddl-upload.service.js';
 import { ref } from '../openapi/schemas.js';
 import type { WriteOrigin } from './access.js';
 import { MODEL_IMPORTS_OPS as OPS } from './model-imports-contract.js';
@@ -30,7 +31,7 @@ const VIEW = ['FORBIDDEN_SCOPE', 'NOT_FOUND', 'VALIDATION_MALFORMED', 'SERVER_IN
  */
 @Controller()
 export class ModelImportsController {
-  constructor(private readonly svc: ModelImportsService, private readonly uploads: UploadService) {}
+  constructor(private readonly svc: ModelImportsService, private readonly uploads: UploadService, private readonly ddl: DdlUploadService) {}
 
   @Can('model.edit')
   @UseGuards(UploadReceiver)
@@ -49,6 +50,21 @@ export class ModelImportsController {
   @Post('systems/:code/model-imports')
   upload(@CurrentActor() me: Actor, @Param('code') code: string, @Req() req: FastifyRequest, @Res({ passthrough: true }) reply: FastifyReply) {
     return withEtag(reply, this.uploads.upload(me, code, uploadOf(req), origin(req)), (r) => r.rev);
+  }
+
+  @Can('model.edit')
+  @Errors(...VIEW, ...WRITE, 'VALIDATION_FILE_TOO_LARGE', 'VALIDATION_FORMAT', 'CONFLICT_DUPLICATE', 'CONFLICT_STATE', 'LOCK_HELD')
+  @IdempotencyScope(({ req, actor, moduleRef }) => moduleRef.get(DdlUploadService, { strict: false }).assertScope(actor, String((req.params as { code?: string }).code ?? ''), req.body))
+  @IdempotencyBody(ddlFingerprintBody)
+  @ApiOperation({ tags: ['model-imports'], summary: OPS.modelImportsUploadDdl.summary, description: OPS.modelImportsUploadDdl.description })
+  @ApiParam(OPS.modelImportsUploadDdl.params.code)
+  @ApiHeader(OPS.modelImportsUploadDdl.params['Idempotency-Key'])
+  @ApiBody({ schema: ref('ModelImportDdlUpload') })
+  @ApiCreatedResponse({ description: '묶음을 만들고 읽었다(ready — 미리보기 가능, failed — 테이블 없음)', schema: ref('ModelImportDdlCreated') })
+  @HttpCode(201)
+  @Post('systems/:code/model-imports/ddl')
+  uploadDdl(@CurrentActor() me: Actor, @Param('code') code: string, @Body() body: unknown, @Req() req: FastifyRequest, @Res({ passthrough: true }) reply: FastifyReply) {
+    return withEtag(reply, this.ddl.upload(me, code, body, origin(req)), (r) => r.batch.rev);
   }
 
   @Can('model.view')

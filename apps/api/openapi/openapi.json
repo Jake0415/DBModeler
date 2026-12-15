@@ -2519,6 +2519,23 @@
         ],
         "type": "object"
       },
+      "AreaRef": {
+        "additionalProperties": false,
+        "properties": {
+          "areaId": {
+            "format": "uuid",
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "areaId",
+          "name"
+        ],
+        "type": "object"
+      },
       "AreaUpdate": {
         "additionalProperties": false,
         "minProperties": 1,
@@ -7877,6 +7894,16 @@
         ],
         "type": "string"
       },
+      "DdlDialect": {
+        "description": "domain DDL_DIALECTS(= DBMS_LIST). Tibero는 Oracle 호환 문법으로 읽는다",
+        "enum": [
+          "Oracle",
+          "Tibero",
+          "PostgreSQL",
+          "MySQL"
+        ],
+        "type": "string"
+      },
       "DdlDownloadRequest": {
         "additionalProperties": false,
         "properties": {
@@ -7955,6 +7982,103 @@
         ],
         "type": "object"
       },
+      "DdlNote": {
+        "additionalProperties": false,
+        "description": "알림 줄(domain DdlNote) — 모르는 문장 · 읽지 않는 구문 = warn(건너뜀), 문법 오류 · 닫히지 않음 · 테이블 없음 = err. line = 1부터",
+        "properties": {
+          "code": {
+            "description": "domain DDL_NOTE_CODES",
+            "enum": [
+              "DDL_UNKNOWN_STATEMENT",
+              "DDL_UNSUPPORTED",
+              "DDL_TARGET_MISSING",
+              "DDL_COLUMN_MISSING",
+              "DDL_FK_COLS_MISMATCH",
+              "DDL_DUP_TABLE",
+              "DDL_SYNTAX",
+              "DDL_UNCLOSED",
+              "DDL_NO_TABLE"
+            ],
+            "type": "string"
+          },
+          "head": {
+            "description": "문장 앞부분(공백 한 칸으로 접음, 60자 넘으면 ‘…’) — 닫히지 않음 · 테이블 없음은 빈 문자열",
+            "maxLength": 61,
+            "type": "string"
+          },
+          "line": {
+            "minimum": 1,
+            "type": "integer"
+          },
+          "lv": {
+            "enum": [
+              "warn",
+              "err"
+            ],
+            "type": "string"
+          },
+          "msg": {
+            "description": "domain ddlNoteMsg(code, params)",
+            "type": "string"
+          },
+          "params": {
+            "additionalProperties": {
+              "type": [
+                "string",
+                "integer"
+              ]
+            },
+            "type": "object"
+          }
+        },
+        "required": [
+          "line",
+          "code",
+          "lv",
+          "head",
+          "params",
+          "msg"
+        ],
+        "type": "object"
+      },
+      "DdlParseStats": {
+        "additionalProperties": false,
+        "properties": {
+          "columns": {
+            "minimum": 0,
+            "type": "integer"
+          },
+          "errors": {
+            "minimum": 0,
+            "type": "integer"
+          },
+          "indexes": {
+            "minimum": 0,
+            "type": "integer"
+          },
+          "statements": {
+            "minimum": 0,
+            "type": "integer"
+          },
+          "tables": {
+            "minimum": 0,
+            "type": "integer"
+          },
+          "warnings": {
+            "minimum": 0,
+            "type": "integer"
+          }
+        },
+        "required": [
+          "statements",
+          "tables",
+          "columns",
+          "indexes",
+          "warnings",
+          "errors"
+        ],
+        "type": "object"
+      },
       "DdlPreset": {
         "enum": [
           "create",
@@ -7991,6 +8115,159 @@
           "typeRulesVer",
           "namingTemplate",
           "rendererVer"
+        ],
+        "type": "object"
+      },
+      "DdlRead": {
+        "additionalProperties": false,
+        "description": "DDL 읽기 결과 — 알림 줄(경고 · 오류 줄 번호) · 수 · 리버스 점검. 테이블별 미리보기(추가 · 건너뜀 · 되살림 · 제외)는 엑셀과 같은 modelImportsGetPlan",
+        "properties": {
+          "dialect": {
+            "$ref": "#/components/schemas/DdlDialect"
+          },
+          "notes": {
+            "items": {
+              "$ref": "#/components/schemas/DdlNote"
+            },
+            "type": "array"
+          },
+          "reverse": {
+            "$ref": "#/components/schemas/DdlReverseCheck"
+          },
+          "stats": {
+            "$ref": "#/components/schemas/DdlParseStats"
+          }
+        },
+        "required": [
+          "dialect",
+          "notes",
+          "stats",
+          "reverse"
+        ],
+        "type": "object"
+      },
+      "DdlReverseCheck": {
+        "additionalProperties": false,
+        "description": "RV-R03 리버스 결과 점검(domain ddlReverseCheck — 서버가 시스템 타입 매핑 · 사전 판정으로 계산). 가져온 뒤 표준 맞추기는 domain stdAlignHref(영역 id) — /standardize?area=…&f=todo",
+        "properties": {
+          "counts": {
+            "additionalProperties": false,
+            "properties": {
+              "no_pk": {
+                "minimum": 0,
+                "type": "integer"
+              },
+              "no_type": {
+                "minimum": 0,
+                "type": "integer"
+              },
+              "std_unmapped": {
+                "minimum": 0,
+                "type": "integer"
+              },
+              "type_unmapped": {
+                "minimum": 0,
+                "type": "integer"
+              }
+            },
+            "required": [
+              "no_pk",
+              "no_type",
+              "type_unmapped",
+              "std_unmapped"
+            ],
+            "type": "object"
+          },
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/DdlReverseItem"
+            },
+            "type": "array"
+          },
+          "stdAlign": {
+            "additionalProperties": false,
+            "properties": {
+              "columns": {
+                "minimum": 0,
+                "type": "integer"
+              },
+              "tables": {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              }
+            },
+            "required": [
+              "columns",
+              "tables"
+            ],
+            "type": "object"
+          }
+        },
+        "required": [
+          "items",
+          "counts",
+          "stdAlign"
+        ],
+        "type": "object"
+      },
+      "DdlReverseItem": {
+        "additionalProperties": false,
+        "properties": {
+          "column": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "kind": {
+            "description": "domain DDL_REVERSE_KINDS — PK 없음 · 타입 없음 · 시스템 타입 매핑에 없음 · 표준용어 미매핑",
+            "enum": [
+              "no_pk",
+              "no_type",
+              "type_unmapped",
+              "std_unmapped"
+            ],
+            "type": "string"
+          },
+          "line": {
+            "minimum": 1,
+            "type": "integer"
+          },
+          "logical": {
+            "type": "string"
+          },
+          "std": {
+            "description": "std_unmapped만 — comb = 표준 단어 조합 가능 · unreg = 미등록",
+            "enum": [
+              "comb",
+              "unreg",
+              null
+            ],
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "table": {
+            "type": "string"
+          },
+          "type": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "kind",
+          "table",
+          "column",
+          "logical",
+          "type",
+          "std",
+          "line"
         ],
         "type": "object"
       },
@@ -14058,6 +14335,383 @@
         "pattern": "^\\d{4}\\.(0[1-9]|1[0-2])$",
         "type": "string"
       },
+      "EntityMoveDeny": {
+        "additionalProperties": false,
+        "description": "옮기기 거절 오류의 detail — side = 이유가 원본(source) · 대상(target) 영역 중 어디 것인지, msg = 목업 문구(domain entityMoveGate)",
+        "properties": {
+          "areaId": {
+            "format": "uuid",
+            "type": "string"
+          },
+          "msg": {
+            "type": "string"
+          },
+          "reason": {
+            "$ref": "#/components/schemas/EntityMoveDenyReason"
+          },
+          "side": {
+            "enum": [
+              "source",
+              "target"
+            ],
+            "type": "string"
+          }
+        },
+        "required": [
+          "reason",
+          "side",
+          "areaId",
+          "msg"
+        ],
+        "type": "object"
+      },
+      "EntityMoveDenyReason": {
+        "description": "@neodb/domain ENTITY_MOVE_DENY_REASONS — 오류 코드 · 문구는 ENTITY_MOVE_DENY",
+        "enum": [
+          "not_found",
+          "ref_entity",
+          "same_area",
+          "other_system",
+          "no_edit",
+          "archived",
+          "review",
+          "confirmed",
+          "work_done",
+          "source_unsaved"
+        ],
+        "type": "string"
+      },
+      "EntityMoveImpact": {
+        "additionalProperties": false,
+        "properties": {
+          "attrs": {
+            "description": "함께 옮겨지는 속성 수",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "cutRelations": {
+            "description": "끊기는 관계 — 이 영역에 남는 엔터티와의 관계",
+            "items": {
+              "additionalProperties": false,
+              "properties": {
+                "from": {
+                  "additionalProperties": false,
+                  "properties": {
+                    "id": {
+                      "type": "string"
+                    },
+                    "name": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "id",
+                    "name"
+                  ],
+                  "type": "object"
+                },
+                "relId": {
+                  "type": "string"
+                },
+                "to": {
+                  "additionalProperties": false,
+                  "properties": {
+                    "id": {
+                      "type": "string"
+                    },
+                    "name": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "id",
+                    "name"
+                  ],
+                  "type": "object"
+                }
+              },
+              "required": [
+                "relId",
+                "from",
+                "to"
+              ],
+              "type": "object"
+            },
+            "type": "array"
+          },
+          "fkToPlain": {
+            "description": "끊기는 관계의 FK 속성 — 일반 속성으로 남는다(X-02)",
+            "items": {
+              "additionalProperties": false,
+              "properties": {
+                "attrId": {
+                  "type": "string"
+                },
+                "attrName": {
+                  "type": "string"
+                },
+                "entityId": {
+                  "type": "string"
+                },
+                "entityName": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "entityId",
+                "entityName",
+                "attrId",
+                "attrName"
+              ],
+              "type": "object"
+            },
+            "type": "array"
+          },
+          "refsFollow": {
+            "description": "이 엔터티를 참조하는 다른 작업 중 영역 — 참조가 새 원본을 따라간다",
+            "items": {
+              "$ref": "#/components/schemas/AreaRef"
+            },
+            "type": "array"
+          },
+          "refsLater": {
+            "description": "잠긴(결재 중 · 확정본) · 작업 완료 영역 — 다음 버전에서 갱신",
+            "items": {
+              "$ref": "#/components/schemas/AreaRef"
+            },
+            "type": "array"
+          },
+          "selfRelations": {
+            "description": "함께 옮겨지는 자기 참조 관계 수(FK 묶음 이름이 대상과 겹치면 바꿈)",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "targetRef": {
+            "description": "대상 영역에 이 엔터티의 참조 사본이 있으면 그 id — 실체로 바뀌고 관계가 그대로 이어진다(X-03)",
+            "oneOf": [
+              {
+                "additionalProperties": false,
+                "properties": {
+                  "entityId": {
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "entityId"
+                ],
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "to": {
+            "format": "uuid",
+            "type": "string"
+          }
+        },
+        "required": [
+          "to",
+          "attrs",
+          "selfRelations",
+          "cutRelations",
+          "fkToPlain",
+          "targetRef",
+          "refsFollow",
+          "refsLater"
+        ],
+        "type": "object"
+      },
+      "EntityMovePlan": {
+        "additionalProperties": false,
+        "properties": {
+          "baseSeq": {
+            "description": "원본 작업본 서버 순번 — 옮기기 요청에 그대로",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "entity": {
+            "additionalProperties": false,
+            "properties": {
+              "attrs": {
+                "minimum": 0,
+                "type": "integer"
+              },
+              "id": {
+                "type": "string"
+              },
+              "name": {
+                "type": "string"
+              },
+              "phys": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "id",
+              "name",
+              "phys",
+              "attrs"
+            ],
+            "type": "object"
+          },
+          "impact": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/EntityMoveImpact"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "targets": {
+            "items": {
+              "$ref": "#/components/schemas/EntityMoveTarget"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "entity",
+          "baseSeq",
+          "targets",
+          "impact"
+        ],
+        "type": "object"
+      },
+      "EntityMoveRequest": {
+        "additionalProperties": false,
+        "properties": {
+          "baseSeq": {
+            "description": "화면이 저장 확인한 원본 서버 순번(move-plan의 baseSeq) — 다르면 409 CONFLICT_STALE_REVISION",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "to": {
+            "description": "대상 업무 영역 id",
+            "format": "uuid",
+            "type": "string"
+          }
+        },
+        "required": [
+          "to",
+          "baseSeq"
+        ],
+        "type": "object"
+      },
+      "EntityMoveResult": {
+        "additionalProperties": false,
+        "properties": {
+          "batches": {
+            "additionalProperties": false,
+            "description": "change_batches(kind move) id — 두 영역에 한 행씩",
+            "properties": {
+              "source": {
+                "format": "uuid",
+                "type": "string"
+              },
+              "target": {
+                "format": "uuid",
+                "type": "string"
+              }
+            },
+            "required": [
+              "source",
+              "target"
+            ],
+            "type": "object"
+          },
+          "cut": {
+            "minimum": 0,
+            "type": "integer"
+          },
+          "entityId": {
+            "description": "원본에서의 id",
+            "type": "string"
+          },
+          "fkToPlain": {
+            "minimum": 0,
+            "type": "integer"
+          },
+          "fromAreaId": {
+            "format": "uuid",
+            "type": "string"
+          },
+          "newEntityId": {
+            "description": "대상에서의 id — 같은 id(대상에 같은 id가 있으면 새 id, 참조 사본이 있었으면 그 id — X-03)",
+            "type": "string"
+          },
+          "refsFollowed": {
+            "items": {
+              "$ref": "#/components/schemas/AreaRef"
+            },
+            "type": "array"
+          },
+          "refsLater": {
+            "items": {
+              "$ref": "#/components/schemas/AreaRef"
+            },
+            "type": "array"
+          },
+          "toAreaId": {
+            "format": "uuid",
+            "type": "string"
+          }
+        },
+        "required": [
+          "fromAreaId",
+          "toAreaId",
+          "entityId",
+          "newEntityId",
+          "cut",
+          "fkToPlain",
+          "refsFollowed",
+          "refsLater",
+          "batches"
+        ],
+        "type": "object"
+      },
+      "EntityMoveTarget": {
+        "additionalProperties": false,
+        "properties": {
+          "areaId": {
+            "format": "uuid",
+            "type": "string"
+          },
+          "msg": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "name": {
+            "type": "string"
+          },
+          "ok": {
+            "type": "boolean"
+          },
+          "reason": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/EntityMoveDenyReason"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "required": [
+          "areaId",
+          "name",
+          "ok",
+          "reason",
+          "msg"
+        ],
+        "type": "object"
+      },
       "ErdRenderInput": {
         "additionalProperties": false,
         "description": "공식 ERD 렌더 입력(@neodb/domain ErdRenderInput) — web 인쇄 전용 화면(/print/erd/:exportId)이 그린다. 인쇄 화면은 세션이 없어 사본 API를 부를 수 없으므로 그 사본 본문(model)을 함께 싣는다(D-096)",
@@ -17029,6 +17683,7 @@
             "type": "integer"
           },
           "fileName": {
+            "description": "model_def = 올린 파일 이름, ddl = 화면이 고른 .sql 파일 이름(붙여넣기는 화면 기본값)",
             "type": "string"
           },
           "fileSha256": {
@@ -17040,8 +17695,10 @@
             "type": "string"
           },
           "kind": {
+            "description": "domain INTAKE_BATCH_KINDS — model_def = 엑셀 정의서(.xlsx 올리기), ddl = DDL(T-P5-101 — 붙여넣기 · .sql 파일 본문)",
             "enum": [
-              "model_def"
+              "model_def",
+              "ddl"
             ],
             "type": "string"
           },
@@ -17188,11 +17845,75 @@
         ],
         "type": "object"
       },
+      "ModelImportDdlCreated": {
+        "additionalProperties": false,
+        "properties": {
+          "batch": {
+            "$ref": "#/components/schemas/ModelImport"
+          },
+          "ddl": {
+            "$ref": "#/components/schemas/DdlRead"
+          }
+        },
+        "required": [
+          "batch",
+          "ddl"
+        ],
+        "type": "object"
+      },
+      "ModelImportDdlUpload": {
+        "additionalProperties": false,
+        "properties": {
+          "areaId": {
+            "description": "target = existing_area일 때 필수",
+            "format": "uuid",
+            "type": "string"
+          },
+          "areaName": {
+            "description": "target = new_area(기본)일 때 필수 — 새 업무 영역 이름",
+            "maxLength": 100,
+            "minLength": 1,
+            "type": "string"
+          },
+          "dialect": {
+            "$ref": "#/components/schemas/DdlDialect"
+          },
+          "fileName": {
+            "description": ".sql 파일 이름(붙여넣기면 생략 — 서버 기본값 ‘DDL 붙여넣기.sql’)",
+            "maxLength": 255,
+            "minLength": 1,
+            "type": "string"
+          },
+          "sql": {
+            "description": "DDL 본문(붙여넣기 또는 화면이 읽은 .sql 파일 내용, UTF-8). 5242880바이트(domain DDL_LIMITS.maxBytes)를 넘으면 413",
+            "minLength": 1,
+            "type": "string"
+          },
+          "target": {
+            "$ref": "#/components/schemas/ImportTarget"
+          }
+        },
+        "required": [
+          "sql"
+        ],
+        "type": "object"
+      },
       "ModelImportDetail": {
         "additionalProperties": false,
         "properties": {
           "batch": {
             "$ref": "#/components/schemas/ModelImport"
+          },
+          "ddl": {
+            "description": "kind = ddl 묶음만(model_def는 없음 또는 null) — 올릴 때 만든 읽기 결과",
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/DdlRead"
+              },
+              {
+                "type": "null"
+              }
+            ]
           },
           "sheets": {
             "items": {
@@ -17246,6 +17967,14 @@
             "format": "uuid",
             "type": "string"
           },
+          "kind": {
+            "description": "가져오기 종류(목업 import.html 이력 ‘종류’ 열 — 엑셀 정의서 · DDL)",
+            "enum": [
+              "model_def",
+              "ddl"
+            ],
+            "type": "string"
+          },
           "status": {
             "enum": [
               "applied",
@@ -17275,6 +18004,7 @@
         },
         "required": [
           "id",
+          "kind",
           "fileName",
           "by",
           "byName",
@@ -22117,6 +22847,138 @@
           "detail"
         ],
         "type": "object"
+      },
+      "RefCandidateArea": {
+        "additionalProperties": false,
+        "properties": {
+          "areaId": {
+            "format": "uuid",
+            "type": "string"
+          },
+          "baseVer": {
+            "description": "원본 최신 확정본 판 — EntityRef.ver",
+            "minimum": 1,
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "entities": {
+            "items": {
+              "$ref": "#/components/schemas/RefCandidateRow"
+            },
+            "type": "array"
+          },
+          "msg": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "name": {
+            "type": "string"
+          },
+          "reason": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/RefImportDenyReason"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "required": [
+          "areaId",
+          "name",
+          "baseVer",
+          "reason",
+          "msg",
+          "entities"
+        ],
+        "type": "object"
+      },
+      "RefCandidateList": {
+        "additionalProperties": false,
+        "properties": {
+          "areaId": {
+            "format": "uuid",
+            "type": "string"
+          },
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/RefCandidateArea"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "areaId",
+          "items"
+        ],
+        "type": "object"
+      },
+      "RefCandidateRow": {
+        "additionalProperties": false,
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "localId": {
+            "description": "가져오면 문서에 넣을 참조 사본의 엔터티 id(domain refImportJudge localId) — 로컬 엔터티 · 다른 참조 사본과 겹치지 않으면 원본 id, 겹치면 원본영역_원본ID(그것도 겹치면 _2 …, 목업 model.html 3392 ~ 3395 addRef). 막히면 null",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "msg": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "name": {
+            "type": "string"
+          },
+          "ok": {
+            "type": "boolean"
+          },
+          "phys": {
+            "type": "string"
+          },
+          "reason": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/RefImportDenyReason"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "required": [
+          "id",
+          "name",
+          "phys",
+          "ok",
+          "reason",
+          "msg",
+          "localId"
+        ],
+        "type": "object"
+      },
+      "RefImportDenyReason": {
+        "description": "@neodb/domain REF_IMPORT_DENY_REASONS — 문구는 REF_IMPORT_MSG. 중복(already_ref) = 원본 영역 + 원본 ID가 같은 참조가 이미 있음. 로컬 ID 충돌은 이유가 아니다(RefCandidateRow.localId)",
+        "enum": [
+          "same_area",
+          "other_system",
+          "no_confirmed",
+          "not_in_confirmed",
+          "already_ref"
+        ],
+        "type": "string"
       },
       "ReservedSystemCode": {
         "properties": {
@@ -34565,6 +35427,505 @@
         "x-perm": "model.view"
       }
     },
+    "/api/v1/areas/{areaId}/entities/{entityId}/move": {
+      "post": {
+        "description": "권한: 두 영역 모두 model.edit — 가드(원본)와 서비스(원본 · 대상 다시)가 본다. 대상 권한이 없으면 403 FORBIDDEN(detail.reason no_edit · side target), 범위 밖은 403 FORBIDDEN_SCOPE. 실행 직전 다시 판정(domain entityMoveGate): 결재 중 409 LOCK_HELD(reason review), 확정본 · 작업 완료 · 사용 중지 · 참조 엔터티 409 CONFLICT_STATE(reason confirmed · work_done · archived · ref_entity), 같은 영역 · 다른 시스템 400 VALIDATION_FORMAT(field to), 엔터티 없음 404 NOT_FOUND. 원본 저장 확인(ERD-06): baseSeq가 지금 원본 서버 순번과 다르면(그사이 저장 · 연결 끊김 뒤 미확인 편집) 409 CONFLICT_STALE_REVISION(reason source_unsaved) — 아무것도 바꾸지 않는다. 한 단위(X-01): 원본에서 빼고 저장 → 대상에 넣고 저장(대상 실패면 원본을 되돌려 500 SERVER_INTERNAL, 원본 실패면 대상에 쓰지 않는다). 끊기는 관계의 FK 속성은 일반 속성(X-02), 대상에 있던 같은 엔터티 참조는 실체로(X-03 — 그 id 유지), 다른 작업 중 영역의 참조는 새 원본을 따라가고 잠긴 · 작업 완료 영역은 다음 버전에서. 기록: 두 영역에 change_batches kind move 한 행씩(마이그레이션 0043) · 감사 ‘엔터티 영역 이동’(원본 → 대상 · 끊긴 관계 · FK → 일반 속성 · 참조 따라감/다음 버전) — 감사 실패면 500 SERVER_AUDIT_FAILED로 되돌린다. 실행 취소(Ctrl+Z) 경계 — 되돌리려면 대상 영역에서 다시 옮긴다. 멱등(0006): Idempotency-Key + 지문(원본 · 엔터티 · to · baseSeq). 같은 키 재시도는 같은 결과(200 재생), 같은 키 + 다른 본문은 409 CONFLICT_DUPLICATE.",
+        "operationId": "modelEntitiesMove",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "areaId",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          },
+          {
+            "description": "원본 영역 작업본의 엔터티 안정 id(model-doc)",
+            "in": "path",
+            "name": "entityId",
+            "required": true,
+            "schema": {
+              "maxLength": 128,
+              "minLength": 1,
+              "type": "string"
+            }
+          },
+          {
+            "description": "같은 제출 재시도를 한 번만 처리하는 키(0006)",
+            "in": "header",
+            "name": "Idempotency-Key",
+            "required": true,
+            "schema": {
+              "maxLength": 128,
+              "type": "string"
+            }
+          },
+          {
+            "$ref": "#/components/parameters/ActorId"
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/EntityMoveRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/EntityMoveResult"
+                }
+              }
+            },
+            "description": "옮겼다"
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "examples": {
+                  "VALIDATION_FORMAT": {
+                    "value": {
+                      "code": "VALIDATION_FORMAT",
+                      "message": "저장하지 않았습니다. {label} 형식이 맞지 않습니다. 고친 뒤 다시 저장하세요"
+                    }
+                  },
+                  "VALIDATION_MALFORMED": {
+                    "value": {
+                      "code": "VALIDATION_MALFORMED",
+                      "message": "요청을 처리하지 않았습니다. 요청 내용이 올바르지 않습니다. 새로고침한 뒤 다시 시도하세요"
+                    }
+                  },
+                  "VALIDATION_REQUIRED_INPUT": {
+                    "value": {
+                      "code": "VALIDATION_REQUIRED_INPUT",
+                      "message": "{label}을(를) 입력하세요"
+                    }
+                  }
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            },
+            "description": "오류 — VALIDATION_REQUIRED_INPUT · VALIDATION_FORMAT · VALIDATION_MALFORMED"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "examples": {
+                  "AUTH_REQUIRED": {
+                    "value": {
+                      "code": "AUTH_REQUIRED",
+                      "message": "요청을 처리하지 않았습니다. 로그인이 필요합니다. 로그인한 뒤 다시 시도하세요"
+                    }
+                  },
+                  "SESSION_EXPIRED": {
+                    "value": {
+                      "code": "SESSION_EXPIRED",
+                      "message": "요청을 처리하지 않았습니다. 세션이 만료됐습니다. 다시 로그인하세요"
+                    }
+                  },
+                  "SESSION_REVOKED": {
+                    "value": {
+                      "code": "SESSION_REVOKED",
+                      "message": "요청을 처리하지 않았습니다. 이 기기의 세션이 로그아웃됐습니다. 다시 로그인하세요"
+                    }
+                  }
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            },
+            "description": "오류 — AUTH_REQUIRED · SESSION_EXPIRED · SESSION_REVOKED"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "examples": {
+                  "FORBIDDEN": {
+                    "value": {
+                      "code": "FORBIDDEN",
+                      "message": "{roles}만 {action}할 수 있습니다"
+                    }
+                  },
+                  "FORBIDDEN_SCOPE": {
+                    "value": {
+                      "code": "FORBIDDEN_SCOPE",
+                      "message": "{action}하지 않았습니다. 담당 범위 밖의 대상입니다. 담당 시스템을 확인하거나 관리자에게 권한을 요청하세요"
+                    }
+                  },
+                  "FORBIDDEN_STALE_PERMISSION": {
+                    "value": {
+                      "code": "FORBIDDEN_STALE_PERMISSION",
+                      "message": "권한이 바뀌었습니다 — 새로고침한 뒤 다시 하세요"
+                    }
+                  },
+                  "SESSION_ORIGIN_MISMATCH": {
+                    "value": {
+                      "code": "SESSION_ORIGIN_MISMATCH",
+                      "message": "요청을 처리하지 않았습니다. 다른 출처에서 온 요청입니다. NeoDB 화면에서 다시 시도하세요"
+                    }
+                  },
+                  "SESSION_PASSWORD_CHANGE_REQUIRED": {
+                    "value": {
+                      "code": "SESSION_PASSWORD_CHANGE_REQUIRED",
+                      "message": "요청을 처리하지 않았습니다. 임시 비밀번호로 로그인했습니다. 새 비밀번호를 먼저 정하세요"
+                    }
+                  },
+                  "SESSION_PASSWORD_EXPIRED": {
+                    "value": {
+                      "code": "SESSION_PASSWORD_EXPIRED",
+                      "message": "요청을 처리하지 않았습니다. 비밀번호를 바꾼 지 {days}일이 지났습니다. 새 비밀번호를 먼저 정하세요"
+                    }
+                  }
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            },
+            "description": "오류 — SESSION_PASSWORD_CHANGE_REQUIRED · SESSION_PASSWORD_EXPIRED · SESSION_ORIGIN_MISMATCH · FORBIDDEN · FORBIDDEN_SCOPE · FORBIDDEN_STALE_PERMISSION"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "examples": {
+                  "NOT_FOUND": {
+                    "value": {
+                      "code": "NOT_FOUND",
+                      "message": "요청을 처리하지 않았습니다. 찾는 대상이 없습니다 — 삭제됐거나 다른 곳으로 옮겨졌을 수 있습니다. 목록을 새로고침하거나 홈에서 다시 시작하세요"
+                    }
+                  }
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            },
+            "description": "오류 — NOT_FOUND"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "examples": {
+                  "CONFLICT_DUPLICATE": {
+                    "value": {
+                      "code": "CONFLICT_DUPLICATE",
+                      "message": "등록하지 않았습니다. 같은 {label}이(가) 이미 있습니다. 다른 값을 입력하세요"
+                    }
+                  },
+                  "CONFLICT_STALE_REVISION": {
+                    "value": {
+                      "code": "CONFLICT_STALE_REVISION",
+                      "message": "저장하지 않았습니다. 그사이 다른 사람이 먼저 바꿨습니다. 최신 상태를 다시 불러온 뒤 고치세요"
+                    }
+                  },
+                  "CONFLICT_STATE": {
+                    "value": {
+                      "code": "CONFLICT_STATE",
+                      "message": "{action}하지 않았습니다. 그사이 상태가 바뀌었습니다. 최신 상태로 다시 불러온 뒤 다시 하세요"
+                    }
+                  },
+                  "LOCK_HELD": {
+                    "value": {
+                      "code": "LOCK_HELD",
+                      "message": "결재 중이라 편집할 수 없습니다 — 회수하거나 결재가 끝난 뒤 편집하세요"
+                    }
+                  },
+                  "SESSION_ACTOR_MISMATCH": {
+                    "value": {
+                      "code": "SESSION_ACTOR_MISMATCH",
+                      "detail": {
+                        "reason": "mismatch"
+                      },
+                      "message": "요청을 처리하지 않았습니다. 이 화면을 연 뒤 로그인한 계정이 바뀌었습니다. 화면을 새로 고친 뒤 다시 하세요"
+                    }
+                  }
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            },
+            "description": "오류 — SESSION_ACTOR_MISMATCH · CONFLICT_STALE_REVISION · CONFLICT_DUPLICATE · CONFLICT_STATE · LOCK_HELD"
+          },
+          "413": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            },
+            "description": "오류 — VALIDATION_MALFORMED"
+          },
+          "415": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            },
+            "description": "오류 — VALIDATION_MALFORMED"
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "examples": {
+                  "SERVER_AUDIT_FAILED": {
+                    "value": {
+                      "code": "SERVER_AUDIT_FAILED",
+                      "message": "감사 로그를 남기지 못했습니다 — {verb}지 않았습니다(원래대로 되돌렸습니다)"
+                    }
+                  },
+                  "SERVER_INTERNAL": {
+                    "value": {
+                      "code": "SERVER_INTERNAL",
+                      "message": "요청을 처리하지 못했습니다. 일시적인 오류입니다. 잠시 후 다시 시도하세요"
+                    }
+                  }
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            },
+            "description": "오류 — SERVER_INTERNAL · SERVER_AUDIT_FAILED"
+          }
+        },
+        "summary": "엔터티 다른 영역으로 옮기기(두 영역 원자적)",
+        "tags": [
+          "model-work"
+        ],
+        "x-errors": [
+          "AUTH_REQUIRED",
+          "SESSION_EXPIRED",
+          "SESSION_REVOKED",
+          "SESSION_PASSWORD_CHANGE_REQUIRED",
+          "SESSION_PASSWORD_EXPIRED",
+          "SESSION_ORIGIN_MISMATCH",
+          "SESSION_ACTOR_MISMATCH",
+          "FORBIDDEN",
+          "FORBIDDEN_SCOPE",
+          "FORBIDDEN_STALE_PERMISSION",
+          "VALIDATION_REQUIRED_INPUT",
+          "VALIDATION_FORMAT",
+          "VALIDATION_MALFORMED",
+          "NOT_FOUND",
+          "CONFLICT_STALE_REVISION",
+          "CONFLICT_DUPLICATE",
+          "CONFLICT_STATE",
+          "LOCK_HELD",
+          "SERVER_INTERNAL",
+          "SERVER_AUDIT_FAILED"
+        ],
+        "x-perm": "model.edit"
+      }
+    },
+    "/api/v1/areas/{areaId}/entities/{entityId}/move-plan": {
+      "get": {
+        "description": "권한: model.edit(원본 영역 — 서비스가 다시 본다). 범위 밖 영역은 403 FORBIDDEN_SCOPE, 엔터티가 없거나 지워졌으면 404 NOT_FOUND. targets = 같은 시스템의 다른 업무 영역 전부(열람 범위 안) — 영역마다 entityMoveGate 판정(ok · reason · msg — 목업 ‘(불가)’ 옵션과 이유 문구). 권한이 없는 대상은 reason no_edit. to(대상 영역)를 주면 impact를 채운다(없으면 null): 함께 옮겨지는 속성 수 · 자기 참조 관계, 끊기는 관계(이 영역에 남는 엔터티와의 관계), 일반 속성으로 남는 FK 속성(X-02), 대상 영역에 있던 같은 엔터티 참조가 실체로 바뀜(X-03 targetRef), 이 엔터티를 참조하는 다른 영역 — 따라감(작업 중) · 다음 버전(잠김 · 작업 완료). baseSeq = 지금 원본 작업본의 서버 순번 — 옮기기 요청에 그대로 보낸다(원본 저장 확인).",
+        "operationId": "modelEntitiesGetMovePlan",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "areaId",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          },
+          {
+            "description": "원본 영역 작업본의 엔터티 안정 id(model-doc)",
+            "in": "path",
+            "name": "entityId",
+            "required": true,
+            "schema": {
+              "maxLength": 128,
+              "minLength": 1,
+              "type": "string"
+            }
+          },
+          {
+            "description": "영향을 볼 대상 영역 id(같은 시스템, 원본과 다름 — 같으면 400 VALIDATION_FORMAT)",
+            "in": "query",
+            "name": "to",
+            "required": false,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/EntityMovePlan"
+                }
+              }
+            },
+            "description": "대상 목록 · 영향"
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "examples": {
+                  "VALIDATION_FORMAT": {
+                    "value": {
+                      "code": "VALIDATION_FORMAT",
+                      "message": "저장하지 않았습니다. {label} 형식이 맞지 않습니다. 고친 뒤 다시 저장하세요"
+                    }
+                  },
+                  "VALIDATION_MALFORMED": {
+                    "value": {
+                      "code": "VALIDATION_MALFORMED",
+                      "message": "요청을 처리하지 않았습니다. 요청 내용이 올바르지 않습니다. 새로고침한 뒤 다시 시도하세요"
+                    }
+                  }
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            },
+            "description": "오류 — VALIDATION_FORMAT · VALIDATION_MALFORMED"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "examples": {
+                  "AUTH_REQUIRED": {
+                    "value": {
+                      "code": "AUTH_REQUIRED",
+                      "message": "요청을 처리하지 않았습니다. 로그인이 필요합니다. 로그인한 뒤 다시 시도하세요"
+                    }
+                  },
+                  "SESSION_EXPIRED": {
+                    "value": {
+                      "code": "SESSION_EXPIRED",
+                      "message": "요청을 처리하지 않았습니다. 세션이 만료됐습니다. 다시 로그인하세요"
+                    }
+                  },
+                  "SESSION_REVOKED": {
+                    "value": {
+                      "code": "SESSION_REVOKED",
+                      "message": "요청을 처리하지 않았습니다. 이 기기의 세션이 로그아웃됐습니다. 다시 로그인하세요"
+                    }
+                  }
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            },
+            "description": "오류 — AUTH_REQUIRED · SESSION_EXPIRED · SESSION_REVOKED"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "examples": {
+                  "FORBIDDEN": {
+                    "value": {
+                      "code": "FORBIDDEN",
+                      "message": "{roles}만 {action}할 수 있습니다"
+                    }
+                  },
+                  "FORBIDDEN_SCOPE": {
+                    "value": {
+                      "code": "FORBIDDEN_SCOPE",
+                      "message": "{action}하지 않았습니다. 담당 범위 밖의 대상입니다. 담당 시스템을 확인하거나 관리자에게 권한을 요청하세요"
+                    }
+                  },
+                  "SESSION_PASSWORD_CHANGE_REQUIRED": {
+                    "value": {
+                      "code": "SESSION_PASSWORD_CHANGE_REQUIRED",
+                      "message": "요청을 처리하지 않았습니다. 임시 비밀번호로 로그인했습니다. 새 비밀번호를 먼저 정하세요"
+                    }
+                  },
+                  "SESSION_PASSWORD_EXPIRED": {
+                    "value": {
+                      "code": "SESSION_PASSWORD_EXPIRED",
+                      "message": "요청을 처리하지 않았습니다. 비밀번호를 바꾼 지 {days}일이 지났습니다. 새 비밀번호를 먼저 정하세요"
+                    }
+                  }
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            },
+            "description": "오류 — SESSION_PASSWORD_CHANGE_REQUIRED · SESSION_PASSWORD_EXPIRED · FORBIDDEN · FORBIDDEN_SCOPE"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "examples": {
+                  "NOT_FOUND": {
+                    "value": {
+                      "code": "NOT_FOUND",
+                      "message": "요청을 처리하지 않았습니다. 찾는 대상이 없습니다 — 삭제됐거나 다른 곳으로 옮겨졌을 수 있습니다. 목록을 새로고침하거나 홈에서 다시 시작하세요"
+                    }
+                  }
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            },
+            "description": "오류 — NOT_FOUND"
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "examples": {
+                  "SERVER_INTERNAL": {
+                    "value": {
+                      "code": "SERVER_INTERNAL",
+                      "message": "요청을 처리하지 못했습니다. 일시적인 오류입니다. 잠시 후 다시 시도하세요"
+                    }
+                  }
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            },
+            "description": "오류 — SERVER_INTERNAL"
+          }
+        },
+        "summary": "엔터티 옮기기 — 대상 영역 목록 · 영향 미리보기",
+        "tags": [
+          "model-work"
+        ],
+        "x-errors": [
+          "AUTH_REQUIRED",
+          "SESSION_EXPIRED",
+          "SESSION_REVOKED",
+          "SESSION_PASSWORD_CHANGE_REQUIRED",
+          "SESSION_PASSWORD_EXPIRED",
+          "FORBIDDEN",
+          "FORBIDDEN_SCOPE",
+          "VALIDATION_FORMAT",
+          "VALIDATION_MALFORMED",
+          "NOT_FOUND",
+          "SERVER_INTERNAL"
+        ],
+        "x-perm": "model.edit"
+      }
+    },
     "/api/v1/areas/{areaId}/exports": {
       "get": {
         "description": "권한: model.view + 열람 범위(§13.2): 담당 범위 밖 영역은 403 FORBIDDEN_SCOPE(BH-ddl-001). 결재 중 제출 사본(basis = review)은 신청자 · 결재 담당자만(appr-visibility — BH-ddl-005 · 035), 아니면 403 FORBIDDEN. 반려 · 회수 사본은 그 결재 문서를 볼 수 있는 사람만(BH-ddl-038).",
@@ -35379,6 +36740,172 @@
           "SERVER_INTERNAL"
         ],
         "x-perm": "area.info"
+      }
+    },
+    "/api/v1/areas/{areaId}/ref-candidates": {
+      "get": {
+        "description": "권한: model.view + 그 영역 열람 범위(범위 밖 403 FORBIDDEN_SCOPE). 가져오기 자체는 공동 편집 문서 편집(참조 사본 추가 — model.edit, T-P5-103)이고 이 operation은 후보 · 이유만 준다. items = 같은 시스템의 다른 업무 영역(열람 범위 안)마다 원본 최신 확정본(baseVer)의 엔터티 — 참조 사본은 빼고, 행마다 domain refImportJudge(ok · reason · msg). 확정본이 없는 영역은 reason no_confirmed와 빈 entities(목업 ‘원본 영역에 확정본이 없어 아직 참조할 수 없습니다’). 가져올 때 문서에 넣는 원본 표시 = model-doc EntityRef { area: 원본 영역 id, id: 원본 엔터티 id, ver: baseVer }. 원본 내용은 modelVersionsGetSnapshot(원본 영역 · baseVer)로 읽는다. 다른 시스템 영역은 후보에 없다(other_system). 중복 판정은 원본 영역 + 원본 ID가 같은 참조(already_ref)만 — 로컬 엔터티 · 다른 참조 사본과 ID만 겹치면 막지 않고 행의 localId(원본영역_원본ID, 목업 model.html 3392 ~ 3395 addRef)로 참조 사본에 별도 id를 준다.",
+        "operationId": "modelRefsListCandidates",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "areaId",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RefCandidateList"
+                }
+              }
+            },
+            "description": "후보"
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "examples": {
+                  "VALIDATION_MALFORMED": {
+                    "value": {
+                      "code": "VALIDATION_MALFORMED",
+                      "message": "요청을 처리하지 않았습니다. 요청 내용이 올바르지 않습니다. 새로고침한 뒤 다시 시도하세요"
+                    }
+                  }
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            },
+            "description": "오류 — VALIDATION_MALFORMED"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "examples": {
+                  "AUTH_REQUIRED": {
+                    "value": {
+                      "code": "AUTH_REQUIRED",
+                      "message": "요청을 처리하지 않았습니다. 로그인이 필요합니다. 로그인한 뒤 다시 시도하세요"
+                    }
+                  },
+                  "SESSION_EXPIRED": {
+                    "value": {
+                      "code": "SESSION_EXPIRED",
+                      "message": "요청을 처리하지 않았습니다. 세션이 만료됐습니다. 다시 로그인하세요"
+                    }
+                  },
+                  "SESSION_REVOKED": {
+                    "value": {
+                      "code": "SESSION_REVOKED",
+                      "message": "요청을 처리하지 않았습니다. 이 기기의 세션이 로그아웃됐습니다. 다시 로그인하세요"
+                    }
+                  }
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            },
+            "description": "오류 — AUTH_REQUIRED · SESSION_EXPIRED · SESSION_REVOKED"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "examples": {
+                  "FORBIDDEN": {
+                    "value": {
+                      "code": "FORBIDDEN",
+                      "message": "{roles}만 {action}할 수 있습니다"
+                    }
+                  },
+                  "FORBIDDEN_SCOPE": {
+                    "value": {
+                      "code": "FORBIDDEN_SCOPE",
+                      "message": "{action}하지 않았습니다. 담당 범위 밖의 대상입니다. 담당 시스템을 확인하거나 관리자에게 권한을 요청하세요"
+                    }
+                  },
+                  "SESSION_PASSWORD_CHANGE_REQUIRED": {
+                    "value": {
+                      "code": "SESSION_PASSWORD_CHANGE_REQUIRED",
+                      "message": "요청을 처리하지 않았습니다. 임시 비밀번호로 로그인했습니다. 새 비밀번호를 먼저 정하세요"
+                    }
+                  },
+                  "SESSION_PASSWORD_EXPIRED": {
+                    "value": {
+                      "code": "SESSION_PASSWORD_EXPIRED",
+                      "message": "요청을 처리하지 않았습니다. 비밀번호를 바꾼 지 {days}일이 지났습니다. 새 비밀번호를 먼저 정하세요"
+                    }
+                  }
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            },
+            "description": "오류 — SESSION_PASSWORD_CHANGE_REQUIRED · SESSION_PASSWORD_EXPIRED · FORBIDDEN · FORBIDDEN_SCOPE"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "examples": {
+                  "NOT_FOUND": {
+                    "value": {
+                      "code": "NOT_FOUND",
+                      "message": "요청을 처리하지 않았습니다. 찾는 대상이 없습니다 — 삭제됐거나 다른 곳으로 옮겨졌을 수 있습니다. 목록을 새로고침하거나 홈에서 다시 시작하세요"
+                    }
+                  }
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            },
+            "description": "오류 — NOT_FOUND"
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "examples": {
+                  "SERVER_INTERNAL": {
+                    "value": {
+                      "code": "SERVER_INTERNAL",
+                      "message": "요청을 처리하지 못했습니다. 일시적인 오류입니다. 잠시 후 다시 시도하세요"
+                    }
+                  }
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            },
+            "description": "오류 — SERVER_INTERNAL"
+          }
+        },
+        "summary": "참조 가져오기 후보 — 같은 시스템 다른 영역의 최신 확정본 엔터티",
+        "tags": [
+          "model-work"
+        ],
+        "x-errors": [
+          "AUTH_REQUIRED",
+          "SESSION_EXPIRED",
+          "SESSION_REVOKED",
+          "SESSION_PASSWORD_CHANGE_REQUIRED",
+          "SESSION_PASSWORD_EXPIRED",
+          "FORBIDDEN",
+          "FORBIDDEN_SCOPE",
+          "VALIDATION_MALFORMED",
+          "NOT_FOUND",
+          "SERVER_INTERNAL"
+        ],
+        "x-perm": "model.view"
       }
     },
     "/api/v1/areas/{areaId}/term-draft": {
@@ -62679,7 +64206,7 @@
     },
     "/api/v1/model-imports/{id}/commit": {
       "post": {
-        "description": "권한: model.edit(담당 시스템). 새 영역 대상이면 추가로 area.create — 적용 직전 다시 본다(목업 629줄, 없으면 403 FORBIDDEN). If-Match = 묶음 rev, 본문 planSeq = 받은 계획의 planSeq. 적용 직전 다시 판정(26 §8-1 · R2-07): 계획이 같으면 seq가 움직였어도 적용하고, 다르면 409 IMPORT_PLAN_CHANGED(detail.changes = 바뀐 목록, detail.basis = 바뀐 근거 칸 — 명명 템플릿 id · 버전 · 타입 매핑 rev 등, domain basisChanges)로 멈춘다 — 묶음은 ready로 남고 새 근거 · 새 계획이 저장된다. 비교는 domain planSignature(일치 대상 전체 · 되살리기 출처 포함)로 한다. 전체 막음(파일 자체 오류 · 시스템 테이블명 유일 — 저장 직전 재검사 포함, 26 §8-3)이 남으면 409 IMPORT_BLOCKED. 가져올 테이블이 하나도 없어도 409 IMPORT_BLOCKED. **새 영역**에 막힌 테이블이 있는데 skipBlocked가 아니면 409 IMPORT_BLOCKED(detail.need = skipBlocked). **기존 영역은 막힌 테이블을 자동으로 빼고 정상 테이블만 적용한다**(26 §8-3 · R2-06, 목업 360 · 432줄 — domain importCommitGate). 대상 버전이 작업 중이 아니면 409 CONFLICT_STATE, 결재 중이면 409 LOCK_HELD. 새 영역 이름이 그사이 겹치면 409 CONFLICT_DUPLICATE. 적용 = 새 영역이면 영역을 만들고(ver 1 작업본 — 0004 트리거) · before_import 시점 기록 · 한 Y 트랜잭션 · model.change_batches(kind import_excel, file_hash = 파일 해시)에 만든 항목 id · 순번 구간. 쓰기는 collab 쓰기 주인(§13.1)을 거친다 — 경로는 T-P2-302 · 403. 감사 ‘모델 엑셀 가져오기’. 응답 created = 새 영역을 만들었는지 + 만든 수. 같은 Idempotency-Key 재시도는 같은 결과.",
+        "description": "권한: model.edit(담당 시스템). 새 영역 대상이면 추가로 area.create — 적용 직전 다시 본다(목업 629줄, 없으면 403 FORBIDDEN). If-Match = 묶음 rev, 본문 planSeq = 받은 계획의 planSeq. 적용 직전 다시 판정(26 §8-1 · R2-07): 계획이 같으면 seq가 움직였어도 적용하고, 다르면 409 IMPORT_PLAN_CHANGED(detail.changes = 바뀐 목록, detail.basis = 바뀐 근거 칸 — 명명 템플릿 id · 버전 · 타입 매핑 rev 등, domain basisChanges)로 멈춘다 — 묶음은 ready로 남고 새 근거 · 새 계획이 저장된다. 비교는 domain planSignature(일치 대상 전체 · 되살리기 출처 포함)로 한다. 전체 막음(파일 자체 오류 · 시스템 테이블명 유일 — 저장 직전 재검사 포함, 26 §8-3)이 남으면 409 IMPORT_BLOCKED. 가져올 테이블이 하나도 없어도 409 IMPORT_BLOCKED. **새 영역**에 막힌 테이블이 있는데 skipBlocked가 아니면 409 IMPORT_BLOCKED(detail.need = skipBlocked). **기존 영역은 막힌 테이블을 자동으로 빼고 정상 테이블만 적용한다**(26 §8-3 · R2-06, 목업 360 · 432줄 — domain importCommitGate). 대상 버전이 작업 중이 아니면 409 CONFLICT_STATE, 결재 중이면 409 LOCK_HELD. 새 영역 이름이 그사이 겹치면 409 CONFLICT_DUPLICATE. 적용 = 새 영역이면 영역을 만들고(ver 1 작업본 — 0004 트리거) · before_import 시점 기록(출처와 상관없이 — 엑셀 · DDL 모두, domain importCheckpointLabel) · 한 Y 트랜잭션 · model.change_batches(kind = 묶음 출처별 domain IMPORT_CHANGE_BATCH_KIND — 묶음 kind model_def → import_excel · 묶음 kind ddl → import_ddl, file_hash = 입력 해시 — 엑셀 파일 · DDL sql UTF-8 바이트의 sha256)에 만든 항목 id · 순번 구간(W-1 · S-20 ‘엑셀과 같은 규칙’). 쓰기는 collab 쓰기 주인(§13.1)을 거친다 — 경로는 T-P2-302 · 403(기존 영역 collab 경로도 change_batches kind는 같은 출처별 값 — 묶음 요청 종류에 import_ddl을 더하는 것은 공동 편집 model-doc BATCH_KINDS 몫, T-P5-102와 함께). 감사 ‘모델 엑셀 가져오기’ · ‘모델 DDL 가져오기’(출처별). 응답 created = 새 영역을 만들었는지 + 만든 수. 같은 Idempotency-Key 재시도는 같은 결과. IMPORT_BLOCKED detail(F-386 — 서버 model-imports.service와 같음): gate = blocked(파일 전체를 막는 오류 — whole 수) · needChoice(새 영역에 막힌 **테이블**이 있음 — need: skipBlocked, tables: 막힌 테이블 물리명). message는 공통 문구라 화면은 gate · tables로 테이블 단위 안내(‘막힌 테이블 n개 — 빼고 가져오기를 고르세요’)를 보인다.",
         "operationId": "modelImportsCommit",
         "parameters": [
           {
@@ -73002,6 +74529,296 @@
           "VALIDATION_REQUIRED_INPUT",
           "VALIDATION_FORMAT",
           "VALIDATION_FILE_TYPE",
+          "VALIDATION_FILE_TOO_LARGE",
+          "VALIDATION_MALFORMED",
+          "NOT_FOUND",
+          "CONFLICT_DUPLICATE",
+          "CONFLICT_STATE",
+          "LOCK_HELD",
+          "SERVER_INTERNAL"
+        ],
+        "x-perm": "model.edit"
+      }
+    },
+    "/api/v1/systems/{code}/model-imports/ddl": {
+      "post": {
+        "description": "권한: model.edit(담당 시스템 — 서비스가 다시 본다, 없으면 403 FORBIDDEN). 대상이 새 업무 영역(target = new_area, 기본)이면 추가로 area.create — 없으면 403 FORBIDDEN(엑셀과 같다). 대상 시스템 상태(W-6): 시스템이 사용 중지 · 삭제됐으면 409 CONFLICT_STATE(목업 import.html SYS_OFF 배너), 범위 밖 시스템 · 영역은 403 FORBIDDEN_SCOPE. 기존 영역(existing_area + areaId): 대상 버전이 작업 중(edit)이 아니면 409 CONFLICT_STATE(확정본 — 새 작업 버전을 먼저 시작), 결재 중이면 409 LOCK_HELD. 새 영역 이름 규칙 · 중복(409 CONFLICT_DUPLICATE)은 엑셀과 같다. 본문: JSON(sql · fileName · dialect · target · areaId · areaName). dialect를 비우면 시스템 DBMS. sql이 비면 400 VALIDATION_REQUIRED_INPUT, UTF-8 5242880바이트(domain DDL_LIMITS.maxBytes)를 넘으면 413 VALIDATION_FILE_TOO_LARGE. 읽기는 동기: 서버가 @neodb/rules parseDdl(sql, dialect) → checkDdl(같은 초안 · 파일 문제, 문제 sheet = ‘DDL’ · row = 줄 번호) → 리버스 점검(domain ddlReverseCheck)을 돌려 묶음을 ready(테이블 있음) 또는 failed(errorCode DDL_NO_TABLE — 테이블 없음)로 만든다. 모르는 문장은 경고 줄, 문법 오류는 그 문장만 빼고, 테이블 안이면 읽지 못한 줄만 버리고 테이블은 가져온다(경고 DDL_TABLE_SYNTAX — 버린 줄 번호 · 원문) — 목업 import.html parse() ‘읽을 수 없는 줄’. 스키마를 적은 COMMENT · ALTER · INDEX · FK 참조는 그 스키마로만 찾는다(없으면 경고 DDL_TARGET_MISSING). 입력 근거 고정(§13.7): sql UTF-8 바이트의 sha256으로 uploads/<yyyy>/<mm>/<sha256>.sql(불변 키)에 저장하고 dialect는 묶음에 남긴다(intake.batches.dbms — 마이그레이션 0043). 응답 201 = 묶음 + 읽기 결과(ModelImportDdlCreated). 그 뒤는 엑셀과 같은 operation: 미리보기 modelImportsGetPlan · 문제 modelImportsListIssues · 대상 바꾸기 modelImportsUpdateChoices · 가져오기 modelImportsCommit(적용 직전 다시 판정 · before_import 시점 · change_batches kind import_ddl) · 버리기 · 가져오기 취소 modelImportsUndo · 이력 modelImportsListByArea(kind = ddl). 멱등(0006): 요청 지문 = 서버가 계산한 sql SHA-256 + dialect + 정규화한 target · areaId · areaName(엑셀 modelImportFingerprintBody와 같은 정규화). 같은 키 + 같은 지문 재시도는 같은 묶음(201 재생), 같은 키 + 다른 본문은 409 CONFLICT_DUPLICATE(detail.reason idempotency_key_reused).",
+        "operationId": "modelImportsUploadDdl",
+        "parameters": [
+          {
+            "description": "시스템 코드(도메인 SYSTEM_CODE_RE)",
+            "in": "path",
+            "name": "code",
+            "required": true,
+            "schema": {
+              "pattern": "^[A-Z][A-Z0-9]{1,9}$",
+              "type": "string"
+            }
+          },
+          {
+            "description": "같은 제출 재시도를 한 번만 처리하는 키(0006)",
+            "in": "header",
+            "name": "Idempotency-Key",
+            "required": true,
+            "schema": {
+              "maxLength": 128,
+              "type": "string"
+            }
+          },
+          {
+            "$ref": "#/components/parameters/ActorId"
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ModelImportDdlUpload"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ModelImportDdlCreated"
+                }
+              }
+            },
+            "description": "묶음을 만들고 읽었다(ready — 미리보기 가능, failed — 테이블 없음)"
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "examples": {
+                  "VALIDATION_FORMAT": {
+                    "value": {
+                      "code": "VALIDATION_FORMAT",
+                      "message": "저장하지 않았습니다. {label} 형식이 맞지 않습니다. 고친 뒤 다시 저장하세요"
+                    }
+                  },
+                  "VALIDATION_MALFORMED": {
+                    "value": {
+                      "code": "VALIDATION_MALFORMED",
+                      "message": "요청을 처리하지 않았습니다. 요청 내용이 올바르지 않습니다. 새로고침한 뒤 다시 시도하세요"
+                    }
+                  },
+                  "VALIDATION_REQUIRED_INPUT": {
+                    "value": {
+                      "code": "VALIDATION_REQUIRED_INPUT",
+                      "message": "{label}을(를) 입력하세요"
+                    }
+                  }
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            },
+            "description": "오류 — VALIDATION_REQUIRED_INPUT · VALIDATION_FORMAT · VALIDATION_MALFORMED"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "examples": {
+                  "AUTH_REQUIRED": {
+                    "value": {
+                      "code": "AUTH_REQUIRED",
+                      "message": "요청을 처리하지 않았습니다. 로그인이 필요합니다. 로그인한 뒤 다시 시도하세요"
+                    }
+                  },
+                  "SESSION_EXPIRED": {
+                    "value": {
+                      "code": "SESSION_EXPIRED",
+                      "message": "요청을 처리하지 않았습니다. 세션이 만료됐습니다. 다시 로그인하세요"
+                    }
+                  },
+                  "SESSION_REVOKED": {
+                    "value": {
+                      "code": "SESSION_REVOKED",
+                      "message": "요청을 처리하지 않았습니다. 이 기기의 세션이 로그아웃됐습니다. 다시 로그인하세요"
+                    }
+                  }
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            },
+            "description": "오류 — AUTH_REQUIRED · SESSION_EXPIRED · SESSION_REVOKED"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "examples": {
+                  "FORBIDDEN": {
+                    "value": {
+                      "code": "FORBIDDEN",
+                      "message": "{roles}만 {action}할 수 있습니다"
+                    }
+                  },
+                  "FORBIDDEN_SCOPE": {
+                    "value": {
+                      "code": "FORBIDDEN_SCOPE",
+                      "message": "{action}하지 않았습니다. 담당 범위 밖의 대상입니다. 담당 시스템을 확인하거나 관리자에게 권한을 요청하세요"
+                    }
+                  },
+                  "FORBIDDEN_STALE_PERMISSION": {
+                    "value": {
+                      "code": "FORBIDDEN_STALE_PERMISSION",
+                      "message": "권한이 바뀌었습니다 — 새로고침한 뒤 다시 하세요"
+                    }
+                  },
+                  "SESSION_ORIGIN_MISMATCH": {
+                    "value": {
+                      "code": "SESSION_ORIGIN_MISMATCH",
+                      "message": "요청을 처리하지 않았습니다. 다른 출처에서 온 요청입니다. NeoDB 화면에서 다시 시도하세요"
+                    }
+                  },
+                  "SESSION_PASSWORD_CHANGE_REQUIRED": {
+                    "value": {
+                      "code": "SESSION_PASSWORD_CHANGE_REQUIRED",
+                      "message": "요청을 처리하지 않았습니다. 임시 비밀번호로 로그인했습니다. 새 비밀번호를 먼저 정하세요"
+                    }
+                  },
+                  "SESSION_PASSWORD_EXPIRED": {
+                    "value": {
+                      "code": "SESSION_PASSWORD_EXPIRED",
+                      "message": "요청을 처리하지 않았습니다. 비밀번호를 바꾼 지 {days}일이 지났습니다. 새 비밀번호를 먼저 정하세요"
+                    }
+                  }
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            },
+            "description": "오류 — SESSION_PASSWORD_CHANGE_REQUIRED · SESSION_PASSWORD_EXPIRED · SESSION_ORIGIN_MISMATCH · FORBIDDEN · FORBIDDEN_SCOPE · FORBIDDEN_STALE_PERMISSION"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "examples": {
+                  "NOT_FOUND": {
+                    "value": {
+                      "code": "NOT_FOUND",
+                      "message": "요청을 처리하지 않았습니다. 찾는 대상이 없습니다 — 삭제됐거나 다른 곳으로 옮겨졌을 수 있습니다. 목록을 새로고침하거나 홈에서 다시 시작하세요"
+                    }
+                  }
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            },
+            "description": "오류 — NOT_FOUND"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "examples": {
+                  "CONFLICT_DUPLICATE": {
+                    "value": {
+                      "code": "CONFLICT_DUPLICATE",
+                      "message": "등록하지 않았습니다. 같은 {label}이(가) 이미 있습니다. 다른 값을 입력하세요"
+                    }
+                  },
+                  "CONFLICT_STATE": {
+                    "value": {
+                      "code": "CONFLICT_STATE",
+                      "message": "{action}하지 않았습니다. 그사이 상태가 바뀌었습니다. 최신 상태로 다시 불러온 뒤 다시 하세요"
+                    }
+                  },
+                  "LOCK_HELD": {
+                    "value": {
+                      "code": "LOCK_HELD",
+                      "message": "결재 중이라 편집할 수 없습니다 — 회수하거나 결재가 끝난 뒤 편집하세요"
+                    }
+                  },
+                  "SESSION_ACTOR_MISMATCH": {
+                    "value": {
+                      "code": "SESSION_ACTOR_MISMATCH",
+                      "detail": {
+                        "reason": "mismatch"
+                      },
+                      "message": "요청을 처리하지 않았습니다. 이 화면을 연 뒤 로그인한 계정이 바뀌었습니다. 화면을 새로 고친 뒤 다시 하세요"
+                    }
+                  }
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            },
+            "description": "오류 — SESSION_ACTOR_MISMATCH · CONFLICT_DUPLICATE · CONFLICT_STATE · LOCK_HELD"
+          },
+          "413": {
+            "content": {
+              "application/json": {
+                "examples": {
+                  "VALIDATION_FILE_TOO_LARGE": {
+                    "value": {
+                      "code": "VALIDATION_FILE_TOO_LARGE",
+                      "message": "‘{file}’ — 10MB를 넘습니다. 불필요한 시트를 지워 주세요"
+                    }
+                  }
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            },
+            "description": "오류 — VALIDATION_FILE_TOO_LARGE · VALIDATION_MALFORMED"
+          },
+          "415": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            },
+            "description": "오류 — VALIDATION_MALFORMED"
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "examples": {
+                  "SERVER_INTERNAL": {
+                    "value": {
+                      "code": "SERVER_INTERNAL",
+                      "message": "요청을 처리하지 못했습니다. 일시적인 오류입니다. 잠시 후 다시 시도하세요"
+                    }
+                  }
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            },
+            "description": "오류 — SERVER_INTERNAL"
+          }
+        },
+        "summary": "DDL 가져오기 묶음 만들기(붙여넣기 · .sql 파일 본문)",
+        "tags": [
+          "model-imports"
+        ],
+        "x-errors": [
+          "AUTH_REQUIRED",
+          "SESSION_EXPIRED",
+          "SESSION_REVOKED",
+          "SESSION_PASSWORD_CHANGE_REQUIRED",
+          "SESSION_PASSWORD_EXPIRED",
+          "SESSION_ORIGIN_MISMATCH",
+          "SESSION_ACTOR_MISMATCH",
+          "FORBIDDEN",
+          "FORBIDDEN_SCOPE",
+          "FORBIDDEN_STALE_PERMISSION",
+          "VALIDATION_REQUIRED_INPUT",
+          "VALIDATION_FORMAT",
           "VALIDATION_FILE_TOO_LARGE",
           "VALIDATION_MALFORMED",
           "NOT_FOUND",

@@ -4,7 +4,7 @@ import { RequestMethod } from '@nestjs/common';
 import { MODULE_METADATA, METHOD_METADATA, PATH_METADATA } from '@nestjs/common/constants.js';
 import { MetadataScanner, NestFactory, Reflector } from '@nestjs/core';
 import { FastifyAdapter, type NestFastifyApplication } from '@nestjs/platform-fastify';
-import { ACTOR_MISMATCH_CODE, ERROR_CODES, ERRORS, MODEL_DEF_LIMITS, needsActorHeader, type ErrorCode } from '@neodb/domain';
+import { ACTOR_MISMATCH_CODE, DDL_LIMITS, ERROR_CODES, ERRORS, MODEL_DEF_LIMITS, needsActorHeader, type ErrorCode } from '@neodb/domain';
 import { readPermMeta, type PermMark } from '../auth/perm-meta.js';
 import { ERRORS_META } from '../common/error-meta.js';
 import { MALFORMED_STATUSES } from '../common/error.filter.js';
@@ -14,6 +14,13 @@ import { REQUEST_ID_HEADER } from '../common/request-id.js';
 export const API_PREFIX = 'api/v1';
 export const PREFIX_EXCLUDE = ['healthz', 'readyz'];
 
+/**
+ * DDL 올리기 경로의 본문 한도(Fastify bodyLimit, T-P5-102) — sql 상한(UTF-8 domain DDL_LIMITS.maxBytes)의 JSON 이스케이프(최악 2배) + 다른 칸 여유.
+ * 한도 안에서 sql이 상한을 넘으면 서비스가 UTF-8 바이트로 다시 재서 413 VALIDATION_FILE_TOO_LARGE(계약)
+ */
+export const DDL_ROUTE = `/${API_PREFIX}/systems/:code/model-imports/ddl`;
+export const DDL_BODY_LIMIT = DDL_LIMITS.maxBytes * 2 + 1024 * 1024;
+
 /** 앱 공통 설정(쿠키 · multipart · 전역 접두어) — main.ts · 문서 내보내기 · 등록 라우트 대조가 같이 쓴다 */
 export async function configureApp(app: NestFastifyApplication): Promise<void> {
   await app.register(cookie);
@@ -21,6 +28,10 @@ export async function configureApp(app: NestFastifyApplication): Promise<void> {
   // 모듈 onModuleInit에서 등록하면 Fastify 플러그인 순서가 바뀌어 본문 해석 오류(FST_ERR_CTP_*)가 전역 예외 필터를 지나지 않는다.
   // 본문을 미리 읽지 않고(req.parts) 한도는 올리기 경로가 정한다(UploadReceiver)
   await app.register(multipart, { limits: { fileSize: MODEL_DEF_LIMITS.fileBytes, files: 1, fields: 8, fieldSize: 1024, parts: 10 } });
+  // DDL 올리기(T-P5-102)만 JSON 본문 한도를 넓힌다 — sql UTF-8 5MB(domain DDL_LIMITS) + 이스케이프 여유. 전역 한도(adapterOptions 2MB)는 그대로
+  app.getHttpAdapter().getInstance().addHook('onRoute', (o) => {
+    if (o.url === DDL_ROUTE && [o.method].flat().includes('POST')) o.bodyLimit = DDL_BODY_LIMIT;
+  });
   // 모든 응답에 요청 ID(T-P1-16f) — 값은 genReqId(adapterOptions)가 정한 req.id, 오류 로그 · 5xx 본문과 같다
   app.getHttpAdapter().getInstance().addHook('onRequest', (req, reply, done) => {
     void reply.header(REQUEST_ID_HEADER, req.id);

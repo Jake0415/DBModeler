@@ -134,7 +134,7 @@ export async function openVersion(db: Q, areaId: string, action: string, lock = 
 // ---- 응답 모양(조각 ModelImport)
 
 export interface ModelImportDto {
-  id: string; kind: 'model_def'; systemCode: string; target: 'new_area' | 'existing_area'; areaId: string | null; areaName: string | null;
+  id: string; kind: BatchRow['kind']; systemCode: string; target: 'new_area' | 'existing_area'; areaId: string | null; areaName: string | null;
   status: BatchRow['status']; progress: number; errorCode: string | null; rev: number; by: string; byName: string;
   createdAt: string; updatedAt: string; appliedAt: string | null; changeBatchId: string | null;
   fileName: string; fileSha256: string; fileBytes: number; baseVer: number | null; baseSeq: number | null; basis: ImportBasis; choices: ImportChoices;
@@ -144,7 +144,7 @@ const EMPTY_BASIS: ImportBasis = { namingTemplateId: null, namingTemplateVer: nu
 
 export function toDto(b: BatchRow, byName: string): ModelImportDto {
   return {
-    id: b.id, kind: 'model_def', systemCode: b.systemCode, target: b.target, areaId: b.areaId, areaName: b.areaName, status: b.status, progress: b.progress,
+    id: b.id, kind: b.kind, systemCode: b.systemCode, target: b.target, areaId: b.areaId, areaName: b.areaName, status: b.status, progress: b.progress,
     errorCode: b.errorCode, rev: b.rev, by: b.by, byName, createdAt: b.createdAt.toISOString(), updatedAt: b.updatedAt.toISOString(),
     appliedAt: b.appliedAt ? b.appliedAt.toISOString() : null, changeBatchId: b.changeBatchId, fileName: b.fileName, fileSha256: b.fileSha256,
     fileBytes: b.fileBytes, baseVer: b.baseVer, baseSeq: b.baseSeq,

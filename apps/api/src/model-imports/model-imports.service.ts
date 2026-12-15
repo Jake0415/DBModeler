@@ -10,7 +10,7 @@ import { Inject, Injectable, Optional } from '@nestjs/common';
 import { and, asc, desc, eq, gt, inArray, isNull, lte, ne, sql } from 'drizzle-orm';
 import { appendYdocUpdates, schema, type DbTx } from '@neodb/db';
 import {
-  basisChanges, DEFAULT_IMPORT_CHOICES, importCommitGate, planSignature, viewPlan,
+  basisChanges, DEFAULT_IMPORT_CHOICES, IMPORT_CHANGE_BATCH_KIND, importCheckpointLabel, importCommitGate, planSignature, viewPlan,
   type Actor, type ImportBasis, type ImportChoices, type ModelDefDraft, type ModelDefPlan, type ModelDefPlanSummary, type ModelDefPlanView,
 } from '@neodb/domain';
 import { SCHEMA_VER, batchRequestKey, liveItems, type BatchRequest, type BatchReviewItem, type ImportExcelPayload, type RestorePayload } from '@neodb/model-doc';
@@ -55,8 +55,8 @@ export function importUndoableHere(status: string, ver: number | null, cur: { ve
   return status === 'applied' && ver !== null && !!cur && cur.ver === ver && cur.state === 'edit';
 }
 
-export function importedAreaDescription(fileName: string): string {
-  const head = '엑셀 ‘', tail = '’에서 가져옴';
+export function importedAreaDescription(fileName: string, kind: BatchRow['kind'] = 'model_def'): string {
+  const head = kind === 'ddl' ? 'DDL ‘' : '엑셀 ‘', tail = '’에서 가져옴';
   const room = AREA_DESC_MAX - [...head].length - [...tail].length;
   const name = [...fileName];
   return head + (name.length > room ? name.slice(0, room - 1).join('') + '…' : fileName) + tail;
@@ -170,7 +170,7 @@ export class ModelImportsService {
       const s = (r.plan as unknown as ModelDefPlan | null)?.summary;
       const ver = r.b.changeBatchId ? (verOf.get(r.b.changeBatchId) ?? null) : null;
       return {
-        id: r.b.id, fileName: r.b.fileName, by: r.b.by, byName: r.byName ?? r.b.by, appliedAt: (r.b.appliedAt ?? r.b.updatedAt).toISOString(), status: r.b.status as 'applied' | 'undone',
+        id: r.b.id, kind: r.b.kind, fileName: r.b.fileName, by: r.b.by, byName: r.byName ?? r.b.by, appliedAt: (r.b.appliedAt ?? r.b.updatedAt).toISOString(), status: r.b.status as 'applied' | 'undone',
         tables: s?.ok ?? 0, excluded: s?.excluded ?? 0, changeBatchId: r.b.changeBatchId ?? '', undoable: r.b.status === 'applied',
         ver, undoableHere: importUndoableHere(r.b.status, ver, cur ?? null),
       };
@@ -366,7 +366,7 @@ export class ModelImportsService {
       actor: { id: actor.id, name: actor.name, sessRev: origin.rev ?? 0 },
       origin: { ip: origin.ip, ua: origin.ua ?? null, requestId: origin.requestId ?? null },
       audit: {
-        act: '모델 엑셀 가져오기', kind: 'work', target: `${b.fileName} (${b.id})`, sysCode: b.systemCode,
+        act: importAct(b.kind), kind: 'work', target: `${b.fileName} (${b.id})`, sysCode: b.systemCode,
         why: `기존 업무 영역 ${b.areaId} · 추가만 · 테이블 ${plan.summary.ok}`, after: { batchId: b.id, fileSha256: b.fileSha256 },
       },
       payload: {
@@ -408,7 +408,7 @@ export class ModelImportsService {
   private async applyNewArea(tx: DbTx, actor: Actor, origin: WriteOrigin, b: BatchRow, d: DraftRow, plan: ModelDefPlan, ctx: PlanContext) {
     const dup = await tx.select({ id: AREA.id }).from(AREA).where(and(eq(AREA.systemCode, b.systemCode), eq(AREA.name, b.areaName!)));
     if (dup.length) throw fail('CONFLICT_DUPLICATE', { label: '업무 영역 이름' }, { field: 'areaName' });
-    const [area] = await tx.insert(AREA).values({ systemCode: b.systemCode, name: b.areaName!, description: importedAreaDescription(b.fileName), createdBy: actor.id }).returning({ id: AREA.id });
+    const [area] = await tx.insert(AREA).values({ systemCode: b.systemCode, name: b.areaName!, description: importedAreaDescription(b.fileName, b.kind), createdBy: actor.id }).returning({ id: AREA.id });
     const areaId = area!.id, ver = 1;
     const others = new Map<string, PlanEntity>();
     // 참조 엔터티로 옮길 원본 — 올린 사람이 열람할 수 있는 영역 확정본만(TP2302-04 — 계획도 못 보는 부모는 take하지 않는다)
@@ -416,17 +416,17 @@ export class ModelImportsService {
     const { sheets: _s, ...draft } = d.draft as unknown as StoredDraft;
     const built = buildNewAreaDoc({ systemCode: b.systemCode, areaId, ver, batchId: b.id, draft: draft as ModelDefDraft, plan, otherEntities: others });
     const changeBatchId = randomUUID();
-    await tx.insert(CB).values({ id: changeBatchId, areaId, ver, kind: 'import_excel', by: actor.id, seqFrom: 1, seqTo: 1, createdIds: built.built.createdIds, linkedRelIds: built.built.linkedRelIds, fileHash: b.fileSha256 });
-    await tx.insert(CP).values({ areaId, ver, seq: 0, kind: 'before_import', label: `엑셀 가져오기 전 — ${b.fileName}`, by: actor.id, state: Buffer.from(built.before), schemaVer: SCHEMA_VER });
+    await tx.insert(CB).values({ id: changeBatchId, areaId, ver, kind: IMPORT_CHANGE_BATCH_KIND[b.kind], by: actor.id, seqFrom: 1, seqTo: 1, createdIds: built.built.createdIds, linkedRelIds: built.built.linkedRelIds, fileHash: b.fileSha256 });
+    await tx.insert(CP).values({ areaId, ver, seq: 0, kind: 'before_import', label: importCheckpointLabel(b.kind, b.fileName), by: actor.id, state: Buffer.from(built.before), schemaVer: SCHEMA_VER });
     await appendYdocUpdates(tx, [{ areaId, ver, seq: 1, userId: actor.id, batchId: changeBatchId, update: Buffer.from(built.update) }]);
     for (let i = 0; i < built.built.createdIds.length; i += 1000) {
       await tx.insert(IC).values(built.built.createdIds.slice(i, i + 1000).map((itemKey) => ({ areaId, ver, itemKey, seq: 1, userId: actor.id, batchId: changeBatchId })));
     }
     await tx.update(B).set({ status: 'applied', areaId, appliedAt: new Date(), changeBatchId, rev: b.rev + 1, updatedAt: new Date() }).where(eq(B.id, b.id));
     const c = built.built.counts;
-    await audit(tx, actor, origin, { act: '업무 영역 만들기', target: `${b.areaName} (${areaId})`, sysCode: b.systemCode, why: `${b.systemCode} · v1 작업 버전 · 엑셀 가져오기 ${b.fileName}`, after: { name: b.areaName, description: importedAreaDescription(b.fileName), owner: null } }, '만들');
+    await audit(tx, actor, origin, { act: '업무 영역 만들기', target: `${b.areaName} (${areaId})`, sysCode: b.systemCode, why: `${b.systemCode} · v1 작업 버전 · ${b.kind === 'ddl' ? 'DDL' : '엑셀'} 가져오기 ${b.fileName}`, after: { name: b.areaName, description: importedAreaDescription(b.fileName, b.kind), owner: null } }, '만들');
     await audit(tx, actor, origin, {
-      act: '모델 엑셀 가져오기', target: `${b.areaName} (${areaId})`, sysCode: b.systemCode,
+      act: importAct(b.kind), target: `${b.areaName} (${areaId})`, sysCode: b.systemCode,
       why: `${b.fileName} · 테이블 ${c.tables} · 컬럼 ${c.columns} · 관계 ${c.relations}${plan.summary.excluded ? ` · 제외 ${plan.summary.excluded}` : ''}`,
       after: { batchId: b.id, changeBatchId, fileSha256: b.fileSha256, tables: c.tables, columns: c.columns, relations: c.relations },
     }, '가져오');
@@ -441,7 +441,7 @@ export class ModelImportsService {
     const row = await this.writeTx(actor, origin, b0, rev, b0.target, async (tx, b) => {
       if (!['reading', 'ready', 'failed'].includes(b.status)) throw stateErr('버리', b.status);
       const [nb] = await tx.update(B).set({ status: 'discarded', rev: b.rev + 1, updatedAt: new Date() }).where(eq(B.id, b.id)).returning();
-      await audit(tx, actor, origin, { act: '모델 엑셀 가져오기 버리기', target: `${b.fileName} (${b.id})`, sysCode: b.systemCode, why: `${b.status} → 버림(초안은 남김)`, before: { status: b.status }, after: { status: 'discarded' } }, '버리');
+      await audit(tx, actor, origin, { act: `${importAct(b.kind)} 버리기`, target: `${b.fileName} (${b.id})`, sysCode: b.systemCode, why: `${b.status} → 버림(초안은 남김)`, before: { status: b.status }, after: { status: 'discarded' } }, '버리');
       return nb!;
     });
     return toDto(row, await userName(this.db, row.by));
@@ -528,7 +528,7 @@ export class ModelImportsService {
           actor: { id: actor.id, name: actor.name, sessRev: origin.rev ?? 0 },
           origin: { ip: origin.ip, ua: origin.ua ?? null, requestId: origin.requestId ?? null },
           // after.result = 이 요청의 응답 본문 — 결과 불명 뒤 다시 온 요청에 실제로 커밋한 요청 기준으로 돌려준다(TP2403b-07)
-          audit: { act: UNDO_ACT, kind: 'work', target: `${b.fileName} (${b.id})`, sysCode: b.systemCode, why: `엔터티 ${fin.entities} · 관계 ${fin.relations} 지움`, after: { batchId: b.id, alsoRemove: p.alsoRemove.length, result: { seq, remove: fin.entities, relations: fin.relations, edited } } },
+          audit: { act: undoAct(b.kind), kind: 'work', target: `${b.fileName} (${b.id})`, sysCode: b.systemCode, why: `엔터티 ${fin.entities} · 관계 ${fin.relations} 지움`, after: { batchId: b.id, alsoRemove: p.alsoRemove.length, result: { seq, remove: fin.entities, relations: fin.relations, edited } } },
           payload: { changeBatchId: cb.id, alsoRemove: p.alsoRemove, removeIds: remove } satisfies RestorePayload,
         };
         return { kind: 'send', result, areaId: cb.areaId, ver: cb.ver, req };
@@ -542,7 +542,7 @@ export class ModelImportsService {
       await tx.insert(CB).values({ id: restoreId, areaId: cb.areaId, ver: cb.ver, kind: 'restore', by: actor.id, seqFrom: Math.max(1, seq), seqTo: Math.max(1, seq) });
       await tx.update(CB).set({ undoneBy: restoreId }).where(and(eq(CB.id, cb.id), isNull(CB.undoneBy)));
       await audit(tx, actor, origin, {
-        act: '모델 엑셀 가져오기 취소', target: `${area?.name ?? ''} (${cb.areaId})`, sysCode: b.systemCode,
+        act: undoAct(b.kind), target: `${area?.name ?? ''} (${cb.areaId})`, sysCode: b.systemCode,
         // after.result = 최초 응답 본문(TP3016-02) — 멱등 응답 캐시가 없어도 같은 If-Match 재요청에 같은 응답(areaDeleted · 이 restore 묶음 id)을 돌려준다(undoneResult)
         why: `${b.fileName} · 새 업무 영역째 삭제됨(30일 보관 — 영역 id는 다시 쓰지 않음)`, before: { deletedAt: null },
         after: { areaDeleted: true, changeBatchId: restoreId, result: { seq, remove: fin.entities, relations: fin.relations, edited, areaDeleted: true } },
@@ -595,7 +595,7 @@ export class ModelImportsService {
       const [cb] = await tx.select({ undoneBy: CB.undoneBy }).from(CB).where(eq(CB.id, b.changeBatchId));
       if (!cb?.undoneBy) return null;
       const [ev] = await tx.select({ after: AUD.after }).from(AUD)
-        .where(and(eq(AUD.act, UNDO_ACT), eq(AUD.sysCode, b.systemCode), sql`${AUD.after}->>'changeBatchId' = ${cb.undoneBy}`)).limit(1);
+        .where(and(eq(AUD.act, undoAct(b.kind)), eq(AUD.sysCode, b.systemCode), sql`${AUD.after}->>'changeBatchId' = ${cb.undoneBy}`)).limit(1);
       const r = (ev?.after as { result?: Pick<UndoRes, 'seq' | 'remove' | 'relations' | 'edited'> & { areaDeleted?: boolean } } | null | undefined)?.result;
       if (!r) return null;
       // 영역째 취소는 result.areaDeleted = true(TP3016-02) — 항목 단위(collab restore) 기록에는 칸이 없어 false
@@ -645,7 +645,9 @@ export function undoRemoveSet(o: {
 type CommitChanged = { basis: (keyof ImportBasis)[]; changes: ReturnType<typeof planChanges> };
 /** 가져오기 취소 응답 */
 type UndoRes = { dryRun: boolean; seq: number; remove: number; relations: number; areaDeleted: boolean; changeBatchId: string | null; edited: Array<{ itemId: string; entityId?: string; entityName?: string; name: string; by: string; byName: string; at: string; removed: boolean }> };
-const UNDO_ACT = '모델 엑셀 가져오기 취소';
+/** 출처별 감사 조치 이름(계약 modelImportsCommit — ‘모델 엑셀 가져오기’ · ‘모델 DDL 가져오기’) */
+export const importAct = (kind: BatchRow['kind']): string => (kind === 'ddl' ? '모델 DDL 가져오기' : '모델 엑셀 가져오기');
+const undoAct = (kind: BatchRow['kind']): string => `${importAct(kind)} 취소`;
 type CommitDone = { areaId: string; ver: number; changeBatchId: string; created: { area: boolean; tables: number; columns: number; relations: number; revived: number } };
 /** 기존 영역 묶음 요청(트랜잭션 A가 만들고, 커밋 뒤 보낸다) */
 interface ImportSend { areaId: string; ver: number; req: BatchRequest; summary: ModelDefPlanSummary }

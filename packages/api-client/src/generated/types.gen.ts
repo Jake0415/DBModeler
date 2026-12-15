@@ -932,6 +932,11 @@ export type AreaPage = {
     nextCursor: string | null;
 };
 
+export type AreaRef = {
+    areaId: string;
+    name: string;
+};
+
 export type AreaUpdate = {
     description?: string;
     name?: string;
@@ -2613,6 +2618,11 @@ export type DdlBasis = {
  */
 export type DdlBasisKind = 'confirmed' | 'review' | 'work' | 'ended';
 
+/**
+ * domain DDL_DIALECTS(= DBMS_LIST). Tibero는 Oracle 호환 문법으로 읽는다
+ */
+export type DdlDialect = 'Oracle' | 'Tibero' | 'PostgreSQL' | 'MySQL';
+
 export type DdlDownloadRequest = {
     /**
      * 기준 사본 종류 전체를 받는다 — 내려받을 수 있는 기준은 confirmed · review(DDL_DOWNLOADABLE_BASIS)뿐이고 work · ended는 업무 상태 검사에서 409 CONFLICT_STATE(TP2701-08)
@@ -2640,6 +2650,38 @@ export type DdlGateView = {
     gate: GateB;
 };
 
+/**
+ * 알림 줄(domain DdlNote) — 모르는 문장 · 읽지 않는 구문 = warn(건너뜀), 문법 오류 · 닫히지 않음 · 테이블 없음 = err. line = 1부터
+ */
+export type DdlNote = {
+    /**
+     * domain DDL_NOTE_CODES
+     */
+    code: 'DDL_UNKNOWN_STATEMENT' | 'DDL_UNSUPPORTED' | 'DDL_TARGET_MISSING' | 'DDL_COLUMN_MISSING' | 'DDL_FK_COLS_MISMATCH' | 'DDL_DUP_TABLE' | 'DDL_SYNTAX' | 'DDL_UNCLOSED' | 'DDL_NO_TABLE';
+    /**
+     * 문장 앞부분(공백 한 칸으로 접음, 60자 넘으면 ‘…’) — 닫히지 않음 · 테이블 없음은 빈 문자열
+     */
+    head: string;
+    line: number;
+    lv: 'warn' | 'err';
+    /**
+     * domain ddlNoteMsg(code, params)
+     */
+    msg: string;
+    params: {
+        [key: string]: string | number;
+    };
+};
+
+export type DdlParseStats = {
+    columns: number;
+    errors: number;
+    indexes: number;
+    statements: number;
+    tables: number;
+    warnings: number;
+};
+
 export type DdlPreset = 'create' | 'alter';
 
 /**
@@ -2653,6 +2695,49 @@ export type DdlProvenance = {
     rendererVer: number;
     snapshotHash: string | null;
     typeRulesVer: number;
+};
+
+/**
+ * DDL 읽기 결과 — 알림 줄(경고 · 오류 줄 번호) · 수 · 리버스 점검. 테이블별 미리보기(추가 · 건너뜀 · 되살림 · 제외)는 엑셀과 같은 modelImportsGetPlan
+ */
+export type DdlRead = {
+    dialect: DdlDialect;
+    notes: Array<DdlNote>;
+    reverse: DdlReverseCheck;
+    stats: DdlParseStats;
+};
+
+/**
+ * RV-R03 리버스 결과 점검(domain ddlReverseCheck — 서버가 시스템 타입 매핑 · 사전 판정으로 계산). 가져온 뒤 표준 맞추기는 domain stdAlignHref(영역 id) — /standardize?area=…&f=todo
+ */
+export type DdlReverseCheck = {
+    counts: {
+        no_pk: number;
+        no_type: number;
+        std_unmapped: number;
+        type_unmapped: number;
+    };
+    items: Array<DdlReverseItem>;
+    stdAlign: {
+        columns: number;
+        tables: Array<string>;
+    };
+};
+
+export type DdlReverseItem = {
+    column: string | null;
+    /**
+     * domain DDL_REVERSE_KINDS — PK 없음 · 타입 없음 · 시스템 타입 매핑에 없음 · 표준용어 미매핑
+     */
+    kind: 'no_pk' | 'no_type' | 'type_unmapped' | 'std_unmapped';
+    line: number;
+    logical: string;
+    /**
+     * std_unmapped만 — comb = 표준 단어 조합 가능 · unreg = 미등록
+     */
+    std: 'comb' | 'unreg' | null;
+    table: string;
+    type: string | null;
 };
 
 export type DdlScope = 'area' | 'pick' | 'sys';
@@ -5015,6 +5100,128 @@ export type EditionItemPage = {
 export type EditionVer = string;
 
 /**
+ * 옮기기 거절 오류의 detail — side = 이유가 원본(source) · 대상(target) 영역 중 어디 것인지, msg = 목업 문구(domain entityMoveGate)
+ */
+export type EntityMoveDeny = {
+    areaId: string;
+    msg: string;
+    reason: EntityMoveDenyReason;
+    side: 'source' | 'target';
+};
+
+/**
+ * @neodb/domain ENTITY_MOVE_DENY_REASONS — 오류 코드 · 문구는 ENTITY_MOVE_DENY
+ */
+export type EntityMoveDenyReason = 'not_found' | 'ref_entity' | 'same_area' | 'other_system' | 'no_edit' | 'archived' | 'review' | 'confirmed' | 'work_done' | 'source_unsaved';
+
+export type EntityMoveImpact = {
+    /**
+     * 함께 옮겨지는 속성 수
+     */
+    attrs: number;
+    /**
+     * 끊기는 관계 — 이 영역에 남는 엔터티와의 관계
+     */
+    cutRelations: Array<{
+        from: {
+            id: string;
+            name: string;
+        };
+        relId: string;
+        to: {
+            id: string;
+            name: string;
+        };
+    }>;
+    /**
+     * 끊기는 관계의 FK 속성 — 일반 속성으로 남는다(X-02)
+     */
+    fkToPlain: Array<{
+        attrId: string;
+        attrName: string;
+        entityId: string;
+        entityName: string;
+    }>;
+    /**
+     * 이 엔터티를 참조하는 다른 작업 중 영역 — 참조가 새 원본을 따라간다
+     */
+    refsFollow: Array<AreaRef>;
+    /**
+     * 잠긴(결재 중 · 확정본) · 작업 완료 영역 — 다음 버전에서 갱신
+     */
+    refsLater: Array<AreaRef>;
+    /**
+     * 함께 옮겨지는 자기 참조 관계 수(FK 묶음 이름이 대상과 겹치면 바꿈)
+     */
+    selfRelations: number;
+    /**
+     * 대상 영역에 이 엔터티의 참조 사본이 있으면 그 id — 실체로 바뀌고 관계가 그대로 이어진다(X-03)
+     */
+    targetRef: {
+        entityId: string;
+    } | null;
+    to: string;
+};
+
+export type EntityMovePlan = {
+    /**
+     * 원본 작업본 서버 순번 — 옮기기 요청에 그대로
+     */
+    baseSeq: number;
+    entity: {
+        attrs: number;
+        id: string;
+        name: string;
+        phys: string;
+    };
+    impact: EntityMoveImpact | null;
+    targets: Array<EntityMoveTarget>;
+};
+
+export type EntityMoveRequest = {
+    /**
+     * 화면이 저장 확인한 원본 서버 순번(move-plan의 baseSeq) — 다르면 409 CONFLICT_STALE_REVISION
+     */
+    baseSeq: number;
+    /**
+     * 대상 업무 영역 id
+     */
+    to: string;
+};
+
+export type EntityMoveResult = {
+    /**
+     * change_batches(kind move) id — 두 영역에 한 행씩
+     */
+    batches: {
+        source: string;
+        target: string;
+    };
+    cut: number;
+    /**
+     * 원본에서의 id
+     */
+    entityId: string;
+    fkToPlain: number;
+    fromAreaId: string;
+    /**
+     * 대상에서의 id — 같은 id(대상에 같은 id가 있으면 새 id, 참조 사본이 있었으면 그 id — X-03)
+     */
+    newEntityId: string;
+    refsFollowed: Array<AreaRef>;
+    refsLater: Array<AreaRef>;
+    toAreaId: string;
+};
+
+export type EntityMoveTarget = {
+    areaId: string;
+    msg: string | null;
+    name: string;
+    ok: boolean;
+    reason: EntityMoveDenyReason | null;
+};
+
+/**
  * 공식 ERD 렌더 입력(@neodb/domain ErdRenderInput) — web 인쇄 전용 화면(/print/erd/:exportId)이 그린다. 인쇄 화면은 세션이 없어 사본 API를 부를 수 없으므로 그 사본 본문(model)을 함께 싣는다(D-096)
  */
 export type ErdRenderInput = {
@@ -6008,10 +6215,16 @@ export type ModelImport = {
     createdAt: string;
     errorCode: string | null;
     fileBytes: number;
+    /**
+     * model_def = 올린 파일 이름, ddl = 화면이 고른 .sql 파일 이름(붙여넣기는 화면 기본값)
+     */
     fileName: string;
     fileSha256: string;
     id: string;
-    kind: 'model_def';
+    /**
+     * domain INTAKE_BATCH_KINDS — model_def = 엑셀 정의서(.xlsx 올리기), ddl = DDL(T-P5-101 — 붙여넣기 · .sql 파일 본문)
+     */
+    kind: 'model_def' | 'ddl';
     progress: number;
     rev: number;
     status: ImportStatus;
@@ -6044,8 +6257,38 @@ export type ModelImportCommitResult = {
     ver: number;
 };
 
+export type ModelImportDdlCreated = {
+    batch: ModelImport;
+    ddl: DdlRead;
+};
+
+export type ModelImportDdlUpload = {
+    /**
+     * target = existing_area일 때 필수
+     */
+    areaId?: string;
+    /**
+     * target = new_area(기본)일 때 필수 — 새 업무 영역 이름
+     */
+    areaName?: string;
+    dialect?: DdlDialect;
+    /**
+     * .sql 파일 이름(붙여넣기면 생략 — 서버 기본값 ‘DDL 붙여넣기.sql’)
+     */
+    fileName?: string;
+    /**
+     * DDL 본문(붙여넣기 또는 화면이 읽은 .sql 파일 내용, UTF-8). 5242880바이트(domain DDL_LIMITS.maxBytes)를 넘으면 413
+     */
+    sql: string;
+    target?: ImportTarget;
+};
+
 export type ModelImportDetail = {
     batch: ModelImport;
+    /**
+     * kind = ddl 묶음만(model_def는 없음 또는 null) — 올릴 때 만든 읽기 결과
+     */
+    ddl?: DdlRead | null;
     sheets: Array<SheetMapping>;
     summary: ImportSummary | null;
 };
@@ -6058,6 +6301,10 @@ export type ModelImportHistoryEntry = {
     excluded: number;
     fileName: string;
     id: string;
+    /**
+     * 가져오기 종류(목업 import.html 이력 ‘종류’ 열 — 엑셀 정의서 · DDL)
+     */
+    kind: 'model_def' | 'ddl';
     status: 'applied' | 'undone';
     tables: number;
     undoable: boolean;
@@ -7569,6 +7816,41 @@ export type PurgeStaleConflict = {
     message: string;
     requestId?: string;
 };
+
+export type RefCandidateArea = {
+    areaId: string;
+    /**
+     * 원본 최신 확정본 판 — EntityRef.ver
+     */
+    baseVer: number | null;
+    entities: Array<RefCandidateRow>;
+    msg: string | null;
+    name: string;
+    reason: RefImportDenyReason | null;
+};
+
+export type RefCandidateList = {
+    areaId: string;
+    items: Array<RefCandidateArea>;
+};
+
+export type RefCandidateRow = {
+    id: string;
+    /**
+     * 가져오면 문서에 넣을 참조 사본의 엔터티 id(domain refImportJudge localId) — 로컬 엔터티 · 다른 참조 사본과 겹치지 않으면 원본 id, 겹치면 원본영역_원본ID(그것도 겹치면 _2 …, 목업 model.html 3392 ~ 3395 addRef). 막히면 null
+     */
+    localId: string | null;
+    msg: string | null;
+    name: string;
+    ok: boolean;
+    phys: string;
+    reason: RefImportDenyReason | null;
+};
+
+/**
+ * @neodb/domain REF_IMPORT_DENY_REASONS — 문구는 REF_IMPORT_MSG. 중복(already_ref) = 원본 영역 + 원본 ID가 같은 참조가 이미 있음. 로컬 ID 충돌은 이유가 아니다(RefCandidateRow.localId)
+ */
+export type RefImportDenyReason = 'same_area' | 'other_system' | 'no_confirmed' | 'not_in_confirmed' | 'already_ref';
 
 export type ReservedSystemCode = {
     code: string;
@@ -11016,6 +11298,127 @@ export type OutputsGetDdlGateResponses = {
 
 export type OutputsGetDdlGateResponse = OutputsGetDdlGateResponses[keyof OutputsGetDdlGateResponses];
 
+export type ModelEntitiesMoveData = {
+    body: EntityMoveRequest;
+    headers: {
+        /**
+         * 같은 제출 재시도를 한 번만 처리하는 키(0006)
+         */
+        'Idempotency-Key': string;
+        /**
+         * 행위자 확인(F-721 · D-077 · @neodb/domain ACTOR_HEADER) — 화면이 알고 있는 계정 id(/auth/me의 id). 공용 클라이언트가 쓰기 요청에 붙인다. 세션 계정과 다르거나 없으면 쓰기 전에 409 SESSION_ACTOR_MISMATCH(detail.reason = mismatch · missing). 설정으로 끄지 않는다
+         */
+        'X-NeoDB-Actor': string;
+    };
+    path: {
+        areaId: string;
+        /**
+         * 원본 영역 작업본의 엔터티 안정 id(model-doc)
+         */
+        entityId: string;
+    };
+    query?: never;
+    url: '/api/v1/areas/{areaId}/entities/{entityId}/move';
+};
+
+export type ModelEntitiesMoveErrors = {
+    /**
+     * 오류 — VALIDATION_REQUIRED_INPUT · VALIDATION_FORMAT · VALIDATION_MALFORMED
+     */
+    400: ApiError;
+    /**
+     * 오류 — AUTH_REQUIRED · SESSION_EXPIRED · SESSION_REVOKED
+     */
+    401: ApiError;
+    /**
+     * 오류 — SESSION_PASSWORD_CHANGE_REQUIRED · SESSION_PASSWORD_EXPIRED · SESSION_ORIGIN_MISMATCH · FORBIDDEN · FORBIDDEN_SCOPE · FORBIDDEN_STALE_PERMISSION
+     */
+    403: ApiError;
+    /**
+     * 오류 — NOT_FOUND
+     */
+    404: ApiError;
+    /**
+     * 오류 — SESSION_ACTOR_MISMATCH · CONFLICT_STALE_REVISION · CONFLICT_DUPLICATE · CONFLICT_STATE · LOCK_HELD
+     */
+    409: ApiError;
+    /**
+     * 오류 — VALIDATION_MALFORMED
+     */
+    413: ApiError;
+    /**
+     * 오류 — VALIDATION_MALFORMED
+     */
+    415: ApiError;
+    /**
+     * 오류 — SERVER_INTERNAL · SERVER_AUDIT_FAILED
+     */
+    500: ApiError;
+};
+
+export type ModelEntitiesMoveError = ModelEntitiesMoveErrors[keyof ModelEntitiesMoveErrors];
+
+export type ModelEntitiesMoveResponses = {
+    /**
+     * 옮겼다
+     */
+    200: EntityMoveResult;
+};
+
+export type ModelEntitiesMoveResponse = ModelEntitiesMoveResponses[keyof ModelEntitiesMoveResponses];
+
+export type ModelEntitiesGetMovePlanData = {
+    body?: never;
+    path: {
+        areaId: string;
+        /**
+         * 원본 영역 작업본의 엔터티 안정 id(model-doc)
+         */
+        entityId: string;
+    };
+    query?: {
+        /**
+         * 영향을 볼 대상 영역 id(같은 시스템, 원본과 다름 — 같으면 400 VALIDATION_FORMAT)
+         */
+        to?: string;
+    };
+    url: '/api/v1/areas/{areaId}/entities/{entityId}/move-plan';
+};
+
+export type ModelEntitiesGetMovePlanErrors = {
+    /**
+     * 오류 — VALIDATION_FORMAT · VALIDATION_MALFORMED
+     */
+    400: ApiError;
+    /**
+     * 오류 — AUTH_REQUIRED · SESSION_EXPIRED · SESSION_REVOKED
+     */
+    401: ApiError;
+    /**
+     * 오류 — SESSION_PASSWORD_CHANGE_REQUIRED · SESSION_PASSWORD_EXPIRED · FORBIDDEN · FORBIDDEN_SCOPE
+     */
+    403: ApiError;
+    /**
+     * 오류 — NOT_FOUND
+     */
+    404: ApiError;
+    /**
+     * 오류 — SERVER_INTERNAL
+     */
+    500: ApiError;
+};
+
+export type ModelEntitiesGetMovePlanError = ModelEntitiesGetMovePlanErrors[keyof ModelEntitiesGetMovePlanErrors];
+
+export type ModelEntitiesGetMovePlanResponses = {
+    /**
+     * 대상 목록 · 영향
+     */
+    200: EntityMovePlan;
+};
+
+export type ModelEntitiesGetMovePlanResponse = ModelEntitiesGetMovePlanResponses[keyof ModelEntitiesGetMovePlanResponses];
+
 export type ExportsListData = {
     body?: never;
     path: {
@@ -11221,6 +11624,49 @@ export type AreasListModelerCandidatesResponses = {
 };
 
 export type AreasListModelerCandidatesResponse = AreasListModelerCandidatesResponses[keyof AreasListModelerCandidatesResponses];
+
+export type ModelRefsListCandidatesData = {
+    body?: never;
+    path: {
+        areaId: string;
+    };
+    query?: never;
+    url: '/api/v1/areas/{areaId}/ref-candidates';
+};
+
+export type ModelRefsListCandidatesErrors = {
+    /**
+     * 오류 — VALIDATION_MALFORMED
+     */
+    400: ApiError;
+    /**
+     * 오류 — AUTH_REQUIRED · SESSION_EXPIRED · SESSION_REVOKED
+     */
+    401: ApiError;
+    /**
+     * 오류 — SESSION_PASSWORD_CHANGE_REQUIRED · SESSION_PASSWORD_EXPIRED · FORBIDDEN · FORBIDDEN_SCOPE
+     */
+    403: ApiError;
+    /**
+     * 오류 — NOT_FOUND
+     */
+    404: ApiError;
+    /**
+     * 오류 — SERVER_INTERNAL
+     */
+    500: ApiError;
+};
+
+export type ModelRefsListCandidatesError = ModelRefsListCandidatesErrors[keyof ModelRefsListCandidatesErrors];
+
+export type ModelRefsListCandidatesResponses = {
+    /**
+     * 후보
+     */
+    200: RefCandidateList;
+};
+
+export type ModelRefsListCandidatesResponse = ModelRefsListCandidatesResponses[keyof ModelRefsListCandidatesResponses];
 
 export type TermDraftDeleteData = {
     body?: never;
@@ -20837,6 +21283,74 @@ export type ModelImportsUploadResponses = {
 };
 
 export type ModelImportsUploadResponse = ModelImportsUploadResponses[keyof ModelImportsUploadResponses];
+
+export type ModelImportsUploadDdlData = {
+    body: ModelImportDdlUpload;
+    headers: {
+        /**
+         * 같은 제출 재시도를 한 번만 처리하는 키(0006)
+         */
+        'Idempotency-Key': string;
+        /**
+         * 행위자 확인(F-721 · D-077 · @neodb/domain ACTOR_HEADER) — 화면이 알고 있는 계정 id(/auth/me의 id). 공용 클라이언트가 쓰기 요청에 붙인다. 세션 계정과 다르거나 없으면 쓰기 전에 409 SESSION_ACTOR_MISMATCH(detail.reason = mismatch · missing). 설정으로 끄지 않는다
+         */
+        'X-NeoDB-Actor': string;
+    };
+    path: {
+        /**
+         * 시스템 코드(도메인 SYSTEM_CODE_RE)
+         */
+        code: string;
+    };
+    query?: never;
+    url: '/api/v1/systems/{code}/model-imports/ddl';
+};
+
+export type ModelImportsUploadDdlErrors = {
+    /**
+     * 오류 — VALIDATION_REQUIRED_INPUT · VALIDATION_FORMAT · VALIDATION_MALFORMED
+     */
+    400: ApiError;
+    /**
+     * 오류 — AUTH_REQUIRED · SESSION_EXPIRED · SESSION_REVOKED
+     */
+    401: ApiError;
+    /**
+     * 오류 — SESSION_PASSWORD_CHANGE_REQUIRED · SESSION_PASSWORD_EXPIRED · SESSION_ORIGIN_MISMATCH · FORBIDDEN · FORBIDDEN_SCOPE · FORBIDDEN_STALE_PERMISSION
+     */
+    403: ApiError;
+    /**
+     * 오류 — NOT_FOUND
+     */
+    404: ApiError;
+    /**
+     * 오류 — SESSION_ACTOR_MISMATCH · CONFLICT_DUPLICATE · CONFLICT_STATE · LOCK_HELD
+     */
+    409: ApiError;
+    /**
+     * 오류 — VALIDATION_FILE_TOO_LARGE · VALIDATION_MALFORMED
+     */
+    413: ApiError;
+    /**
+     * 오류 — VALIDATION_MALFORMED
+     */
+    415: ApiError;
+    /**
+     * 오류 — SERVER_INTERNAL
+     */
+    500: ApiError;
+};
+
+export type ModelImportsUploadDdlError = ModelImportsUploadDdlErrors[keyof ModelImportsUploadDdlErrors];
+
+export type ModelImportsUploadDdlResponses = {
+    /**
+     * 묶음을 만들고 읽었다(ready — 미리보기 가능, failed — 테이블 없음)
+     */
+    201: ModelImportDdlCreated;
+};
+
+export type ModelImportsUploadDdlResponse = ModelImportsUploadDdlResponses[keyof ModelImportsUploadDdlResponses];
 
 export type CatalogPreviewNamingData = {
     body: NamingPreviewRequest;

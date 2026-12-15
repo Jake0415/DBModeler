@@ -1,0 +1,374 @@
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { randomUUID } from 'node:crypto';
+import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { and, eq, like } from 'drizzle-orm';
+import * as Y from 'yjs';
+import { schema } from '@neodb/db';
+import { defaultCheckPolicy, type Actor, type Role } from '@neodb/domain';
+import { addEntity, addRelation, createDoc, SCHEMA_VER } from '@neodb/model-doc';
+import { seedCatalogDefaults } from '../../../../packages/db/src/catalog-seed.js';
+import { DdlUploadService } from '../../src/model-imports/ddl-upload.service.js';
+import { CrossAreaService } from '../../src/model-cross-area/cross-area.service.js';
+import { moveTargetRequestKey, type EntityMoveOutcome, type EntityMoveRequestToCollab, type ModelMovePort } from '../../src/model-cross-area/move-port.js';
+import { loadDoc } from '../../src/model-imports/plan-context.js';
+import { PW, addUser, appUrl, startApi, type Reply, type TestApi } from './api.js';
+import { startMigratedPg, type TestPg } from './pg.js';
+
+// T-P5-102 통합 — DDL 가져오기(올리기 → 미리보기 · 문제 · 적용 · 이력 · 취소, 엑셀과 같은 경로) · 엔터티 영역 이동(계획 · 판정 · 잠금 뒤 재검사 · 경합) ·
+// 참조 가져오기 후보를 실제 DB(Testcontainers · 앱 계정 neodb_app)로.
+
+const B = schema.intakeBatches, AREA = schema.areas, CB = schema.changeBatches, CP = schema.ydocCheckpoints, AE = schema.auditEvents;
+const US = schema.userSystems, MV = schema.modelVersions, SYS = schema.systems, SNAP = schema.snapshots;
+
+interface MkUser { roles?: Role[]; systems?: string[]; kind?: 'in' | 'out' }
+const ACCOUNTS: Record<string, MkUser> = {
+  tadm: { roles: ['admin'], systems: ['전체'] },
+  tmod: { roles: ['modeler'], systems: ['ERP'] },
+  tbiz: { roles: ['biz'], systems: ['ERP'] },
+  tda: { roles: ['da'], systems: ['ERP'] },
+  // 외주 모델러(HR만) — 조회 범위도 담당 시스템만(model.view scope view)
+  thr: { roles: ['modeler'], systems: ['HR'], kind: 'out' },
+};
+
+/** Oracle DDL — 정상 2 테이블(사원 → 부서 FK) · PK 없는 테이블 1 · 모르는 문장(경고) · 문법 오류 줄 */
+const DDL = [
+  'CREATE TABLE TB_DEPT (',
+  '  DEPT_CD VARCHAR2(5) PRIMARY KEY,',
+  '  DEPT_NM VARCHAR2(100) NOT NULL',
+  ');',
+  'CREATE TABLE TB_EMP (',
+  '  EMP_NO VARCHAR2(10) PRIMARY KEY,',
+  '  DEPT_CD VARCHAR2(5) REFERENCES TB_DEPT (DEPT_CD)',
+  ');',
+  'COMMENT ON TABLE TB_EMP IS \'사원\';',
+  'CREATE TABLE TB_LOG (MSG VARCHAR2(200));',
+  'GRANT SELECT ON TB_EMP TO PUBLIC;',
+  'CREATE TABLE ( broken;',
+].join('\n');
+
+describe('통합: DDL 가져오기 · 엔터티 영역 이동 · 참조 후보 서버(T-P5-102)', () => {
+  let pg: TestPg;
+  let api: TestApi;
+  let files: string;
+  const ck: Record<string, string> = {};
+
+  async function req(method: 'GET' | 'POST' | 'PUT', url: string, o: { who?: string; body?: unknown; ifMatch?: string | number; idem?: string } = {}): Promise<Reply> {
+    const headers: Record<string, string> = {};
+    if (o.ifMatch !== undefined) headers['if-match'] = String(o.ifMatch);
+    if (o.idem) headers['idempotency-key'] = o.idem;
+    const res = await api.app.inject({ method, url: `/api/v1${url}`, headers, ...(o.body !== undefined ? { payload: o.body as object } : {}), ...(o.who ? { cookies: { neodb_sid: ck[o.who]! } } : {}) });
+    let body: Record<string, unknown> = {};
+    try { body = res.json(); } catch { body = { raw: res.body }; }
+    return { status: res.statusCode, body, cookie: null, headers: res.headers as Record<string, unknown>, raw: res.body };
+  }
+  const ddl = (who: string, body: Record<string, unknown>, o: { code?: string; idem?: string } = {}) =>
+    req('POST', `/systems/${o.code ?? 'ERP'}/model-imports/ddl`, { who, body, idem: o.idem ?? `d-${randomUUID()}` });
+  async function createArea(name: string, code = 'ERP'): Promise<string> {
+    const r = await req('POST', `/systems/${code}/areas`, { who: 'tadm', body: { name }, idem: `a-${randomUUID()}` });
+    expect(r.status, JSON.stringify(r.body)).toBe(201);
+    return r.body.id as string;
+  }
+  /** 영역 버전 문서(collab이 쓴 것처럼 체크포인트) — 엔터티 · 관계를 넣고 id를 돌려준다 */
+  async function seedDoc(areaId: string, build: (doc: Y.Doc) => void, o: { ver?: number; seq?: number; code?: string } = {}) {
+    const doc = createDoc({ systemCode: o.code ?? 'ERP', area: areaId, ver: o.ver ?? 1 });
+    build(doc);
+    await pg.db.insert(CP).values({ areaId, ver: o.ver ?? 1, seq: o.seq ?? 0, kind: 'manual', state: Buffer.from(Y.encodeStateAsUpdate(doc)), schemaVer: SCHEMA_VER });
+  }
+  /** 영역 지금 버전을 결재 중 · 확정본으로(제출 스냅샷을 붙여) */
+  async function setState(areaId: string, state: 'review' | 'confirmed') {
+    const [s] = await pg.owner.db.insert(SNAP).values({ areaId, ver: 1, hash: 'a'.repeat(64), body: {}, seq: 0, by: 'tmod', origin: 'submit', checkVer: defaultCheckPolicy().ver } as never).returning({ id: SNAP.id });
+    await pg.owner.db.update(MV).set({ state: 'review', snapshotId: s!.id }).where(and(eq(MV.areaId, areaId), eq(MV.ver, 1)));
+    if (state === 'confirmed') await pg.owner.db.update(MV).set({ state: 'confirmed' }).where(and(eq(MV.areaId, areaId), eq(MV.ver, 1)));
+  }
+  const err = (r: Reply) => [r.status, r.body.code, (r.body.detail as { reason?: string } | undefined)?.reason];
+
+  beforeAll(async () => {
+    files = fs.mkdtempSync(path.join(os.tmpdir(), 'neodb-files-'));
+    process.env.FILES_DIR = files;
+    pg = await startMigratedPg();
+    await seedCatalogDefaults(pg.owner.db);
+    api = await startApi(appUrl(pg));
+    for (const [id, o] of Object.entries(ACCOUNTS)) {
+      await addUser(pg.db, { id, roles: o.roles ?? [] });
+      if (o.kind) await pg.db.update(schema.users).set({ kind: o.kind }).where(eq(schema.users.id, id));
+      for (const s of o.systems ?? []) await pg.db.insert(US).values({ userId: id, systemCode: s });
+    }
+    for (const id of Object.keys(ACCOUNTS)) { const r = await api.login(id, PW); expect(r.status).toBe(200); ck[id] = r.cookie!; }
+    for (const [code, dbms] of [['ERP', 'Oracle'], ['HR', 'MySQL'], ['OLD', 'PostgreSQL']] as const) {
+      const r = await req('POST', '/systems', { who: 'tadm', body: { code, name: `${code} 시스템`, dbms, dbmsVersion: '19c', schema: code.toLowerCase() }, idem: `s-${code}` });
+      expect(r.status, JSON.stringify(r.body)).toBe(201);
+    }
+    await pg.db.insert(US).values({ userId: 'tmod', systemCode: 'OLD' });
+  }, 300_000);
+  afterAll(async () => { await api?.close(); await pg?.stop(); fs.rmSync(files, { recursive: true, force: true }); delete process.env.FILES_DIR; });
+
+  // ---- DDL 가져오기
+
+  it('DDL 올리기(새 영역) → 경고 · 오류 줄 번호 · 리버스 점검 → 문제(시트 DDL · 줄 번호) · 미리보기 → 가져오기(import_ddl · DDL 가져오기 전 시점 · 감사) → 이력(kind ddl) → 취소', async () => {
+    const u = await ddl('tmod', { sql: DDL, fileName: 'hr.sql', areaName: 'DDL 인사' });
+    expect(u.status, JSON.stringify(u.body)).toBe(201);
+    const batch = u.body.batch as Record<string, unknown>;
+    expect(batch).toMatchObject({ kind: 'ddl', status: 'ready', target: 'new_area', areaName: 'DDL 인사', fileName: 'hr.sql', rev: 1, progress: 100, errorCode: null });
+    const read = u.body.ddl as { dialect: string; notes: Array<{ line: number; code: string; lv: string }>; stats: Record<string, number>; reverse: { counts: Record<string, number>; items: Array<{ kind: string; table: string; line: number }> } };
+    expect(read.dialect).toBe('Oracle'); // 생략 = 시스템 DBMS
+    expect(read.notes.map((n) => `${n.line}:${n.code}:${n.lv}`)).toEqual(['11:DDL_UNKNOWN_STATEMENT:warn', '12:DDL_SYNTAX:err']);
+    expect(read.stats).toMatchObject({ tables: 3, warnings: 1, errors: 1 });
+    expect(read.reverse.counts.no_pk).toBe(1);
+    expect(read.reverse.items.find((x) => x.kind === 'no_pk')).toMatchObject({ table: 'TB_LOG', line: 10 });
+    const id = batch.id as string;
+    const [row] = await pg.db.select().from(B).where(eq(B.id, id));
+    expect(row).toMatchObject({ kind: 'ddl', dbms: 'Oracle', fileBytes: Buffer.byteLength(DDL, 'utf8') });
+    expect(row!.fileKey).toMatch(/^uploads\/\d{4}\/\d{2}\/[0-9a-f]{64}\.sql$/);
+    expect(fs.readFileSync(path.join(files, row!.fileKey), 'utf8')).toBe(DDL);
+    expect((await pg.db.select({ act: AE.act }).from(AE).where(like(AE.target, `%${id}%`))).map((a) => a.act)).toEqual(['모델 DDL 올리기']);
+    const g = await req('GET', `/model-imports/${id}`, { who: 'tmod' });
+    expect(g.status).toBe(200);
+    expect(g.body).toMatchObject({ batch: { kind: 'ddl', status: 'ready' }, sheets: [], summary: { tables: 3 } });
+    const iss = await req('GET', `/model-imports/${id}/issues?limit=200`, { who: 'tmod' });
+    expect(iss.status).toBe(200);
+    for (const x of iss.body.items as Array<{ sheet: string }>) expect(x.sheet).toBe('DDL');
+    const plan = await req('GET', `/model-imports/${id}/plan`, { who: 'tmod' });
+    expect(plan.status, JSON.stringify(plan.body)).toBe(200);
+    expect((plan.body.plan as { tables: Array<{ phys: string; action: string }> }).tables.map((t) => `${t.phys}:${t.action}`).sort()).toEqual(['TB_DEPT:add', 'TB_EMP:add', 'TB_LOG:add']);
+    const c = await req('POST', `/model-imports/${id}/commit`, { who: 'tmod', body: { planSeq: plan.body.planSeq }, ifMatch: 1, idem: `c-${randomUUID()}` });
+    expect(c.status, JSON.stringify(c.body)).toBe(200);
+    const areaId = c.body.areaId as string;
+    const [cb] = await pg.db.select().from(CB).where(eq(CB.id, c.body.changeBatchId as string));
+    expect(cb).toMatchObject({ kind: 'import_ddl', areaId, fileHash: row!.fileSha256 });
+    const [cp] = await pg.db.select().from(CP).where(and(eq(CP.areaId, areaId), eq(CP.kind, 'before_import')));
+    expect(cp!.label).toBe('DDL 가져오기 전 — hr.sql');
+    const [area] = await pg.db.select().from(AREA).where(eq(AREA.id, areaId));
+    expect(area!.description).toBe('DDL ‘hr.sql’에서 가져옴');
+    expect((await pg.db.select({ act: AE.act }).from(AE).where(like(AE.target, `%${areaId}%`))).map((a) => a.act).sort()).toEqual(['모델 DDL 가져오기', '업무 영역 만들기']);
+    const h = await req('GET', `/areas/${areaId}/model-imports`, { who: 'tmod' });
+    expect(h.status).toBe(200);
+    expect(h.body.items).toMatchObject([{ id, kind: 'ddl', fileName: 'hr.sql', status: 'applied', tables: 3, undoable: true }]);
+    const b2 = (await req('GET', `/model-imports/${id}`, { who: 'tmod' })).body.batch as { rev: number };
+    const d = await req('POST', `/model-imports/${id}/undo`, { who: 'tmod', body: { dryRun: true }, ifMatch: b2.rev, idem: `u-${randomUUID()}` });
+    expect(d.status, JSON.stringify(d.body)).toBe(200);
+    const un = await req('POST', `/model-imports/${id}/undo`, { who: 'tmod', body: { dryRun: false, seq: d.body.seq }, ifMatch: b2.rev, idem: `u-${randomUUID()}` });
+    expect(un.status, JSON.stringify(un.body)).toBe(200);
+    expect(un.body).toMatchObject({ areaDeleted: true });
+    expect((await pg.db.select({ act: AE.act }).from(AE).where(like(AE.target, `%${areaId}%`))).map((a) => a.act)).toContain('모델 DDL 가져오기 취소');
+  });
+
+  it('테이블이 없는 DDL은 failed(DDL_NO_TABLE) — 문제 1행 전체 막음 · 미리보기 409, 방언을 주면 그 방언으로 읽는다', async () => {
+    const u = await ddl('tmod', { sql: 'GRANT SELECT ON X TO Y;', areaName: '빈 DDL', dialect: 'MySQL' });
+    expect(u.status, JSON.stringify(u.body)).toBe(201);
+    expect(u.body.batch).toMatchObject({ status: 'failed', errorCode: 'DDL_NO_TABLE', fileName: 'DDL 붙여넣기.sql' });
+    expect(u.body.ddl).toMatchObject({ dialect: 'MySQL', stats: { tables: 0 } });
+    const id = (u.body.batch as { id: string }).id;
+    const iss = await req('GET', `/model-imports/${id}/issues`, { who: 'tmod' });
+    expect(iss.body.items).toMatchObject([{ code: 'DDL_NO_TABLE', lv: 'err', whole: true, sheet: 'DDL', row: 1 }]);
+    expect(err(await req('GET', `/model-imports/${id}/plan`, { who: 'tmod' }))).toEqual([409, 'CONFLICT_STATE', 'failed']);
+  });
+
+  it('대상 시스템 막음 · 권한 · 범위 · 크기 — 사용 중지 409 · 범위 밖 403 FORBIDDEN_SCOPE(systemCode 그대로) · 모델러 아님 403 · 5MB 넘음 413 · 기존 영역 결재 중 409 LOCK_HELD', async () => {
+    await pg.owner.db.update(SYS).set({ off: true }).where(eq(SYS.code, 'OLD'));
+    expect(err(await ddl('tmod', { sql: DDL, areaName: '중지' }, { code: 'OLD' }))).toEqual([409, 'CONFLICT_STATE', 'system_off']);
+    const scope = await ddl('thr', { sql: DDL, areaName: '남의 것' });
+    expect([scope.status, scope.body.code, (scope.body.detail as { systemCode?: string }).systemCode]).toEqual([403, 'FORBIDDEN_SCOPE', 'ERP']);
+    expect((await ddl('tbiz', { sql: DDL, areaName: '현업' })).status).toBe(403);
+    expect(err(await ddl('tmod', { sql: 'a'.repeat(5_242_881), areaName: '큼' }))).toEqual([413, 'VALIDATION_FILE_TOO_LARGE', undefined]);
+    expect((await ddl('tmod', { areaName: '빈' })).body).toMatchObject({ code: 'VALIDATION_REQUIRED_INPUT', field: 'sql' });
+    const busy = await createArea('결재 중 영역');
+    await setState(busy, 'review');
+    expect(err(await ddl('tmod', { sql: DDL, target: 'existing_area', areaId: busy }))).toEqual([409, 'LOCK_HELD', 'review']);
+    expect(await pg.db.select().from(B).where(eq(B.systemCode, 'OLD'))).toEqual([]);
+  });
+
+  it('서비스 재검사 — 가드를 지나도 서비스가 실행자의 model.edit · area.create를 다시 본다(403)', async () => {
+    const svc = api.app.get(DdlUploadService, { strict: false });
+    const biz: Actor = { id: 'tbiz', name: 'tbiz', roles: ['biz'], systems: ['ERP'], status: 'active', kind: 'internal' } as Actor;
+    await expect(svc.upload(biz, 'ERP', { sql: DDL, areaName: '직접' }, { ip: null, rev: 1 })).rejects.toMatchObject({ response: { code: 'FORBIDDEN' } });
+  });
+
+  it('멱등 — 같은 키 · 같은 지문(파일 이름만 다름)은 같은 묶음(201 재생), 같은 키 · 다른 sql은 409 CONFLICT_DUPLICATE', async () => {
+    const key = `idem-${randomUUID()}`;
+    const a = await ddl('tmod', { sql: DDL, fileName: 'a.sql', areaName: '멱등' }, { idem: key });
+    const b = await ddl('tmod', { sql: DDL, fileName: 'b.sql', areaName: ' 멱등 ' }, { idem: key });
+    expect([a.status, b.status]).toEqual([201, 201]);
+    expect((b.body.batch as { id: string }).id).toBe((a.body.batch as { id: string }).id);
+    const c = await ddl('tmod', { sql: `${DDL}\n-- 다름`, areaName: '멱등' }, { idem: key });
+    expect([c.status, c.body.code, (c.body.detail as { reason: string }).reason]).toEqual([409, 'CONFLICT_DUPLICATE', 'idempotency_key_reused']);
+  });
+
+  it('기존 영역 DDL 가져오기 — 계획은 추가만, 적용은 collab 경로(포트 없음 409 collab_apply_pending — 엑셀과 같다)', async () => {
+    const a = await createArea('DDL 기존');
+    await seedDoc(a, (doc) => { addEntity(doc, { name: '부서', phys: 'TB_DEPT', attrs: [{ name: '부서코드', phys: 'DEPT_CD', type: 'VARCHAR2', len: 5, pk: true, nn: true }] }); });
+    const u = await ddl('tmod', { sql: DDL, target: 'existing_area', areaId: a });
+    expect(u.status, JSON.stringify(u.body)).toBe(201);
+    const id = (u.body.batch as { id: string }).id;
+    const plan = await req('GET', `/model-imports/${id}/plan`, { who: 'tmod' });
+    expect((plan.body.plan as { tables: Array<{ phys: string; action: string }> }).tables.find((t) => t.phys === 'TB_DEPT')!.action).toBe('skip');
+    const c = await req('POST', `/model-imports/${id}/commit`, { who: 'tmod', body: { planSeq: plan.body.planSeq }, ifMatch: 1, idem: `c-${randomUUID()}` });
+    expect(err(c)).toEqual([409, 'CONFLICT_STATE', 'collab_apply_pending']);
+  });
+
+  // ---- 엔터티 영역 이동
+
+  describe('엔터티 다른 영역으로 옮기기', () => {
+    let SRC = '', TGT = '', CONF = '', REV = '', DONE = '', REFA = '', HRA = '';
+    let E = '', D = '', H = '', R = '';
+
+    beforeAll(async () => {
+      SRC = await createArea('이동 원본');
+      TGT = await createArea('이동 대상');
+      CONF = await createArea('이동 확정본');
+      REV = await createArea('이동 결재 중');
+      DONE = await createArea('이동 작업 완료');
+      REFA = await createArea('이동 참조 영역');
+      HRA = await createArea('HR 영역', 'HR');
+      await seedDoc(SRC, (doc) => {
+        D = addEntity(doc, { name: '부서', phys: 'DEPT', attrs: [{ name: '부서코드', phys: 'DEPT_CD', type: 'VARCHAR2', len: 5, pk: true, nn: true }] });
+        E = addEntity(doc, { name: '사원', phys: 'EMP', attrs: [{ name: '사번', phys: 'EMP_NO', type: 'VARCHAR2', len: 5, pk: true, nn: true }] });
+        H = addEntity(doc, { name: '사원이력', phys: 'EMP_H', attrs: [] });
+        R = addEntity(doc, { name: '공통코드(참조)', phys: 'CMM', ref: { area: CONF, id: 'C1', ver: 1 }, attrs: [] });
+        addRelation(doc, { from: D, to: E, kind: 'nonid' });
+        addRelation(doc, { from: E, to: H, kind: 'nonid' });
+      });
+      await seedDoc(TGT, (doc) => { addEntity(doc, { id: 'T_REF', name: '사원', phys: 'EMP', ref: { area: SRC, id: E, ver: 1 }, attrs: [] }); });
+      await seedDoc(REFA, (doc) => { addEntity(doc, { name: '사원', phys: 'EMP', ref: { area: SRC, id: E, ver: 1 }, attrs: [] }); });
+      await setState(CONF, 'confirmed');
+      await setState(REV, 'review');
+      const at = new Date();
+      await pg.owner.db.update(MV).set({ workSt: 'done', workRev: 1, workStartAt: at, workDoneAt: at, workDoneBy: 'tmod' }).where(and(eq(MV.areaId, DONE), eq(MV.ver, 1)));
+    });
+
+    it('옮기기 계획 — 같은 시스템 다른 영역마다 판정(확정본 · 결재 중 · 작업 완료는 불가 + 이유), to를 주면 영향 목록 · baseSeq', async () => {
+      const p = await req('GET', `/areas/${SRC}/entities/${E}/move-plan?to=${TGT}`, { who: 'tmod' });
+      expect(p.status, JSON.stringify(p.body)).toBe(200);
+      expect(p.body.entity).toEqual({ id: E, name: '사원', phys: 'EMP', attrs: 1 });
+      expect(p.body.baseSeq).toBe(0);
+      const t = Object.fromEntries((p.body.targets as Array<{ areaId: string; ok: boolean; reason: string | null }>).map((x) => [x.areaId, x.ok ? 'ok' : x.reason]));
+      expect(t).toMatchObject({ [TGT]: 'ok', [CONF]: 'confirmed', [REV]: 'review', [DONE]: 'work_done', [REFA]: 'ok' });
+      expect(t[HRA]).toBeUndefined(); // 다른 시스템은 후보에 없다
+      expect(t[SRC]).toBeUndefined();
+      expect(p.body.impact).toMatchObject({
+        to: TGT, attrs: 1, selfRelations: 0, targetRef: { entityId: 'T_REF' },
+        refsFollow: [{ areaId: REFA, name: '이동 참조 영역' }], refsLater: [],
+      });
+      expect((p.body.impact as { cutRelations: unknown[] }).cutRelations).toHaveLength(2);
+      const ref = await req('GET', `/areas/${SRC}/entities/${R}/move-plan`, { who: 'tmod' });
+      expect((ref.body.targets as Array<{ reason: string }>).every((x) => x.reason === 'ref_entity')).toBe(true);
+      expect(ref.body.impact).toBeNull();
+    });
+
+    it('옮기기 계획 — 엔터티 없음 404 · 범위 밖 403 FORBIDDEN_SCOPE · 모델러 아님 403 · to 꼴 · 다른 시스템 400', async () => {
+      expect((await req('GET', `/areas/${SRC}/entities/nope/move-plan`, { who: 'tmod' })).status).toBe(404);
+      expect((await req('GET', `/areas/${SRC}/entities/${E}/move-plan`, { who: 'thr' })).body.code).toBe('FORBIDDEN_SCOPE');
+      expect((await req('GET', `/areas/${SRC}/entities/${E}/move-plan`, { who: 'tda' })).body.code).toBe('FORBIDDEN');
+      expect((await req('GET', `/areas/${SRC}/entities/${E}/move-plan?to=x`, { who: 'tmod' })).body).toMatchObject({ code: 'VALIDATION_FORMAT', field: 'to' });
+      expect((await req('GET', `/areas/${SRC}/entities/${E}/move-plan?to=${HRA}`, { who: 'tmod' })).body).toMatchObject({ code: 'VALIDATION_FORMAT', field: 'to' });
+    });
+
+    it('옮기기 — 실행 직전 판정(원본 저장 확인 · 확정본 · 결재 중 · 작업 완료 · 참조 엔터티 · 다른 시스템 · 같은 영역 · 대상 범위 밖), 판정을 지나면 collab 포트 없음 409', async () => {
+      const mv = (body: unknown, who = 'tmod', entity = E) => req('POST', `/areas/${SRC}/entities/${entity}/move`, { who, body, idem: `m-${randomUUID()}` });
+      expect(err(await mv({ to: TGT, baseSeq: 5 }))).toEqual([409, 'CONFLICT_STALE_REVISION', 'source_unsaved']);
+      expect(err(await mv({ to: CONF, baseSeq: 0 }))).toEqual([409, 'CONFLICT_STATE', 'confirmed']);
+      expect(err(await mv({ to: REV, baseSeq: 0 }))).toEqual([409, 'LOCK_HELD', 'review']);
+      expect(err(await mv({ to: DONE, baseSeq: 0 }))).toEqual([409, 'CONFLICT_STATE', 'work_done']);
+      expect(err(await mv({ to: TGT, baseSeq: 0 }, 'tmod', R))).toEqual([409, 'CONFLICT_STATE', 'ref_entity']);
+      expect(err(await mv({ to: HRA, baseSeq: 0 }))).toEqual([400, 'VALIDATION_FORMAT', 'other_system']);
+      expect(err(await mv({ to: SRC, baseSeq: 0 }))).toEqual([400, 'VALIDATION_FORMAT', 'same_area']);
+      expect(err(await mv({ to: randomUUID(), baseSeq: 0 }))).toEqual([404, 'NOT_FOUND', 'not_found']);
+      expect((await mv({ to: TGT, baseSeq: 0 }, 'thr')).body.code).toBe('FORBIDDEN_SCOPE');
+      expect((await mv({ to: TGT, baseSeq: 0 }, 'tda')).body.code).toBe('FORBIDDEN');
+      expect((await mv({ baseSeq: 0 })).body).toMatchObject({ code: 'VALIDATION_REQUIRED_INPUT', field: 'to' });
+      expect(err(await mv({ to: TGT, baseSeq: 0 }))).toEqual([409, 'CONFLICT_STATE', 'collab_apply_pending']);
+      expect(await pg.db.select().from(CB).where(eq(CB.kind, 'move'))).toEqual([]);
+    });
+
+    describe('collab 포트(가짜 — collab 순서 계약: 원본 순번이 같을 때만 반영하고 순번을 올린다)', () => {
+      const calls: EntityMoveRequestToCollab[] = [];
+      let gate: Promise<void> = Promise.resolve();
+      const fake: ModelMovePort = {
+        async move(r) {
+          calls.push(r);
+          // collab은 영역 문서마다 한 줄로 처리한다 — 앞 요청이 끝난 뒤 순번을 본다
+          const prev = gate;
+          let release!: () => void;
+          gate = new Promise((res) => { release = res; });
+          await prev;
+          try {
+            const cur = await loadDoc(pg.db, r.from.areaId, r.from.ver);
+            if ((cur?.seq ?? 0) !== r.from.baseSeq) return { kind: 'failed', status: 409, failure: { code: 'stale' } } satisfies EntityMoveOutcome;
+            const ids = { source: randomUUID(), target: randomUUID() };
+            const seq = r.from.baseSeq + 1;
+            await pg.db.insert(CB).values([
+              { id: ids.source, areaId: r.from.areaId, ver: r.from.ver, kind: 'move', by: r.actor.id, seqFrom: seq, seqTo: seq, requestKey: r.requestKey },
+              { id: ids.target, areaId: r.to.areaId, ver: r.to.ver, kind: 'move', by: r.actor.id, seqFrom: 1, seqTo: 1, requestKey: moveTargetRequestKey(r.requestKey) },
+            ]);
+            await pg.db.insert(CP).values({ areaId: r.from.areaId, ver: r.from.ver, seq, kind: 'manual', state: Buffer.from(Y.encodeStateAsUpdate(cur!.doc)), schemaVer: SCHEMA_VER });
+            return { kind: 'ok', reply: { newEntityId: 'T_REF', cut: 2, fkToPlain: 1, refsFollowed: [{ areaId: REFA, name: '이동 참조 영역' }], refsLater: [], batches: ids } };
+          } finally { release(); }
+        },
+      };
+      beforeAll(() => { (api.app.get(CrossAreaService, { strict: false }) as unknown as { port: ModelMovePort }).port = fake; });
+      afterAll(() => { (api.app.get(CrossAreaService, { strict: false }) as unknown as { port: ModelMovePort | null }).port = null; });
+
+      it('동시 이동 두 건(같은 원본 순번) — 하나만 200, 다른 하나는 409 CONFLICT_STALE_REVISION(source_unsaved). collab 요청 모양은 D-161, 같은 키 재시도는 같은 결과', async () => {
+        const key = `mv-${randomUUID()}`;
+        const [a, b] = await Promise.all([
+          req('POST', `/areas/${SRC}/entities/${E}/move`, { who: 'tmod', body: { to: TGT, baseSeq: 0 }, idem: key }),
+          req('POST', `/areas/${SRC}/entities/${E}/move`, { who: 'tmod', body: { to: REFA, baseSeq: 0 }, idem: `mv-${randomUUID()}` }),
+        ]);
+        const ok = [a, b].filter((x) => x.status === 200);
+        const no = [a, b].filter((x) => x.status !== 200);
+        expect(ok, JSON.stringify([a.status, a.body, b.status, b.body])).toHaveLength(1);
+        expect(no.map(err)).toEqual([[409, 'CONFLICT_STALE_REVISION', 'source_unsaved']]);
+        expect(ok[0]!.body).toMatchObject({ fromAreaId: SRC, entityId: E, newEntityId: 'T_REF', cut: 2, fkToPlain: 1, batches: { source: expect.any(String), target: expect.any(String) } });
+        expect(calls[0]).toMatchObject({ kind: 'move', from: { areaId: SRC, ver: 1, baseSeq: 0 }, entityId: E, actor: { id: 'tmod' }, audit: { act: '엔터티 영역 이동', sysCode: 'ERP' } });
+        expect(calls[0]!.requestKey).toMatch(new RegExp(`^move:${SRC}:${E}:`));
+        expect((await pg.db.select().from(CB).where(eq(CB.kind, 'move'))).map((x) => x.areaId).sort()).toHaveLength(2);
+        if (a.status === 200) {
+          const again = await req('POST', `/areas/${SRC}/entities/${E}/move`, { who: 'tmod', body: { to: TGT, baseSeq: 0 }, idem: key });
+          expect([again.status, again.body.batches]).toEqual([200, a.body.batches]);
+        }
+      });
+
+      it('이동 중 대상 영역 상태가 바뀜 — 대상 버전 행을 잠근 결재 신청이 먼저 커밋하면 이동은 잠근 뒤 다시 판정해 409 LOCK_HELD', async () => {
+        const T2 = await createArea('이동 대상 경합');
+        const [s] = await pg.owner.db.insert(SNAP).values({ areaId: T2, ver: 1, hash: 'b'.repeat(64), body: {}, seq: 0, by: 'tmod', origin: 'submit', checkVer: defaultCheckPolicy().ver } as never).returning({ id: SNAP.id });
+        const cur = (await req('GET', `/areas/${SRC}/entities/${E}/move-plan`, { who: 'tmod' })).body.baseSeq as number;
+        // 이동의 버전 행 잠금(FOR UPDATE) 직전에 다른 트랜잭션이 대상을 결재 중으로 바꾸고 커밋 — 이동은 그 커밋 뒤 상태로 판정한다
+        const hit = api.interleave('before', /for update/i, () => pg.owner.db.update(MV).set({ state: 'review', snapshotId: s!.id }).where(and(eq(MV.areaId, T2), eq(MV.ver, 1))));
+        const r = await req('POST', `/areas/${SRC}/entities/${E}/move`, { who: 'tmod', body: { to: T2, baseSeq: cur }, idem: `mv-${randomUUID()}` });
+        expect(hit.fired).toBe(true);
+        expect(err(r)).toEqual([409, 'LOCK_HELD', 'review']);
+        expect((r.body.detail as { side: string; areaId: string })).toMatchObject({ side: 'target', areaId: T2 });
+      });
+    });
+  });
+
+  // ---- 참조 가져오기 후보
+
+  it('참조 후보 — 같은 시스템 다른 영역의 최신 확정본 엔터티(참조 사본 제외) · 이미 참조 · 확정본 없음 이유 · 겹치는 id는 원본영역_원본ID, 범위 밖 403', async () => {
+    const S1 = await createArea('참조 원본 확정');
+    const S2 = await createArea('참조 원본 작업 중');
+    const HERE = await createArea('참조 가져올 곳');
+    await seedDoc(S1, (doc) => {
+      addEntity(doc, { id: 'X', name: '고객', phys: 'CUST', attrs: [] });
+      addEntity(doc, { id: 'Y', name: '상품', phys: 'PROD', attrs: [] });
+      addEntity(doc, { id: 'Z', name: '남의 참조', phys: 'ZZ', ref: { area: S2, id: 'Q', ver: 1 }, attrs: [] });
+    });
+    await setState(S1, 'confirmed');
+    await seedDoc(HERE, (doc) => {
+      addEntity(doc, { id: 'Y', name: '내 상품', phys: 'MY_PROD', attrs: [] });
+      addEntity(doc, { id: 'X', name: '고객', phys: 'CUST', ref: { area: S1, id: 'X', ver: 1 }, attrs: [] });
+    });
+    const r = await req('GET', `/areas/${HERE}/ref-candidates`, { who: 'tmod' });
+    expect(r.status, JSON.stringify(r.body)).toBe(200);
+    expect(r.body.areaId).toBe(HERE);
+    const items = r.body.items as Array<{ areaId: string; baseVer: number | null; reason: string | null; entities: Array<{ id: string; ok: boolean; reason: string | null; localId: string | null }> }>;
+    const s1 = items.find((x) => x.areaId === S1)!;
+    expect(s1.baseVer).toBe(1);
+    expect(s1.entities.map((e) => [e.id, e.ok, e.reason, e.localId])).toEqual([['X', false, 'already_ref', null], ['Y', true, null, `${S1}_Y`]]);
+    expect(items.find((x) => x.areaId === S2)).toMatchObject({ baseVer: null, reason: 'no_confirmed', entities: [] });
+    expect(items.some((x) => x.areaId === HERE)).toBe(false);
+    expect((await req('GET', `/areas/${HERE}/ref-candidates`, { who: 'thr' })).body.code).toBe('FORBIDDEN_SCOPE');
+    expect((await req('GET', `/areas/${randomUUID()}/ref-candidates`, { who: 'tmod' })).status).toBe(404);
+  });
+});

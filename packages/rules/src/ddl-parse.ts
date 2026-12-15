@@ -294,6 +294,8 @@ interface Ctx {
   dialect: DdlDialect;
   notes: DdlNote[];
   tables: DdlParsedTable[];
+  /** 이름(소문자) → 테이블(넣은 순) — 중복 검사 · 이름 조회를 키 조회로(F-1595) */
+  byName: TableIndex;
   pending: Pending[];
   /** 원문 줄(버린 줄 표시용 — 처음 쓸 때 나눔) */
   lines?: string[];
@@ -686,10 +688,11 @@ function createTable(ctx: Ctx, c: Cur, st: Stmt, head: string): void {
   }
   if (unsupported && !table.columns.length) return;
   // PK 컬럼 표시 · 같은 테이블 두 번
-  const dup = ctx.tables.find((x) => lowName(x.name) === lowName(table.name) && lowName(x.schema ?? '') === lowName(table.schema ?? ''));
+  const dup = ctx.byName.get(lowName(table.name))?.find((x) => lowName(x.schema ?? '') === lowName(table.schema ?? ''));
   if (dup) { note(ctx, st.line, 'DDL_DUP_TABLE', head, { table: table.name, first: dup.line }); return; }
   markPk(table);
   ctx.tables.push(table);
+  indexTable(ctx.byName, table);
   for (const ix of indexes) ctx.pending.push({ kind: 'index', what: 'INDEX', table: table.name, schema: table.schema, index: { ...ix, schema: table.schema, table: table.name, unique: false }, line: ix.line, head });
 }
 
@@ -814,8 +817,20 @@ function statement(ctx: Ctx, st: Stmt): void {
  * 이름으로 테이블 찾기 — 스키마를 적었으면 그 스키마의 테이블만(다른 스키마의 같은 이름에 붙이지 않음 — TP5101-02),
  * 안 적었으면 스키마 없는 테이블 → 첫 번째 같은 이름.
  */
-function findTable(tables: readonly DdlParsedTable[], schema: string | null, name: string): DdlParsedTable | undefined {
-  const hits = tables.filter((t) => lowName(t.name) === lowName(name));
+type TableIndex = Map<string, DdlParsedTable[]>;
+function indexTable(ix: TableIndex, t: DdlParsedTable): void {
+  const k = lowName(t.name);
+  const list = ix.get(k);
+  if (list) list.push(t);
+  else ix.set(k, [t]);
+}
+function tableIndex(tables: readonly DdlParsedTable[]): TableIndex {
+  const ix: TableIndex = new Map();
+  for (const t of tables) indexTable(ix, t);
+  return ix;
+}
+function findTable(ix: TableIndex, schema: string | null, name: string): DdlParsedTable | undefined {
+  const hits = ix.get(lowName(name)) ?? [];
   if (schema) return hits.find((t) => t.schema !== null && lowName(t.schema) === lowName(schema));
   return hits.find((t) => t.schema === null) ?? hits[0];
 }
@@ -823,7 +838,7 @@ const qualified = (schema: string | null, name: string): string => (schema ? `${
 
 function applyPending(ctx: Ctx, indexes: DdlParsedIndex[]): void {
   for (const p of ctx.pending) {
-    const t = findTable(ctx.tables, p.schema, p.table);
+    const t = findTable(ctx.byName, p.schema, p.table);
     if (!t) { note(ctx, p.line, 'DDL_TARGET_MISSING', p.head, { what: p.what, table: qualified(p.schema, p.table) }); continue; }
     const missing = (cols: string[]) => cols.find((k) => !t.columns.some((x) => lowName(x.name) === lowName(k)));
     const colMiss = (k: string) => note(ctx, p.line, 'DDL_COLUMN_MISSING', p.head, { what: p.what, table: qualified(p.schema, t.name), column: k });
@@ -852,8 +867,8 @@ function applyPending(ctx: Ctx, indexes: DdlParsedIndex[]): void {
 function checkFks(ctx: Ctx): void {
   for (const t of ctx.tables) {
     t.fks = t.fks.filter((f) => {
-      const sameSchemaOutside = !!t.schema && lowName(t.schema) === lowName(f.refSchema ?? '') && !findTable(ctx.tables, null, f.refTable);
-      if (f.refSchema && !findTable(ctx.tables, f.refSchema, f.refTable) && !sameSchemaOutside) {
+      const sameSchemaOutside = !!t.schema && lowName(t.schema) === lowName(f.refSchema ?? '') && !findTable(ctx.byName, null, f.refTable);
+      if (f.refSchema && !findTable(ctx.byName, f.refSchema, f.refTable) && !sameSchemaOutside) {
         note(ctx, f.line, 'DDL_TARGET_MISSING', '', { what: 'FOREIGN KEY … REFERENCES', table: qualified(f.refSchema, f.refTable) });
         return false;
       }
@@ -867,7 +882,7 @@ function checkFks(ctx: Ctx): void {
 
 /** DDL 읽기 — 같은 입력 = 같은 결과(알림 줄은 줄 번호 순, 같은 줄은 나온 순) */
 export function parseDdl(src: string, dialect: DdlDialect): DdlParseResult {
-  const ctx: Ctx = { src, dialect, notes: [], tables: [], pending: [] };
+  const ctx: Ctx = { src, dialect, notes: [], tables: [], byName: new Map(), pending: [] };
   const { toks, err } = lex(src, dialect);
   const stmts = splitStatements(toks, dialect);
   // 닫히지 않은 문자열 · 주석이 있으면 그 앞의 끝난 문장만 읽는다(끝나지 않은 마지막 문장은 버림)
@@ -907,6 +922,7 @@ export function ddlSheet(r: DdlParseResult): { sheet: SheetRows; lineOfRow: Reco
   const L = MODEL_DEF_HEADER_SPEC.labels;
   const rows: SheetRows['rows'] = [{ n: 1, cells: SHEET_KEYS.map((k) => L[k]) }];
   const lineOfRow: Record<number, number> = { 1: 1 };
+  const byName = tableIndex(r.tables);
   let n = 1;
   for (const t of r.tables) {
     const tl = ddlLogical(t);
@@ -918,7 +934,7 @@ export function ddlSheet(r: DdlParseResult): { sheet: SheetRows; lineOfRow: Reco
         rt = fk.refTable;
         const idx = fk.cols.findIndex((k) => lowName(k) === lowName(c.name));
         if (fk.refCols) rc = fk.refCols.length === fk.cols.length ? (fk.refCols[idx] ?? '') : ''; // 개수가 다르면 채우지 않음(TP5101-03)
-        else rc = findTable(r.tables, fk.refSchema, fk.refTable)?.pk?.cols[idx] ?? ''; // 목록 전체 생략 = 적은 스키마의 부모 PK(TP5101-02)
+        else rc = findTable(byName, fk.refSchema, fk.refTable)?.pk?.cols[idx] ?? ''; // 목록 전체 생략 = 적은 스키마의 부모 PK(TP5101-02)
       }
       rows.push({
         n,
