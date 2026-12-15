@@ -2,7 +2,7 @@
  * DDL 출력(SC-37 · PN-37 · M-7) — 목업 ddl.html. 기본 기준 = 그 영역의 최신 확정본(서버가 고름), 작업본은 미리보기만, 결재 중 제출 사본은 검토용.
  * SQL · 출력 전 점검(게이트 B)은 서버 응답 그대로(작업본도 서버 basis=work 한 길 — 지시서 ‘API 없음 처리 ③’). rules는 판정(gateBPasses)에만.
  * 권한: 보기 model.view(서버 403 FORBIDDEN_SCOPE → 오류 화면), 내려받기 out.export — 못 하면 흐리게 + 이유(기준 먼저, 그다음 권한).
- * DBMS 비교(BH-ddl-028 ~ 031)는 P5 — 버튼을 두지 않는다.
+ * DBMS 비교(PN-37 · BH-ddl-028 ~ 031, DB 카탈로그 C2) — 머리 [DBMS 비교]로 비교 패널을 열면 점검 패널이 닫히고, 닫으면 점검 패널로 돌아간다(DbmsCmpPanel).
  */
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { Link, Navigate, useLocation, useNavigate } from 'react-router';
@@ -17,6 +17,8 @@ import { ME_QUERY_KEY } from '../../session/SessionGate';
 import { CATALOG_KEY } from '../system/useCatalog';
 import { ReasonDialog, isReasonRequired } from './ReasonDialog';
 import { DefaultArea } from './DefaultArea';
+import { DbmsCmpPanel } from './DbmsCmpPanel';
+import { CMP_ALTER_TOAST } from './cmpRules';
 import { leaveTree, publishTree, setTreeHandler, type TreeEvent } from '../../shell/treeCmdBus';
 import { isPwChangeOnly } from '../../session/authError';
 import { failureSentence } from '../../session/failure';
@@ -99,6 +101,8 @@ function DdlScreen({ areaId }: { areaId: string }) {
   const [comments, setComments] = useState(true);
   const [fk, setFk] = useState(true);
   const [busy, setBusy] = useState(false);
+  /** DBMS 비교 패널(BH-ddl-028) — 열면 출력 전 점검 패널이 닫힌다 */
+  const [cmpOpen, setCmpOpen] = useState(false);
   /** 개인정보 사유 창 — piiCount = 개인정보 컬럼 수(미리보기 piiCount 또는 400 detail.piiCount, 모르면 null) */
   const [ask, setAsk] = useState<{ piiCount: number | null } | null>(null);
   const basisRef = useRef<HTMLSelectElement>(null);
@@ -345,6 +349,11 @@ function DdlScreen({ areaId }: { areaId: string }) {
             {badge.text}
           </span>
         ) : null}
+        <div className="actions">
+          <button type="button" className="btn sm" id="cmp-open" aria-pressed={cmpOpen} onClick={() => setCmpOpen(true)}>
+            DBMS 비교
+          </button>
+        </div>
       </div>
       <div className="toolbar">
         <span className="caption muted">기준</span>
@@ -457,7 +466,22 @@ function DdlScreen({ areaId }: { areaId: string }) {
             </div>
           </div>
         </div>
-        <aside className="rpanel open" id="pn-gateb">
+        <DbmsCmpPanel
+          open={cmpOpen}
+          areaId={areaId}
+          sys={{ code: system!.code, name: system!.name }}
+          canCat={canUser(rulesCtxFor(meToActor(me), today), meToActor(me), 'dbcat.view', { system: system!.code })}
+          confVer={confVer}
+          ver={area!.version.ver}
+          onClose={() => setCmpOpen(false)}
+          onAlter={() => {
+            // 모델 변경분 ALTER(BH-ddl-030) — 프리셋을 변경분으로 바꾸고 점검 패널로 돌아간다
+            setPreset('alter');
+            setCmpOpen(false);
+            toast(CMP_ALTER_TOAST, 'info');
+          }}
+        />
+        <aside className={`rpanel${cmpOpen ? '' : ' open'}`} id="pn-gateb">
           <div className="rp-head">
             <h2>출력 전 점검</h2>
             <div className="caption muted">내려받기 · 복사 직전에 확인합니다</div>
