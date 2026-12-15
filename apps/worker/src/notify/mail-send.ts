@@ -68,7 +68,10 @@ export interface SendResult { sent: number; retried: number; failed: number }
 export interface SendOpts {
   transport?: TransportFactory;
   env?: Readonly<Record<string, string | undefined>>;
-  /** 시각 — 시험은 주입한 시계(시험용 경로를 만들지 않는다) */
+  /**
+   * 시각 — 없으면 DB 시계(clock_timestamp — F-1518). 줄의 next_at 기본값이 DB now()라 판정도 같은 시계로 해야 한다:
+   * worker 시계가 DB보다 늦으면 방금 넣은 줄을 ‘아직 때가 아님’으로 건너뛰어 깨우기 · 1분 안전망이 모두 놓쳤다. 시험은 주입한 시계.
+   */
   now?: () => Date;
   /** 한 번에 보낼 최대 줄 */
   batch?: number;
@@ -248,7 +251,8 @@ const scrub = (msg: string, pass: string | null): string => (pass ? msg.split(pa
 /** queued 줄을 보낸다(최대 batch 줄). 돌려주는 값 = 보냄 · 다시 시도 예약 · 실패 목록으로 */
 export async function sendQueuedMails(db: Db, o: SendOpts = {}): Promise<SendResult> {
   const out: SendResult = { sent: 0, retried: 0, failed: 0 };
-  const now = o.now ?? (() => new Date());
+  // 때 판정 · 다음 시도 시각은 한 시계로 — 주입한 시계, 없으면 줄마다 DB 시계(next_at 기본값과 같은 시계, F-1518)
+  const dbClock = async (): Promise<Date> => new Date(String(((await db.execute(sql`select clock_timestamp() as t`)).rows[0] as { t: Date | string }).t));
   const env = o.env ?? process.env;
   const deadline = o.smtpDeadlineMs ?? smtpDeadlineMs(env);
   const lockTimeoutMs = o.lockTimeoutMs ?? MAIL_LOCK_TIMEOUT_MS;
@@ -262,7 +266,10 @@ export async function sendQueuedMails(db: Db, o: SendOpts = {}): Promise<SendRes
   const M = schema.mails;
   try {
     for (let i = 0; i < (o.batch ?? 50) && !o.signal?.aborted; i++) {
-      const at = now();
+      const at = o.now ? o.now() : await dbClock();
+      // 잠금을 얻은 뒤 다시 읽는 시각(recheckMailTarget — TP4303-R05)도 같은 시계: DB 시계와의 차를 이번 줄 동안 그대로 더한다
+      const skew = o.now ? 0 : at.getTime() - Date.now();
+      const now = o.now ?? (() => new Date(Date.now() + skew));
       const done = await db.transaction(async (tx) => {
         const rows = (await tx.execute(sql`select id, biz_key, topic, to_user, subject, attempts from notify.mails
           where status = 'queued' and next_at <= ${at.toISOString()}::timestamptz order by next_at, id limit 1 for update skip locked`)).rows as Array<{ id: string; biz_key: string; topic: MailKind; to_user: string; subject: string; attempts: number }>;
