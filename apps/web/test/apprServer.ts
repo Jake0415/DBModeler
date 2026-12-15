@@ -99,8 +99,10 @@ export function fakeAppr(me: Me | null, docs: FakeDoc[] = [], policy: Partial<Ap
         const r = take('updatePolicy');
         if (r) return r;
         if (headers.get('if-match') !== String(f.policy.ver)) return STALE;
-        const b = body as { finalDict: boolean; selfAppr: boolean };
-        f.policy = { finalDict: b.finalDict, selfAppr: b.selfAppr, ver: f.policy.ver + 1, updatedAt: '2026-12-07T03:00:00.000Z', updatedBy: f.me?.id ?? null };
+        const b = body as { finalDict: boolean; selfAppr: boolean; goalPct?: number; slaDays?: number };
+        // 운영 목표(goalPct · slaDays — T-P5-005)는 정책에 있거나 본문에 왔을 때만 싣는다(없던 정책의 응답 모양은 그대로)
+        const goal = (k: 'goalPct' | 'slaDays') => (b[k] ?? f.policy[k]) !== undefined ? { [k]: b[k] ?? f.policy[k] } : {};
+        f.policy = { finalDict: b.finalDict, selfAppr: b.selfAppr, ver: f.policy.ver + 1, updatedAt: '2026-12-07T03:00:00.000Z', updatedBy: f.me?.id ?? null, ...goal('goalPct'), ...goal('slaDays') };
         return { status: 200, body: f.policy };
       }
       if (path === '/api/v1/approvals' && method === 'GET') {

@@ -367,6 +367,11 @@ export function SettingsPage() {
   // (BH-settings-045 · 048 · 052, TP2405-R2-01). 이 페이지를 떠나면 버린다. 초안 수가 바뀌면 다시 그린다(확인 창 문구)
   const [sysDrafts] = useState(() => new SysDrafts());
   const sysCount = useSyncExternalStore(sysDrafts.subscribe, () => sysDrafts.size);
+  // 페이지가 내려가면 409 뒤 서버 값 확인 감시를 끝내고, 그 뒤 늦은 409가 감시를 등록하지 못하게(F-1520). 다시 올라오면(StrictMode) 평소대로
+  useEffect(() => {
+    sysDrafts.revive();
+    return () => sysDrafts.dispose();
+  }, [sysDrafts]);
   // 떠나기 확인은 이 페이지 하나에서(TP2405-R1-01) — 사용자 탭이 알리는 붙잡을 것(미저장 입력 · 발급 대기 · 보이지 않은 발급 결과, TP109-18)
   // 또는 시스템 탭 초안이 있으면, 어느 탭에 있든 창 닫기 · 새로고침은 브라우저 확인, 다른 화면으로 이동은 확인 창
   const [uh, setUh] = useState<UsersHold>(NO_HOLD);

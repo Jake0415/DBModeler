@@ -1,6 +1,6 @@
 // 설정 › 기관 · 결재 E2E 보강(T-P4-G6S4 — P4 G6 1회차 수정 ④) — 목업 docs/ux/mockups/settings.html 430 ~ 501줄(결재 · 저장 바 · 감사 · 알림) + behaviors/settings.json
-// BH-settings-021 · 023 · 038 · 044(+ 못 만드는 행 016 · 029 · 047 · 051은 fixme — 사유는 각 시험). 024 · 039는 운영 목표 화면이 없어(F-1508 P5) 행 태그를 운영 목표 fixme에만 둔다 —
-// 결재선 · 자기 승인 부분 시험은 태그 없이 실행한다(TP4G6S7-04).
+// BH-settings-021 · 023 · 024 · 029 · 038 · 039 · 044 · 047(+ 못 만드는 행 016 · 051은 fixme — 사유는 각 시험).
+// T-P5-005: 운영 목표 행(F-1508)이 생겨 024 · 039는 결재선 · 자기 승인 시험과 운영 목표 시험에 같은 행 태그를 둔다(둘 다 통과해야 행 통과 — TP4G6S7-04).
 // - 실제 API · 실제 DB. 파일 시작 · 끝에 DB를 시드 TEMPLATE에서 다시 만든다(resetScenarioBeforeAll) — 앞 시험 파일이 남긴 결재 정책 · 계정 상태에 기대지 않는다.
 // - DB 직접 insert 없음 — 준비(정책 끄기 확인 · 기관 담당자 중지)는 그 권한이 있는 시험 계정이 API로 한다.
 // - 시작 상태(시드): 사전 최종 승인 켬 · 자기 승인 허용 · 정책 저장 기록 없음(updatedAt null), 사용 중 기관 담당자 = town · town2.
@@ -62,7 +62,7 @@ async function policyNotes(baseURL: string, who: string): Promise<Note[]> {
 }
 const finBox = (page: Page) => page.locator('#fin-dict');
 const finText = (page: Page) => page.locator('#fin-dict-t');
-const lastOf = (page: Page, row: '결재선' | '자기 승인') => page.locator(`.lastchg[data-last="${row}"]`);
+const lastOf = (page: Page, row: '결재선' | '자기 승인' | '운영 목표') => page.locator(`.lastchg[data-last="${row}"]`);
 const saveBar = (page: Page) => page.getByRole('region', { name: '저장하지 않은 변경' });
 
 let adm: APIRequestContext;
@@ -119,17 +119,17 @@ test.describe('설정 › 기관 · 결재(T-P4-G6S4)', () => {
     await expect(page).toHaveURL((u) => u.pathname === '/audit');
   });
 
-  // BH-settings-024 · 039 행 태그는 운영 목표 fixme에만 둔다 — 운영 목표 화면이 없어(F-1508 P5) 행 전체를 통과로 세지 않는다(TP4G6S7-04 · D-094 §6). 아래 결재선 · 자기 승인 부분 시험은 태그 없이 그대로
-  test('마지막 변경(BH-settings-024 결재선 · 자기 승인 부분) — 기록이 없으면 결재선 · 자기 승인 행이 비어 있음 @tadm', async ({ page, accountAuth: auth }) => {
+  test('[BH-settings-024] 마지막 변경 — 기록이 없으면 결재선 · 자기 승인 · 운영 목표 행이 비어 있음 @tadm', async ({ page, accountAuth: auth }) => {
     const p = await policy(adm);
     expect(p.updatedAt, '시드 = 정책 저장 기록 없음').toBeNull();
     await open(page, auth, 'tadm', '/settings#org');
     await expect(finBox(page)).toBeVisible();
     await expect(lastOf(page, '결재선')).toHaveText('');
     await expect(lastOf(page, '자기 승인')).toHaveText('');
+    await expect(lastOf(page, '운영 목표')).toHaveText('');
   });
 
-  test('[R-01] 조이는 변경(BH-settings-039 결재선 · 자기 승인 부분 — 최종 승인 켜기 · 자기 승인 비허용) 저장 → 바로 적용 · 감사 ‘설정 변경 — 결재선’ · ‘설정 변경 — 자기 승인’ @tadm', async ({ page, accountAuth: auth, baseURL }) => {
+  test('[R-01][BH-settings-039] 조이는 변경(결재선 · 자기 승인 부분 — 최종 승인 켜기 · 자기 승인 비허용, 운영 목표 부분은 아래 운영 목표 시험) 저장 → 바로 적용 · 감사 ‘설정 변경 — 결재선’ · ‘설정 변경 — 자기 승인’ @tadm', async ({ page, accountAuth: auth, baseURL }) => {
     // 준비: 사전 최종 승인 끄기(느슨해지는 변경 → 기관 담당자 확인 요청) → town이 확인(API)
     const cur = await policy(adm);
     const r = await adm.put('/api/v1/approval-policy', { headers: { ...write('tadm'), 'if-match': String(cur.ver) }, data: { finalDict: false, selfAppr: true, why: 'E2E 준비 — 최종 승인 끄기' } });
@@ -215,10 +215,49 @@ test.describe('설정 › 기관 · 결재(T-P4-G6S4)', () => {
     expect(await policyNotes(baseURL!, 'tadm')).toEqual([]);
   });
 
-  test.fixme('[BH-settings-029][BH-settings-024][BH-settings-039] 운영 목표(준수율 · 결재 기한) 행 — 범위 밖 저장 오류 · 마지막 변경 · ‘설정 변경 — 운영 목표’', async () => {
-    // 사유: 화면 없음 — F-1508 P5. 이 fixme가 BH-settings-024 · 039 행의 태그를 갖는다(운영 목표 부분이 빠진 채 행을 통과로 세지 않게 — TP4G6S7-04 · D-094 §6).
-    // 설정 › 기관에 운영 목표 행이 없다(apps/web OrgTab.tsx 머리 주석 ‘운영 목표는 저장 계약이 없다’). GET approval-policy는 goalPct · slaDays를 돌려주지만
-    // 화면 · 저장 경로가 없어 목업 settings.html 434 · 494줄 동작(범위 밖 → ‘저장하지 않았습니다 — 허용 범위를 벗어난 값 n건을 고쳐 주세요’ · 감사)을 만들 수 없다.
+  test('[BH-settings-029][BH-settings-024][BH-settings-039] 운영 목표(준수율 · 결재 기한) 행 — 범위 밖 저장 오류(아무것도 저장 안 함 · 첫 칸 포커스) · 바로 적용 · 감사 ‘설정 변경 — 운영 목표’ · 마지막 변경 @tadm', async ({ page, accountAuth: auth }) => {
+    type GoalPolicy = Policy & { goalPct: number; slaDays: number };
+    const p0 = (await policy(adm)) as GoalPolicy;
+    await open(page, auth, 'tadm', '/settings#org');
+    const goal = page.locator('#org-goal');
+    const sla = page.locator('#org-sla');
+    await expect(goal).toHaveValue(String(p0.goalPct));
+    await expect(sla).toHaveValue(String(p0.slaDays));
+    await expect(page.locator('#org-goal-r')).toHaveText('허용 50~100 · 단위 %');
+    // 029 — 범위 밖 두 칸인 채 [저장] → 사유 창 없이 멈춤 · 첫 칸 포커스 · 정책 그대로
+    await goal.fill('120');
+    await expect(page.locator('#org-goal-e')).toHaveText('50~100% 사이로 입력하세요 — 지금 120%');
+    await expect(goal).toHaveAttribute('aria-invalid', 'true');
+    await sla.fill('0');
+    await expect(page.locator('#org-sla-e')).toHaveText('1~30일 사이로 입력하세요 — 지금 0일');
+    await saveBar(page).getByRole('button', { name: '저장', exact: true }).click();
+    await expect(toast(page, '저장하지 않았습니다 — 허용 범위를 벗어난 값 2건을 고쳐 주세요')).toBeVisible();
+    await expect(goal).toBeFocused();
+    await expect(page.getByRole('dialog')).toHaveCount(0);
+    expect(((await policy(adm)) as GoalPolicy).ver, '아무것도 저장하지 않음').toBe(p0.ver);
+    // 039 — 바른 값으로 고쳐 저장 → 바로 적용 · 감사 ‘설정 변경 — 운영 목표’(준수율 · 결재 기한 전후)
+    const g1 = p0.goalPct === 95 ? 96 : 95;
+    const s1 = p0.slaDays === 5 ? 6 : 5;
+    await goal.fill(String(g1));
+    await sla.fill(String(s1));
+    await expect(page.locator('#org-goal-e')).toHaveText('');
+    const mark = await auditMark(adm);
+    await saveBar(page).getByRole('button', { name: '저장', exact: true }).click();
+    const dlg = page.getByRole('dialog', { name: '결재 정책 저장' });
+    await dlg.getByLabel('변경 사유').fill('E2E 운영 목표 조정');
+    await dlg.getByRole('button', { name: '저장', exact: true }).click();
+    await expect(dlg).toBeHidden();
+    const changed = `운영 목표: 준수율 ${p0.goalPct}% → ${g1}% · 결재 기한 ${p0.slaDays}일 → ${s1}일`;
+    await expect(toast(page, `저장했습니다 — ${changed}. 다음 신청부터 적용되고 감사 로그에 남았습니다`)).toBeVisible();
+    const p1 = (await policy(adm)) as GoalPolicy;
+    expect({ goalPct: p1.goalPct, slaDays: p1.slaDays }, '바로 적용').toEqual({ goalPct: g1, slaDays: s1 });
+    const ev = (await auditSince(adm, mark)).filter((x) => x.act === '설정 변경 — 운영 목표');
+    expect(ev).toHaveLength(1);
+    expect({ target: ev[0]!.target, actor: ev[0]!.actor.id }).toEqual({ target: '기관·시스템 설정', actor: 'tadm' });
+    expect(ev[0]!.why).toContain(changed);
+    // 024 — 운영 목표 행의 마지막 변경 = 방금 저장한 사람 · 날짜(아래 결재선 · 자기 승인 시험의 ymd와 같은 로컬 날짜)
+    const d = new Date(ev[0]!.at);
+    await expect(lastOf(page, '운영 목표')).toHaveText(`마지막 변경: 시험 Admin · ${d.getFullYear()}-${p2(d.getMonth() + 1)}-${p2(d.getDate())}`);
   });
 
   test('[BH-settings-044][R-01] 느슨해지는 변경 · 나 말고 확인할 기관 담당자가 없을 때 → 오류 · 바꾸지 않음 @tadm', async ({ page, accountAuth: auth }) => {
@@ -247,7 +286,7 @@ test.describe('설정 › 기관 · 결재(T-P4-G6S4)', () => {
   });
 
   // 목업 settings.html · BH-settings-024 = 행마다 그 행의 최신 감사 기준(T-P4-G6S7 — 정책 판 전체 저장자가 아니라)
-  test('마지막 변경(BH-settings-024 결재선 · 자기 승인 부분) — 결재선 · 자기 승인 행마다 그 행의 최신 감사(‘설정 변경 — 결재선’ · ‘설정 변경 — 자기 승인’)의 이름 · 날짜 @tadm', async ({ page, accountAuth: auth, baseURL }) => {
+  test('[BH-settings-024] 마지막 변경(결재선 · 자기 승인 — 운영 목표는 운영 목표 시험) — 결재선 · 자기 승인 행마다 그 행의 최신 감사(‘설정 변경 — 결재선’ · ‘설정 변경 — 자기 승인’)의 이름 · 날짜 @tadm', async ({ page, accountAuth: auth, baseURL }) => {
     // 준비(API): 한 번에 한 행만 바꾼다 — 결재선의 마지막 변경 = tadm(조이는 변경, 바로 적용), 자기 승인의 마지막 변경 = town(느슨해지는 변경을 town이 확인해 적용)
     const own = await apiAs(baseURL!, 'town');
     const put = async (next: { finalDict: boolean; selfAppr: boolean }, why: string) => {
@@ -339,8 +378,34 @@ test.describe('설정 › 기관 · 결재(T-P4-G6S4)', () => {
     // 판정은 rules 단위 시험(projectClosePlan last_admin)이 본다 — 조정자 판단 필요(행을 단위 시험 행으로 돌릴지). 마지막 Admin 부분은 rules 단위 — D-160
   });
 
-  test.fixme('[BH-settings-047] 시스템 탭 · [영향 미리보기] → ‘(목업)’ 알림', async () => {
-    // 화면 없음 — 범위 결정 T-P4-010(requirements exemptReason): P6. SystemTab.tsx가 버튼을 그리지 않는다.
+  test('[BH-settings-047] 시스템 탭 · 대상 DBMS [영향 미리보기] → 지금 편집 중인 명명 템플릿의 미리보기 창(D-159 ⑨ — naming-preview API, 목업 ‘(목업)’ 알림 대신) @tadm', async ({ page, accountAuth: auth }) => {
+    // 준비: 시스템 등록(API — 시나리오 DB에는 카탈로그 시스템이 없다, DB insert 없음)
+    if ((await adm.get('/api/v1/systems/E2EN')).status() === 404) {
+      const mk = await adm.post('/api/v1/systems', { headers: write('tadm'), data: { code: 'E2EN', name: 'E2E 명명', description: 'E2E 영향 미리보기', dbms: 'Oracle', dbmsVersion: '19c', schema: 'E2EN' } });
+      expect(mk.status(), await mk.text()).toBe(201);
+    }
+    const s = (await (await adm.get('/api/v1/systems/E2EN')).json()) as { naming: { table: string; pk: string; fk: string; index: string } };
+    const template = { ...s.naming, table: `TB_${s.naming.table}` };
+    // 기대값 = 같은 템플릿의 서버 미리보기(표본 없이)
+    const pr = await adm.post('/api/v1/systems/E2EN/naming-preview', { headers: write('tadm'), data: { template } });
+    expect(pr.status(), await pr.text()).toBe(200);
+    const rows = ((await pr.json()) as { rows: { sample: number; before: string; after: string; changed: boolean }[] }).rows;
+    const changed = rows.filter((r) => r.changed);
+    const samples = new Set(rows.map((r) => r.sample)).size;
+    expect(changed.length, '테이블 이름이 바뀌는 표본').toBeGreaterThan(0);
+    await open(page, auth, 'tadm', '/settings?sys=E2EN#sys');
+    await page.locator('#nm-table').fill(template.table);
+    await page.getByRole('button', { name: '영향 미리보기' }).click();
+    const dlg = page.getByRole('dialog', { name: '영향 미리보기 — 명명 템플릿' });
+    await expect(dlg).toBeVisible();
+    await expect(dlg.locator('#imp-sum')).toHaveText(`표본 ${samples}개 중 이름이 바뀌는 대상 ${changed.length}개`);
+    await expect(dlg.locator('tbody tr')).toHaveCount(changed.length);
+    await expect(dlg.locator('tbody tr').first().locator('td').nth(1)).toHaveText(changed[0]!.before);
+    await expect(dlg.locator('tbody tr').first().locator('td').nth(2)).toHaveText(changed[0]!.after);
+    await dlg.getByRole('button', { name: '닫기' }).click();
+    await expect(dlg).toHaveCount(0);
+    // 미리보기는 저장하지 않는다 — 시스템의 명명 템플릿 그대로
+    expect(((await (await adm.get('/api/v1/systems/E2EN')).json()) as { naming: { table: string } }).naming.table).toBe(s.naming.table);
   });
 
   test.fixme('[BH-settings-051] 시스템 탭 · 시스템 컬럼 [용어로 추가] → ‘(목업)’ 알림', async () => {

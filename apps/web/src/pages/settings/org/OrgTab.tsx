@@ -11,7 +11,8 @@
  * - 알림 · 연결 › 메일 알림(T-P4-304 · F-779): SMTP 서버(호스트:포트 한 칸) · 발신 주소 — orgGetMail / orgUpdateMail(If-Match rev), 저장 바에 변경으로 잡힌다.
  *   [테스트 발송] = orgTestMail(멱등 키). 계정 · 비밀번호 참조는 설치 때 정한 값 그대로 — 비밀번호 값은 화면에 없다(판정 settings/authMailRules).
  *   메일 설정을 못 받으면 두 칸 · [테스트 발송]을 흐리게 + 이유(기관 탭의 나머지는 그대로).
- * 운영 목표는 저장 계약이 없다.
+ * - 운영 목표(T-P5-005 · 목업 86 ~ 89줄): 목표 준수율 · 결재 기한 — approvalsUpdatePolicy의 goalPct · slaDays(바뀐 칸만). 칸 검사는 입력 그대로(domain opsGoalError — 자동으로 고치지 않음),
+ *   범위 밖이 있으면 저장 전체를 멈추고 첫 칸 포커스 · ‘허용 범위를 벗어난 값 n건’(서버 400 detail.fields도 같은 문구). 마지막 변경은 ‘설정 변경 — 운영 목표’
  */
 import { useEffect, useId, useLayoutEffect, useRef, useState, type KeyboardEvent } from 'react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
@@ -35,7 +36,8 @@ import {
   infoEdit, infoView, findRowLast, lastText, type LastRow, type RowLast, looseCanceledText, partialInfoLooseDroppedText, partialSavedText, looseHint, looseMadeText, looseOf, orgChanges, orgDirtyN, orgEdit, orgRebase, orgView, type InfoDraft, type OrgDraft, type OrgSync,
 } from './orgRules';
 import { ProjectsSection } from './ProjectsSection';
-import { MAIL_TEST_TOAST, type OrgMail } from '@neodb/domain';
+import { MAIL_TEST_TOAST, OPS_GOAL_FIELDS, opsGoalBadFields, opsGoalError, opsGoalSaveBlocked, type OpsGoalField, type OrgMail } from '@neodb/domain';
+import { GOAL_FIELD_NAME, goalBody, goalOf, goalView } from './orgRules';
 import { authSsoApi } from '../../login/authSsoApi';
 import { MAIL_FIELD_NAME, mailEdit, mailPlan, mailView, type MailDraft } from '../authMailRules';
 
@@ -51,6 +53,11 @@ type Fail = { ok: false; status: number; error: { code: string; message: string;
 /** 사용자 확인 중 편집값이 바뀐 경우(TP4G6S7-02) — 잠금으로 막지만, 지나쳐도 클릭 당시 값으로 보내지 않는다 */
 export const EDITED_WHILE_CHECKING = '확인하는 동안 입력이 바뀌어 저장하지 않았습니다 — 다시 저장하세요';
 const reasonOf = (r: Fail): string | undefined => (r.error.detail && typeof r.error.detail === 'object' ? (r.error.detail as { reason?: string }).reason : undefined);
+/** 결재 정책 저장 400의 운영 목표 칸(detail.fields — OpsGoalFields) — 아는 칸만, 계약 순서대로 */
+const goalFieldsOf = (r: Fail): OpsGoalField[] => {
+  const f = r.error.detail && typeof r.error.detail === 'object' ? (r.error.detail as { fields?: unknown }).fields : undefined;
+  return Array.isArray(f) ? OPS_GOAL_FIELDS.filter((k) => f.includes(k)) : [];
+};
 
 class LoadError extends Error {
   constructor(readonly status: number) {
@@ -287,7 +294,7 @@ export function OrgTab({
     queryFn: async ({ signal }) => {
       // 행마다 nextCursor를 따라가며 act · 대상이 정확히 맞는 최신 한 건(TP4G6S7-03 — 첫 100건에 기대지 않는다)
       const out = {} as Record<LastRow, RowLast>;
-      for (const row of ['결재선', '자기 승인'] as const) {
+      for (const row of ['결재선', '자기 승인', '운영 목표'] as const) {
         out[row] = await findRowLast(async (cursor) => {
           const r = await api.call('auditLogListEvents', { query: { q: `설정 변경 — ${row}`, period: 'all', limit: 100, ...(cursor ? { cursor } : {}) }, signal });
           if (!r.ok) throw new Error(r.error.code);
@@ -419,6 +426,18 @@ export function OrgTab({
   const owners = users.data ? users.data.filter((u) => u.roles.includes('owner') && u.status === 'active').length : null;
   const lastLine = lastText(lastQ.data?.['결재선']);
   const lastSelf = lastText(lastQ.data?.['자기 승인']);
+  const lastGoal = lastText(lastQ.data?.['운영 목표']);
+  const goal = goalView(p, draft);
+  /** 운영 목표 칸 id(목업 org-goal · org-sla) */
+  const GOAL_ID: Record<OpsGoalField, string> = { goalPct: 'org-goal', slaDays: 'org-sla' };
+  /** 범위 밖 · 형식 틀린 칸이 있으면 저장 전체를 멈춘다(목업 486 · 487줄 — 첫 칸 포커스 · 건수) */
+  const goalBlocked = (fields: readonly OpsGoalField[]) => {
+    const el = () => document.getElementById(GOAL_ID[fields[0]!]);
+    el()?.focus();
+    // 저장 중 잠금(disabled)이 풀린 뒤에 다시 — 서버 400 뒤에는 잠금 해제가 다음 그리기에서 반영된다
+    setTimeout(() => el()?.focus(), 0);
+    toast(opsGoalSaveBlocked(fields.length), 'danger');
+  };
   const onOff = (on: boolean) => (on ? '켬' : '끔');
   const shown = (v: string) => (v === '' ? '(빈 값)' : v);
   /** 변경 보기 줄 — ‘(탭) · (행 이름 · 칸) 전 → 후’ */
@@ -430,6 +449,7 @@ export function OrgTab({
   }
   if (draft?.finalDict !== undefined && draft.finalDict !== p.finalDict) diffLines.push(`기관 · 사전 신청 최종 승인 ${onOff(p.finalDict)} → ${onOff(draft.finalDict)}`);
   if (draft?.selfAppr !== undefined && draft.selfAppr !== p.selfAppr) diffLines.push(`기관 · 자기 승인 ${p.selfAppr ? '허용' : '비허용'} → ${draft.selfAppr ? '허용' : '비허용'}`);
+  for (const k of OPS_GOAL_FIELDS) if (draft?.[k] !== undefined) diffLines.push(`기관 · 운영 목표 · ${GOAL_FIELD_NAME[k]} ${goalOf(p, k)} → ${shown(draft[k]!)}`);
 
   /** 저장 — why = null이면 결재 정책은 보내지 않는다(기관 정보만). looseKeys = 이번 저장에서 느슨해지는 칸(409 no_confirmer 때 편집값에서 뺀다) */
   const save = async (why: string | null, looseKeys: Array<'finalDict' | 'selfAppr'> = []) => {
@@ -481,7 +501,7 @@ export function OrgTab({
       toast(savedToastText(changes, ['기관']), 'success');
       return;
     }
-    const r = await api.call('approvalsUpdatePolicy', { body: { ...cur, why }, headers: { 'If-Match': String(p.ver) } });
+    const r = await api.call('approvalsUpdatePolicy', { body: { ...cur, ...goalBody(p, draft), why }, headers: { 'If-Match': String(p.ver) } });
     setAsking(null);
     if (r.ok) {
       const data = r.data as PolicySaved;
@@ -511,6 +531,12 @@ export function OrgTab({
       return toLogin(r);
     }
     if (x.kind === 'actor') return setSync(null);
+    // 운영 목표 범위 밖(400 detail.fields — T-P5-001 OpsGoalFields) — 아무것도 저장하지 않았다, 편집 그대로 · 첫 칸 포커스
+    const badGoals = goalFieldsOf(r as Fail);
+    if (r.status === 400 && badGoals.length) {
+      setSync(null);
+      return goalBlocked(badGoals);
+    }
     if (noConfirmer) {
       // 결재 정책은 아무것도 저장하지 않았다
       toast(NO_CONFIRMER, 'danger');
@@ -524,6 +550,9 @@ export function OrgTab({
   /** [저장] · Ctrl+S — 느슨해지는 변경이면 확인 요청 사유 창, 그 밖 결재 정책 변경은 저장 사유 창, 기관 정보만이면 바로 */
   const start = () => {
     if (locked || asking || checking) return;
+    // 모든 값을 먼저 검사 — 운영 목표 칸 오류가 있으면 저장 전체를 멈춘다(목업 485 ~ 487줄 R-01)
+    const bad = opsGoalBadFields(goal);
+    if (bad.length) return goalBlocked(bad);
     if (!n) return toast('바뀐 설정이 없습니다', 'info');
     if (iCur && infoN && (!iCur.name.trim() || !iCur.dictName.trim())) return toast('저장하지 않았습니다 — 기관명 · 기관 사전 이름을 입력하세요', 'danger');
     if (mBase && mCur && mailN) {
@@ -710,6 +739,56 @@ export function OrgTab({
           </span>
           <span>결재함의 [자기 승인] 버튼이 이 설정을 따릅니다.</span>
           <a href="/audit">자기 승인 기록 → 감사 로그</a>
+        </div>
+      </div>
+      <div className="set-row">
+        <div className="l">
+          <b>운영 목표</b>
+          <span>홈 현황·통계의 목표선과 ‘기한 넘김’ 기준</span>
+        </div>
+        <div>
+          <div className="flex u-gap-16 u-wrap numrow">
+            {OPS_GOAL_FIELDS.map((k) => {
+              const id = GOAL_ID[k];
+              const e = opsGoalError(k, goal[k]);
+              const [label, unit, lo, hi, rng] = k === 'goalPct' ? ['목표 준수율', '%', 50, 100, '허용 50~100 · 단위 %'] : ['결재 기한', '일', 1, 30, '허용 1~30 · 단위 일(달력 기준)'];
+              return (
+                <div className="numf" key={k}>
+                  <label className="flex" htmlFor={id}>
+                    {label}{' '}
+                    <input
+                      className="input mono n3"
+                      id={id}
+                      type="number"
+                      min={lo}
+                      max={hi}
+                      step={1}
+                      disabled={locked}
+                      aria-describedby={`${id}-r ${id}-e`}
+                      aria-invalid={e ? true : undefined}
+                      value={goal[k]}
+                      onChange={(ev) => edit({ [k]: ev.target.value })}
+                    />
+                    {unit}
+                  </label>
+                  <span className="rng" id={`${id}-r`}>
+                    {rng}
+                  </span>
+                  <span className="ferr" id={`${id}-e`} role="alert">
+                    {e ?? ''}
+                  </span>
+                </div>
+              );
+            })}
+          </div>
+        </div>
+        <div className="aside">
+          <span className="lastchg" data-last="운영 목표">
+            {lastGoal}
+          </span>
+          <span>저장하면 다음 신청부터 적용됩니다.</span>
+          <span>이미 진행 중인 결재의 기한은 그대로입니다.</span>
+          <a href="/">홈 현황에서 보기</a>
         </div>
       </div>
       <h3 className="set-sec">알림 · 연결</h3>
