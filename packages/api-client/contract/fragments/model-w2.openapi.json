@@ -239,7 +239,7 @@
           "model-w2"
         ],
         "summary": "[공통 엔터티로 등록] — 원본 영역 작업본의 엔터티에 lib 표시(BH-model-548 · 549)",
-        "description": "권한: model.edit(원본 영역 — 모델러 · 업무 담당자, sys) + 영역 편집 가능(whyNoEdit와 같은 판정: 확정본 · 결재 중 409 LOCK_HELD, 확정 신청 고정 409 CONFLICT_FROZEN, 담당 아님 403 FORBIDDEN_SCOPE). DA 전용으로 두지 않는다 — 엔터티를 고치는 사람과 같은 권한(33 §2). 실행은 collab RPC(작업본 엔터티 lib = true — 모델 문서 칸, T-P5-403)이며 같은 트랜잭션에서 감사 ‘공통 엔터티 등록’(@neodb/domain LIBRARY_AUDIT). 참조 엔터티 · 지운 엔터티는 422가 아니라 400 VALIDATION_FORMAT detail { reason: ref | deleted }. 이미 lib이면 아무것도 쓰지 않고 지금 상태(두 번 누름 · 재시도 안전 — 그래서 Idempotency-Key를 받지 않는다). state: 확정본에도 등록돼 있으면 registered, 아니면 pending(‘확정 대기’ — 원본이 확정되면 다른 영역이 가져올 수 있다).",
+        "description": "권한: model.edit(원본 영역 — 모델러 · 업무 담당자, sys) + 영역 편집 가능(whyNoEdit와 같은 판정: 보관 영역(off) 409 CONFLICT_STATE detail { reason: archived }, 확정본 · 결재 중 409 LOCK_HELD, 확정 신청 고정 409 CONFLICT_FROZEN, 담당 아님 403 FORBIDDEN_SCOPE). DA 전용으로 두지 않는다 — 엔터티를 고치는 사람과 같은 권한(33 §2). 실행은 collab RPC(작업본 엔터티 lib = true — 모델 문서 칸, T-P5-403)이며 같은 트랜잭션에서 감사 ‘공통 엔터티 등록’(@neodb/domain LIBRARY_AUDIT). 참조 엔터티 · 지운 엔터티는 422가 아니라 400 VALIDATION_FORMAT detail { reason: ref | deleted }. 이미 lib이면 아무것도 쓰지 않고 지금 상태(두 번 누름 · 재시도 안전 — 그래서 Idempotency-Key를 받지 않는다). state: 확정본에도 등록돼 있으면 registered, 아니면 pending(‘확정 대기’ — 원본이 확정되면 다른 영역이 가져올 수 있다).",
         "x-perm": "model.edit",
         "x-errors": [
           "AUTH_REQUIRED",
@@ -257,6 +257,7 @@
           "VALIDATION_MALFORMED",
           "LOCK_HELD",
           "CONFLICT_FROZEN",
+          "CONFLICT_STATE",
           "SERVER_UNAVAILABLE",
           "SERVER_INTERNAL",
           "SERVER_AUDIT_FAILED"
@@ -440,6 +441,15 @@
                       "code": "CONFLICT_FROZEN",
                       "message": "저장하지 않았습니다. 확정 신청 처리 중이라 잠시 고정돼 있습니다. 잠시 뒤 다시 하세요"
                     }
+                  },
+                  "CONFLICT_STATE": {
+                    "value": {
+                      "code": "CONFLICT_STATE",
+                      "message": "공통 엔터티 등록하지 않았습니다. 그사이 상태가 바뀌었습니다. 최신 상태로 다시 불러온 뒤 다시 하세요",
+                      "detail": {
+                        "reason": "archived"
+                      }
+                    }
                   }
                 }
               }
@@ -495,7 +505,7 @@
           "model-w2"
         ],
         "summary": "공통 엔터티 등록 해제 — 다른 업무 영역이 참조 중이면 409 LIBRARY_IN_USE(BH-model-549)",
-        "description": "권한 · 편집 가능 판정은 등록과 같다. 사용처 = rules entityLibrary 행의 uses(다른 영역 작업본의 참조) — 하나라도 있으면 쓰지 않고 409 LIBRARY_IN_USE detail { count, areas: [영역 id] }(rules libraryUnregisterBlock — 목업 거부 토스트와 같은 글). 실행은 collab RPC(작업본 lib 칸 지움) + 감사 ‘공통 엔터티 등록 해제’. 이미 해제면 아무것도 쓰지 않는다. state: 확정본에 등록돼 있으면 unreg_pending(‘해제 대기’ — 확정까지는 확정본 등록이 유지되어 다른 영역이 가져올 수 있다), 아니면 unregistered.",
+        "description": "권한 · 편집 가능 판정(보관 영역 409 CONFLICT_STATE archived 포함)과 참조 · 지운 엔터티 400 VALIDATION_FORMAT detail { reason: ref | deleted }는 등록과 같다. 사용처 = rules entityLibrary 행의 uses(다른 영역 작업본의 참조) — 하나라도 있으면 쓰지 않고 409 LIBRARY_IN_USE detail { count, areas: [영역 id] }(rules libraryUnregisterBlock — 목업 거부 토스트와 같은 글). 실행은 collab RPC(작업본 lib 칸 지움) + 감사 ‘공통 엔터티 등록 해제’. 이미 해제면 아무것도 쓰지 않는다. state: 확정본에 등록돼 있으면 unreg_pending(‘해제 대기’ — 확정까지는 확정본 등록이 유지되어 다른 영역이 가져올 수 있다), 아니면 unregistered.",
         "x-perm": "model.edit",
         "x-errors": [
           "AUTH_REQUIRED",
@@ -509,10 +519,12 @@
           "FORBIDDEN_SCOPE",
           "FORBIDDEN_STALE_PERMISSION",
           "NOT_FOUND",
+          "VALIDATION_FORMAT",
           "VALIDATION_MALFORMED",
           "LIBRARY_IN_USE",
           "LOCK_HELD",
           "CONFLICT_FROZEN",
+          "CONFLICT_STATE",
           "SERVER_UNAVAILABLE",
           "SERVER_INTERNAL",
           "SERVER_AUDIT_FAILED"
@@ -546,7 +558,7 @@
             }
           },
           "400": {
-            "description": "요청 형식 오류",
+            "description": "요청 형식 오류 · 참조 · 지운 엔터티(VALIDATION_FORMAT detail { reason: ref | deleted })",
             "content": {
               "application/json": {
                 "schema": {
@@ -557,6 +569,16 @@
                     "value": {
                       "code": "VALIDATION_MALFORMED",
                       "message": "요청을 처리하지 않았습니다. 요청 내용이 올바르지 않습니다. 새로고침한 뒤 다시 시도하세요"
+                    }
+                  },
+                  "VALIDATION_FORMAT": {
+                    "value": {
+                      "code": "VALIDATION_FORMAT",
+                      "message": "저장하지 않았습니다. 엔터티 형식이 맞지 않습니다. 고친 뒤 다시 저장하세요",
+                      "field": "entityId",
+                      "detail": {
+                        "reason": "deleted"
+                      }
                     }
                   }
                 }
@@ -699,6 +721,15 @@
                     "value": {
                       "code": "CONFLICT_FROZEN",
                       "message": "저장하지 않았습니다. 확정 신청 처리 중이라 잠시 고정돼 있습니다. 잠시 뒤 다시 하세요"
+                    }
+                  },
+                  "CONFLICT_STATE": {
+                    "value": {
+                      "code": "CONFLICT_STATE",
+                      "message": "공통 엔터티 등록 해제하지 않았습니다. 그사이 상태가 바뀌었습니다. 최신 상태로 다시 불러온 뒤 다시 하세요",
+                      "detail": {
+                        "reason": "archived"
+                      }
                     }
                   }
                 }
@@ -1139,7 +1170,7 @@
           "catalog"
         ],
         "summary": "시스템 컬럼 빼기 — 바로 저장 · 감사(BH-settings-161)",
-        "description": "권한: settings. name = 컬럼명(대소문자 무시). 없으면 쓰지 않고 지금 세트(재시도 안전). If-Match = rev. 감사 ‘설정 변경 — 시스템 컬럼 빼기’(SYSCOL_AUDIT.remove). 증분 DDL에서는 DROP COLUMN(데이터 손실 경고 — rules syscolsDdlDelta).",
+        "description": "권한: settings. name = 컬럼명(대소문자 무시). 없으면 쓰지 않고 지금 세트(재시도 안전). If-Match = rev(누락 400 VALIDATION_REQUIRED_INPUT · 형식 400 VALIDATION_FORMAT, field If-Match). 감사 ‘설정 변경 — 시스템 컬럼 빼기’(SYSCOL_AUDIT.remove). 증분 DDL에서는 DROP COLUMN(데이터 손실 경고 — rules syscolsDdlDelta).",
         "x-perm": "settings",
         "x-errors": [
           "AUTH_REQUIRED",
@@ -1151,6 +1182,8 @@
           "SESSION_ACTOR_MISMATCH",
           "FORBIDDEN",
           "FORBIDDEN_STALE_PERMISSION",
+          "VALIDATION_REQUIRED_INPUT",
+          "VALIDATION_FORMAT",
           "VALIDATION_MALFORMED",
           "CONFLICT_STALE_REVISION",
           "SERVER_INTERNAL",
@@ -1187,7 +1220,7 @@
             }
           },
           "400": {
-            "description": "요청 형식 오류",
+            "description": "요청 형식 오류 · If-Match 누락(VALIDATION_REQUIRED_INPUT) · 형식(VALIDATION_FORMAT) — field If-Match",
             "content": {
               "application/json": {
                 "schema": {
@@ -1198,6 +1231,20 @@
                     "value": {
                       "code": "VALIDATION_MALFORMED",
                       "message": "요청을 처리하지 않았습니다. 요청 내용이 올바르지 않습니다. 새로고침한 뒤 다시 시도하세요"
+                    }
+                  },
+                  "VALIDATION_REQUIRED_INPUT": {
+                    "value": {
+                      "code": "VALIDATION_REQUIRED_INPUT",
+                      "message": "If-Match을(를) 입력하세요",
+                      "field": "If-Match"
+                    }
+                  },
+                  "VALIDATION_FORMAT": {
+                    "value": {
+                      "code": "VALIDATION_FORMAT",
+                      "message": "저장하지 않았습니다. If-Match 형식이 맞지 않습니다. 고친 뒤 다시 저장하세요",
+                      "field": "If-Match"
                     }
                   }
                 }

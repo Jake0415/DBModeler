@@ -113,10 +113,18 @@ describe('문구(목업 글자 그대로)', () => {
 });
 
 describe('outbox 토픽 · 본문 · 중복 막기 키', () => {
-  it('[MD-27] 알림 토픽 넷은 모두 outbox 토픽이다 — model.lib_changed는 404가 발행 · 처리기와 함께 켠다(TP5402-01)', () => {
-    expect(NOTIFY_TOPICS).toEqual(['appr.notify', 'model.work', 'model.restore_all', 'job.done']);
+  it('[MD-27] 알림 토픽 다섯은 모두 outbox 토픽이다 — model.lib_changed는 404가 발행 · 처리기와 함께 켰다(TP5402-01)', () => {
+    expect(NOTIFY_TOPICS).toEqual(['appr.notify', 'model.work', 'model.restore_all', 'job.done', 'model.lib_changed']);
     for (const t of NOTIFY_TOPICS) expect(OUTBOX_TOPICS).toContain(t);
-    expect(OUTBOX_TOPICS).not.toContain('model.lib_changed');
+  });
+
+  it('[RP-R03] model.lib_changed — 업무 키 lib:<원본>:<판> · 본문 읽기(사용처 없으면 null)', () => {
+    const p = { srcAreaId: AREA, ver: 3, by: 'tmod', targets: [{ areaId: CB, entityIds: ['e1', 'e2'] }] };
+    expect(notifyOutbox('model.lib_changed', p)).toEqual({ bizKey: `lib:${AREA}:3`, topic: 'model.lib_changed', payload: p });
+    expect(parseNotifyPayload('model.lib_changed', p)).toEqual(p);
+    for (const x of [{ srcAreaId: 'x' }, { ver: 0 }, { by: '' }, { targets: [] }, { targets: [{ areaId: CB, entityIds: [] }] }, { targets: [{ areaId: 'x', entityIds: ['e'] }] }]) {
+      expect(parseNotifyPayload('model.lib_changed', { ...p, ...x }), JSON.stringify(x)).toBeNull();
+    }
   });
 
   it('업무 키 — 같은 일은 같은 키 · 다른 일은 다른 키', () => {

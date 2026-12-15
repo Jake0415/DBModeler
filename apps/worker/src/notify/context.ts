@@ -98,3 +98,27 @@ export async function loadCandReview(db: Q, docId: string): Promise<CandReviewAr
      where c.doc_id = ${docId} and c.closed is null and i.status = 'applied' and a.deleted_at is null and not a.off`)).rows;
   return groupCandReview(rows);
 }
+
+/**
+ * 영역 담당 모델러(T-P5-404 · rules libChangedNotices의 modelers) — 영역 담당(catalog.areas.owner) + 할당(iam.user_areas). id 순 · 겹침 없음.
+ * 권한(model.edit) · 열람은 rules가 다시 거른다 — 여기서는 후보만.
+ */
+export async function loadAreaModelers(db: Q, areaId: string): Promise<string[]> {
+  const rows = (await db.execute<{ id: string }>(sql`
+    select owner as id from catalog.areas where id = ${areaId}::uuid and owner is not null
+    union select user_id as id from iam.user_areas where area_id = ${areaId}::uuid`)).rows;
+  return [...new Set(rows.map((r) => r.id))].sort();
+}
+
+/**
+ * 원본 영역 확정본(ver)의 엔터티 이름(T-P5-404 — 알림 문구). 그 판이 확정본이 아니거나 사본이 없으면 빈 맵(부르는 쪽이 id를 그대로 쓴다).
+ * 지운 엔터티(del)도 이름은 싣는다 — 알림은 그 판의 등록 엔터티만 가리킨다(rules libraryNotifyTargets).
+ */
+export async function loadConfirmedEntityNames(db: Q, areaId: string, ver: number): Promise<Map<string, string>> {
+  const rows = (await db.execute<{ id: string; name: string }>(sql`
+    select e->>'id' as id, coalesce(e->>'name', '') as name
+      from model.model_versions v join model.snapshots s on s.id = v.snapshot_id
+      cross join lateral jsonb_array_elements(case when jsonb_typeof(s.body->'entities') = 'array' then s.body->'entities' else '[]'::jsonb end) e
+     where v.area_id = ${areaId}::uuid and v.ver = ${ver} and v.state = 'confirmed'`)).rows;
+  return new Map(rows.filter((r) => r.id).map((r) => [r.id, r.name || r.id]));
+}

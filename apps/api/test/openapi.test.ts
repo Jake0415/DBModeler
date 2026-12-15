@@ -55,9 +55,11 @@ describe('OpenAPI 문서 — 모양 · 이름', () => {
   it('operationId는 {모듈}{동사}{대상} — 지금 라우트 전부', () => {
     const got = ops(built).map((o) => `${o.method} ${o.path} ${o.op.operationId}`).sort();
     expect(got).toEqual([
+      'DELETE /api/v1/areas/{areaId}/entity-library/{entityId} modelUnregisterLibraryEntity',
       'DELETE /api/v1/areas/{areaId}/term-draft termDraftDelete',
       'DELETE /api/v1/dbcat/previews/{previewId} dbcatDiscardPreview',
       'DELETE /api/v1/system-codes/reserved/{code} systemLifeReleaseCode',
+      'DELETE /api/v1/system-columns/cols/{name} systemLifeRemoveColumn',
       'GET /api/v1/admin-requests orgListAdminRequests',
       'GET /api/v1/admin-requests/{id} orgGetAdminRequest',
       'GET /api/v1/approval-gaps iamGetApprovalGaps',
@@ -176,12 +178,14 @@ describe('OpenAPI 문서 — 모양 · 이름', () => {
       'GET /api/v1/system-admin/systems systemLifeList',
       'GET /api/v1/system-codes/reserved systemLifeListReservedCodes',
       'GET /api/v1/system-columns systemLifeGetColumns',
+      'GET /api/v1/system-columns/candidates systemLifeListColumnCandidates',
       'GET /api/v1/systems catalogListSystems',
       'GET /api/v1/systems/{code} catalogGetSystem',
       'GET /api/v1/systems/{code}/areas areasList',
       'GET /api/v1/systems/{code}/dbcat/outputs dbcatListOutputs',
       'GET /api/v1/systems/{code}/dbcat/sources dbcatListSources',
       'GET /api/v1/systems/{code}/dbcat/summary dbcatGetSystemSummary',
+      'GET /api/v1/systems/{code}/entity-library modelListEntityLibrary',
       'GET /api/v1/systems/{code}/type-map typesGetSystemMap',
       'GET /api/v1/type-log typesListLog',
       'GET /api/v1/type-requests typeRequestsList',
@@ -272,6 +276,7 @@ describe('OpenAPI 문서 — 모양 · 이름', () => {
       'POST /api/v1/rule-policy/impacts rulePolicyStartImpact',
       'POST /api/v1/rule-policy/proposals rulePolicyPropose',
       'POST /api/v1/rule-policy/proposals/{id}/decide rulePolicyDecideProposal',
+      'POST /api/v1/system-columns/cols systemLifeAddColumn',
       'POST /api/v1/systems catalogCreateSystem',
       'POST /api/v1/systems/purge-expired systemLifePurgeExpired',
       'POST /api/v1/systems/{code}/areas areasCreate',
@@ -300,6 +305,7 @@ describe('OpenAPI 문서 — 모양 · 이름', () => {
       'POST /api/v1/users/{id}/stop iamStopUser',
       'POST /api/v1/users/{id}/unlock iamUnlockUser',
       'PUT /api/v1/approval-policy approvalsUpdatePolicy',
+      'PUT /api/v1/areas/{areaId}/entity-library/{entityId} modelRegisterLibraryEntity',
       'PUT /api/v1/areas/{areaId}/term-draft termDraftSave',
       'PUT /api/v1/areas/{areaId}/versions/{ver}/work modelVersionsSetWork',
       'PUT /api/v1/auth/policy authUpdatePolicy',
@@ -407,7 +413,7 @@ describe('OpenAPI 문서 — 모양 · 이름', () => {
 describe('x-perm 대조 — 가드 메타데이터 ↔ 내보낸 문서(F-113)', () => {
   it('커밋된 apps/api/openapi/openapi.json의 모든 operation x-perm = 가드 메타데이터(값 다름 0 · 문서에 없음 0 · 라우트 없음 0 · 표시 빠짐 0)', () => {
     const file = JSON.parse(readFileSync(OPENAPI_FILE, 'utf8')) as Doc;
-    expect(routes.filter((r) => !r.excluded).length).toBe(262); // T-P5-209 dbcat C3 7 · T-P5-102 DDL 올리기 1 · 옮기기 계획 · 옮기기 · 참조 후보 3 · T-P5-204 dbcat C2 9개 · T-P5-002 iam-users 5 · home 1 · T-P5-203 dbcat C1 14개 · T-P4-203b 마이페이지 프로필 · 보안 6개 · T-P4-105b 시스템 정리 11개 · T-P4-102 org 17개 · T-P4-002b dict-readiness 1개 · T-P4-302 인증 7개 · T-P4-303 메일 설정 3개 · T-P4-202 iam-me 5개 · org 4개 · 감사 내보내기 1개 더함
+    expect(routes.filter((r) => !r.excluded).length).toBe(268); // T-P5-404 W2 6(라이브러리 3 · 시스템 컬럼 3) · T-P5-209 dbcat C3 7 · T-P5-102 DDL 올리기 1 · 옮기기 계획 · 옮기기 · 참조 후보 3 · T-P5-204 dbcat C2 9개 · T-P5-002 iam-users 5 · home 1 · T-P5-203 dbcat C1 14개 · T-P4-203b 마이페이지 프로필 · 보안 6개 · T-P4-105b 시스템 정리 11개 · T-P4-102 org 17개 · T-P4-002b dict-readiness 1개 · T-P4-302 인증 7개 · T-P4-303 메일 설정 3개 · T-P4-202 iam-me 5개 · org 4개 · 감사 내보내기 1개 더함
     expect(comparePerms(routes, file)).toEqual([]);
   });
 
@@ -571,6 +577,13 @@ describe('x-perm 대조 — 가드 메타데이터 ↔ 내보낸 문서(F-113)',
       'GET /api/v1/approvals/{docId}/snapshot/items': 'model.view',
       'POST /api/v1/areas/{areaId}/versions/{ver}/next': 'model.edit',
       'PUT /api/v1/areas/{areaId}/versions/{ver}/work': 'model.edit',
+      // T-P5-404 — 공통 엔터티 라이브러리 · 시스템 컬럼 세트 W2
+      'GET /api/v1/systems/{code}/entity-library': 'model.view',
+      'PUT /api/v1/areas/{areaId}/entity-library/{entityId}': 'model.edit',
+      'DELETE /api/v1/areas/{areaId}/entity-library/{entityId}': 'model.edit',
+      'GET /api/v1/system-columns/candidates': 'settings',
+      'POST /api/v1/system-columns/cols': 'settings',
+      'DELETE /api/v1/system-columns/cols/{name}': 'settings',
       'POST /api/v1/areas/{areaId}/versions/{ver}/trash/purge': 'model.edit',
       'GET /api/v1/areas/{areaId}/versions/{ver}/phys-basis': 'model.view',
       'POST /api/v1/areas/{areaId}/versions/{ver}/phys-basis': 'model.edit',
@@ -783,7 +796,7 @@ describe('내보내기 · 계약 검사', () => {
     const dir = mkdtempSync(join(tmpdir(), 'neodb-openapi-'));
     try {
       const file = join(dir, 'sub', 'openapi.json');
-      expect(await writeOpenApiDocument(file)).toBe(262); // T-P5-209 dbcat C3 7 · T-P5-102 DDL 올리기 1 · 옮기기 계획 · 옮기기 · 참조 후보 3 · T-P5-204 dbcat C2 9개 · T-P5-002 iam-users 5 · home 1 · T-P5-203 dbcat C1 14개 · T-P4-203b 마이페이지 프로필 · 보안 6개 · T-P4-105b 시스템 정리 11개 · T-P4-102 org 17개 · T-P4-002b dict-readiness 1개 · T-P4-302 인증 7개 · T-P4-303 메일 설정 3개 · T-P4-202 iam-me 5개 · org 4개 · 감사 내보내기 1개 더함
+      expect(await writeOpenApiDocument(file)).toBe(268); // T-P5-404 W2 6(라이브러리 3 · 시스템 컬럼 3) · T-P5-209 dbcat C3 7 · T-P5-102 DDL 올리기 1 · 옮기기 계획 · 옮기기 · 참조 후보 3 · T-P5-204 dbcat C2 9개 · T-P5-002 iam-users 5 · home 1 · T-P5-203 dbcat C1 14개 · T-P4-203b 마이페이지 프로필 · 보안 6개 · T-P4-105b 시스템 정리 11개 · T-P4-102 org 17개 · T-P4-002b dict-readiness 1개 · T-P4-302 인증 7개 · T-P4-303 메일 설정 3개 · T-P4-202 iam-me 5개 · org 4개 · 감사 내보내기 1개 더함
       expect(readFileSync(file, 'utf8')).toBe(serializeDocument(built));
     } finally {
       rmSync(dir, { recursive: true, force: true });

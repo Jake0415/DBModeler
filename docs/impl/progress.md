@@ -171,6 +171,7 @@
 | [D-164](decisions/D-164-p5-dbcat-perms.md) | **권한표 변경** — C3 권한 `dbcat.import`(model.edit 역할 · sys) · `dbcat.archive`(admin · auditor · org, 읽기 전용) 추가, 208이 PERMS · 목업 PERMS 두 행 · rbac:matrix(차이는 병합 때 붙임) | 사후 검토 |
 | [D-165](decisions/D-165-p5-103-adopt.md) | T-P5-103 수정 5 뒤 남은 높음 2(연쇄 이동 참조 · 감사 실패 복원) — 채택 · 병합, 남은 것은 T-P5-103b(Astra 6.3, D-166)로 G6 전 닫음 | 사후 검토 |
 | [D-169](decisions/D-169-p5-402-decisions.md) | 402 W2 계약 결정 6건 추천안 채택 — 라이브러리 등록 = model.edit · 공통 엔터티 = 확정본 lib 표시 · 참조 사본 = 확정본 전체 · 변경 알림 = 기존 rev · 0건 비교 409 · 제외 유형 부분집합 | 사후 검토 |
+| [D-170](decisions/D-170-p5-403-ref-undo.md) | 403 참조 갱신 되돌리기 — 일반 편집 하향 전면 거부, 복원은 checkpoint_restore만(추천안 A, 버린 안 B: 서버가 직전 ref 기억) | 사후 검토 |
 | [D-168](decisions/D-168-p5-208-g4-209-path.md) | 208 병합 뒤 G4 실패(api 계약 대조 6건) — 209 첫 커밋으로 고쳐 먼저 병합(dbcat 계약 시험 비교를 C1 · C2로 잠시 좁힘, F-1651) · 209 가져오기는 collab import_ddl 종류로(F-1650) | 사후 검토 |
 | [D-167](decisions/D-167-p5-208-207-r1.md) | 208 · 207 리뷰 1 판정 — C3 오류 코드는 기존 코드 유지(대응표), DDL 판 fmt 'ddl', BH-settings-154 실제 서버 E2E는 209 뒤(F-1646) | 사후 검토 |
 
