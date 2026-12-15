@@ -10,8 +10,9 @@ export const homeSummary = (o: Partial<HomeSummary> = {}): HomeSummary => ({
   myLive: [],
   recheckFail: null,
   linkPending: null,
-  account: { until: '', daysLeft: 0, openRequests: 0 },
-  viewOnly: { dictItems: 0, auditor: false },
+  // null = 이 사람에게 그 줄 없음(수정 1 TP5006-01) — 사용 기한 · 조회만 줄이 필요한 시험만 덮어쓴다
+  account: null,
+  viewOnly: null,
   flow: { stages: [], done: 0, ended: 0, bottleneck: null },
   stale: null,
   blocks: [],

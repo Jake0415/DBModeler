@@ -907,3 +907,83 @@ test.describe('홈 집계 행(T-P5-006)', () => {
     });
   });
 });
+
+test.describe('기관 결재 기한(T-P5-006 수정 2 · TP5006-01)', () => {
+  // 목업 app.js 2711줄 docLate — 머문 일 ≥ 기관 결재 기한(getOrg().sla, 없으면 3일). 목록(결재 날짜 = 브라우저 시계)으로 셀 때도 기관 기한을 쓴다.
+  // 기한은 실제 API(PUT approval-policy slaDays)로 5일로 바꾸고, 서버 시계는 옮길 수 없어 브라우저 시계만 4일 · 6일 뒤로 옮긴다(p4-107-home.spec.ts 선례).
+  test('[BH-home-004][BH-home-010][BH-home-045][BH-home-038] 기관 결재 기한 5일 — 4일 뒤엔 4일 된 결재가 기한 넘김 아님(배너 · 할 일 · 내 결재), 6일 뒤엔 기한 넘김 · 긴급 배너 · 결재 흐름 병목', async ({ browser, baseURL }) => {
+    const DAY = 864e5;
+    const LIVE = ['da', 'biz', 'final'];
+    type Pol = { ver: number; finalDict: boolean; selfAppr: boolean; slaDays: number };
+    type D = { id: string; step: string; createdAt: string; stepAt?: string | null };
+    const adm = await api(baseURL!, 'tadm');
+    const setSla = async (slaDays: number, why: string): Promise<Pol> => {
+      const cur = await ok<Pol>(await adm.get('/api/v1/approval-policy'), '결재 정책');
+      return ok<Pol>(await adm.put('/api/v1/approval-policy', { headers: { 'if-match': String(cur.ver) }, data: { finalDict: cur.finalDict, selfAppr: cur.selfAppr, slaDays, why } }), '결재 기한 저장');
+    };
+    const before = await ok<Pol>(await adm.get('/api/v1/approval-policy'), '결재 정책 처음');
+    try {
+      expect((await setSla(5, 'TP5006-01 시험 — 기관 결재 기한 5일')).slaDays, '기관 결재 기한 5일 저장').toBe(5);
+      // 오늘 단계에 들어온 문서 — DA 차례(tda) 하나 · 최종 승인 차례(town) 하나
+      const atDa = await requestDict(baseURL!, `홈기한 DA ${RUN}`, [{ key: 'k1', kind: 'word', op: 'add', name: `홈기한가${RUN}`, abbr: `SD${RUN}` }], 'none');
+      const atFinal = await requestDict(baseURL!, `홈기한 최종 ${RUN}`, [{ key: 'k1', kind: 'word', op: 'add', name: `홈기한나${RUN}`, abbr: `SF${RUN}` }], 'da');
+      expect(atFinal.step, '전제 — DA 승인 뒤 최종 승인 단계').toBe('final');
+      const base = Date.now();
+      const kst = (ms: number) => Math.floor((ms + 9 * 36e5) / DAY);
+      const ageAt = (d: D, ms: number) => Math.max(0, kst(ms) - kst(new Date(d.stepAt ?? d.createdAt).getTime()));
+      const da = await api(baseURL!, 'tda');
+      const q = (await ok<{ items: D[] }>(await da.get('/api/v1/approvals?box=queue&limit=200'), 'tda 내 차례')).items.filter((d) => LIVE.includes(d.step));
+      const all = (await ok<{ items: D[] }>(await da.get('/api/v1/approvals?box=all&limit=200'), 'tda 전체')).items.filter((d) => LIVE.includes(d.step));
+      expect(q.map((d) => d.id), '전제 — 오늘 만든 DA 문서가 tda 차례').toContain(atDa.id);
+      const own = await api(baseURL!, 'town');
+      const tq = (await ok<{ items: D[] }>(await own.get('/api/v1/approvals?box=queue&limit=200'), 'town 내 차례')).items.filter((d) => LIVE.includes(d.step));
+      expect(tq.map((d) => d.id), '전제 — 오늘 만든 최종 승인 문서가 town 차례').toContain(atFinal.id);
+      const lateAt = (ms: number, sla: number) => q.filter((d) => ageAt(d, ms) >= sla).length;
+      // 고정 3일이었다면 4일 뒤 기한 넘김이 더 많다 — 이 시험이 기관 기한을 가려낸다
+      expect(lateAt(base + 4 * DAY, 3), '전제 — 3일 기준이면 4일 된 결재도 기한 넘김').toBeGreaterThan(lateAt(base + 4 * DAY, 5));
+      const worstAt = (ms: number): number => {
+        const avg = LIVE.map((s) => all.filter((d) => d.step === s)).filter((x) => x.length).map((x) => x.reduce((n, d) => n + ageAt(d, ms), 0) / x.length);
+        return avg.length ? Math.max(...avg) : 0;
+      };
+      expect(worstAt(base + 6 * DAY), '전제 — 6일 뒤 가장 느린 대기 단계 평균이 5일 이상').toBeGreaterThanOrEqual(5);
+
+      for (const off of [4, 6]) {
+        const t = base + off * DAY;
+        const late = lateAt(t, 5);
+        // DA — 긴급 배너 · 오늘 할 일 ‘결재 대기 · 내 차례’ · 결재 흐름 병목
+        const p = await page(browser, baseURL!, 'tda');
+        await p.clock.setFixedTime(t);
+        await openHome(p);
+        const ban = p.locator('#home > .urgent', { hasText: '기한 넘긴 결재' });
+        if (late) await expect(ban, `${off}일 뒤 — 긴급 배너`).toContainText(`기한 넘긴 결재 ${late}건`);
+        else await expect(ban, `${off}일 뒤 — 기한 넘긴 결재 배너 없음`).toHaveCount(0);
+        const row = await cells(p, '결재 대기 · 내 차례');
+        expect(row.slice(0, 2), `${off}일 뒤 — 결재 대기 · 내 차례`).toEqual(['결재 대기 · 내 차례', String(q.length)]);
+        expect(row[3], `${off}일 뒤 — 상태`).toBe(late ? `기한 넘김 ${late}` : '—');
+        const flow = p.locator('#home .sec', { has: p.getByRole('heading', { name: '결재 흐름' }) });
+        await expect(flow).toBeVisible();
+        if (worstAt(t) >= 5) await expect(flow.locator('.sec-h .badge'), `${off}일 뒤 — 병목`).toContainText('병목');
+        else await expect(flow.locator('.sec-h'), `${off}일 뒤 — 병목 없음`).not.toContainText('병목');
+        // 기관 담당자(모델 편집 없음) — 내 결재 · 기한 넘김: 오늘 최종 승인 단계에 들어온 문서
+        const po = await page(browser, baseURL!, 'town');
+        await po.clock.setFixedTime(t);
+        await openHome(po);
+        // 내 차례 먼저 · 기한 넘김 먼저 · 오래된 순 최대 5줄(목업 211 ~ 222줄) — 각 줄의 머문 일 · 기한 넘김을 기관 기한 5일로
+        const oq = tq.map((d) => ({ id: d.id, age: ageAt(d, t) })).map((x) => ({ ...x, late: x.age >= 5 }));
+        const want = [...oq].sort((a, b) => Number(b.late) - Number(a.late) || b.age - a.age).slice(0, 5);
+        const appr = po.locator('#my-appr');
+        await expect(appr.locator('tbody tr').first()).toBeVisible();
+        const got = await appr.locator('tbody tr').evaluateAll((rs) => rs.map((r) => [r.querySelector('td')?.textContent?.trim() ?? '', r.querySelector('td:last-child')?.textContent?.trim() ?? '']));
+        // 같은 머문 일끼리 순서는 정하지 않는다 — 머문 일 열은 순서대로, 문서는 집합으로 맞춘다
+        expect(got.map((g) => g[1]), `${off}일 뒤 — 내 결재 머문 일 · 기한 넘김`).toEqual(want.map((w) => (w.late ? `기한 넘김 ${w.age}일` : `${w.age}일`)));
+        for (const [id, cell] of got) expect(cell, `${off}일 뒤 — ${id}`).toBe(((x) => (x.late ? `기한 넘김 ${x.age}일` : `${x.age}일`))(oq.find((x) => x.id === id)!));
+        const tLate = oq.filter((x) => x.late).length;
+        if (tLate) await expect(appr.locator('.sec-h .badge'), `${off}일 뒤 — 머리 기한 넘김`).toHaveText(`기한 넘김 ${tLate}`);
+        else await expect(appr.locator('.sec-h .badge'), `${off}일 뒤 — 머리 기한 넘김 없음`).toHaveCount(0);
+      }
+      expect(lateAt(base + 4 * DAY, 5), '4일 뒤보다 6일 뒤 기한 넘김이 많다').toBeLessThan(lateAt(base + 6 * DAY, 5));
+    } finally {
+      await setSla(before.slaDays, 'TP5006-01 시험 — 기관 결재 기한 되돌림');
+    }
+  });
+});

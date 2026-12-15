@@ -98,6 +98,30 @@ interface World {
   apprToday?: string;
   /** 홈 집계(homeGetSummary) — 막힘 사유 · 재검사 실패 · 연결 신청(T-P5-006) */
   summary?: Partial<HomeSummary>;
+  /** 홈 집계 요청 실패(500) */
+  summaryFail?: boolean;
+}
+
+const dayNo = (ymd: string) => Date.UTC(+ymd.slice(0, 4), +ymd.slice(5, 7) - 1, +ymd.slice(8, 10)) / 864e5;
+/**
+ * 가짜 서버의 홈 집계 — 시험 세계(부른 사람 · 목록 · 결재 통계)에서 서버처럼 센다(T-P5-006 수정 1: null = 그 줄 없음).
+ * 사용 기한(14일 이하) · 보완 필요 · 기관 전체 기한 넘김(Admin) · 조회만 · 내 차례(DA · 기관 담당자 · 내 차례 문서가 있는 사람). w.summary가 덮어쓴다
+ */
+function serverSummary(me: Me, w: World): Partial<HomeSummary> {
+  const roles = me.roles;
+  const mine = w.boxes?.mine ?? [];
+  const queue = w.boxes?.queue ?? [];
+  const fix = mine.filter((d) => d.step === 'rejected' || d.step === 'withdrawn');
+  const until = me.until ? me.until.slice(0, 10) : null;
+  const left = until ? dayNo(until) - dayNo('2026-12-03') : null;
+  const st = w.stats ?? stats();
+  return {
+    account: until && left !== null && left >= 0 && left <= 14 ? { until, daysLeft: left, openRequests: mine.filter((d) => d.step === 'da' || d.step === 'biz' || d.step === 'final').length } : null,
+    myFix: { n: fix.length, first: fix[0]?.id ?? null },
+    orgLate: roles.includes('admin') ? { n: st.late, top: st.oldest.map((o) => ({ id: o.id, title: o.title, type: 'dict', step: 'da', days: o.days, late: o.late })) } : null,
+    viewOnly: !roles.length ? { dictItems: w.dictTotal ?? 0, auditor: false } : roles.length === 1 && roles[0] === 'auditor' ? { dictItems: w.dictTotal ?? 0, auditor: true } : null,
+    queue: roles.includes('da') || roles.includes('owner') || queue.length ? { n: queue.length, late: 0, oldestDays: null, top: [], more: 0 } : null,
+  } as Partial<HomeSummary>;
 }
 
 function open(me: Me, users: UserItem[], w: World = {}) {
@@ -111,7 +135,7 @@ function open(me: Me, users: UserItem[], w: World = {}) {
     if (p === '/api/v1/approvals') return ok({ items: w.boxes?.[u.searchParams.get('box') as 'queue'] ?? [], nextCursor: null });
     if (p === '/api/v1/admin-requests') return ok({ items: w.adminReqs ?? [], nextCursor: null, waitMine: (w.adminReqs ?? []).filter((x) => x.canConfirm).length });
     if (p === '/api/v1/me/admin-requests') return ok({ items: w.myAdminReqs ?? [] });
-    if (p === HOME_SUMMARY_PATH) return ok(homeSummary(w.summary));
+    if (p === HOME_SUMMARY_PATH) return w.summaryFail ? { status: 500, body: { code: 'SERVER_ERROR', message: 'x' } } : ok(homeSummary({ ...serverSummary(me, w), ...w.summary }));
     if (p === '/api/v1/approval-stats') return w.statsFail ? { status: 500, body: { code: 'SERVER_ERROR', message: 'x' } } : ok(w.stats ?? stats());
     if (p === '/api/v1/systems') return ok({ items: (w.systems ?? []).map((x) => x.s), nextCursor: null });
     const m = /^\/api\/v1\/systems\/([^/]+)\/areas$/.exec(p);
@@ -198,12 +222,13 @@ describe('Admin 오늘 할 일 — BH-home-014 · 015 · 016 · 017 · 053 · 00
   });
 
   it('[TP4107-07] 집계를 읽지 못하면 내 결재 섹션은 ‘없습니다’ 대신 기한 넘긴 결재를 읽지 못했다는 안내 — 읽은 내 차례는 그대로', async () => {
-    open(meOf('tadm'), users, { ...world, statsFail: true });
+    // 결재 통계와 홈 집계를 모두 못 읽은 경우(홈 집계만 있으면 그 orgLate로 그린다 — TP5006-01)
+    open(meOf('tadm'), users, { ...world, statsFail: true, summaryFail: true });
     const sec = await screen.findByRole('heading', { name: '내 결재 · 기한 넘김' }).then((h) => h.closest('section')!);
     expect(await within(sec).findByText('기관 전체 기한 넘긴 결재를 불러오지 못했습니다. 화면을 새로 고치세요')).toBeTruthy();
     expect(within(sec).queryByText('내 차례 결재와 기한 넘긴 결재가 없습니다.')).toBeNull();
     cleanup();
-    open(meOf('tadm'), users, { ...world, statsFail: true, boxes: { queue: [sum({ id: 'REQ-2026-0300', myTurn: true })] } });
+    open(meOf('tadm'), users, { ...world, statsFail: true, summaryFail: true, boxes: { queue: [sum({ id: 'REQ-2026-0300', myTurn: true })] } });
     const sec2 = await screen.findByRole('heading', { name: '내 결재 · 기한 넘김' }).then((h) => h.closest('section')!);
     await within(sec2).findByRole('link', { name: 'REQ-2026-0300' });
     expect(within(sec2).getByText('기관 전체 기한 넘긴 결재를 불러오지 못했습니다. 화면을 새로 고치세요')).toBeTruthy();

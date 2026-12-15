@@ -4,7 +4,7 @@
  * 권한 판정은 하지 않는다 — 어떤 값을 부를지는 화면이 canNow로 정하고, 여기서는 받은 값만 쓴다(역할 이름 비교는 목업의 배치 조건 lead · has('da')만).
  */
 import type { ApprovalStep, ApprovalSummary, HomeFlow, HomeOrgLate, HomeQueue, HomeSummary } from '@neodb/api-client';
-import { docAge, docLate, isLive, STEP_NAME } from '../approvals/apprRules';
+import { docAge, isLive, SLA_DAYS, STEP_NAME } from '../approvals/apprRules';
 
 export type Tone = 'warn' | 'err';
 /** 할 일 한 줄 — w = 급한 순서(목업 w), old = 가장 오래(일, 없으면 null), go = 바로 가기 [글자, 주소] */
@@ -51,6 +51,8 @@ export interface TodoInput {
   gaps?: readonly string[];
   /** 기관 전체 기한 넘긴 결재 — 수 · 가장 오래(일) · 기한(일) */
   orgLate?: { n: number; old: number | null; sla: number };
+  /** 기관 결재 기한(일) — 결재 통계 slaDays. 없으면 홈 집계 slaDays, 그것도 없으면 목업 기본 3일(app.js 2711줄 docLate, TP5006-01) */
+  sla?: number;
   /** 후보 큐 · 판단 대기 수 */
   candWait?: number;
   /** 조회만 — 표준 사전 항목 수 */
@@ -73,6 +75,10 @@ const has = (i: TodoInput, r: string) => i.roles.includes(r);
 const ymdDay = (ymd: string): number => Date.UTC(+ymd.slice(0, 4), +ymd.slice(5, 7) - 1, +ymd.slice(8, 10));
 /** 남은 일(목업 daysLeft) — 기한이 없으면 null */
 export const daysTo = (until: string | null, today: string): number | null => (until ? Math.round((ymdDay(until) - ymdDay(today)) / 864e5) : null);
+/** 목록을 읽을 때 쓰는 기관 결재 기한(일) — 결재 통계 › 홈 집계 › 기본 3일(목업 getOrg().sla || 3) */
+export const slaOf = (i: Pick<TodoInput, 'sla' | 'sum'>): number => i.sla ?? i.sum?.slaDays ?? SLA_DAYS;
+/** 기한 넘김 — 대기 단계에서 머문 일이 기관 기한 이상(목업 docLate, 대기 단계가 아니면 docAge = null). 목록 날짜 기준 판정은 모두 이것으로 */
+const lateBy = (d: ApprovalSummary, today: string, sla: number): boolean => (docAge(d, today) ?? -1) >= sla;
 const oldest = (L: readonly ApprovalSummary[], today: string): number | null => {
   const a = L.map((d) => docAge(d, today)).filter((x): x is number => x !== null);
   return a.length ? Math.max(...a) : null;
@@ -81,7 +87,7 @@ const oldest = (L: readonly ApprovalSummary[], today: string): number | null => 
 const queueVals = (i: TodoInput): { n: number; old: number | null; late: number } | undefined => {
   if (i.queue) {
     const ad = i.apprToday ?? i.today;
-    return { n: i.queue.length, old: oldest(i.queue, ad), late: i.queue.filter((d) => docLate(d, ad)).length };
+    return { n: i.queue.length, old: oldest(i.queue, ad), late: i.queue.filter((d) => lateBy(d, ad, slaOf(i))).length };
   }
   const q = i.sum?.queue;
   return q ? { n: q.n, old: q.oldestDays, late: q.late } : undefined;
@@ -188,7 +194,7 @@ export interface Urgent {
 }
 
 /** 긴급 배너 하나 — 내 차례 기한 넘김 > 보완 필요한 내 신청 > (Admin) 기관 전체 기한 넘김(목업 124 ~ 128줄) */
-export function urgentOf(i: Pick<TodoInput, 'today' | 'apprToday' | 'roles' | 'queue' | 'mine' | 'orgLate' | 'sum'>): Urgent | null {
+export function urgentOf(i: Pick<TodoInput, 'today' | 'apprToday' | 'roles' | 'queue' | 'mine' | 'orgLate' | 'sum' | 'sla'>): Urgent | null {
   // 집계가 있으면 그 값(BH-home-004 queue.late · 005 myFix · 006 orgLate) — 긴급 배너는 하나만
   const s = i.sum;
   if (s) {
@@ -199,7 +205,7 @@ export function urgentOf(i: Pick<TodoInput, 'today' | 'apprToday' | 'roles' | 'q
     if (has(i as TodoInput, 'admin') && s.orgLate?.n) return { icon: 'clock', lead: '기관 전체 기한 넘긴 결재', n: s.orgLate.n, action: '오래 머무는 결재 보기', href: '#stale' };
     return null;
   }
-  const myLate = (has(i as TodoInput, 'da') || has(i as TodoInput, 'owner')) && i.queue ? i.queue.filter((d) => docLate(d, i.apprToday ?? i.today)) : [];
+  const myLate = (has(i as TodoInput, 'da') || has(i as TodoInput, 'owner')) && i.queue ? i.queue.filter((d) => lateBy(d, i.apprToday ?? i.today, slaOf(i))) : [];
   if (myLate.length) return { icon: 'clock', lead: '기한 넘긴 결재', n: myLate.length, action: '결재함 열기', href: '/approvals?box=queue' };
   const fix = i.mine ? i.mine.filter((d) => isFix(d.step)) : [];
   if (fix.length) return { icon: 'warn', lead: '보완 필요한 내 신청', n: fix.length, action: fix.length === 1 ? `${fix[0]!.id} 열기` : '내 신청 열기', href: fix.length === 1 ? docHref(fix[0]!.id) : '/approvals?box=mine' };
@@ -229,9 +235,9 @@ export interface OrgLateDoc {
  * org = 화면에 쓸 기관 전체 기한 넘김(집계 oldest 상위 5 가운데 넘긴 것), orgTotal = 볼 수 있는 기한 넘김 전체 수(집계 late — 내 차례 기한 넘김 포함).
  * 머리 건수 · 나머지는 전체 수로 센다(TP4107-02): 기관 전체만 = 전체 − 내 차례 기한 넘김(화면 org보다 작지 않게)
  */
-export function apprRows(queue: readonly ApprovalSummary[], org: readonly OrgLateDoc[], today: string, orgTotal = 0): { rows: ApprRow[]; rest: number; late: number; restHref: string } {
+export function apprRows(queue: readonly ApprovalSummary[], org: readonly OrgLateDoc[], today: string, orgTotal = 0, sla: number = SLA_DAYS): { rows: ApprRow[]; rest: number; late: number; restHref: string } {
   const qq = queue
-    .map((d): ApprRow => ({ id: d.id, title: d.title, who: '내 차례', age: docAge(d, today) ?? 0, late: docLate(d, today) }))
+    .map((d): ApprRow => ({ id: d.id, title: d.title, who: '내 차례', age: docAge(d, today) ?? 0, late: lateBy(d, today, sla) }))
     .sort((a, b) => Number(b.late) - Number(a.late) || b.age - a.age);
   const ids = new Set(queue.map((d) => d.id));
   const oo = org

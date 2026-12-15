@@ -23,9 +23,8 @@ import type { ApprovalStep, ApprovalSummary } from '@neodb/api-client';
 import { canUser, inScope } from '@neodb/rules';
 import { meToActor, rulesCtxFor } from '../../session/access';
 import { headBadge } from '../std-common/edition';
-import { SLA_DAYS } from '../approvals/apprRules';
 import { homeDate, homeLayout, leadOf, type SectionId } from './layout';
-import { apprRows, apprRowsSum, flowBars, flowFromSummary, mineSplit, type FlowBar, splitTodo, todoRows, urgentOf, type OrgLateDoc, type TodoInput, type TodoRow } from './todo';
+import { apprRows, apprRowsSum, flowBars, flowFromSummary, mineSplit, type FlowBar, slaOf, splitTodo, todoRows, urgentOf, type OrgLateDoc, type TodoInput, type TodoRow } from './todo';
 import { areaRow, blockItems, lastChangeDays, recentStartPath, ledgerRows, monthCount, myCands, weekBars, weeksFrom, type AreaComp, type AreaRow, type LedgerRow } from './sections';
 import {
   gapSystems,
@@ -453,6 +452,9 @@ export function HomePage() {
   const myC = val(cands) ? myCands(val(cands)!.list, me.id) : undefined;
 
   const input: TodoInput = { today, apprToday: apprDay, roles: me.roles, until: me.until };
+  // 목록을 읽을 때도 기관 결재 기한으로 판정(목업 docLate getOrg().sla || 3) — 결재 통계 › 홈 집계 › 기본 3일(TP5006-01)
+  const orgSla = slaOf({ sla: st?.slaDays, sum });
+  input.sla = orgSla;
   const q = val(queue)?.items;
   const m = val(mine)?.items;
   if (q) input.queue = q;
@@ -511,7 +513,7 @@ export function HomePage() {
     if (qs.some((x) => x.isPending)) return <Busy />;
     const lr = ledgerRows({
       goal,
-      sla: st?.slaDays ?? SLA_DAYS,
+      sla: orgSla,
       areas: allAreas && compMap ? { comps: allAreas.map((x) => compOf(x.area.id).comp), compFail: allAreas.some((x) => compOf(x.area.id).compFail), confirmed: allAreas.filter((x) => x.area.version.state === 'confirmed').length, review: allAreas.filter((x) => x.area.version.state === 'review').length, total: allAreas.length } : null,
       late: st ? st.late : null,
       avgDays: st ? (st.avgMs ?? 0) / 864e5 : null,
@@ -578,7 +580,7 @@ export function HomePage() {
       if (queue.isPending || (isAdmin && stats.isPending)) return { n: 0, el: <Busy /> };
       const useSum = !!sum && (!q || (isAdmin && !st));
       if (!q && !useSum) return { n: 0, el: <Fail text={LOAD_FAIL} /> };
-      const a = useSum ? apprRowsSum(sum!.queue, isAdmin ? sum!.orgLate : null) : apprRows(q!, orgLateDocs, apprDay, isAdmin && st ? st.late : 0);
+      const a = useSum ? apprRowsSum(sum!.queue, isAdmin ? sum!.orgLate : null) : apprRows(q!, orgLateDocs, apprDay, isAdmin && st ? st.late : 0, orgSla);
       // Admin 집계를 읽지 못하면 기관 전체 기한 넘김은 모른다 — ‘없습니다’ 대신 안내, 읽은 내 차례는 그대로(TP4107-07)
       const orgFail = !useSum && isAdmin && !st && stats.isError ? <Fail text={ORG_LATE_FAIL} /> : null;
       if (!a.rows.length) return { n: 0, el: orgFail ?? <div className="ok-line">내 차례 결재와 기한 넘긴 결재가 없습니다.</div> };
@@ -688,7 +690,7 @@ export function HomePage() {
   };
 
   // 결재 흐름 — 볼 수 있는 목록을 결재 날짜로 센다(평균 머문 일, TP4107-R05). 목록을 못 읽었으면 홈 집계 flow로(BH-home-038 · 039, TP5006-01)
-  const flowOf = (): { bars: FlowBar[]; worst: FlowBar | null } | null => (allList ? flowBars(allList, apprDay, st?.slaDays ?? 3) : sum?.flow ? flowFromSummary(sum.flow) : null);
+  const flowOf = (): { bars: FlowBar[]; worst: FlowBar | null } | null => (allList ? flowBars(allList, apprDay, orgSla) : sum?.flow ? flowFromSummary(sum.flow) : null);
   const flowBody = (): ReactNode => {
     if (allDocs.isPending && allDocs.fetchStatus !== 'idle') return <Busy />;
     if (!allList && !sum?.flow && summary.isPending && summary.fetchStatus !== 'idle') return <Busy />;
