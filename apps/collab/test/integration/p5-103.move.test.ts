@@ -9,7 +9,7 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import * as Y from 'yjs';
 import { COLLAB_RPC_PREFIX, defaultCheckPolicy } from '@neodb/domain';
 import {
-  ALL_VIEW, SCHEMA_VER, addEntity, addRelation, applyAutoLayout, createDoc, docName, entitiesMap, importRefCopies, isLive, movePath, setPositions,
+  ALL_VIEW, SCHEMA_VER, addEntity, addRelation, applyAutoLayout, createDoc, docName, entitiesMap, importRefCopies, isLive, movePath, relationsMap, setPositions,
   type RefSource,
 } from '@neodb/model-doc';
 import { moveInKind } from '../../src/batch/kinds/move.js';
@@ -28,7 +28,13 @@ describe('통합: 엔터티 영역 이동 · 참조 가져오기 · 자동 배�
   const clients: TestClient[] = [];
   /** 시험 전용 걸쇠 — 대상 넣기(move_in)의 업무 단계에서 기다린다(원본 빼기는 커밋된 뒤 · 대상 커밋 전 — 이동 중) */
   let latch: Promise<void> | null = null;
-  const latchedIn: BatchKindHandler = { ...moveInKind, async businessTx(tx, req, ctx) { await moveInKind.businessTx(tx, req, ctx); if (latch) await latch; } };
+  /** 시험 전용 — 원본 빼기가 커밋된 뒤 대상 넣기 트랜잭션 전에 한 번 부른다(수정 1 TP5103-01: 권한 회수 · 판 고정을 그 사이에) */
+  let beforeIn: (() => Promise<void>) | null = null;
+  const latchedIn: BatchKindHandler = {
+    ...moveInKind,
+    async prepare() { const f = beforeIn; beforeIn = null; if (f) await f(); return undefined; },
+    async businessTx(tx, req, ctx) { await moveInKind.businessTx(tx, req, ctx); if (latch) await latch; },
+  };
   const open = async (areaId: string, who = 'mod') => { const c = await TestClient.open({ url: srv.url, name: docName(areaId, 1), cookie: w.tok[who] }); clients.push(c); return c; };
   const lastSeq = async (areaId: string) => Number((await w.sql<{ s: string | null }>(`select max(seq) as s from model.ydoc_updates where area_id = $1 and ver = 1`, [areaId]))[0]!.s ?? 0);
   const count = async (t: string, where: string, p: unknown[]) => Number((await w.sql<{ n: string }>(`select count(*) as n from ${t} where ${where}`, p))[0]!.n);
@@ -139,6 +145,99 @@ describe('통합: 엔터티 영역 이동 · 참조 가져오기 · 자동 배�
     await waitFor(() => isLive(entitiesMap(a.doc).get('e-cust')), 10_000, '원본 되돌림');
     expect(await count('model.change_batches', `kind = 'move' and area_id = $1`, [src])).toBe(2); // 빼기 + 되돌리기
     expect(await count('model.change_batches', `kind = 'move' and area_id = $1`, [tgt])).toBe(0);
+  });
+
+  /* ---------- 수정 1(리뷰 1 TP5103-01 ~ 04) ---------- */
+  const bumpRev = (d: number) => w.sql(`update iam.users set sess_rev = sess_rev + $1 where id = 'mod'`, [d]);
+  const freeze = (area: string, key: string) => w.sql(`update model.model_versions set frozen_seq = 0, frozen_hash = $2, frozen_at = now(), frozen_by = 'mod', freeze_key = $3, freeze_expires_at = now() + interval '1 hour'
+    where area_id = $1 and ver = 1`, [area, 'b'.repeat(64), key]);
+
+  it('[ERD-06] TP5103-01 빼기 뒤 실행자 권한이 회수되면 대상 넣기는 403 — 원본은 시스템 복구로 되돌려 엔터티 · 관계가 원본에 그대로', async () => {
+    const { src, tgt } = await pair();
+    const a = await open(src, 'mod2');
+    beforeIn = () => bumpRev(1).then(() => undefined);
+    let r;
+    try {
+      r = await post(await moveBody(src, tgt));
+    } finally {
+      beforeIn = null;
+      await bumpRev(-1);
+    }
+    expect(r.status, JSON.stringify(r.body)).toBe(403);
+    expect(r.body).toMatchObject({ code: 'revoked', step: 'in', reverted: true });
+    await waitFor(() => isLive(entitiesMap(a.doc).get('e-cust')), 10_000, '원본 되돌림');
+    expect(isLive(relationsMap(a.doc).get('r-co'))).toBe(true);
+    expect(await count('model.change_batches', `kind = 'move' and area_id = $1`, [src])).toBe(2); // 빼기 + 되돌리기
+    expect(await count('model.change_batches', `kind = 'move' and area_id = $1`, [tgt])).toBe(0);
+    await waitFor(() => a.of('moving').some((m) => !m.on), 10_000, '이동 막기 풂');
+  });
+
+  it('[ERD-06] TP5103-01 빼기 뒤 원본 · 대상 판이 고정되면 대상 넣기는 423 — 원본은 판 고정을 넘어 되돌려 엔터티가 원본에 그대로', async () => {
+    const { src, tgt } = await pair();
+    const a = await open(src, 'mod2');
+    beforeIn = async () => { await freeze(src, `k-src-${n}`); await freeze(tgt, `k-tgt-${n}`); };
+    const r = await post(await moveBody(src, tgt));
+    beforeIn = null;
+    expect(r.status, JSON.stringify(r.body)).toBe(423);
+    expect(r.body).toMatchObject({ code: 'locked', step: 'in', reverted: true });
+    await waitFor(() => isLive(entitiesMap(a.doc).get('e-cust')), 10_000, '원본 되돌림');
+    expect(isLive(relationsMap(a.doc).get('r-co'))).toBe(true);
+    expect(await count('model.change_batches', `kind = 'move' and area_id = $1`, [src])).toBe(2);
+  });
+
+  it('[ERD-06] TP5103-02 같은 키 재요청 — 본문(baseSeq · 대상)을 바꾸면 409 stale, 실행자 권한이 회수되면 재응답 전에 403', async () => {
+    const { src, tgt } = await pair();
+    const body = await moveBody(src, tgt);
+    expect((await post(body)).status).toBe(200);
+    const r1 = await post({ ...body, from: { ...body.from, baseSeq: body.from.baseSeq + 1 } });
+    expect(r1.status, JSON.stringify(r1.body)).toBe(409);
+    expect(r1.body).toMatchObject({ code: 'stale', step: 'out' });
+    expect(String(r1.body!.message)).toMatch(/^request_key_reused/);
+    const other = await pair();
+    const r2 = await post({ ...body, to: { areaId: other.tgt, ver: 1 } });
+    expect(r2.status).toBe(409);
+    await bumpRev(1);
+    try {
+      const r3 = await post(body);
+      expect(r3.status, JSON.stringify(r3.body)).toBe(403);
+      expect(r3.body).toMatchObject({ code: 'revoked', step: 'out' });
+    } finally {
+      await bumpRev(-1);
+    }
+    expect(await count('model.change_batches', `kind = 'move' and area_id = any($1::uuid[])`, [[src, tgt, other.tgt]])).toBe(2);
+  });
+
+  it('[ERD-06] TP5103-03 이동 중 대상 참조 사본의 좌표 · 그 사본에 새로 잇는 관계, 원본의 좌표는 reject moving(양쪽 문서)', async () => {
+    const { src, tgt } = await pair();
+    const a = await open(src), b1 = await open(tgt, 'mod2'), b2 = await open(tgt, 'mod3');
+    // 원본 빼기 커밋 뒤 · 대상 넣기 시작 전(대상 쓰기 문이 아직 열림 — 넣기 묶음 중이면 사용자 쓰기는 문 앞에서 기다린다)
+    beforeIn = async () => {
+      await waitFor(() => b1.of('moving').some((m) => m.on) && a.of('moving').some((m) => m.on), 10_000, '이동 중 알림');
+      b1.doc.transact(() => { setPositions(b1.doc, ALL_VIEW, new Map([['e-cust', { x: 77, y: 77 }]])); });
+      b2.doc.transact(() => { addRelation(b2.doc, { id: 'r-pc', from: 'e-cust', to: 'e-pay', kind: 'nonid' }); });
+      a.doc.transact(() => { setPositions(a.doc, ALL_VIEW, new Map([['e-cust', { x: 55, y: 55 }]])); });
+      await waitFor(() => b1.of('reject').length > 0, 10_000, '대상 좌표 거부');
+      await waitFor(() => b2.of('reject').length > 0, 10_000, '대상 새 관계 거부');
+      await waitFor(() => a.of('reject').length > 0, 10_000, '원본 좌표 거부');
+    };
+    const r = await post(await moveBody(src, tgt));
+    beforeIn = null;
+    expect(r.status, JSON.stringify(r.body)).toBe(200);
+    for (const c of [b1, b2, a]) expect(c.of('reject')[0]).toMatchObject({ reason: 'moving' });
+    expect(await count('model.item_changes', `area_id = $1 and item_key = 'r-pc'`, [tgt])).toBe(0);
+  });
+
+  it('[ERD-06] TP5103-04 다른 시스템 영역으로는 collab도 거절 — 400 bad_request(other_system · step out) · 원본 그대로', async () => {
+    const { src } = await pair();
+    const fin = await w.newArea('FIN', `이동타시스템${++n}`);
+    await seed(fin, createDoc({ systemCode: 'FIN', area: fin, ver: 1 }));
+    const before = await lastSeq(src);
+    const r = await post(await moveBody(src, fin));
+    expect(r.status, JSON.stringify(r.body)).toBe(400);
+    expect(r.body).toMatchObject({ code: 'bad_request', step: 'out', reverted: false });
+    expect(String(r.body!.message)).toMatch(/^other_system/);
+    expect(await lastSeq(src)).toBe(before);
+    expect(await count('model.change_batches', `area_id = any($1::uuid[])`, [[src, fin]])).toBe(0);
   });
 
   /** 확정본 v1이 있는 원본 영역(엔터티 e-src) */

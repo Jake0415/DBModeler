@@ -42,9 +42,13 @@ export const isMoveKind = (k: unknown): k is MoveKind => (MOVE_KINDS as readonly
 /** 이동 막기 기한 기본(ms) — COLLAB_MOVE_HOLD_MS. ② · ③이 오지 않아도(api 중단) 이만큼 지나면 풀린다 */
 export const MOVE_HOLD_MS_DEFAULT = 60_000;
 export interface MoveDocRef { areaId: string; ver: number }
-export interface MoveOutPayload { moveKey: string; entityId: string; target: MoveDocRef }
+/**
+ * fp(선택 · 수정 1 TP5103-02) = 이동 요청 본문 지문(sha256 hex 64자 — from{areaId · ver · baseSeq} · to{areaId · ver} · entityId · 실행자). collab이 change_batches.file_hash에 남기고,
+ * 같은 요청 키의 재요청인데 지문(또는 실행자)이 다르면 409 stale(request_key_reused)로 거절한다.
+ */
+export interface MoveOutPayload { moveKey: string; entityId: string; target: MoveDocRef; fp?: string }
 /** outBatchId = ① 응답의 changeBatchId(원본에서 뺄 때의 grp) */
-export interface MoveInPayload { moveKey: string; entityId: string; source: MoveDocRef; outBatchId: string }
+export interface MoveInPayload { moveKey: string; entityId: string; source: MoveDocRef; outBatchId: string; fp?: string }
 export interface MoveRevertPayload { moveKey: string; entityId: string; outBatchId: string }
 /** from = 원본 영역 · 원본 엔터티 id, to = 대상 영역 · 대상에서의 엔터티 id(② 응답 createdIds[0]) */
 export interface MoveFollowPayload { moveKey: string; from: { areaId: string; entityId: string }; to: { areaId: string; entityId: string } }
@@ -264,12 +268,14 @@ function bulkOk(o: O): boolean {
 }
 
 const MOVE_KEY = /^[A-Za-z0-9_-]{8,128}$/;
+const MOVE_FP = /^[0-9a-f]{64}$/;
 const docRef = (v: unknown): boolean => { const d = obj(v); return !!d && isStr(d.areaId) && UUID.test(d.areaId) && posInt(d.ver); };
 const areaEnt = (v: unknown): boolean => { const d = obj(v); return !!d && isStr(d.areaId) && UUID.test(d.areaId) && isStr(d.entityId, 200); };
 function moveOk(kind: MoveKind, o: O): boolean {
   if (!isStr(o.moveKey) || !MOVE_KEY.test(o.moveKey)) return false;
   if (kind === 'move_follow') return areaEnt(o.from) && areaEnt(o.to);
   if (!isStr(o.entityId, 200)) return false;
+  if ((kind === 'move_out' || kind === 'move_in') && o.fp !== undefined && !(isStr(o.fp) && MOVE_FP.test(o.fp))) return false;
   if (kind === 'move_out') return docRef(o.target);
   const out = isStr(o.outBatchId) && UUID.test(o.outBatchId);
   return kind === 'move_in' ? out && docRef(o.source) : out;

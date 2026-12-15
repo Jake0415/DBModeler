@@ -63,6 +63,12 @@ export interface BatchKindHandler {
   /** (선택 · T-P5-103 move_out) baseSeq가 문서의 지금 순번과 다르면 409 stale(원본 저장 확인 — 관련 없는 편집이라도) */
   strictBaseSeq?: boolean;
   /**
+   * (선택 · T-P5-103 수정 1 TP5103-01 — move_revert만) 시스템 복구 — 실행자 재검사(권한 · 세션)와 판 고정(확정 신청 고정 — DB 칸 · 메모리 고정)을 보지 않는다.
+   * 이미 커밋된 같은 이동 키의 빼기 묶음을 되살리는 일이라(check가 그 묶음 · 영역을 DB로 확인) 빼기 뒤 권한이 회수되거나 판이 고정돼도 엔터티를 잃지 않게.
+   * 업무 상태(edit 아님 · 확정 · 삭제)는 그대로 본다.
+   */
+  systemRecovery?: boolean;
+  /**
    * (선택 · T-P5-103) build 전에 읽을 다른 문서 — 공통 흐름이 적재(또는 적재된 것)한 상태의 복제를 build의 prepared.docs로 넘긴다(문서 이름 → Y.Doc).
    * 없는 영역 · 버전은 빠진다(처리기가 not_found로 답한다).
    */

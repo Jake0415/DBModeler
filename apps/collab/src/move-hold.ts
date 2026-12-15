@@ -4,6 +4,39 @@
 // 지우는 편집이 이동과 엇갈리지 않게. 막기는 이 프로세스 메모리(문서마다 쓰기 주인은 collab 하나)이고 기한(COLLAB_MOVE_HOLD_MS)이 지나면 저절로 풀린다
 // (api가 move_in · move_revert를 보내지 못하고 멈춘 경우 — 원본은 빠진 채, 대상은 그대로: api가 결과 불명을 DB로 확인해 다시 보낸다).
 
+import * as Y from 'yjs';
+import { relationsMap, viewsMap } from '@neodb/model-doc';
+
+type AnyType = Y.AbstractType<unknown>;
+
+/**
+ * (수정 1 TP5103-03) 트랜잭션이 건드린 엔터티 — 항목 키(itemKeysOfTransaction)는 좌표를 보기 id로, 새 관계를 관계 id로만 센다.
+ * 이동 막기는 엔터티 단위라 ① 보기 좌표(pos 맵의 엔터티 id — 보기나 pos 맵을 새로 만들었으면 그 안의 모든 좌표) ② 바뀐 관계(keys 가운데 관계 id)의 양 끝 엔터티를 더한다.
+ * 관계 끝은 트랜잭션을 적용한 문서 기준(새로 잇는 관계 · 끝을 바꾼 관계 모두).
+ */
+export function moveTouchedEntities(tr: Y.Transaction, keys: readonly string[]): string[] {
+  const views = viewsMap(tr.doc) as unknown as AnyType, rels = relationsMap(tr.doc);
+  const out = new Set<string>();
+  const addPos = (v: unknown): void => {
+    const pos = v instanceof Y.Map ? v.get('pos') : undefined;
+    if (pos instanceof Y.Map) pos.forEach((_p, id) => out.add(id));
+  };
+  const parentOf = (t: AnyType): unknown => t._item?.parent ?? null;
+  for (const [type, subs] of tr.changed as Map<AnyType, Set<string | null>>) {
+    if (type === views) { for (const k of subs) if (k !== null) addPos((views as unknown as Y.Map<unknown>).get(k)); continue; }
+    // 보기 맵 안의 pos 칸을 통째로 넣음
+    if (parentOf(type) === views) { if (subs.has('pos')) addPos(type); continue; }
+    // pos 맵의 좌표 칸
+    if (type._item?.parentSub === 'pos' && parentOf(parentOf(type) as AnyType) === views) for (const k of subs) if (k !== null) out.add(k);
+  }
+  for (const k of keys) {
+    const r = rels.get(k);
+    if (!(r instanceof Y.Map)) continue;
+    for (const end of ['from', 'to']) { const v = r.get(end); if (typeof v === 'string') out.add(v); }
+  }
+  return [...out];
+}
+
 /** 막는 문서 하나 — name = 문서 이름(model:<영역>:<버전>), entity = 그 문서에서의 엔터티 id, keys = 막을 항목 키(엔터티 · 속성 · 관계 id) */
 export interface MoveHoldDoc { name: string; entity: string; keys: readonly string[] }
 

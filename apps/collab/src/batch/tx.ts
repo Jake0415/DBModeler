@@ -95,7 +95,8 @@ export async function runBatchTx(o: BatchTxInput): Promise<BatchTxResult> {
     await step();
     await tx.execute(sql`select id from iam.users where id = ${req.actor.id} for share`);
     const [u] = rowsOf<Record<string, unknown>>(await tx.execute(sql`select ${sql.raw(USER_COLUMNS)} from iam.users u where u.id = ${req.actor.id}`));
-    const verdict = judgeBatchActor(u ? userFromRow(u) : null, req.actor.sessRev, a0.system_code, todayStr());
+    // 시스템 복구(move_revert — TP5103-01)는 실행자를 다시 보지 않는다: 빼기 뒤 권한이 회수돼도 원본을 되살린다(감사 · 기록의 실행자는 그대로)
+    const verdict = o.handler.systemRecovery ? null : judgeBatchActor(u ? userFromRow(u) : null, req.actor.sessRev, a0.system_code, todayStr());
     if (verdict) throw new BatchError(verdict);
     await step();
     const [area] = rowsOf<{ deleted_at: Date | null }>(await tx.execute(sql`select deleted_at from catalog.areas where id = ${areaId} for share`));
@@ -107,7 +108,7 @@ export async function runBatchTx(o: BatchTxInput): Promise<BatchTxResult> {
     const v = await lockVersion(tx, areaId, ver);
     if (!v) throw new BatchError('not_found');
     if (v.state === 'confirmed') throw new BatchError('confirmed');
-    if (v.state !== 'edit' || v.frozen) throw new BatchError('locked');
+    if (v.state !== 'edit' || (v.frozen && !o.handler.systemRecovery)) throw new BatchError('locked');
 
     // 같은 requestKey의 첫 결과(멱등 — DB 근거)
     await step();

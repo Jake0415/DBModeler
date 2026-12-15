@@ -1,6 +1,6 @@
 // 이동 요청 하나(D-161 — api 포트 MODEL_MOVE_PORT) → 두 문서 반영(T-P5-103 · ERD-06). 경로 POST {COLLAB_RPC_PREFIX}/moves.
 // 순서: ① move_out(원본 — baseSeq 엄격 · 커밋 뒤 두 문서 막기) → ② move_in(대상 — 커밋 뒤 막기 풂).
-// ②가 실패하면 ③ move_revert(원본 — 그 grp만 되살림 · 막기 풂)를 하고 ②의 실패를 돌려준다(reverted: true). ③이 stale이면(②가 실은 커밋됨 —
+// ②가 실패하면 ③ move_revert(원본 — 그 grp만 되살림 · 막기 풂 · 시스템 복구라 빼기 뒤 권한 회수 · 판 고정에도 · 503이면 몇 번 더)를 하고 ②의 실패를 돌려준다(reverted: true). ③이 stale이면(②가 실은 커밋됨 —
 // 결과 불명 뒤) ②를 같은 키로 다시 보내 재응답을 받는다. 각 단계는 같은 공통 흐름(runBatch — 실행자 · 버전 재검사 · 한 DB 트랜잭션 · 멱등 · 감사)을 지난다.
 // 멱등: 단계 요청 키 = moveRequestKey(단계, moveKey), moveKey = sha256(api requestKey) 앞 32자 — 같은 요청을 다시 보내면 두 단계 모두 재응답.
 import { createHash } from 'node:crypto';
@@ -14,6 +14,18 @@ import { runBatch, type BatchDeps } from './run.js';
 
 /** api 요청 키 → 단계 묶음의 이동 키(형식 [0-9a-f]{32}) */
 export const moveKeyFor = (requestKey: string): string => createHash('sha256').update(requestKey).digest('hex').slice(0, 32);
+
+/**
+ * (수정 1 TP5103-02) 이동 요청 본문 지문 — from{areaId · ver · baseSeq} · to{areaId · ver} · entityId · 실행자 id(sha256 hex 64자).
+ * 두 단계 payload.fp로 보내 change_batches.file_hash에 남고, 같은 키 재요청의 지문이 다르면 409 stale(request_key_reused).
+ */
+export function moveFingerprint(m: Pick<MoveRequest, 'from' | 'to' | 'entityId' | 'actor'>): string {
+  const canon = JSON.stringify([m.from.areaId, m.from.ver, m.from.baseSeq, m.to.areaId, m.to.ver, m.entityId, m.actor.id]);
+  return createHash('sha256').update(canon).digest('hex');
+}
+
+/** (수정 1 TP5103-01) 원본 되돌리기 시도 횟수 — 잠시 실패(503)면 다시. 되돌리기 전에는 이동 막기를 풀지 않는다(막기는 되돌리기 커밋 뒤에만 풂) */
+const REVERT_TRIES = 3;
 
 type Step = typeof runBatch;
 
@@ -35,16 +47,21 @@ export async function runMove(deps: BatchDeps, body: unknown, requestId: string 
   if (!m) return { status: BATCH_HTTP.bad_request, body: { code: 'bad_request', message: '이동 요청 형식이 계약(D-161 MoveRequest)과 다릅니다' } };
   if (m.from.areaId === m.to.areaId) return { status: BATCH_HTTP.bad_request, body: { code: 'bad_request', message: 'same_area — 같은 업무 영역으로는 옮길 수 없습니다' } };
   const key = moveKeyFor(m.requestKey);
-  const outP: MoveOutPayload = { moveKey: key, entityId: m.entityId, target: { areaId: m.to.areaId, ver: m.to.ver } };
+  const fp = moveFingerprint(m);
+  const outP: MoveOutPayload = { moveKey: key, entityId: m.entityId, target: { areaId: m.to.areaId, ver: m.to.ver }, fp };
   const out = await run(deps, m.from.areaId, m.from.ver, stepReq(m, 'move_out', m.from.baseSeq, outP, 'source'), requestId);
   if (out.status !== 200) return failOf(out, { step: 'out', reverted: false });
   const outR = parseBatchReply(out.body)!;
-  const inP: MoveInPayload = { moveKey: key, entityId: m.entityId, source: { areaId: m.from.areaId, ver: m.from.ver }, outBatchId: outR.changeBatchId };
+  const inP: MoveInPayload = { moveKey: key, entityId: m.entityId, source: { areaId: m.from.areaId, ver: m.from.ver }, outBatchId: outR.changeBatchId, fp };
   const sendIn = () => run(deps, m.to.areaId, m.to.ver, stepReq(m, 'move_in', 0, inP, 'target'), requestId);
   let inn = await sendIn();
   if (inn.status !== 200) {
     const rvP: MoveRevertPayload = { moveKey: key, entityId: m.entityId, outBatchId: outR.changeBatchId };
-    const rv = await run(deps, m.from.areaId, m.from.ver, stepReq(m, 'move_revert', 0, rvP, 'source'), requestId);
+    // 되돌리기는 시스템 복구(실행자 · 판 고정을 보지 않음 — kinds/move.ts) · 잠시 실패(503)면 다시 시도
+    let rv = await run(deps, m.from.areaId, m.from.ver, stepReq(m, 'move_revert', 0, rvP, 'source'), requestId);
+    for (let i = 1; i < REVERT_TRIES && rv.status === BATCH_HTTP.unavailable; i++) {
+      rv = await run(deps, m.from.areaId, m.from.ver, stepReq(m, 'move_revert', 0, rvP, 'source'), requestId);
+    }
     if (rv.status === 200) { deps.log(`[collab] 이동 ${key} — 대상 실패(${inn.status}) → 원본 되돌림`); return failOf(inn, { step: 'in', reverted: true }); }
     // 되돌리기가 stale = 대상 넣기가 이미 커밋됐다(결과 불명 뒤) — 같은 키로 재응답을 받는다
     if (rv.status === BATCH_HTTP.stale) inn = await sendIn();

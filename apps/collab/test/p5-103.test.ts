@@ -15,9 +15,9 @@ import { refWants } from '../src/ref-source.js';
 import { Store } from '../src/store.js';
 import { applyMoveHold, notifyMoveHold } from '../src/batch/run.js';
 import { defaultBatchKinds } from '../src/batch/kinds/index.js';
-import { MOVE_BATCH_KINDS, moveFollowKind, moveInKind, moveKeyOf, moveOutKind, moveRevertKind } from '../src/batch/kinds/move.js';
+import { MOVE_BATCH_KINDS, moveFollowKind, moveInKind, moveKeyOf, moveOutKind, moveRevertKind, replayMove } from '../src/batch/kinds/move.js';
 import { BatchError, type BatchCtx } from '../src/batch/types.js';
-import { moveKeyFor, runMove } from '../src/batch/move-run.js';
+import { moveFingerprint, moveKeyFor, runMove } from '../src/batch/move-run.js';
 import { importDdlKind } from '../src/batch/kinds/import-ddl.js';
 
 const SRC = '00000000-0000-4000-8000-0000000000a1';
@@ -234,20 +234,23 @@ describe('[ERD-06] 이동 묶음 처리기 build — 두 문서 순서 · 막기
   });
 });
 
+/** 가짜 tx — 요청 키 → change_batches 행(id · area_id …). replyOf 조회(seq_from …)도 같은 표에서 · catalog.areas = 영역 → 시스템(수정 1 TP5103-04) */
+const ALL_HR: Record<string, string> = { [SRC]: 'HR', [TGT]: 'HR', [OTH]: 'HR' };
+const txOf = (rows: Record<string, Record<string, unknown> & { id: string; area_id: string }>, systems: Record<string, string> = ALL_HR) => ({
+  execute: async (q: unknown) => {
+    const text = JSON.stringify(q);
+    if (text.includes('catalog.areas')) return { rows: Object.entries(systems).filter(([id]) => text.includes(id)).map(([id, system_code]) => ({ id, system_code })) };
+    const key = Object.keys(rows).find((k) => text.includes(k));
+    if (text.includes('seq_from')) {
+      const id = Object.values(rows).find((r) => text.includes(r.id))?.id;
+      return { rows: id ? [{ id, seq_from: '5', seq_to: '5', created_ids: [], linked_rel_ids: [] }] : [] };
+    }
+    return { rows: key ? [rows[key]] : [] };
+  },
+}) as unknown as Parameters<NonNullable<typeof moveInKind.check>>[0];
+
 describe('[ERD-06] 이동 묶음 처리기 check · replay — 단계 순서(DB 근거)', () => {
-  /** 가짜 tx — 요청 키 → change_batches 행(id · area_id). replyOf 조회(seq_from …)도 같은 표에서 */
-  const txOf = (rows: Record<string, { id: string; area_id: string }>) => ({
-    execute: async (q: unknown) => {
-      const text = JSON.stringify(q);
-      const key = Object.keys(rows).find((k) => text.includes(k));
-      if (text.includes('seq_from')) {
-        const id = Object.values(rows).find((r) => text.includes(r.id))?.id;
-        return { rows: id ? [{ id, seq_from: '5', seq_to: '5', created_ids: [], linked_rel_ids: [] }] : [] };
-      }
-      return { rows: key ? [rows[key]] : [] };
-    },
-  }) as unknown as Parameters<NonNullable<typeof moveInKind.check>>[0];
-  const k = (kind: 'move_out' | 'move_in' | 'move_revert') => moveRequestKey(kind, KEY);
+  const k =(kind: 'move_out' | 'move_in' | 'move_revert') => moveRequestKey(kind, KEY);
   const inReq = req('move_in', { moveKey: KEY, entityId: 'e-cust', source: { areaId: SRC, ver: 1 }, outBatchId: OUT });
   const rvReq = req('move_revert', { moveKey: KEY, entityId: 'e-cust', outBatchId: OUT });
   const flReq = req('move_follow', { moveKey: KEY, from: { areaId: SRC, entityId: 'e' }, to: { areaId: TGT, entityId: 'e' } }, moveRequestKey('move_follow', KEY, OTH));
@@ -266,15 +269,87 @@ describe('[ERD-06] 이동 묶음 처리기 check · replay — 단계 순서(DB 
     await rejectsCode(moveRevertKind.check(txOf({ [k('move_out')]: { id: OUT, area_id: SRC }, [k('move_in')]: { id: 'i', area_id: TGT } }), rvReq, ctxOf(SRC)), 'stale');
     await expect(moveFollowKind.check(txOf({ [k('move_in')]: { id: 'i', area_id: TGT } }), flReq, ctxOf(OTH))).resolves.toBeUndefined();
     await rejectsCode(moveFollowKind.check(txOf({}), flReq, ctxOf(OTH)), 'stale');
-    await expect(moveOutKind.check(txOf({}), inReq, ctxOf(SRC))).resolves.toBeUndefined();
+    await expect(moveOutKind.check(txOf({}), req('move_out', { moveKey: KEY, entityId: 'e-cust', target: { areaId: TGT, ver: 1 } }), ctxOf(SRC))).resolves.toBeUndefined();
     await expect(moveOutKind.businessTx(txOf({}), inReq, { ...ctxOf(SRC), seqFrom: 1, seqTo: 1 })).resolves.toBeUndefined();
   });
 
   it('[ERD-06] replay — 같은 요청 키의 change_batches(kind move) 행이 있으면 그 결과(replayed), 없으면 null', async () => {
     const outReq = req('move_out', { moveKey: KEY, entityId: 'e-cust', target: { areaId: TGT, ver: 1 } });
     await expect(moveOutKind.replay(txOf({}), outReq)).resolves.toBeNull();
-    await expect(moveOutKind.replay(txOf({ [k('move_out')]: { id: OUT, area_id: SRC } }), outReq)).resolves.toMatchObject({ changeBatchId: OUT, seqFrom: 5, replayed: true });
+    await expect(replayMove(txOf({ [k('move_out')]: { id: OUT, area_id: SRC, by: 'mod', file_hash: null } }), outReq, async () => null)).resolves.toMatchObject({ changeBatchId: OUT, seqFrom: 5, replayed: true });
     for (const h of [moveInKind, moveRevertKind, moveFollowKind]) await expect(h.replay(txOf({}), outReq)).resolves.toBeNull();
+  });
+});
+
+/* ---------------- 수정 1(리뷰 1 TP5103-01 ~ 04) ---------------- */
+describe('[ERD-06] 수정 1 — 복구 경로 · 재응답 묶기 · 이동 중 막기 범위 · 같은 시스템', () => {
+  const k = (kind: 'move_out' | 'move_in') => moveRequestKey(kind, KEY);
+  const rejectsCode = async (p: Promise<unknown>, code: string, msg?: RegExp) => {
+    const e = await p.then(() => null, (x: unknown) => x);
+    expect(e).toBeInstanceOf(BatchError);
+    expect((e as BatchError).code).toBe(code);
+    if (msg) expect((e as BatchError).message).toMatch(msg);
+  };
+  const FP = 'f'.repeat(64);
+  const outReq = req('move_out', { moveKey: KEY, entityId: 'e-cust', target: { areaId: TGT, ver: 1 }, fp: FP });
+  const inReq = req('move_in', { moveKey: KEY, entityId: 'e-cust', source: { areaId: SRC, ver: 1 }, outBatchId: OUT, fp: FP });
+
+  it('[ERD-06] TP5103-01 move_revert는 시스템 복구 — 실행자 · 판 고정을 다시 보지 않는 종류(이동 키에 묶인 빼기 묶음이 있을 때만)', async () => {
+    expect(moveRevertKind.systemRecovery).toBe(true);
+    for (const h of [moveOutKind, moveInKind, moveFollowKind]) expect(h.systemRecovery).toBeFalsy();
+    // 복구 재응답은 실행자를 보지 않는다(권한이 회수된 뒤에도 같은 키로 결과를 받는다)
+    const rv = req('move_revert', { moveKey: KEY, entityId: 'e-cust', outBatchId: OUT });
+    await expect(moveRevertKind.replay(txOf({ [moveRequestKey('move_revert', KEY)]: { id: OUT, area_id: SRC, by: 'mod', file_hash: null } }), rv)).resolves.toMatchObject({ replayed: true });
+  });
+
+  it('[ERD-06] TP5103-02 재응답 — 실행자 재검사(원래 묶음 영역의 시스템 · 거부면 403) 뒤, 같은 키에 본문 지문 · 실행자가 다르면 409 stale', async () => {
+    const row = { id: OUT, area_id: SRC, by: 'mod', file_hash: FP };
+    const ok = async () => null;
+    await expect(replayMove(txOf({ [k('move_out')]: row }), outReq, ok)).resolves.toMatchObject({ changeBatchId: OUT, replayed: true });
+    await rejectsCode(replayMove(txOf({ [k('move_out')]: row }), outReq, async () => 'forbidden'), 'forbidden');
+    await rejectsCode(replayMove(txOf({ [k('move_out')]: row }), outReq, async () => 'revoked'), 'revoked');
+    await rejectsCode(replayMove(txOf({ [k('move_out')]: { ...row, file_hash: 'e'.repeat(64) } }), outReq, ok), 'stale', /^request_key_reused/);
+    await rejectsCode(replayMove(txOf({ [k('move_out')]: { ...row, by: 'mod2' } }), outReq, ok), 'stale', /^request_key_reused/);
+    await rejectsCode(replayMove(txOf({ [k('move_in')]: { ...row, area_id: TGT, file_hash: 'e'.repeat(64) } }), inReq, ok), 'stale');
+    const seen: string[] = [];
+    await replayMove(txOf({ [k('move_in')]: { ...row, area_id: TGT } }), inReq, async (_q, area) => { seen.push(area); return null; });
+    expect(seen).toEqual([TGT]);
+    await expect(replayMove(txOf({}), outReq, async () => 'forbidden')).resolves.toBeNull(); // 첫 요청은 공통 흐름이 트랜잭션에서 본다
+    // 처리기 replay도 같은 길(기본 판정 = DB의 실행자 — 없으면 revoked)
+    await rejectsCode(moveOutKind.replay(txOf({ [k('move_out')]: row }), outReq), 'revoked');
+    // build는 지문을 change_batches.file_hash로 남긴다
+    expect(moveOutKind.build(srcDoc(), outReq, ctxOf(SRC), docs([TGT, tgtDoc(true)])).fileHash).toBe(FP);
+    const s = srcDoc();
+    moveOutEntity(s, 'e-cust', { by: 'mod', grp: OUT, at: '2026-12-15T00:00:00.000Z' });
+    expect(moveInKind.build(tgtDoc(true), inReq, ctxOf(TGT, 'c'), docs([SRC, s])).fileHash).toBe(FP);
+  });
+
+  it('[ERD-06] TP5103-04 move_out · move_in check — 두 영역의 시스템이 다르면 400 other_system(원본을 바꾸기 전), 대상 영역이 없으면 404', async () => {
+    await expect(moveOutKind.check(txOf({}), outReq, ctxOf(SRC))).resolves.toBeUndefined();
+    await rejectsCode(moveOutKind.check(txOf({}, { [SRC]: 'HR', [TGT]: 'FIN' }), outReq, ctxOf(SRC)), 'bad_request', /^other_system/);
+    await rejectsCode(moveOutKind.check(txOf({}, { [SRC]: 'HR' }), outReq, ctxOf(SRC)), 'not_found');
+    await rejectsCode(moveInKind.check(txOf({ [k('move_out')]: { id: OUT, area_id: SRC } }, { [SRC]: 'HR', [TGT]: 'FIN' }), inReq, ctxOf(TGT)), 'bad_request', /^other_system/);
+  });
+
+  it('[ERD-06] TP5103-03 이동 중 막기 — 대상 참조 사본의 좌표(보기) · 그 사본에 새로 잇는 관계, 원본의 좌표 · 새 관계도 moving · 다른 엔터티 좌표는 받는다', () => {
+    const holds = new MoveHolds(60_000);
+    const t = ctlOf(tgtDoc(true), TGT);
+    t.ctl.moveGuard = (keys) => holds.blocked(t.d.name, keys) !== null;
+    const s = ctlOf(srcDoc(), SRC);
+    s.ctl.moveGuard = (keys) => holds.blocked(s.d.name, keys) !== null;
+    holds.hold(KEY, [{ name: s.d.name, entity: 'e-cust', keys: ['e-cust', 'a-no', 'r-co'] }, { name: t.d.name, entity: 'e-cust', keys: ['e-cust', 'c-no'] }]);
+    const moving = { ok: false, reason: 'moving' };
+    // 대상 — 보기가 아직 없는 문서(보기를 새로 만들며 좌표) · 새 관계(양쪽 끝 어느 쪽이든)
+    expect(t.ctl.trial(t.update((c) => setPositions(c, ALL_VIEW, new Map([['e-cust', { x: 5, y: 5 }]]))))).toEqual(moving);
+    expect(t.ctl.trial(t.update((c) => addRelation(c, { id: 'r-new', from: 'e-cust', to: 'e-pay', kind: 'nonid' })))).toEqual(moving);
+    expect(t.ctl.trial(t.update((c) => addRelation(c, { id: 'r-new2', from: 'e-pay', to: 'e-cust', kind: 'nonid' })))).toEqual(moving);
+    expect(t.ctl.trial(t.update((c) => setPositions(c, ALL_VIEW, new Map([['e-pay', { x: 5, y: 5 }]]))))).toMatchObject({ ok: true, changed: true });
+    // 원본 — 있는 보기의 좌표 · 새 관계
+    expect(s.ctl.trial(s.update((c) => setPositions(c, ALL_VIEW, new Map([['e-cust', { x: 1, y: 1 }]]))))).toEqual(moving);
+    expect(s.ctl.trial(s.update((c) => addRelation(c, { id: 'r-new3', from: 'e-ord', to: 'e-cust', kind: 'nonid' })))).toEqual(moving);
+    expect(s.ctl.trial(s.update((c) => setPositions(c, ALL_VIEW, new Map([['e-ord', { x: 1, y: 1 }]]))))).toMatchObject({ ok: true, changed: true });
+    holds.release(KEY);
+    expect(t.ctl.trial(t.update((c) => setPositions(c, ALL_VIEW, new Map([['e-cust', { x: 5, y: 5 }]]))))).toMatchObject({ ok: true });
   });
 });
 
@@ -305,8 +380,10 @@ describe('[ERD-06] runMove — D-161 이동 요청 → move_out · move_in(실�
     const key = moveKeyFor('api-key-1');
     expect(key).toMatch(/^[0-9a-f]{32}$/);
     expect(calls.map((c) => [c.area, c.kind, c.key, c.baseSeq])).toEqual([[SRC, 'move_out', moveRequestKey('move_out', key), 7], [TGT, 'move_in', moveRequestKey('move_in', key), 0]]);
-    expect(calls[0]!.payload).toEqual({ moveKey: key, entityId: 'e-cust', target: { areaId: TGT, ver: 1 } });
-    expect(calls[1]!.payload).toEqual({ moveKey: key, entityId: 'e-cust', source: { areaId: SRC, ver: 1 }, outBatchId: OUT });
+    const fp = moveFingerprint(parseMoveRequest(body)!);
+    expect(fp).toMatch(/^[0-9a-f]{64}$/);
+    expect(calls[0]!.payload).toEqual({ moveKey: key, entityId: 'e-cust', target: { areaId: TGT, ver: 1 }, fp });
+    expect(calls[1]!.payload).toEqual({ moveKey: key, entityId: 'e-cust', source: { areaId: SRC, ver: 1 }, outBatchId: OUT, fp });
     expect(calls[0]!.after).toMatchObject({ side: 'source', step: 'out', requestKey: 'api-key-1' });
   });
 
@@ -324,8 +401,28 @@ describe('[ERD-06] runMove — D-161 이동 요청 → move_out · move_in(실�
     expect(a.calls[2]!.payload).toMatchObject({ outBatchId: OUT, entityId: 'e-cust' });
     const b = fake({ move_out: [reply(OUT)], move_in: [{ status: 503, body: { code: 'unavailable' } }, reply('77777777-7777-4777-8777-777777777777', ['e-cust'], true)], move_revert: [{ status: 409, body: { code: 'stale' } }] });
     expect((await runMove(deps, body, null, b.run)).status).toBe(200);
-    const c = fake({ move_out: [reply(OUT)], move_in: [{ status: 503, body: { code: 'unavailable' } }], move_revert: [{ status: 503, body: { code: 'unavailable' } }] });
+    const u503 = () => ({ status: 503, body: { code: 'unavailable' } });
+    const c = fake({ move_out: [reply(OUT)], move_in: [u503()], move_revert: [u503(), u503(), u503()] });
     expect(await runMove(deps, body, null, c.run)).toEqual({ status: 503, body: { code: 'unavailable', step: 'in', reverted: false } });
+    expect(c.calls.filter((x) => x.kind === 'move_revert')).toHaveLength(3); // TP5103-01 복구는 몇 번 더 시도한다
+  });
+
+  it('[ERD-06] TP5103-01 원본 되돌리기가 잠시 실패(503)해도 다시 시도해 되돌린다 — 복구 전에는 이동을 끝내지 않는다', async () => {
+    const d = fake({ move_out: [reply(OUT)], move_in: [{ status: 403, body: { code: 'revoked' } }], move_revert: [{ status: 503, body: { code: 'unavailable' } }, reply('66666666-6666-4666-8666-666666666666')] });
+    expect(await runMove(deps, body, null, d.run)).toEqual({ status: 403, body: { code: 'revoked', step: 'in', reverted: true } });
+    expect(d.calls.map((c) => c.kind)).toEqual(['move_out', 'move_in', 'move_revert', 'move_revert']);
+  });
+
+  it('[ERD-06] TP5103-02 본문 지문 — from(영역 · 판 · baseSeq) · to(영역 · 판) · entityId · 실행자가 하나라도 다르면 다른 값, 단계 묶음 형식도 받는다', () => {
+    const m = parseMoveRequest(body)!;
+    const fp = moveFingerprint(m);
+    expect(moveFingerprint(parseMoveRequest({ ...body, origin: { ip: '1.1.1.1', ua: null, requestId: 'x' } })!)).toBe(fp);
+    for (const v of [{ ...body, from: { ...body.from, baseSeq: 8 } }, { ...body, from: { ...body.from, ver: 2 } }, { ...body, to: { areaId: OTH, ver: 1 } }, { ...body, to: { ...body.to, ver: 2 } }, { ...body, entityId: 'e-ord' }, { ...body, actor: { ...body.actor, id: 'mod2' } }]) {
+      expect(moveFingerprint(parseMoveRequest(v)!)).not.toBe(fp);
+    }
+    const out = { ...req('move_out', { moveKey: moveKeyFor('k'), entityId: 'e', target: { areaId: TGT, ver: 1 }, fp }, moveRequestKey('move_out', moveKeyFor('k'))) };
+    expect(parseBatchRequest(out)).not.toBeNull();
+    expect(parseBatchRequest({ ...out, payload: { ...(out.payload as object), fp: 'x' } })).toBeNull();
   });
 
   it('[ERD-06] 형식 오류 · 같은 영역은 400(단계를 부르지 않음)', async () => {

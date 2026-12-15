@@ -18,6 +18,7 @@ import { canEdit } from './access.js';
 import type { CollabConfig } from './config.js';
 import { hasPending, incomplete } from './complete.js';
 import { RateGate } from './rate.js';
+import { moveTouchedEntities } from './move-hold.js';
 import { refWants, type RefWant } from './ref-source.js';
 import { WriteSection, type SectionStats } from './section.js';
 import { asContent } from './send-gate.js';
@@ -457,8 +458,13 @@ export class DocCtl implements VersionGate {
     const base = (this.baseline ??= structureBaseline(this.shadow));
     let changed = false;
     let keys: string[] = [];
+    let touched: string[] = [];
     const seen = (): void => { changed = true; };
-    const tx = (tr: Y.Transaction): void => { if (tr.origin === ORIGIN.trial) keys = itemKeysOfTransaction(tr); };
+    const tx = (tr: Y.Transaction): void => {
+      if (tr.origin !== ORIGIN.trial) return;
+      keys = itemKeysOfTransaction(tr);
+      if (this.moveGuard) touched = moveTouchedEntities(tr, keys); // TP5103-03 좌표 · 관계 끝의 엔터티
+    };
     this.shadow.on('update', seen);
     this.shadow.on('afterTransaction', tx);
     try {
@@ -472,8 +478,8 @@ export class DocCtl implements VersionGate {
     }
     if (hasPending(this.shadow)) { this.rebuildShadow(); return { ok: false, reason: 'incomplete' }; }
     if (!changed) return { ok: true, changed, keys, fix: [] };
-    // T-P5-103 영역 이동 중인 엔터티(속성 · 관계 포함)를 건드린 쓰기는 받지 않는다(move-hold.ts)
-    if (this.moveGuard?.(keys)) { this.rebuildShadow(); return { ok: false, reason: 'moving' }; }
+    // T-P5-103 영역 이동 중인 엔터티(속성 · 관계 포함)를 건드린 쓰기는 받지 않는다(move-hold.ts) — 항목 키 + 좌표 · 관계 끝의 엔터티(수정 1 TP5103-03)
+    if (this.moveGuard?.(touched.length ? [...keys, ...touched] : keys)) { this.rebuildShadow(); return { ok: false, reason: 'moving' }; }
     // T-P5-103 새 참조 사본(참조 가져오기)은 서버가 읽은 원본 확정본과 같을 때만(newRefs — 설정 COLLAB_CHECK_NEW_REFS) — 근거는 wants → refSources로 다시 판정
     const issues = newIssuesSince(base, this.shadow, { refSources, newRefs: this.cfg.checkNewRefs === true });
     const fix = new Set<string>();

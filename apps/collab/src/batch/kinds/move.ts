@@ -1,7 +1,8 @@
 // 종류 move_out · move_in · move_revert · move_follow — 엔터티 다른 영역으로 옮기기(T-P5-103 · ERD-06 · 101 계약 modelEntitiesMove).
 // 두 문서 순서(api 102가 차례로 부른다): ① move_out(원본) → ② move_in(대상) → 대상 실패면 ③ move_revert(원본) · 끝나면 ④ move_follow(다른 작업 중 영역마다).
-// 권한 · 상태 재검사는 공통 흐름(tx.ts — 실행자 model.edit · 버전 edit · 고정 아님)이 문서마다 한다(같은 시스템이라 두 영역 모두 같은 판정).
-// 멱등 = change_batches.request_key(moveRequestKey). 시점 체크포인트 종류는 before_bulk(전용 종류는 마이그레이션이 필요 — followups), 이름 ‘엔터티 영역 이동 전 …’.
+// 권한 · 상태 재검사는 공통 흐름(tx.ts — 실행자 model.edit · 버전 edit · 고정 아님)이 문서마다 한다(같은 시스템이라 두 영역 모두 같은 판정 — check가 같은 시스템을 확인).
+// 단 ③ move_revert는 시스템 복구(systemRecovery — 실행자 · 판 고정을 보지 않음, 이 이동 키의 빼기 묶음이 있을 때만)라 빼기 뒤 권한 회수 · 판 고정에도 원본을 되살린다(TP5103-01).
+// 멱등 = change_batches.request_key(moveRequestKey). ① · ② 재응답은 실행자를 다시 판정하고 본문 지문(file_hash)을 대조한다(replayMove — TP5103-02). 시점 체크포인트 종류는 before_bulk(전용 종류는 마이그레이션이 필요 — followups), 이름 ‘엔터티 영역 이동 전 …’.
 // 이동 막기: ① 커밋 뒤 원본 · 대상 두 문서의 그 엔터티 편집을 막고(reject 'moving'), ② · ③ 커밋 뒤 푼다(move-hold.ts).
 import { sql } from 'drizzle-orm';
 import * as Y from 'yjs';
@@ -10,16 +11,52 @@ import {
   type BatchRequest, type MoveFollowPayload, type MoveInPayload, type MoveOutPayload, type MoveRevertPayload,
 } from '@neodb/model-doc';
 import type { DbTx } from '@neodb/db';
+import { USER_COLUMNS, todayStr, userFromRow } from '../../auth/session.js';
+import { judgeBatchActor } from '../tx.js';
 import { BatchError, type BatchKindHandler, type ReviewKind } from '../types.js';
 import { replyOf, rowsOf } from './shared.js';
 
 const docsOf = (prepared: unknown): Map<string, Y.Doc> => (prepared as { docs?: Map<string, Y.Doc> } | undefined)?.docs ?? new Map();
 const noop = async (): Promise<void> => undefined;
 
-/** 같은 요청 키의 첫 결과(DB 근거) */
+/** 같은 요청 키의 첫 결과(DB 근거) — 복구(move_revert) · 따라가기(move_follow)용: 실행자 · 지문을 보지 않는다 */
 async function replyByKey(q: DbTx, key: string) {
   const [cb] = rowsOf<{ id: string }>(await q.execute(sql`select id from model.change_batches where request_key = ${key} and kind = 'move'`));
   return cb ? replyOf(q, cb.id) : null;
+}
+
+/** 실행자 재판정(영역의 시스템 기준) — 통과면 null */
+export type MoveActorJudge = (q: DbTx, areaId: string, actor: BatchRequest['actor']) => Promise<'revoked' | 'forbidden' | null>;
+
+/** 기본 판정 — 공통 흐름 트랜잭션과 같은 답(judgeBatchActor: 사용자 · 세션 rev · model.edit(그 시스템)) */
+export const judgeMoveActorDb: MoveActorJudge = async (q, areaId, actor) => {
+  const [a] = rowsOf<{ system_code: string }>(await q.execute(sql`select system_code from catalog.areas where id = ${areaId}`));
+  if (!a) return 'forbidden';
+  const [u] = rowsOf<Record<string, unknown>>(await q.execute(sql`select ${sql.raw(USER_COLUMNS)} from iam.users u where u.id = ${actor.id}`));
+  return judgeBatchActor(u ? userFromRow(u) : null, actor.sessRev, a.system_code, todayStr());
+};
+
+/**
+ * (수정 1 TP5103-02) 빼기 · 넣기 재응답 — 같은 요청 키의 첫 묶음이 있으면 ① 실행자를 지금 다시 판정하고(거부면 403 — 권한이 회수된 뒤 재요청이 성공으로 보이지 않게)
+ * ② 그 묶음의 실행자 · 본문 지문(file_hash = payload.fp)이 요청과 같아야 재응답한다. 다르면 409 stale(request_key_reused — api CONFLICT_STATE).
+ */
+export async function replayMove(q: DbTx, req: BatchRequest, judge: MoveActorJudge = judgeMoveActorDb) {
+  const [cb] = rowsOf<{ id: string; area_id: string; by: string; file_hash: string | null }>(
+    await q.execute(sql`select id, area_id, by, file_hash from model.change_batches where request_key = ${req.requestKey} and kind = 'move'`));
+  if (!cb) return null;
+  const verdict = await judge(q, cb.area_id, req.actor);
+  if (verdict) throw new BatchError(verdict);
+  const fp = (req.payload as { fp?: string }).fp ?? null;
+  if (cb.by !== req.actor.id || (cb.file_hash ?? null) !== fp) throw new BatchError('stale', {}, 'request_key_reused — 같은 요청 키로 다른 이동(본문 · 실행자)을 보냈습니다');
+  return replyOf(q, cb.id);
+}
+
+/** (수정 1 TP5103-04) 두 영역이 같은 시스템이어야 한다 — 다르면 400 other_system(101 계약 ENTITY_MOVE_DENY · VALIDATION_FORMAT), 영역이 없으면 404 */
+async function sameSystem(tx: DbTx, a: string, b: string): Promise<void> {
+  const rows = rowsOf<{ id: string; system_code: string }>(await tx.execute(sql`select id, system_code from catalog.areas where id = any(${sql.param([a, b])}::uuid[])`));
+  const sa = rows.find((r) => r.id === a)?.system_code, sb = rows.find((r) => r.id === b)?.system_code;
+  if (sa === undefined || sb === undefined) throw new BatchError('not_found', {}, '업무 영역이 없습니다');
+  if (sa !== sb) throw new BatchError('bad_request', {}, 'other_system — 같은 시스템의 업무 영역으로만 옮길 수 있습니다');
 }
 /** 이 이동의 그 단계 묶음 id(없으면 null) */
 async function stepBatch(tx: DbTx, key: string): Promise<{ id: string; area_id: string } | null> {
@@ -41,7 +78,7 @@ export const moveOutKind: BatchKindHandler = {
   recordRequestKey: true,
   strictBaseSeq: true,
   extraDocs: (req) => [(req.payload as MoveOutPayload).target],
-  replay: (q, req) => replyByKey(q, req.requestKey),
+  replay: (q, req) => replayMove(q, req),
 
   build(doc, req, ctx, prepared) {
     const p = req.payload as MoveOutPayload;
@@ -59,7 +96,7 @@ export const moveOutKind: BatchKindHandler = {
     for (const r of res.relations) watch.set(r, 'relation');
     const tgtKeys = plan.targetRef ? entityKeys(tdoc, plan.targetRef) : [plan.targetId];
     return {
-      createdIds: [], linkedRelIds: [], review: [], watch, fileHash: null,
+      createdIds: [], linkedRelIds: [], review: [], watch, fileHash: p.fp ?? null, // TP5103-02 본문 지문(재응답 대조)
       checkpointLabel: `엔터티 영역 이동 전 — ${plan.name}`,
       auditAfter: { move: 'out', entityId: p.entityId, to: p.target.areaId, targetId: plan.targetId, targetRef: plan.targetRef, cut: plan.cutRelations.map((c) => c.id), fkToPlain: plan.fkToPlain, self: plan.selfRelations },
       moveHold: {
@@ -71,7 +108,10 @@ export const moveOutKind: BatchKindHandler = {
       },
     };
   },
-  check: noop,
+  /** (TP5103-04) 원본을 바꾸기 전에 두 영역이 같은 시스템인지 */
+  async check(tx, req, ctx) {
+    await sameSystem(tx, ctx.areaId, (req.payload as MoveOutPayload).target.areaId);
+  },
   businessTx: noop,
 };
 
@@ -81,7 +121,7 @@ export const moveInKind: BatchKindHandler = {
   batchKind: 'move',
   recordRequestKey: true,
   extraDocs: (req) => [(req.payload as MoveInPayload).source],
-  replay: (q, req) => replyByKey(q, req.requestKey),
+  replay: (q, req) => replayMove(q, req),
 
   build(doc, req, ctx, prepared) {
     const p = req.payload as MoveInPayload;
@@ -91,7 +131,7 @@ export const moveInKind: BatchKindHandler = {
     const res = moveInEntity(doc, sdoc, p.entityId, { grp: p.outBatchId, srcArea: p.source.areaId, by: req.actor.id });
     if (!res.ok) throw new BatchError('stale', {}, 'not_moved_out — 원본에서 이 묶음으로 뺀 엔터티가 없습니다');
     return {
-      createdIds: [res.id], linkedRelIds: res.relations, review: [], watch: new Map(), fileHash: null,
+      createdIds: [res.id], linkedRelIds: res.relations, review: [], watch: new Map(), fileHash: p.fp ?? null,
       checkpointLabel: `엔터티 영역 이동 전 — ${name}`,
       auditAfter: { move: 'in', entityId: p.entityId, from: p.source.areaId, id: res.id, promoted: res.promoted, outBatchId: p.outBatchId },
       validate: { refPromote: res.promoted ? [res.id] : [] },
@@ -99,8 +139,9 @@ export const moveInKind: BatchKindHandler = {
     };
   },
   /** ① 원본 빼기가 커밋됐고(같은 이동 키 · 같은 묶음 · 원본 영역) 되돌리지 않았어야 한다 */
-  async check(tx, req) {
+  async check(tx, req, ctx) {
     const p = req.payload as MoveInPayload;
+    await sameSystem(tx, p.source.areaId, ctx.areaId);
     const out = await stepBatch(tx, moveRequestKey('move_out', p.moveKey));
     if (!out || out.id !== p.outBatchId || out.area_id !== p.source.areaId) throw new BatchError('stale', {}, 'not_moved_out');
     if (await stepBatch(tx, moveRequestKey('move_revert', p.moveKey))) throw new BatchError('stale', {}, 'reverted — 원본을 이미 되돌렸습니다');
@@ -113,6 +154,8 @@ export const moveRevertKind: BatchKindHandler = {
   checkpointKind: 'before_restore',
   batchKind: 'move',
   recordRequestKey: true,
+  /** TP5103-01 — 빼기 뒤 권한 회수 · 판 고정이어도 되살린다(이 이동 키의 빼기 묶음이 이 영역에 있을 때만 — check) */
+  systemRecovery: true,
   replay: (q, req) => replyByKey(q, req.requestKey),
 
   build(doc, req) {
