@@ -134,8 +134,8 @@ export const dbcatPort = {
   /* C3 — DB에만 있는 테이블 → 업무 영역(미리보기 · 실행), 삭제한 시스템 보관(읽기 전용) */
   dbcatImportPreview: (api: ApiClient, snapshotId: string, body: { areaId: string; tables: string[] }, signal?: AbortSignal): R<DbcatImportPlan> =>
     api.call('dbcatImportPreview', { path: { snapshotId }, body, ...sig(signal) }),
-  dbcatImport: (api: ApiClient, snapshotId: string, body: { areaId: string; tables: string[]; sig: string; rev: number }, idempotencyKey: string): R<DbcatImportResult> =>
-    api.call('dbcatImport', { path: { snapshotId }, body, headers: { 'Idempotency-Key': idempotencyKey } }),
+  dbcatImportSnapshot: (api: ApiClient, snapshotId: string, body: { areaId: string; tables: string[]; sig: string; rev: number }, idempotencyKey: string): R<DbcatImportResult> =>
+    api.call('dbcatImportSnapshot', { path: { snapshotId }, body, headers: { 'Idempotency-Key': idempotencyKey } }),
   dbcatListArchivedSources: (api: ApiClient, signal?: AbortSignal): R<DbcatArchivedSourceList> => api.call('dbcatListArchivedSources', { ...sig(signal) }),
   dbcatListArchivedSnapshots: (api: ApiClient, sourceId: string, signal?: AbortSignal): R<DbcatSnapshotPage> =>
     api.call('dbcatListArchivedSnapshots', { path: { sourceId }, query: { limit: 200 }, ...sig(signal) }),

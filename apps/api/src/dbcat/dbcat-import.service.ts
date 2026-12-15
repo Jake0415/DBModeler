@@ -14,16 +14,18 @@
 import { Injectable } from '@nestjs/common';
 import { and, eq, isNull } from 'drizzle-orm';
 import { schema, type DbTx } from '@neodb/db';
-import { DBCAT_IMPORT_WHY, dbcatImportFileName, dbcatImportViewName, dbcatWriteGate, type Actor, type DbcatDbms, type DbcatExRules } from '@neodb/domain';
+import {
+  DBCAT_IMPORT_WHY, dbcatImportCands, dbcatImportFileName, dbcatImportViewName, dbcatWriteGate, type Actor, type DbcatDbms, type DbcatExRules, type DbcatImportCand,
+} from '@neodb/domain';
 import { canUser } from '@neodb/rules';
 import { InjectDb, type Db } from '../common/db.provider.js';
 import { fail } from '../common/errors.js';
 import { openVersion, recheckActor } from '../model-imports/access.js';
 import { ModelImportsService } from '../model-imports/model-imports.service.js';
 import { loadActorRow, loadPlanContext, rulesCtx, type PlanContext } from '../model-imports/plan-context.js';
-import { lastSnapshotId, loadSource, snapshotOwner, srcTarget, sysState, throwGate, type Q, type WriteOrigin } from './dbcat-access.js';
+import { gateView, lastSnapshotId, loadSource, snapshotOwner, srcTarget, sysState, throwGate, type Q, type WriteOrigin } from './dbcat-access.js';
 import { loadSnapData } from './dbcat-data.js';
-import { assertImportable, parseImportBody, planImport, type ImportCountsDto, type ImportPlanDto } from './dbcat-import-plan.js';
+import { assertImportable, parseImportBody, planImport, sysPhysUpper, type ImportCountsDto, type ImportPlanDto } from './dbcat-import-plan.js';
 
 const AREA = schema.areas, MV = schema.modelVersions;
 const forbidden = (why: string) => fail('DBCAT_IMPORT_FORBIDDEN', undefined, { detail: { why } });
@@ -80,6 +82,21 @@ export class DbcatImportService {
     return { ...r, ctx, seq };
   }
 
+  /**
+   * 가져오기 후보(dbcatListImportCandidates — T-P5-214 · F-1665 · C3 §3-1). 가드 dbcat.view + 판 원천 시스템 조회 범위 재검사(범위 밖 403 FORBIDDEN_SCOPE).
+   * 기준 = 가져오기 미리보기 · 실행과 같은 같은 시스템 모든 영역(loadPlanContext — 사용 중지 영역 · 결재 중 작업본 · 열람 밖 영역 포함)의 작업본 · 확정본 물리명.
+   * 응답에 영역 이름 · id를 싣지 않는다(열람 밖 영역 이름 숨김).
+   */
+  async candidates(actor: Actor, snapshotId: string): Promise<{ snapshotId: string; items: DbcatImportCand[] }> {
+    const o = await snapshotOwner(this.db, snapshotId);
+    await gateView(this.db, actor, 'dbcat.view', o.systemCode, 'DB에만 있는 테이블 보기');
+    const src = await loadSource(this.db, o.sourceId);
+    const ctx = await loadPlanContext(this.db, { systemCode: o.systemCode, targetAreaId: null, viewer: null });
+    if (!ctx) throw fail('NOT_FOUND');
+    const items = dbcatImportCands(await loadSnapData(this.db, o.id), { dbms: src.dbms as DbcatDbms, schemas: src.schemas, ex: src.ex as Partial<DbcatExRules> | null }, sysPhysUpper(ctx.areas));
+    return { snapshotId: o.id, items };
+  }
+
   /** 가져오기 미리보기(dbcatImportPreview) — 저장하지 않는다. 응답 sig · rev를 실행 요청에 그대로 */
   async preview(actor: Actor, snapshotId: string, body: unknown): Promise<ImportPlanDto> {
     await this.assertImportScope(actor, snapshotId); // 본문 검사보다 권한 먼저(있는 판인지 · 범위)
@@ -99,7 +116,7 @@ export class DbcatImportService {
     let plan: ImportPlanDto | null = null;
     let srcText = '';
     const r = await this.imports.importFromDbcat(actor, origin, {
-      systemCode: o.systemCode, areaId: b.areaId, fileName: dbcatImportFileName(o.id), fileKey: `dbcat-snapshot/${o.id}`, sig: b.sig!,
+      systemCode: o.systemCode, areaId: b.areaId, fileName: dbcatImportFileName(o.id), fileKey: `dbcat-snapshot/${o.id}`, sig: b.sig!, viewName: dbcatImportViewName(o.id),
       basis: { snapshotId: o.id, sourceId: o.sourceId },
       audit: {
         act: 'DB 카탈로그에서 모델로 가져오기',

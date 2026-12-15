@@ -1668,3 +1668,13 @@
 | F-1667 | [TP5210-09] apps/web/src/pages/db-catalog/ArchivePage.tsx:34 — 이전 방문의 보관 조회 403이 조회 캐시에 남아 있으면 탭을 다시 열 때 구독 이벤트만으로 접근 거부 화면이 고정될 수 있음. 새로 발생한 403에만 반응하게(210 재리뷰 1, 중간). | 중간 | FE | T-P5-214와 함께 |
 | F-1668 | [TP5403-08] apps/collab/src/batch/run.ts:287 — 대상 문서 쓰기 차례를 잡은 채 원본 문서 조회(readExtraDocs) 대기에 묶음의 남은 기한 · 종료 신호가 적용되지 않아 후속 쓰기가 지연될 수 있음. 남은 기한과 AbortSignal 적용(403 재리뷰 3, 중간). | 중간 | 공동 편집 | T-P5-214 |
 | F-1669 | [TP5301 작업자 발견] apps/worker/src/outputs/generators.ts:69 — 준수검사 속성별 시트의 상태 'bad'가 ST_LABEL에 없어 글자 'bad' 그대로 나옴. 목업 · 준수율 화면 문구로 이름표 추가(301 수정 2 보고). | 낮음 | BE | T-P5-302와 함께 |
+| F-1670 | [TP5212-10] e2e/scenarios/s29-dbcat-c3.spec.ts:307 — ⑦ fixme의 REVW_M이 결재 중 모델에만 있고 DDL 판에 없어 후보 제외 단언이 회귀를 못 잡음. 판에도 REVW_M을 넣고 서버 응답 · 화면 양쪽에서 제외 확인(212 리뷰 1, 중간). | 중간 | 역할 시나리오 QA | 214w 뒤 212 fixme 풀기 |
+| F-1671 | [속도] G4 불안정 시험 2건(301 병합 뒤 G4 1회째, 작업자 4명 동시 부하) — packages/rules/test/ddl-parse.test.ts ‘8천 개 테이블 4배 시간 8배 이하’(8.37배) · apps/web/test/p4-003-std-common.test.ts [BH-std-common-008] 결과 줄(필터 지우기 null). 단독 재실행 56/56 통과. 시간 비교 여유 · 대기 조건 보강 | 낮음 | 계약 · FE | P6 |
+| F-1672 | [214 작업자 보고] DB 카탈로그 가져오기 취소(restore removeIds) 뒤 ‘가져온 테이블’ 보기가 빈 보기로 남음 — 보기 id가 createdIds 밖. 취소 때 그 묶음이 만든 보기도 지우기(apps/collab · packages/model-doc). | 낮음 | 공동 편집 | P6 |
+| F-1673 | [TP5215-01] apps/web/src/pages/import-excel/Done.tsx:21 — 모르는 kind가 `constructor` · `__proto__`면 매핑 객체 상속 속성을 돌려줌(원문 표시 규칙 위반). 직접 정의된 키만 조회 + 회귀 시험. | 중간 | FE | P6 |
+| F-1674 | [TP5214-02] apps/collab/src/batch/run.ts:110 — F-1668 원본 조회 기한을 타이머에만 맡김. 조회마다 · 반환 직전에 남은 기한 · 종료 신호를 다시 확인. | 중간 | 공동 편집 | P6 |
+| F-1675 | [TP5214-03] apps/api/test/integration/p5-209-dbcat-c3.test.ts:158 — F-1662 시험이 300ms 안에 API가 행 잠금 대기에 들어간다고 가정(순서 바뀌면 교착 희생자가 바뀌어 불안정). pg_locks로 API 대기를 확인한 뒤 교착 유도. | 중간 | BE | P6 |
+| F-1676 | [TP5214-04] packages/api-client/contract/fragments/dbcat.openapi.json:6 — 설명 · ModelImport.kind 설명이 옛 operationId `dbcatImport`를 가리킴 → `dbcatImportSnapshot`. | 낮음 | 계약 | P6 |
+| F-1677 | [TP5212-11] e2e/scenarios/s29-dbcat-c3.spec.ts:252 — 컬럼 비교 반복문이 컬럼 행이 모두 빠지면 0회 실행. DDL 판에서 추가된 ERP.CD_M.CD_NM 행을 직접 단언(BH-db-catalog-022). | 중간 | 역할 시나리오 QA | 216 뒤 212 fixme 풀 때 함께 |
+| F-1678 | [속도] 215 · 214 병합 G4에서 apps/web/test/shell-p3-705-ui.test.ts BH-_shell-043 · 044 · 052(단축키 창 한 글자 단축키 체크) 1건 실패 — 단독 재실행 16/16 통과, 부하 때 불안정. F-1671과 함께. | 낮음 | FE | P6 |
+| F-1679 | [TP5405-06] apps/web/src/pages/model/panel/entityW2.ts:170 — 서브타입 저장 검증 입력이 문서에 없는 하위 id까지 걸러 버튼이 켜져도 서버가 missing으로 거부할 수 있음. 서버와 같이 삭제 표시된 하위만 제외. | 중간 | FE | P6 |

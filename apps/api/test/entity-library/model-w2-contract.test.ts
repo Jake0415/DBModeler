@@ -95,6 +95,17 @@ describe('[T-P5-404] model-w2 계약 조각 ↔ 앱 OpenAPI 문서(라이브러�
     }
   });
 
+  it('[F-1666] 성공 응답 머리(ETag 등)가 조각과 같다 — model-w2 operation 전체(앱 문서에 있는 것 모두 · 이 작업 6개는 반드시)', () => {
+    const okHeaders = (op: Json) => Object.fromEntries(Object.entries((((op.responses as Record<string, Json>)[okStatus(op)]!.headers) as Record<string, Json> | undefined) ?? {})
+      .map(([k, v]) => [k, v.schema]));
+    const all = Object.entries(paths(fragment)).flatMap(([path, item]) => Object.entries(item).map(([method, op]) => ({ path, method, op })));
+    const present = all.filter((o) => got(o));
+    expect(present.map((o) => o.op.operationId)).toEqual(expect.arrayContaining(MINE));
+    for (const o of present) expect(okHeaders(got(o)!), String(o.op.operationId)).toEqual(okHeaders(o.op));
+    // 시스템 컬럼 더하기 · 빼기는 ETag(현재 rev — 다음 If-Match)를 낸다
+    for (const id of ['systemLifeAddColumn', 'systemLifeRemoveColumn']) expect(Object.keys(okHeaders(got(OPS.find((o) => o.op.operationId === id)!)!)), id).toEqual(['ETag']);
+  });
+
   it('[SC-16][OUT-R05][OUT-R03] x-adds-to — DictChange.seq · ExportCreate.appendix · Export.appendix가 앱 문서에 들어갔다(조각 그대로)', () => {
     const more = (file: string, target: string): Json => Object.assign({}, ...Object.values(comps(fragment).schemas)
       .filter((s) => (s['x-adds-to'] as string[] | undefined)?.includes(`${file}#/components/schemas/${target}`)).map((s) => s.properties)) as Json;

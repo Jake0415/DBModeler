@@ -45,12 +45,16 @@ const C1 = ['dbcatListSources', 'dbcatCreateSource', 'dbcatUpdateSource', 'dbcat
 const ALL = Object.entries(paths(fragment)).flatMap(([path, item]) => Object.entries(item).map(([method, op]) => ({ path, method, op })));
 const C2 = ['dbcatSaveExclusions', 'dbcatGetMatch', 'dbcatExportMatch', 'dbcatExportAlter', 'dbcatGetConform', 'dbcatExportConform', 'dbcatGetSystemSummary', 'dbcatGetAreaSummary', 'dbcatListOutputs'];
 // T-P5-209 — C3 operation 7개(가져오기 미리보기 · 실행 · 보관 조회 5)도 같은 검사(조각의 operation 30개 전부)
-const C3 = ['dbcatImportPreview', 'dbcatImport', 'dbcatListArchivedSources', 'dbcatListArchivedSnapshots', 'dbcatListArchivedTables', 'dbcatGetArchivedTable', 'dbcatDiffArchivedSnapshots'];
+// T-P5-214 — dbcatImport → dbcatImportSnapshot(F-1664) · 가져오기 후보 dbcatListImportCandidates(F-1665) — 조각의 operation 31개 전부
+const C3 = [
+  'dbcatImportPreview', 'dbcatImportSnapshot', 'dbcatListImportCandidates', 'dbcatListArchivedSources', 'dbcatListArchivedSnapshots', 'dbcatListArchivedTables', 'dbcatGetArchivedTable',
+  'dbcatDiffArchivedSnapshots',
+];
 const OPS = ALL;
 const got = (o: { path: string; method: string }) => paths(doc)[o.path]?.[o.method];
 
 describe('dbcat 계약 조각 ↔ 앱 OpenAPI 문서(C1 · C2)', () => {
-  it('조각의 operation 30개(C1 14 · C2 9 · C3 7)가 같은 경로 · 메서드 · operationId · x-perm으로 있다', () => {
+  it('조각의 operation 31개(C1 14 · C2 9 · C3 8)가 같은 경로 · 메서드 · operationId · x-perm으로 있다', () => {
     expect(OPS.map((o) => o.op.operationId).sort()).toEqual([...C1, ...C2, ...C3].sort());
     for (const o of OPS) {
       const g = got(o);
