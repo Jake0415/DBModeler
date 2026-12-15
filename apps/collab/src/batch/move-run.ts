@@ -2,19 +2,21 @@
 // 순서: ① move_out(원본 — baseSeq 엄격 · 커밋 뒤 두 문서 막기) → ② move_in(대상 — 커밋 뒤 막기 풂).
 // ②가 실패하면 ③ move_revert(원본 — 그 grp만 되살림 · 막기 풂 · 시스템 복구라 빼기 뒤 권한 회수 · 판 고정에도 · 503이면 몇 번 더)를 하고 ②의 실패를 돌려준다(reverted: true). ③이 stale이면(②가 실은 커밋됨 —
 // 결과 불명 뒤) ②를 같은 키로 다시 보내 재응답을 받는다. 각 단계는 같은 공통 흐름(runBatch — 실행자 · 버전 재검사 · 한 DB 트랜잭션 · 멱등 · 감사)을 지난다.
-// 멱등: 단계 요청 키 = moveRequestKey(단계, moveKey), moveKey = sha256(api requestKey) 앞 32자 — 같은 요청을 다시 보내면 두 단계 모두 재응답.
+// D-163: API가 보낸 move: 접두의 키에 단계 접미사를 붙인다. 이전 내부 호출의 키는 기존 저장 기록과 같은 방식으로 찾는다.
 import { createHash } from 'node:crypto';
 import { COLLAB_RPC_PREFIX } from '@neodb/domain';
 import {
-  BATCH_HTTP, moveRequestKey, movePath, parseBatchReply, parseMoveRequest,
+  BATCH_HTTP, MOVE_REQUEST_KEY_PREFIX, moveRequestKey, movePath, parseBatchReply, parseMoveRequest,
   type BatchReply, type BatchRequest, type MoveFailure, type MoveInPayload, type MoveOutPayload, type MoveReply, type MoveRequest, type MoveRevertPayload,
 } from '@neodb/model-doc';
 import type { RpcReply, RpcRoute } from '../rpc/server.js';
 import { REVERT_TRIES } from './move-recover.js';
+import { followMoveRefs } from './move-follow.js';
 import { runBatch, type BatchDeps } from './run.js';
 
-/** api 요청 키 → 단계 묶음의 이동 키(형식 [0-9a-f]{32}) */
-export const moveKeyFor = (requestKey: string): string => createHash('sha256').update(requestKey).digest('hex').slice(0, 32);
+export const moveKeyFor = (requestKey: string): string => requestKey.startsWith(MOVE_REQUEST_KEY_PREFIX)
+  ? requestKey.slice(MOVE_REQUEST_KEY_PREFIX.length)
+  : createHash('sha256').update(requestKey).digest('hex').slice(0, 32);
 
 /**
  * (수정 1 TP5103-02) 이동 요청 본문 지문 — from{areaId · ver · baseSeq} · to{areaId · ver} · entityId · 실행자 id(sha256 hex 64자).
@@ -107,6 +109,10 @@ async function moveSteps(deps: BatchDeps, m: MoveRequest, key: string, fp: strin
   }
   const inR = parseBatchReply(inn.body) as BatchReply;
   const reply: MoveReply = { entityId: inR.createdIds[0] ?? m.entityId, out: outR, in: inR, replayed: outR.replayed && inR.replayed };
+  const planned = m.audit.after?.refsFollow;
+  if (Array.isArray(planned) && (planned.length || outR.replayed)) {
+    await followMoveRefs(deps, m, key, reply, requestId, run);
+  }
   return { status: 200, body: reply };
 }
 

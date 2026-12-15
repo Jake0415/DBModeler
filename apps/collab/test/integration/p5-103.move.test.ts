@@ -173,9 +173,13 @@ describe('통합: 엔터티 영역 이동 · 참조 가져오기 · 자동 배�
         return { areaId, name };
       }
       const followed = await reference('따라갈 참조'), deferred = await reference('반영 도중 고정할 참조');
+      const completed = await reference('반영 도중 작업 완료할 참조');
       const a = await open(followed.areaId), b = await open(deferred.areaId);
       const key = `follow-${src}`;
-      beforeIn = () => freeze(deferred.areaId, `hold-${src}`).then(() => undefined);
+      beforeIn = async () => {
+        await freeze(deferred.areaId, `hold-${src}`);
+        await w.sql("update model.model_versions set work_st = 'done', work_rev = work_rev + 1, work_start_at = now(), work_done_at = now(), work_done_by = 'mod' where area_id = $1", [completed.areaId]);
+      };
       const send = fetch;
       const lost = vi.spyOn(globalThis, 'fetch').mockImplementationOnce(async (...args) => {
         const committed = await send(...args);
@@ -189,15 +193,23 @@ describe('통합: 엔터티 영역 이동 · 참조 가져오기 · 자동 배�
       } finally { lost.mockRestore(); beforeIn = null; }
       const main = await batches(src, tgt), refs = await batches(followed.areaId, deferred.areaId);
       expect(main).toHaveLength(2);
+      expect(main.map((r) => r.request_key.split(':').at(-1))).toEqual(['in', 'out']);
+      const sourceDoc = (await open(src)).doc, targetDoc = (await open(tgt)).doc;
+      expect(isLive(entitiesMap(sourceDoc).get('e-cust'))).toBe(false);
+      expect(isLive(entitiesMap(targetDoc).get('e-cust'))).toBe(true);
+      expect(entitiesMap(targetDoc).get('e-cust')!.get('ref')).toBeUndefined();
       expect(refs.map((r) => r.request_key)).toEqual([main[1]!.request_key.replace(/:out$/, `:follow:${followed.areaId}`)]);
-      await waitFor(() => entitiesMap(a.doc).get('copy')?.get('ref')?.area === tgt, 3000, '제3영역 참조가 새 원본을 가리킴');
+      await waitFor(() => (entitiesMap(a.doc).get('copy')?.get('ref') as { area?: string } | undefined)?.area === tgt, 3000, '제3영역 참조가 새 원본을 가리킴');
       expect(entitiesMap(b.doc).get('copy')!.get('ref')).toMatchObject({ area: src, id: 'e-cust' });
       await w.sql('update model.model_versions set frozen_seq = null, frozen_hash = null, frozen_at = null, frozen_by = null, freeze_key = null, freeze_expires_at = null where area_id = $1', [deferred.areaId]);
       await nextVersion(followed.areaId);
       const retry = await submit(src, tgt, key);
       expect(retry.status, JSON.stringify(retry.body)).toBe(200);
-      expect(retry.body).toMatchObject({ newEntityId: 'e-cust', refsFollowed: [followed], refsLater: [deferred],
+      expect(retry.body).toMatchObject({ newEntityId: 'e-cust', refsFollowed: [followed],
         batches: { source: main[1]!.id, target: main[0]!.id } });
+      expect(retry.body.refsLater).toHaveLength(2);
+      expect(retry.body.refsLater).toEqual(expect.arrayContaining([deferred, completed]));
+      expect(await batches(completed.areaId, deferred.areaId)).toEqual([]);
       expect(await batches(src, tgt)).toEqual(main);
       expect(await batches(followed.areaId, deferred.areaId)).toEqual(refs);
       expect(entitiesMap(b.doc).get('copy')!.get('ref')).toMatchObject({ area: src });

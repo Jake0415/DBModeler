@@ -267,12 +267,13 @@ function bulkOk(o: O): boolean {
   });
 }
 
-const MOVE_KEY = /^[A-Za-z0-9_-]{8,128}$/;
+// D-163 API 범위 + 본문 식별자. 접두와 가장 긴 단계 접미사까지 합쳐 300자 안에 둔다.
+const MOVE_KEY = /^(?:[A-Za-z0-9_-]{8,128}|(?:i[0-9a-f]{32}|v\d+\.\d+):.+)$/su;
 const MOVE_FP = /^[0-9a-f]{64}$/;
 const docRef = (v: unknown): boolean => { const d = obj(v); return !!d && isStr(d.areaId) && UUID.test(d.areaId) && posInt(d.ver); };
 const areaEnt = (v: unknown): boolean => { const d = obj(v); return !!d && isStr(d.areaId) && UUID.test(d.areaId) && isStr(d.entityId, 200); };
 function moveOk(kind: MoveKind, o: O): boolean {
-  if (!isStr(o.moveKey) || !MOVE_KEY.test(o.moveKey)) return false;
+  if (!isStr(o.moveKey, 251) || !MOVE_KEY.test(o.moveKey)) return false;
   if (kind === 'move_follow') return areaEnt(o.from) && areaEnt(o.to);
   if (!isStr(o.entityId, 200)) return false;
   if ((kind === 'move_out' || kind === 'move_in') && o.fp !== undefined && !(isStr(o.fp) && MOVE_FP.test(o.fp))) return false;

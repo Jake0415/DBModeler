@@ -200,10 +200,16 @@ export const moveFollowKind: BatchKindHandler = {
       validate: { refRepoint: [{ from, to }] },
     };
   },
-  /** ② 대상 넣기가 커밋된 뒤에만 */
-  async check(tx, req) {
+  /** 넣기 커밋 후, 버전 행을 잠근 시점에도 제3영역이 같은 시스템의 편집 가능한 작업본이어야 한다. */
+  async check(tx, req, ctx) {
     const p = req.payload as MoveFollowPayload;
-    if (!(await stepBatch(tx, moveRequestKey('move_in', p.moveKey)))) throw new BatchError('stale', {}, 'not_moved_in');
+    const inn = await stepBatch(tx, moveRequestKey('move_in', p.moveKey));
+    if (inn?.area_id !== p.to.areaId) throw new BatchError('stale', {}, 'not_moved_in');
+    const [editable] = rowsOf<{ id: string }>(await tx.execute(sql`select a.id from catalog.areas a
+      join catalog.areas target on target.system_code = a.system_code and target.id = ${inn.area_id}
+      join model.model_versions v on v.area_id = a.id and v.ver = ${ctx.ver}
+      where a.id = ${ctx.areaId} and not a.off and a.deleted_at is null and v.state = 'edit' and v.work_st is distinct from 'done'`));
+    if (!editable) throw new BatchError('locked');
   },
   businessTx: noop,
 };

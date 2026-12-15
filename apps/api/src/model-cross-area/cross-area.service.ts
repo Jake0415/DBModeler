@@ -21,7 +21,7 @@ import { AppError, fail } from '../common/errors.js';
 import { deny, recheckActor, type WriteOrigin } from '../model-imports/access.js';
 import { collabFailureError } from '../model-imports/collab-apply.client.js';
 import { loadActorRow, loadDoc, rulesCtx } from '../model-imports/plan-context.js';
-import { moveImpact, type AreaRefDto, type EntityMoveImpactDto, type MoveDocItems, type OtherArea } from './move-impact.js';
+import { moveImpact, refFollowsNow, type AreaRefDto, type EntityMoveImpactDto, type MoveDocItems, type OtherArea } from './move-impact.js';
 import { MODEL_MOVE_PORT, moveIdemScope, moveKeyPrefix, moveRequestKey, moveTargetRequestKey, type EntityMoveRequestToCollab, type ModelMovePort } from './move-port.js';
 
 type Q = Db | DbTx;
@@ -100,7 +100,8 @@ export function parseMoveBody(body: unknown): { to: string; baseSeq: number } {
 /** collab 실패의 detail.reason(103 수정 1이 더하는 칸 — 지금 BatchFailure 타입에는 없어 모양만 보고 읽는다) */
 export function failureReason(f: BatchFailure | null | undefined): string | null {
   const d = (f as { detail?: unknown } | null | undefined)?.detail;
-  return isObj(d) && typeof d.reason === 'string' ? d.reason : null;
+  if (isObj(d) && typeof d.reason === 'string') return d.reason;
+  return f?.message?.split(' ')[0] ?? null;
 }
 
 /** 판정 거절 → 계약 오류(ENTITY_MOVE_DENY 코드 · detail { reason, side, areaId, msg }) */
@@ -245,11 +246,11 @@ export class CrossAreaService {
       const key = moveRequestKey(scope, src.id, entityId, tgt.id, p.baseSeq);
       // 결과 불명 뒤 같은 제출을 다시 보냄(원본 순번이 이미 움직임 · 판이 바뀌었을 수 있음) — collab이 같은 키로 반영한 기록(원본 행 · 대상 행 = 그때 잠근 두 판 ·
       // 두 묶음 ID)이 있으면 판정 없이 그 기록의 판으로 다시 보내 같은 결과를 받는다. 같은 범위의 다른 키 기록 = 같은 Idempotency-Key · 다른 본문 → 409(인터셉터와 같은 규칙)
-      const doneRows = await tx.select({ areaId: CB.areaId, ver: CB.ver, key: CB.requestKey }).from(CB)
+      const doneRows = await tx.select({ id: CB.id, areaId: CB.areaId, ver: CB.ver, key: CB.requestKey }).from(CB)
         .where(and(eq(CB.kind, 'move'), like(CB.requestKey, `${moveKeyPrefix(scope)}%`)));
-      const doneSrc = doneRows.find((x) => x.key === key && x.areaId === src.id) ?? null;
+      const doneSrc = doneRows.find((x) => x.key === `${key}:out` && x.areaId === src.id) ?? null;
       const doneTgt = doneRows.find((x) => x.key === moveTargetRequestKey(key) && x.areaId === tgt.id) ?? null;
-      if (!doneSrc && idemKey && doneRows.some((x) => x.key !== key && x.key !== moveTargetRequestKey(key))) {
+      if (!doneSrc && idemKey && doneRows.length) {
         throw fail('CONFLICT_DUPLICATE', { label: '요청' }, { field: 'Idempotency-Key', detail: { reason: 'idempotency_key_reused' } });
       }
       const ent = sd?.items.entities.find((e) => e.id === entityId) ?? null;
@@ -261,14 +262,36 @@ export class CrossAreaService {
         if (!g.ok) throw moveDenyError(g.reason, g.side, g.side === 'source' ? src.id : tgt.id, g.msg);
       }
       if (!this.port) throw fail('CONFLICT_STATE', { action: MOVE_ACTION }, { detail: { reason: 'collab_apply_pending' } });
+      let targetVer = doneTgt?.ver ?? tv!.ver;
+      if (doneSrc && !doneTgt) {
+        // 되돌린 이동은 :in 행이 없다. 본문 지문을 재현하려면 처음 빼기 때의 대상 판을 사용한다.
+        const [event] = await tx.select({ ver: sql<number>`(${schema.auditEvents.after}->>'toVer')::int` })
+          .from(schema.auditEvents).where(and(eq(schema.auditEvents.actorId, actor.id),
+            sql`${schema.auditEvents.after}->>'changeBatchId' = ${doneSrc.id}`)).limit(1);
+        targetVer = event?.ver ?? targetVer;
+      }
+      // 처음 본 참조의 판과 순번을 빼기 감사에 남겨 응답 유실 후에도 같은 문서에만 반영한다.
+      const refsFollow: Array<AreaRefDto & { ver: number; baseSeq: number }> = [];
+      const refsLater: AreaRefDto[] = [];
+      if (!doneSrc) {
+        for (const a of await this.siblings(tx, me, src)) {
+          if (a.id === tgt.id) continue;
+          const v = await this.curVer(tx, a.id);
+          const d = await this.items(tx, a.id, v?.ver);
+          if (!d || !d.items.entities.some((e) => e.ref?.area === src.id && e.ref.id === entityId)) continue;
+          const area = { areaId: a.id, name: a.name };
+          if (v && refFollowsNow(this.stateOf(a, v, me))) refsFollow.push({ ...area, ver: v.ver, baseSeq: d.seq });
+          else refsLater.push(area);
+        }
+      }
       const r: EntityMoveRequestToCollab = {
         kind: 'move', requestKey: key,
-        from: { areaId: src.id, ver: doneSrc?.ver ?? sv!.ver, baseSeq: p.baseSeq }, to: { areaId: tgt.id, ver: doneTgt?.ver ?? tv!.ver }, entityId,
+        from: { areaId: src.id, ver: doneSrc?.ver ?? sv!.ver, baseSeq: p.baseSeq }, to: { areaId: tgt.id, ver: targetVer }, entityId,
         actor: { id: actor.id, name: actor.name, sessRev: origin.rev ?? 0 },
         origin: { ip: origin.ip, ua: origin.ua ?? null, requestId: origin.requestId ?? null },
         audit: {
           act: MOVE_AUDIT_ACT, kind: 'work', target: `${ent?.name ?? entityId} (${entityId})`, sysCode: src.systemCode,
-          why: `${s2.name} → ${t2.name}`, after: { fromAreaId: src.id, toAreaId: tgt.id, entityId, baseSeq: p.baseSeq },
+          why: `${s2.name} → ${t2.name}`, after: { fromAreaId: src.id, toAreaId: tgt.id, toVer: targetVer, entityId, baseSeq: p.baseSeq, refsFollow, refsLater },
         },
       };
       return r;
