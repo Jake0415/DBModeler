@@ -294,6 +294,8 @@ test.describe('④ DB에만 있는 테이블 → 업무 영역', () => {
     await expect(panel(page)).toHaveClass(/open/);
     await expect(panel(page).locator('h2')).toHaveText('모델로 가져오기');
     await expect(panel(page).locator('.rp-head .caption')).toHaveText(`판 ${SNAP2} · 고른 테이블 3개 · DDL 가져오기와 같은 규칙(추가만)`);
+    // 영역 목록을 받기 전(‘업무 영역 없음’ 한 줄)에 읽지 않는다 — evaluateAll은 다시 시도하지 않는다
+    await expect(page.locator('#im-area option', { hasText: M.aName })).toHaveCount(1);
     const opts = await page.locator('#im-area option').evaluateAll((os) => os.map((o) => [(o.textContent ?? '').trim(), (o as HTMLOptionElement).disabled]));
     expect(opts).toContainEqual([`${M.aName} v2`, false]);
     expect(opts).toContainEqual([`${M.bName} v1`, false]);
