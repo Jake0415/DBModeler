@@ -95,7 +95,7 @@ async function download(p: Page, sel: string): Promise<{ name: string; buf: Buff
   return { name: d.suggestedFilename(), buf: await readFile((await d.path())!) };
 }
 const BOM = Buffer.from([0xef, 0xbb, 0xbf]);
-const DBONLY_NEXT = '모델로 가져오기는 다음 단계(C3)';
+const DBONLY_NEXT = '위 ‘DB에만 있는 테이블’에서 모델로 가져올 수 있음'; // C3(T-P5-210)부터 — 목업 db-catalog.html drawMatch
 const NO_VIEW = 'DB 카탈로그를 볼 권한이 없습니다';
 /** 내려받은 SQL · CSV → 줄 */
 const linesOf = (s: string) => s.split(/\r?\n/);
@@ -149,10 +149,11 @@ test('[BH-db-catalog-046] 칩 · 찾기 — 거르고 건수 표시 · 주소 mf
   await expect.poll(() => q(page).get('mf')).toBe('db');
   await expect(chip(page, 'DB에만')).toHaveAttribute('aria-pressed', 'true');
   await expect(page.locator('#dc-mlh')).toHaveText('10개 중 2개 · 컬럼 단위');
-  // DB에만 있는 테이블(영역 미배정) 행 — 다음 단계 안내(05-c2 §7 · 목업 C2판 drawMatch, TP5206-03)
-  expect(await rowsOf(page, '#dc-mrows')).toEqual([
+  // DB에만 있는 테이블(영역 미배정) 행 — C3(T-P5-210): 가져올 수 있는 줄(모델 어느 영역에도 없는 CD_M)만 위 상자 안내,
+  // PRJ_M은 영역 B 작업본에 있어 가져오기 후보가 아니다(목업 db-catalog.html drawMatch impKeys)
+  await expect.poll(() => rowsOf(page, '#dc-mrows'), { timeout: 20_000 }).toEqual([
     ['영역 미배정', 'CD_M', 'CD', 'DB에만', '없음', 'VARCHAR2(20 BYTE) NOT NULL PK', DBONLY_NEXT],
-    ['영역 미배정', 'PRJ_M', 'PRJ_ID', 'DB에만', '없음', 'NUMBER(15) NOT NULL PK', DBONLY_NEXT],
+    ['영역 미배정', 'PRJ_M', 'PRJ_ID', 'DB에만', '없음', 'NUMBER(15) NOT NULL PK', ''],
   ]);
   await page.locator('#dc-mq').fill('prj');
   await expect.poll(() => q(page).get('mq')).toBe('prj');
@@ -412,9 +413,10 @@ test('[BH-db-catalog-047][BH-db-catalog-050] 같은 이름이 여러 스키마�
     [M.aName, 'EMP_M', 'EMP_NO', '일치', 'VARCHAR2(20) NOT NULL PK', 'VARCHAR2(20 BYTE) NOT NULL PK', ''],
     [M.aName, 'EMP_M', 'EMP_NM', '모델에만', 'VARCHAR2(100)', '없음', ''],
     [M.aName, 'EMP_M', 'DEPT_CD', '모델에만', 'VARCHAR2(10)', '없음', ''],
-    ['영역 미배정', `${SCH}.EMP_M`, 'EMP_NO', 'DB에만', '없음', 'VARCHAR2(20 BYTE) NOT NULL PK', DBONLY_NEXT],
-    ['영역 미배정', `${SCH}.EMP_M`, 'EMP_NM', 'DB에만', '없음', 'VARCHAR2(200 BYTE)', DBONLY_NEXT],
-    ['영역 미배정', `${SCH}.EMP_M`, 'DEPT_CD', 'DB에만', '없음', 'VARCHAR2(10 BYTE)', DBONLY_NEXT],
+    // 같은 이름 EMP_M이 영역 A에 있어 가져오기 후보가 아니다(C3 §3-1) — 안내 없음
+    ['영역 미배정', `${SCH}.EMP_M`, 'EMP_NO', 'DB에만', '없음', 'VARCHAR2(20 BYTE) NOT NULL PK', ''],
+    ['영역 미배정', `${SCH}.EMP_M`, 'EMP_NM', 'DB에만', '없음', 'VARCHAR2(200 BYTE)', ''],
+    ['영역 미배정', `${SCH}.EMP_M`, 'DEPT_CD', 'DB에만', '없음', 'VARCHAR2(10 BYTE)', ''],
     ['영역 미배정', `${SCH}.EMP_M`, 'REG_DT', '제외', '없음', 'DATE', '시스템 컬럼'],
   ]);
   // ALTER — 머리 원천 · 판, 모델에만 컬럼은 짝지은 스키마(ERP2)에 ADD, 다른 스키마의 같은 이름 테이블은 DROP 주석

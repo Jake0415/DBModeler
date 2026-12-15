@@ -2,8 +2,9 @@
 // 서버(T-P5-203)가 아직 없어 화면 시험은 이 응답만 정하는 서버로 실제 앱을 그린다.
 import { DBCAT_IMPORT_WHY, dbcatWriteGate } from '@neodb/domain';
 import { canUser } from '@neodb/rules';
-import type { System } from '@neodb/api-client';
+import type { Area, System } from '@neodb/api-client';
 import type {
+  DbcatArchivedSource,
   DbcatConform,
   DbcatConformRow,
   DbcatMatch,
@@ -177,7 +178,7 @@ export interface Sent {
  */
 export function fakeDbcat(
   id: string,
-  o: { systems?: System[]; sources?: Record<string, DbcatSource[]>; snaps?: Record<string, DbcatSnapshot[]>; tables?: DbcatTableRow[]; life?: Record<string, 'off' | 'deleted'> } = {},
+  o: { systems?: System[]; sources?: Record<string, DbcatSource[]>; snaps?: Record<string, DbcatSnapshot[]>; tables?: DbcatTableRow[]; life?: Record<string, 'off' | 'deleted'>; areas?: Area[]; archived?: DbcatArchivedSource[] } = {},
 ) {
   const me = meOf(id);
   const systems = o.systems ?? [sys({ code: 'RQMS', name: '요구사항관리', dbms: 'Oracle', dbmsVersion: '19c' }), sys({ code: 'ERP', name: '통합ERP', dbms: 'Oracle', dbmsVersion: '19c' })];
@@ -188,7 +189,9 @@ export function fakeDbcat(
     snaps: Object.fromEntries(Object.entries(o.snaps ?? { 'SRC-RQMS-OP': SNAPS }).map(([k, v]) => [k, v.map((x) => ({ ...x }))])),
     tables: o.tables ?? TABLES,
     ex: null as DbcatSource['ex'] | null,
+    archived: o.archived ?? [],
   };
+  if (o.areas) cat.areas.push(...o.areas);
   const sent: Sent[] = [];
   const queue: Record<string, Reply[]> = {};
   const actor = meToActor(me);
@@ -300,6 +303,30 @@ export function fakeDbcat(
       return { status: 200, body: { items, nextCursor: null, total: items.length, chips: { all: T.length, noPk: T.filter(fl.noPk!).length, noCm: T.filter(fl.noCm!).length, views: T.filter(fl.views!).length } } };
     }
     if (m?.[2] === 'table') return { status: 200, body: { ...DETAIL, snapshotId: m[1] } };
+    // C3 — DB에만 있는 테이블 가져오기(미리보기 · 실행). 판정은 고른 테이블 모두 ‘추가’(서버 판정을 그대로 그리는지 보는 자료)
+    m = /^\/api\/v1\/dbcat\/snapshots\/([^/]+)\/(import-preview|import)$/.exec(path);
+    if (m) {
+      if (!canUser(ctx, actor, 'dbcat.import')) return { status: 403, body: { code: 'DBCAT_IMPORT_FORBIDDEN', message: DBCAT_IMPORT_WHY.role } };
+      const b = body as { areaId: string; tables: string[]; sig?: string; rev?: number };
+      const a = cat.areas.find((x) => x.id === b.areaId);
+      const tables = b.tables.map((k) => {
+        const [s, t] = k.split('.') as [string, string];
+        const row = st.tables.find((x) => x.s === s && x.t === t);
+        return { key: k, s, t, cm: row?.cm ?? '', cols: row?.cols ?? 0, verdict: 'add' as const, why: null };
+      });
+      const counts = { add: tables.length, skip: 0, out: 0, rels: 0, fkOnly: 0 };
+      if (m[2] === 'import-preview')
+        return { status: 200, body: { snapshotId: m[1], sourceId: 'SRC-RQMS-OP', systemCode: 'RQMS', areaId: b.areaId, areaName: a?.name ?? b.areaId, ver: a?.version.ver ?? 1, rev: 7, sig: 'SIG-1', tables, rels: [], counts } };
+      return { status: 201, body: { importId: 'IMP-1', areaId: b.areaId, ver: a?.version.ver ?? 1, changeBatchId: 'CB-1', viewName: `가져온 테이블 (DB 카탈로그 ${m[1]})`, counts } };
+    }
+    // C3 — 삭제한 시스템 보관(dbcat.archive — 권한 확인이 원천 조회보다 먼저)
+    if (/^\/api\/v1\/dbcat\/archive\//.test(path)) {
+      if (!canUser(ctx, actor, 'dbcat.archive')) return { status: 403, body: { code: 'DBCAT_ARCHIVE_FORBIDDEN', message: '삭제한 시스템의 카탈로그 보관은 Admin · 감리만 봅니다' } };
+      if (path === '/api/v1/dbcat/archive/sources') return { status: 200, body: { items: st.archived } };
+      if (/\/archive\/sources\/[^/]+\/snapshots$/.test(path)) return { status: 200, body: { items: [snap({ id: 'CAT-OLDS-OP-1', seq: 1, sourceId: 'SRC-OLDS-OP', method: 'ddl', fmt: 'ddl' })], nextCursor: null } };
+      if (/\/tables$/.test(path)) return { status: 200, body: { items: [trow({ s: 'OLDS', t: 'CV_M', cm: '민원' })], nextCursor: null, total: 1, chips: { all: 1, noPk: 0, noCm: 0, views: 0 } } };
+      if (/\/table$/.test(path)) return { status: 200, body: { ...DETAIL, snapshotId: 'CAT-OLDS-OP-1' } };
+    }
     return { status: 404, body: { code: 'NOT_FOUND', message: '없음' } };
   };
   return { responder, sent, queue, st, cat };

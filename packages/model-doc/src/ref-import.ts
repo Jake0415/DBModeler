@@ -9,7 +9,7 @@ import { RESERVED_VIEWS, nextEntitySeq } from './edits.js';
 import { isRefVer } from './mark-values.js';
 import { isLive } from './snapshot.js';
 import { newId, type AttrInput } from './schema.js';
-import type { RefSource } from './ref-refresh.js';
+import { refAttrFields, refEntityInput, type RefSource } from './ref-refresh.js';
 
 /** 가져올 것 하나 — localId = 이 문서에 넣을 엔터티 id(domain refImportJudge가 준 값 · 생략하면 원본 id), x · y = 놓을 자리(view 생략 = ‘전체’) */
 export interface RefImportItem { source: RefSource; localId?: string; x: number; y: number; view?: string }
@@ -19,12 +19,12 @@ export interface RefImportOptions { newId?: () => string }
 
 const fin = (v: unknown): v is number => typeof v === 'number' && Number.isFinite(v);
 
-/** 참조 사본 속성 — 원본 확정본 속성 칸 그대로(ref-refresh refContentPrint가 견주는 칸), 순번 1, 2, … */
+/** 참조 사본 속성 — 원본 확정본 속성 칸 그대로(ref-refresh REF_COPY_ATTR_KEYS — refContentPrint가 견주는 칸), 순번 1, 2, … */
 function refAttrs(src: RefSource, mk: () => string): AttrInput[] {
-  return src.entity.attrs.map((a, i) => ({
-    id: mk(), name: a.name, phys: a.phys, type: a.type ?? null, len: a.len ?? null, scale: a.scale ?? null,
-    pk: a.pk === true, nn: a.nn === true, dom: a.dom ?? null, desc: a.desc ?? '', ord: i + 1, imp: null, defaultValue: a.defaultValue ?? null,
-  }));
+  return src.entity.attrs.map((a, i) => {
+    const f = refAttrFields(a);
+    return { ...(f as Omit<AttrInput, 'id'>), id: mk(), ord: i + 1, imp: null, defaultValue: (f.defaultValue as string | undefined) ?? null };
+  });
 }
 
 /**
@@ -58,9 +58,11 @@ export function importRefCopies(doc: Y.Doc, items: readonly RefImportItem[], opt
     const ids: string[] = [];
     for (const it of items) {
       const s = it.source;
+      const attrs = refAttrs(s, mk);
       const id = addEntity(w, {
         id: it.localId ?? s.id, name: s.entity.name, phys: s.entity.phys, desc: s.entity.desc, imp: null,
-        ref: { area: s.area, id: s.id, ver: s.ver }, attrs: refAttrs(s, mk), seq: nextEntitySeq(w),
+        ref: { area: s.area, id: s.id, ver: s.ver }, attrs, seq: nextEntitySeq(w),
+        ...refEntityInput(s.entity, attrs.map((a) => a.id!)), // TP5403-03 단계 · 유형 · 분류 · UK · 인덱스(D-169 §3)
       });
       const viewId = it.view ?? 'all';
       let v = viewsMap(w).get(viewId);

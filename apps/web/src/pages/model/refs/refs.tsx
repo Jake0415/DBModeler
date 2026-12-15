@@ -10,7 +10,7 @@ import { Link } from 'react-router';
 import { useQueries, useQuery } from '@tanstack/react-query';
 import type { ApiClient, Area } from '@neodb/api-client';
 import type * as Y from 'yjs';
-import { liveItems, refreshRefCopy, type EntityRef, type EntitySnap, type RefSourceAttr } from '@neodb/model-doc';
+import { liveItems, refSourceFromSnapshot, refreshRefCopy, type EntityRef, type EntitySnap, type RefSourceAttr, type RefSourceEntity } from '@neodb/model-doc';
 import { useApi } from '../../../context';
 import { failureText } from '../../../session/failure';
 import { getSnapshot } from '../../model-confirm/modelVersionsPort';
@@ -63,20 +63,18 @@ export function RefTag({ e }: { e: EntitySnap }) {
   );
 }
 
-const str = (v: unknown, d = ''): string => (typeof v === 'string' ? v : d);
-const numOrNull = (v: unknown): number | null => (typeof v === 'number' ? v : null);
-
-/** 원본 확정본 사본에서 그 엔터티(속성 포함) — 없거나 원본도 참조 사본이면 null. 서버(collab sourceEntity)가 읽는 칸과 같아야 한다 */
-export function refSource(body: Record<string, unknown>, id: string): { name: string; phys: string; desc: string; attrs: Array<RefSourceAttr & { id: string }> } | null {
+/**
+ * 원본 확정본 사본에서 그 엔터티(속성 포함) — 없거나 원본도 참조 사본이면 null.
+ * T-P5-403 수정 2(TP5403-03 · D-169 §3): 변환은 서버(collab sourceEntity)와 같은 model-doc refSourceFromSnapshot(REF_COPY_* 칸 전부 — cls · lv · ty · uks · ix ·
+ * sec · codeId 포함)을 그대로 쓴다. 속성마다 원본 속성 id를 덧붙인다(화면 표시용 — 사본 쓰기 · 대조는 REF_COPY_* 칸만 본다).
+ */
+export function refSource(body: Record<string, unknown>, id: string): (Omit<RefSourceEntity, 'attrs'> & { attrs: Array<RefSourceAttr & { id: string }> }) | null {
   const ents = Array.isArray(body.entities) ? (body.entities as Array<Record<string, unknown>>) : [];
   const e = ents.find((x) => x.id === id);
-  if (!e || e.ref) return null;
-  const attrs = (Array.isArray(e.attrs) ? (e.attrs as Array<Record<string, unknown>>) : []).map((a) => ({
-    id: str(a.id), name: str(a.name), phys: str(a.phys), type: typeof a.type === 'string' ? a.type : null, len: numOrNull(a.len), scale: numOrNull(a.scale),
-    pk: a.pk === true, nn: a.nn === true, dom: typeof a.dom === 'string' ? a.dom : null, desc: str(a.desc),
-    ...(typeof a.defaultValue === 'string' ? { defaultValue: a.defaultValue } : {}),
-  }));
-  return { name: str(e.name), phys: str(e.phys), desc: str(e.desc), attrs };
+  const ent = e ? refSourceFromSnapshot(e) : null;
+  if (!e || !ent) return null;
+  const raw = e.attrs as unknown[];
+  return { ...ent, attrs: ent.attrs.map((a, i) => { const r = raw[i] as { id?: unknown } | null; return { id: typeof r?.id === 'string' ? r.id : '', ...a }; }) };
 }
 
 const IF_GONE = ' — 원본에서 지워졌다면 [참조 해제]를 검토하세요';

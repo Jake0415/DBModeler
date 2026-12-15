@@ -16,7 +16,8 @@ import { saveBlob } from '../ddl/outputsPort';
 import { Next, type OnFail } from './parts';
 import { dbcatPort, type DbcatPreview, type DbcatSource } from './port';
 import { snapsKey, sourcesKey, writeFailText } from './queries';
-import { BLOCKED_FIRST, CONFIRM_RACE, NO_COLLECT, READ_RACE, diffText, fmtAt, isAccepted, kb, otherFilesToast, saveConfirm, saveToast, sqlToast, warnHead, warnLine } from './rules';
+import { DDL_BADGE, DDL_NOTE_BODY, DDL_NOTE_HEAD, MIXED_TOAST, pickFiles } from './c3';
+import { BLOCKED_FIRST, CONFIRM_RACE, NO_COLLECT, READ_RACE, diffText, fmtAt, kb, otherFilesToast, saveConfirm, saveToast, sqlToast, warnHead, warnLine } from './rules';
 
 /** 미리보기 — 서버 미리보기(p) 또는 올리기 전에 막은 것(local). 원천 id · 스키마 지문에 묶인다 */
 export interface Draft {
@@ -95,9 +96,11 @@ export function CollectTab(props: {
   };
   const onFiles = async (list: File[]) => {
     if (!list.length) return;
-    const other = list.filter((f) => !isAccepted(f.name));
-    if (other.length) toast(otherFilesToast(other.map((f) => f.name)), 'info');
-    const fs = list.filter((f) => isAccepted(f.name));
+    // C3 §2-1: DDL과 CSV · 엑셀을 함께 고르면 읽지 않고 미리보기도 그대로(BH-db-catalog-060)
+    const pick = pickFiles(list);
+    if (pick.mixed) return void toast(MIXED_TOAST, 'danger');
+    if (pick.other.length) toast(otherFilesToast(pick.other.map((f) => f.name)), 'info');
+    const fs = pick.take;
     if (!fs.length) return;
     const n = ++seq.current;
     const sid = s.id;
@@ -234,11 +237,16 @@ export function CollectTab(props: {
           </div>
         </div>
       </div>
+      {/* C3 §2 — DDL 파일 수집 안내(BH-db-catalog-056). 목업의 [예시 DDL로 채우기]는 목업 데모라 없다(BH-db-catalog-057 제외) */}
+      <div className="caption muted u-mb-12" id="dc-ddlnote">
+        <b>{DDL_NOTE_HEAD}</b>
+        {DDL_NOTE_BODY}
+      </div>
       <input
         ref={file}
         type="file"
         id="dc-file"
-        accept=".csv,.xlsx,text/csv"
+        accept=".csv,.xlsx,.sql,.ddl,text/csv"
         multiple
         hidden
         onChange={(e) => {
@@ -250,7 +258,17 @@ export function CollectTab(props: {
       {!props.canCollect && <div className="caption muted u-mb-12">수집(추출 SQL · 파일 올리기 · 판 저장)은 {NO_COLLECT}. 지금은 수집 이력과 테이블 · 컬럼을 볼 수 있습니다.</div>}
       {draft && (
         <div className="dc-box" id="dc-prev" aria-live="polite">
-          <h3>미리보기 — 아직 저장하지 않았습니다</h3>
+          <h3>
+            미리보기 — 아직 저장하지 않았습니다
+            {p?.method === 'ddl' && (
+              <>
+                {' '}
+                <span className="badge b-info" id="dc-ddlbadge">
+                  {DDL_BADGE}
+                </span>
+              </>
+            )}
+          </h3>
           <div className="caption muted">파일: {(p?.files ?? draft.files).map((f) => `${f.name} (${kb(f.size)})`).join(' · ')}</div>
           {draft.err ? (
             <div className="banner danger u-mt-8" role="alert">

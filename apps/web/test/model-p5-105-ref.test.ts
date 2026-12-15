@@ -3,7 +3,7 @@
 import { describe, expect, it, vi } from 'vitest';
 import * as Y from 'yjs';
 import type { ApiClient } from '@neodb/api-client';
-import { createDoc, addEntity, liveItems, type EntityInput } from '@neodb/model-doc';
+import { createDoc, addEntity, liveItems, refSourceFromSnapshot, validateUpdate, type EntityInput } from '@neodb/model-doc';
 import { addRef, CARD_TEXT, type RefImportDeps } from '../src/pages/model/refs/refImport';
 import { LOCAL } from '../src/pages/model/collabPort';
 
@@ -193,5 +193,29 @@ describe('addRef', () => {
     const d = deps(docWith(), apiOf({ cand }).api);
     expect(await addRef(SRC, 'cust', d)).toBeNull();
     expect(d.toasts).toEqual(['이미 참조하고 있습니다 — ‘고객’']);
+  });
+  it('[BH-model-395] T-P5-403 수정 2 TP5403-03 — 확정본의 W2 칸(cls · lv · ty · uks · ix · sec · codeId)까지 가져오고 collab 새 참조 검증(newRefs)을 통과', async () => {
+    const SEC = { kind: 'unique', enc: null, basis: null, why: '주민번호' };
+    const W2 = { entities: [{ ...SNAP.entities[0]!, cls: 'M', lv: 'essential', ty: 'external', uks: [['a2']], ix: [{ n: 'IX_NM', c: ['a2'] }],
+      attrs: [{ ...SNAP.entities[0]!.attrs[0]!, sec: SEC, codeId: 'C01' }, SNAP.entities[0]!.attrs[1]!] }] };
+    const doc = docWith();
+    const server = new Y.Doc();
+    Y.applyUpdate(server, Y.encodeStateAsUpdate(doc));
+    // 서버(collab ref-source sourceEntity)가 확정본 본문에서 읽는 것과 같은 함수
+    const refSources = [{ area: SRC, id: 'cust', ver: 2, entity: refSourceFromSnapshot(W2.entities[0])! }];
+    const rejects: string[] = [];
+    doc.on('update', (u: Uint8Array) => {
+      const r = validateUpdate(server, u, { refSources, newRefs: true });
+      if (r.ok) Y.applyUpdate(server, u);
+      else rejects.push(...r.issues.map((i) => i.code));
+    });
+    const d = deps(doc, apiOf({ snap: { ok: true, status: 200, etag: null, data: { body: W2 } } }).api);
+    expect(await addRef(SRC, 'cust', d)).toBe('cust');
+    expect(rejects).toEqual([]);
+    const e = liveItems(server).entities.find((x) => x.id === 'cust')!;
+    expect(e).toMatchObject({ ref: { area: SRC, id: 'cust', ver: 2 }, cls: 'M', lv: 'essential', ty: 'external' });
+    expect(e.attrs[0]).toMatchObject({ name: '고객번호', sec: SEC, codeId: 'C01' });
+    expect(e.uks).toEqual([[e.attrs[1]!.id]]);
+    expect(e.ix).toEqual([{ n: 'IX_NM', c: [e.attrs[1]!.id] }]);
   });
 });

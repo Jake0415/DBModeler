@@ -4,10 +4,13 @@
 // ‘거부’ = 반영 · 브로드캐스트 안 함 + 재동기화(§13.1). 유효한 갱신끼리 합쳐져 생긴 손상의 보정 트랜잭션은 collab(T-P2-403) 몫.
 import * as Y from 'yjs';
 import { REL_KINDS, TOP, isDocStdStatus } from './schema.js';
-import { HIDE_PREFIX, isAttrCodeId, isAttrSec, isIndexList, isOrderNum, isPhysBasis, isRefVer, isTermSig, isUkList } from './mark-values.js';
-import { matchRefAttrs, refSourceMatches, type RefAttrKey, type RefSource } from './ref-refresh.js';
+import { HIDE_PREFIX, isAttrCodeId, isAttrSec, isIndexList, isLvValue, isOrderNum, isPhysBasis, isRefVer, isSubValue, isTermSig, isTyValue, isUkList } from './mark-values.js';
+import {
+  REF_COPY_ATTR_KEYS, REF_COPY_ENTITY_KEYS, matchRefAttrs, refContentPrint, refCopyContent, refSourceMatches, type RefAttrKey, type RefRestore, type RefSource,
+} from './ref-refresh.js';
 
-export type IssueCode = 'format' | 'missing-field' | 'missing-id' | 'dangling-relation' | 'dangling-fk' | 'ref-modified';
+/** lib-modified = 일반 편집이 공통 엔터티 라이브러리 등록(lib 칸)을 바꿈(TP5403-01 — 등록 · 해제는 lib_flag 묶음 · 승인된 되돌리기만) */
+export type IssueCode = 'format' | 'missing-field' | 'missing-id' | 'dangling-relation' | 'dangling-fk' | 'ref-modified' | 'lib-modified';
 /**
  * ref = 참조 손상의 대상(끊어진 끝의 엔터티 id · FK 짝 ‘부모 엔터티:부모 속성 → 자식 엔터티:자식 속성’) — 같은 자리라도 대상이 바뀌면 새 손상이다
  * (TP2402-03 · F-286: 같은 속성 id 쌍으로 관계 끝을 다른 엔터티로 옮겨도 새 손상).
@@ -29,6 +32,7 @@ const MSG: Record<IssueCode, string> = {
   'dangling-relation': '관계가 없거나 지운 엔터티를 끝으로 가리킵니다',
   'dangling-fk': 'FK 짝이 그 엔터티에 없는 속성을 가리킵니다',
   'ref-modified': '참조 사본(다른 영역 엔터티)은 고칠 수 없습니다',
+  'lib-modified': '공통 엔터티 라이브러리 등록은 [라이브러리에 등록] · [등록 해제]로만 바꿀 수 있습니다',
 };
 
 class Collector {
@@ -134,6 +138,11 @@ export function checkStructure(doc: Y.Doc): Issue[] {
       c.opt(v, 'autoSeq', isOrderOrNull, p); // TP3012-R2-01 — 옛 스냅샷 복원 때 매긴 자동 순번(AUTO_SEQ)
       c.opt(v, 'cls', isStrOrNull, p);
       c.opt(v, 'sig', isSigOrNull, p);
+      // T-P5-403 W2 칸 — 있을 때만 존재(null · normal · false는 받지 않는다 — 비우려면 키를 지운다). sub는 정규형만(phys one 없음 · 같은 id 한 번)
+      c.opt(v, 'lv', isLvValue, p);
+      c.opt(v, 'ty', isTyValue, p);
+      c.opt(v, 'sub', isSubValue, p);
+      c.opt(v, 'lib', (x) => x === true, p);
       const attrIds = new Set<string>();
       ents.set(key, { live: live(v), attrs: attrIds });
       const attrs = v.get('attrs');
@@ -257,12 +266,12 @@ const isLiveMap = (e: Y.Map<unknown>): boolean => e.get('del') == null;
 /** 원본 새 판 갱신이 바꾸지 않는 엔터티 칸 지문(이름 · 물리명 · 설명 · ref · 속성 · del 밖) — 갱신에 손편집이 섞이지 않게 */
 function restPrint(e: Y.Map<unknown>): string {
   const j = e.toJSON() as Record<string, unknown>;
-  for (const k of ['del', 'name', 'phys', 'desc', 'ref', 'attrs']) delete j[k];
+  for (const k of ['del', 'ref', 'attrs', ...REF_COPY_ENTITY_KEYS]) delete j[k];
   return stable(j);
 }
 
 /** 원본 새 판 갱신이 쓰는 속성 칸(refreshRefCopy) — 이 밖의 칸(term · s · sig · reqDoc · 표시 등)은 갱신 전과 같아야 한다(TP3012-01) */
-const REFRESH_ATTR_KEYS = ['name', 'phys', 'type', 'len', 'scale', 'pk', 'nn', 'dom', 'desc', 'defaultValue', 'ord', 'del'];
+const REFRESH_ATTR_KEYS: readonly string[] = [...REF_COPY_ATTR_KEYS, 'ord', 'del'];
 const attrJsons = (e: Y.Map<unknown>): Map<string, Record<string, unknown>> => {
   const m = e.get('attrs');
   const out = new Map<string, Record<string, unknown>>();
@@ -344,6 +353,21 @@ function refreshAllowed(base: StructureBaseline, id: string, a: Y.Map<unknown>, 
 }
 
 /**
+ * 참조 사본의 승인된 복원인가(TP5403-04 수정 2 · D-170) — 근거 = 실제 이전 상태(opts.refRestore — 체크포인트 · 확정본 시점의 사본 ref · 내용)뿐이다.
+ * 서버는 내용만 보므로 Y 실행 취소와 같은 내용의 수동 하향을 구별할 수 없다 — 일반 공동 편집에는 근거를 주지 않아 판 내리기(한 번도 참조하지 않은 옛 판 포함)는
+ * ref-modified로 거부하고, 서버 묶음(checkpoint_restore)만 그 시점 상태를 근거로 넘긴다. 같은 원본 · 판 · 사본 내용(REF_COPY_* 칸)이 근거와 같아야 한다.
+ */
+function restoreAllowed(base: StructureBaseline, id: string, a: Y.Map<unknown>, basis: readonly RefRestore[] | undefined): boolean {
+  const orig = base.refOrig?.get(id);
+  if (!orig || !basis?.length) return false;
+  const r = refOf(a) as { area?: unknown; id?: unknown; ver?: unknown } | null;
+  if (!r || typeof r !== 'object' || !isRefVer(r.ver)) return false;
+  const want = basis.find((b) => b.entityId === id);
+  if (!want || r.area !== want.area || r.id !== want.id || r.ver !== want.ver) return false;
+  return refContentPrint(refCopyContent(a)) === refContentPrint(want.entity);
+}
+
+/**
  * 검증 기준선 — 갱신 전 문서의 손상 키와 엔터티별 참조 사본 지문(보통 엔터티는 null).
  * collab은 작업용 사본에서 이 기준선을 한 번 떠 두고, 사본에 갱신을 적용해 본 뒤 newIssuesSince로 새 손상만 본다(문서 복제 없이).
  * 주의: 최상위 공유 타입을 만들 수 있으므로(getMap) 원본이 아닌 사본에서 부른다(TP2402-02).
@@ -352,6 +376,10 @@ export interface StructureBaseline {
   keys: Set<string>; refs: Map<string, string | null>;
   /** T-P3-012: 참조 사본의 원본(area · id · ver)과 내용 밖 칸 지문 — 원본 새 판 갱신 허용 판단용(없으면 갱신을 허용하지 않음) */
   refOrig?: Map<string, { area: unknown; id: unknown; ver: number; rest: string; attrs?: Map<string, string> }>;
+  /** T-P5-403: 엔터티별 서브타입 칸 지문(칸 없으면 없음) — subtypeChangedIds가 바뀐 슈퍼타입만 골라 collab이 전략 전제를 검사한다 */
+  subs?: Map<string, string>;
+  /** TP5403-01: 엔터티별 lib 칸 지문(칸 없으면 없음) — 일반 편집의 등록 · 해제를 막는 기준 */
+  libs?: Map<string, string>;
 }
 
 /**
@@ -367,10 +395,20 @@ export interface ValidateOptions {
   newRefs?: boolean;
   refPromote?: readonly string[];
   refRepoint?: ReadonlyArray<{ from: { area: string; id: string }; to: { area: string; id: string } }>;
+  /**
+   * TP5403-01 lib 칸(공통 엔터티 라이브러리 등록)을 바꿔도 되는 엔터티 — 기본은 없음(일반 공동 편집 · 다른 묶음은 lib 추가 · 해제 · 값 변경이 lib-modified).
+   * 묶음 lib_flag = [그 엔터티] · move_in = [옮겨 온 엔터티](등록 그대로 따라옴) · 승인된 되돌리기(checkpoint_restore) = true(모든 엔터티).
+   */
+  libChange?: readonly string[] | true;
+  /**
+   * (수정 2 TP5403-04 · D-170) 참조 사본 복원 근거 — 실제 이전 상태(체크포인트 · 확정본 시점)의 사본 ref · 내용(refRestoreBasis). 이것과 같은 판 · 내용으로
+   * 돌아온 사본만 받는다. 기본은 없음(일반 공동 편집의 참조 판 내리기 = ref-modified). checkpoint_restore 묶음만 넘긴다.
+   */
+  refRestore?: readonly RefRestore[];
 }
 
 /** 새 참조 사본 칸 — importRefCopies가 쓰는 칸만(손편집 칸이 섞이지 않게) */
-const NEW_REF_ENTITY_KEYS = new Set(['id', 'name', 'phys', 'desc', 'ref', 'imp', 'attrs', 'seq', 'del']);
+const NEW_REF_ENTITY_KEYS = new Set<string>(['id', 'ref', 'imp', 'attrs', 'seq', 'del', ...REF_COPY_ENTITY_KEYS]);
 const NEW_REF_ATTR_KEYS = new Set(['id', 'imp', ...REFRESH_ATTR_KEYS]);
 
 /** 새 참조 사본이 원본 확정본 근거와 같은가 — 다른 영역 · 칸 모양 · 근거(같은 원본 · 같은 판 · 같은 내용) */
@@ -400,13 +438,44 @@ function repointAllowed(base: StructureBaseline, id: string, a: Y.Map<unknown>, 
 export function structureBaseline(doc: Y.Doc): StructureBaseline {
   const refs = new Map<string, string | null>();
   const refOrig = new Map<string, { area: unknown; id: unknown; ver: number; rest: string; attrs?: Map<string, string> }>();
+  const subs = new Map<string, string>();
+  const libs = new Map<string, string>();
   doc.getMap('entities').forEach((e, id) => {
     if (!(e instanceof Y.Map)) return;
     const r = refOf(e) as { area?: unknown; id?: unknown; ver?: unknown } | null;
     refs.set(id, r !== null ? entityPrint(e) : null);
     if (r && typeof r === 'object') refOrig.set(id, { area: r.area, id: r.id, ver: isRefVer(r.ver) ? r.ver : 0, rest: restPrint(e), attrs: attrPrints(e) });
+    if (e.get('sub') !== undefined) subs.set(id, stable(e.get('sub')));
+    if (e.get('lib') !== undefined) libs.set(id, stable(e.get('lib')));
   });
-  return { keys: new Set(checkStructure(doc).map(key)), refs, refOrig };
+  return { keys: new Set(checkStructure(doc).map(key)), refs, refOrig, subs, libs };
+}
+
+/** TP5403-01: 기준선 뒤 lib 칸이 바뀐(새로 생김 · 값 바뀜 · 지움) 엔터티 id(정렬) — 지운 엔터티 · 새 엔터티 포함(새 엔터티에 lib를 실어 등록하는 것도 막는다) */
+function libChangedIds(base: StructureBaseline, after: Y.Doc): string[] {
+  const out: string[] = [];
+  const seen = new Set<string>();
+  after.getMap('entities').forEach((e, id) => {
+    seen.add(id);
+    const now = e instanceof Y.Map && e.get('lib') !== undefined ? stable(e.get('lib')) : undefined;
+    if (now !== base.libs?.get(id)) out.push(id);
+  });
+  for (const id of base.libs?.keys() ?? []) if (!seen.has(id)) out.push(id); // 맵에서 엔터티째 없어짐(lib가 있던 엔터티)
+  return out.sort();
+}
+
+/**
+ * T-P5-403: 기준선 뒤 서브타입 칸(sub)이 바뀐(새로 생김 · 바뀜 · 지움) 살아 있는 엔터티 id(정렬) — collab이 이 슈퍼타입에만
+ * rules subtypeSaveBlock(전략 전제 · 하위 목록 검사)을 부른다. 다른 칸 편집 · 하위 엔터티 지움은 대상이 아니다(스냅샷이 kids를 거른다).
+ */
+export function subtypeChangedIds(base: StructureBaseline, after: Y.Doc): string[] {
+  const out: string[] = [];
+  after.getMap('entities').forEach((e, id) => {
+    if (!(e instanceof Y.Map) || !isLiveMap(e)) return;
+    const now = e.get('sub') === undefined ? undefined : stable(e.get('sub'));
+    if (now !== base.subs?.get(id)) out.push(id);
+  });
+  return out.sort();
 }
 
 /**
@@ -422,6 +491,7 @@ export function newIssuesSince(base: StructureBaseline, after: Y.Doc, opts: Vali
     const a = ents.get(id), print = base.refs.get(id) ?? null;
     if (!(a instanceof Y.Map)) continue;
     if (print !== null && entityPrint(a) !== print && refreshAllowed(base, id, a, opts.refSources)) continue; // T-P3-012 원본 새 판 갱신(F-757)
+    if (print !== null && entityPrint(a) !== print && restoreAllowed(base, id, a, opts.refRestore)) continue; // TP5403-04 · D-170 실제 이전 상태 근거의 복원(서버 묶음만)
     if (print !== null && refOf(a) === null && opts.refPromote?.includes(id)) continue; // T-P5-103 이동 — 대상 참조가 실체로(X-03)
     if (print !== null && entityPrint(a) !== print && repointAllowed(base, id, a, opts.refRepoint)) continue; // T-P5-103 이동 — 참조가 새 원본을 따라감
     if ((print !== null && entityPrint(a) !== print) || (print === null && refOf(a) !== null)) c.add('ref-modified', `entities.${id}`);
@@ -442,6 +512,10 @@ export function newIssuesSince(base: StructureBaseline, after: Y.Doc, opts: Vali
       const dup = typeof r === 'object' && (seen.get(JSON.stringify([r.area, r.id])) ?? 0) > 1;
       if (dup || !newRefAllowed(a, here, opts.refSources)) c.add('ref-modified', `entities.${id}`);
     }
+  }
+  // TP5403-01 공통 엔터티 라이브러리 등록(lib)은 lib_flag 묶음(등록 · 해제 감사 · LIBRARY_IN_USE 검사) · 승인된 되돌리기만 바꾼다
+  if (opts.libChange !== true) {
+    for (const id of libChangedIds(base, after)) if (!opts.libChange?.includes(id)) c.add('lib-modified', `entities.${id}.lib`);
   }
   return [...checkStructure(after).filter((i) => !base.keys.has(key(i))), ...c.issues];
 }

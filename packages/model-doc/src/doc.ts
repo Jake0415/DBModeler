@@ -4,7 +4,7 @@ import {
   SCHEMA_VER, newId,
   type AttrInput, type DocMeta, type EntityInput, type MemoInput, type RelationInput, type ViewInput,
 } from './schema.js';
-import { codeIdValue, flagValue, hideKey, ixValue, orderValue, refValue, secValue, sigValue, stdValue, strValue, uksValue } from './mark-values.js';
+import { codeIdValue, flagValue, hideKey, ixValue, lvValue, orderValue, refValue, secValue, sigValue, stdValue, strValue, subValue, tyValue, uksValue } from './mark-values.js';
 
 export type YMap = Y.Map<unknown>;
 
@@ -81,6 +81,9 @@ export function addEntity(doc: Y.Doc, input: EntityInput): string {
   const made = (input.attrs ?? []).map((a, i) => makeAttr(a, a.ord ?? i + 1));
   const ref = refValue(input.ref), ix = ixValue(input.ix), uks = uksValue(input.uks);
   const seq = orderValue(input.seq, 'seq'), cls = strValue(input.cls, 'cls'), sig = sigValue(input.sig);
+  // T-P5-403 W2 칸 — 값이 있을 때만(옛 입력은 칸 없음). 참조 사본에는 라이브러리 등록을 둘 수 없다(계약)
+  const lv = lvValue(input.lv), ty = tyValue(input.ty), sub = subValue(input.sub), lib = flagValue(input.lib, 'lib');
+  if (lib && ref) throw new Error('참조 엔터티는 공통 엔터티 라이브러리에 등록할 수 없습니다');
   const seen = new Set<string>();
   for (const [aid] of made) { if (seen.has(aid)) throw new Error(`속성 id ${aid}가 겹칩니다`); seen.add(aid); }
   doc.transact(() => {
@@ -89,7 +92,7 @@ export function addEntity(doc: Y.Doc, input: EntityInput): string {
       id, name: input.name, phys: input.phys ?? '', desc: input.desc ?? '', ref, imp: input.imp ?? null, del: input.del,
       xDiff: xDiffValue(input.xDiff),
       reqDoc: strValue(input.reqDoc, 'reqDoc'), term: strValue(input.term, 'term'), ix, uks,
-      ex: flagValue(input.ex, 'ex'), exReason: strValue(input.exReason, 'exReason'), seq, cls, sig,
+      ex: flagValue(input.ex, 'ex'), exReason: strValue(input.exReason, 'exReason'), seq, cls, sig, lv, ty, sub, lib,
     });
     e.set('attrs', attrs);
     entitiesMap(doc).set(id, e);
