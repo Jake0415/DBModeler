@@ -17,14 +17,15 @@ import { ARCH_BACK, ARCH_BADGE, ARCH_DENY_WHY, ARCH_EMPTY_WHY, ARCH_TITLE, archB
 import { HistTab, ReadFail } from './HistTab';
 import { TableDetail, TablesTab } from './TablesTab';
 import { archReader, dbcatPort, type DbcatArchivedSource } from './port';
-import { DbcatError, archKey } from './queries';
+import { DbcatError, archKey, useVisitError } from './queries';
 import { TAB_LABEL, writeUrl, type Tab, type UrlState } from './rules';
 
 const ARCH_TABS: readonly Tab[] = ['hist', 'tables'];
 
 /**
  * 보관 화면을 연 뒤 권한이 회수되면 하위 조회(이력 · 판 비교 · 테이블 · 컬럼)도 403 DBCAT_ARCHIVE_FORBIDDEN — 원천 목록 403과 같은 안내 화면으로(C3 §1 · §5, TP5210-05).
- * 보관 조회는 모두 archKey 아래에 있다. 이 화면이 열린 뒤 생긴 실패만 본다(이전 방문의 캐시 실패로 막지 않음).
+ * 보관 조회는 모두 archKey 아래에 있다. 이 화면이 열린 뒤 **새로 난** 실패만 본다 — 조회가 끝나 오류가 된 순간(updated · action error)만.
+ * 관찰자 추가 · 다시 받기 시작 같은 다른 이벤트에도 state.error에는 이전 방문의 403이 남아 있어, 그것으로 막으면 탭을 다시 열 때 거부 화면이 고정된다(F-1667).
  */
 function useArchLost(): boolean {
   const qc = useQueryClient();
@@ -32,11 +33,33 @@ function useArchLost(): boolean {
   useEffect(() => {
     const head = JSON.stringify(archKey()).slice(0, -1);
     return qc.getQueryCache().subscribe((ev) => {
-      const e = ev.query.state.error;
+      if (ev.type !== 'updated' || ev.action.type !== 'error') return;
+      const e = ev.action.error;
       if (e instanceof DbcatError && e.status === 403 && JSON.stringify(ev.query.queryKey).startsWith(head)) setLost(true);
     });
   }, [qc]);
   return lost;
+}
+
+/**
+ * 화면을 열 때 보관 조회(archKey 아래 어느 것이든)에 403이 남아 있었으면, 이번 방문에 원천 목록을 새로 받을 때까지 캐시 자료를 그리지 않는다(C3 §1 · TP5216-05).
+ * 권한이 회수된 채 다시 열면 받는 동안 캐시의 원천명 · 스키마가 보이면 안 된다 — 받는 중 표시만, 이번 응답이 403이면 거부 화면, 성공이면 자료.
+ * 기준은 시각이 아니라 열 때 원천 목록 캐시의 자료 갱신 횟수(state.dataUpdateCount — 조회 결과에는 없어 캐시에서 읽는다) — 같은 밀리초 비교에 기대지 않는다.
+ * dataUpdatedAt은 받아 두기만 한다 — 같은 자료로 다시 받아도 이 화면이 다시 그려지게(조회 결과의 추적 속성).
+ */
+function useArchHold(dataUpdatedAt: number): boolean {
+  void dataUpdatedAt;
+  const qc = useQueryClient();
+  const count = () => qc.getQueryState(archKey('sources'))?.dataUpdateCount ?? 0;
+  const [base] = useState(() =>
+    qc
+      .getQueryCache()
+      .findAll({ queryKey: archKey() })
+      .some((x) => x.state.error instanceof DbcatError && x.state.error.status === 403)
+      ? count()
+      : null,
+  );
+  return base !== null && count() === base;
 }
 
 export function ArchivePage({ url }: { url: UrlState }) {
@@ -59,17 +82,22 @@ export function ArchivePage({ url }: { url: UrlState }) {
     },
   });
   const lost = useArchLost();
-  const deny = !can || lost || (q.error instanceof DbcatError && q.error.status === 403);
-  const items = q.data ?? [];
+  // 원천 목록도 하위 조회와 같은 기준 — 이번 방문에 난 실패만(캐시에 남은 이전 403으로 다시 열 때 거부 화면을 먼저 띄우지 않음, TP5216-04 · F-1667)
+  const err = useVisitError(q);
+  const deny = !can || lost || (err instanceof DbcatError && err.status === 403);
+  // 이전 403이 남은 채 다시 열었으면 이번 응답이 올 때까지 캐시 자료를 쓰지 않는다(TP5216-05)
+  const hold = useArchHold(q.dataUpdatedAt);
+  const data = hold ? undefined : q.data;
+  const items = data ?? [];
   const cur = items.find((x) => x.id === url.src) ?? items[0] ?? null;
   const tab: Tab = ARCH_TABS.includes(url.tab) ? url.tab : 'hist';
-  const target: UrlState = { ...url, system: '', archive: true, tab, src: cur?.id ?? (q.data ? '' : url.src), basis: 'conf', mf: '', mq: '', cf: '', cq: '' };
+  const target: UrlState = { ...url, system: '', archive: true, tab, src: cur?.id ?? (data ? '' : url.src), basis: 'conf', mf: '', mq: '', cf: '', cq: '' };
   const want = writeUrl(loc.search, target);
   const setUrl = (patch: Partial<UrlState>) => void nav({ pathname: loc.pathname, search: writeUrl(loc.search, { ...target, ...patch }), hash: loc.hash }, { replace: true });
   useEffect(() => {
-    if (deny || !q.data) return;
+    if (deny || !data) return;
     if (want !== loc.search) void nav({ pathname: loc.pathname, search: want, hash: loc.hash }, { replace: true });
-  }, [want, loc.search, loc.pathname, loc.hash, nav, deny, q.data]);
+  }, [want, loc.search, loc.pathname, loc.hash, nav, deny, data]);
 
   const head = (
     <h1 title="영구 삭제한 시스템의 수집 원천 · 판을 읽기 전용으로 봅니다(CAT-9)">{ARCH_TITLE}</h1>
@@ -119,7 +147,7 @@ export function ArchivePage({ url }: { url: UrlState }) {
                   {archLabel(x)}
                 </option>
               ))
-            ) : q.data ? (
+            ) : data ? (
               <option value="">원천 없음</option>
             ) : null}
           </select>
@@ -147,9 +175,9 @@ export function ArchivePage({ url }: { url: UrlState }) {
             ))}
           </div>
           <div className="dc-tabbody" id="dc-pane" role="tabpanel" aria-labelledby={`dt-${tab}`}>
-            {q.error ? (
-              <ReadFail what="보관 원천" error={q.error} onRetry={() => void q.refetch()} />
-            ) : !q.data ? (
+            {err ? (
+              <ReadFail what="보관 원천" error={err} onRetry={() => void q.refetch()} />
+            ) : !data ? (
               <div className="pad" aria-busy="true" />
             ) : !cur ? (
               <div className="empty u-p-32 u-tc u-mt-16">

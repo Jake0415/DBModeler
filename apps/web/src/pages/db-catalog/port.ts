@@ -23,6 +23,7 @@ import {
   type DbcatConform,
   type DbcatExRulesInput,
   type DbcatMatch,
+  type DbcatImportCandidates,
   type DbcatImportPlan,
   type DbcatImportResult,
   type DbcatArchivedSourceList,
@@ -30,6 +31,8 @@ import {
 
 export type {
   DbcatArchivedSource,
+  DbcatImportCand,
+  DbcatImportCandidates,
   DbcatImportPlan,
   DbcatImportResult,
   DbcatImportGate,
@@ -113,6 +116,9 @@ export const dbcatPort = {
     }),
   dbcatGetTable: (api: ApiClient, snapshotId: string, schema: string, name: string, signal?: AbortSignal): R<DbcatTableDetail> =>
     api.call('dbcatGetTable', { path: { snapshotId }, query: { schema, name }, ...sig(signal) }),
+  /** C3 §3-1 — DB에만 있는 테이블 후보(서버가 같은 시스템 모든 영역 기준으로 정함 · 영역 이름 없음, F-1665) */
+  dbcatListImportCandidates: (api: ApiClient, snapshotId: string, signal?: AbortSignal): R<DbcatImportCandidates> =>
+    api.call('dbcatListImportCandidates', { path: { snapshotId }, ...sig(signal) }),
   /* C2 — 모델 비교 · ALTER 초안 · 표준 준수 · 제외 규칙(CSV · SQL 내려받기는 blob 응답이라 request로) */
   dbcatGetMatch: (api: ApiClient, snapshotId: string, basis: 'conf' | 'work', signal?: AbortSignal): R<DbcatMatch> =>
     api.call('dbcatGetMatch', { path: { snapshotId }, query: { basis }, ...sig(signal) }),

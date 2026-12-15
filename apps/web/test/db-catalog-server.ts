@@ -7,6 +7,7 @@ import type {
   DbcatArchivedSource,
   DbcatConform,
   DbcatConformRow,
+  DbcatImportCand,
   DbcatMatch,
   DbcatMatchRow,
   DbcatPreview,
@@ -178,7 +179,7 @@ export interface Sent {
  */
 export function fakeDbcat(
   id: string,
-  o: { systems?: System[]; sources?: Record<string, DbcatSource[]>; snaps?: Record<string, DbcatSnapshot[]>; tables?: DbcatTableRow[]; life?: Record<string, 'off' | 'deleted'>; areas?: Area[]; archived?: DbcatArchivedSource[] } = {},
+  o: { systems?: System[]; sources?: Record<string, DbcatSource[]>; snaps?: Record<string, DbcatSnapshot[]>; tables?: DbcatTableRow[]; life?: Record<string, 'off' | 'deleted'>; areas?: Area[]; archived?: DbcatArchivedSource[]; cands?: DbcatImportCand[] } = {},
 ) {
   const me = meOf(id);
   const systems = o.systems ?? [sys({ code: 'RQMS', name: '요구사항관리', dbms: 'Oracle', dbmsVersion: '19c' }), sys({ code: 'ERP', name: '통합ERP', dbms: 'Oracle', dbmsVersion: '19c' })];
@@ -190,6 +191,8 @@ export function fakeDbcat(
     tables: o.tables ?? TABLES,
     ex: null as DbcatSource['ex'] | null,
     archived: o.archived ?? [],
+    /** 가져오기 후보(서버 dbcatListImportCandidates 응답 그대로) — 기본 = 판 TABLE 전부(모델 물리명 없음) */
+    cands: o.cands ?? null,
   };
   if (o.areas) cat.areas.push(...o.areas);
   const sent: Sent[] = [];
@@ -303,6 +306,12 @@ export function fakeDbcat(
       return { status: 200, body: { items, nextCursor: null, total: items.length, chips: { all: T.length, noPk: T.filter(fl.noPk!).length, noCm: T.filter(fl.noCm!).length, views: T.filter(fl.views!).length } } };
     }
     if (m?.[2] === 'table') return { status: 200, body: { ...DETAIL, snapshotId: m[1] } };
+    // C3 §3-1 — 가져오기 후보(서버가 같은 시스템 모든 영역 기준으로 정한 목록 — 화면은 그대로 그린다, T-P5-216)
+    m = /^\/api\/v1\/dbcat\/snapshots\/([^/]+)\/import-candidates$/.exec(path);
+    if (m) {
+      const items = st.cands ?? st.tables.filter((t) => t.ty === 'TABLE').map((t) => ({ key: `${t.s}.${t.t}`, s: t.s, t: t.t, cm: t.cm, total: t.cols, dup: '' }));
+      return { status: 200, body: { snapshotId: m[1], items } };
+    }
     // C3 — DB에만 있는 테이블 가져오기(미리보기 · 실행). 판정은 고른 테이블 모두 ‘추가’(서버 판정을 그대로 그리는지 보는 자료)
     m = /^\/api\/v1\/dbcat\/snapshots\/([^/]+)\/(import-preview|import)$/.exec(path);
     if (m) {

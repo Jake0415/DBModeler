@@ -1,13 +1,13 @@
 /**
  * DB 카탈로그 C3 화면 규칙(T-P5-210) — 목업 docs/ux/mockups/db-catalog.html(C3 부분) · 계약 docs/ux/review/customer-feedback-1201/12-c3-contract.md.
  * - §2 DDL 파일 수집: 안내 문구 · .sql/.ddl 판별 · CSV(엑셀)와 함께 고르기 막음.
- * - §3 DB에만 있는 테이블: 후보(판 전체 — 뷰 · 제외 규칙 · 같은 시스템 모델의 작업본 · 확정본 물리명 뺌, 같은 이름은 앞 스키마만) · 흐림 이유 · 창 문구 · 실행 실패 문구.
- *   후보 목록 API가 따로 없어 화면이 판 테이블 목록(dbcatListTables)과 모델 비교 두 기준(확정본 · 작업본)의 모델 쪽 물리명으로 계산한다 —
+ * - §3 DB에만 있는 테이블: 흐림 이유 · 후보 조회 실패 글 · 창 문구 · 실행 실패 문구.
+ *   후보 목록은 서버(dbcatListImportCandidates — 같은 시스템 모든 영역 기준, 열람 밖 영역 이름 없음)가 정하고 화면은 그대로 그린다(F-1665 · T-P5-216).
  *   판정(추가 · 건너뜀 · 뺌)은 서버 미리보기(dbcatImportPreview)가 그대로 정하고 창은 그것만 보인다.
  * - §4 보관: 원천 고르기 글 · 안내 띠.
  */
-import { DBCAT_IMPORT_WHY, dbcatExMatcher, dbcatExRules, dbcatSchemaKey, type ApiError } from '@neodb/domain';
-import type { Area, DbcatDbms, DbcatExRules, DbcatMatch, DbcatTableRow } from '@neodb/api-client';
+import { DBCAT_IMPORT_WHY, type ApiError } from '@neodb/domain';
+import type { Area, DbcatImportCand } from '@neodb/api-client';
 import { idemInProgress } from '../../lib/idempotency';
 import { failureText } from '../../session/failure';
 import { LIVE_NO, fmtAt } from './rules';
@@ -30,48 +30,21 @@ export function pickFiles<T extends { name: string }>(fs: readonly T[]): { mixed
 }
 
 /* ---------- §3-1 DB에만 있는 테이블 ---------- */
-export interface ImportCand {
-  key: string;
-  s: string;
-  t: string;
-  cm: string;
-  total: number;
-  /** 같은 이름이 앞 스키마에 있어 고를 수 없음 — 흐린 줄 이유 */
-  dup: string;
-}
+/** 후보 한 줄 = 서버 응답 그대로(dup = 같은 이름이 앞 스키마에 있어 고를 수 없음 — 흐린 줄 이유, 서버 글) */
+export type ImportCand = DbcatImportCand;
 export const IMP_ROW = '위 ‘DB에만 있는 테이블’에서 모델로 가져올 수 있음';
 export const IMP_HINT = '업무 영역에 추가만 합니다 — 같은 시스템에 같은 물리명이 있으면 건너뜁니다';
 export const IMP_BOX_SUB = '— 모델(어느 업무 영역의 작업본 · 확정본)에도 없는 테이블 · 뷰와 제외 규칙에 걸린 것은 뺌';
 
-/** 같은 시스템 모델(비교 결과의 모델 쪽 — 확정본 · 작업본 두 기준)의 물리명 대문자 집합 */
-export function physOf(ms: ReadonlyArray<{ tables: ReadonlyArray<Pick<DbcatMatch['tables'][number], 't' | 'side'>>; dup: DbcatMatch['dup'] } | undefined>): Set<string> {
-  const out = new Set<string>();
-  for (const m of ms) {
-    if (!m) continue;
-    for (const t of m.tables) if (t.side !== 'db') out.add(String(t.t).toUpperCase());
-    for (const d of m.dup) out.add(String(d.t).toUpperCase());
-  }
-  return out;
-}
-
-/** 후보(domain dbcatImportCands와 같은 규칙) — 종류 TABLE · 제외 규칙(테이블) 밖 · 모델에 없는 물리명. 순서 = 원천 스키마 순서 → 이름 */
-export function importCands(rows: readonly DbcatTableRow[], src: { dbms: DbcatDbms; schemas: readonly string[]; ex?: Partial<DbcatExRules> | null }, phys: ReadonlySet<string>): ImportCand[] {
-  const X = dbcatExMatcher(dbcatExRules(src.ex ?? null));
-  const order = src.schemas.map((x) => dbcatSchemaKey(src.dbms, x));
-  const rank = (s: string) => {
-    const i = order.indexOf(dbcatSchemaKey(src.dbms, s));
-    return i < 0 ? order.length : i;
-  };
-  const first = new Map<string, string>();
-  return rows
-    .filter((t) => t.ty === 'TABLE' && !X.table(t.t) && !phys.has(String(t.t).toUpperCase()))
-    .sort((a, b) => rank(a.s) - rank(b.s) || String(a.t).localeCompare(String(b.t)))
-    .map((t) => {
-      const u = String(t.t).toUpperCase();
-      const d = first.get(u);
-      if (!d) first.set(u, t.s);
-      return { key: `${t.s}.${t.t}`, s: t.s, t: t.t, cm: t.cm || '', total: t.cols, dup: d ? `같은 이름이 앞 스키마 ${d}에 있어 그 테이블만 가져옵니다` : '' };
-    });
+/** 후보 조회 404 — 판이 없어짐. 다시 받아도 같으니 [다시 시도] 대신 판 목록을 새로 받게 */
+export const CANDS_GONE = '이 판을 찾을 수 없습니다 — 판 목록을 새로 고치세요';
+/**
+ * 후보 조회 실패(403 제외 — 볼 권한 없음은 페이지 접근 거부 화면) → 상자 안 글 · [다시 시도] 여부.
+ * 404 = 판 없음(다시 시도 없음), 그 밖(응답 유실 · 5xx) = 아무것도 쓰지 않았으니 [다시 시도](TP5210-04).
+ */
+export function candsFail(status: number, message: string): { text: string; retry: boolean } {
+  if (status === 404) return { text: CANDS_GONE, retry: false };
+  return { text: message, retry: true };
 }
 
 /**
