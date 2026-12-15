@@ -1613,3 +1613,7 @@
 | F-1612 | [TP5102-07] apps/api/src/model-imports/ddl-upload.service.ts:179 — DDL 파일을 최종 경로에 직접 씀. 임시 파일 → 원자 게시 | 중간 | BE | P5 G6 |
 | F-1613 | [TP5102-08] apps/api/src/model-imports/ddl-upload.service.ts:72 — 멱등 지문이 알 수 없는 필드 · 잘못된 필드를 다루는 방식 점검 | 중간 | BE | P5 G6 |
 | F-1614 | [102 조정자] DDL 리버스 점검 결과가 201 응답에만 있고 저장 안 됨 — 화면 104가 다시 열 때 필요하면 계약 보강 | 낮음 | 계약 | T-P5-104 |
+| F-1615 | [TP5103-06 · D-162] apps/collab/src/batch/tx.ts:172 — collab 여러 인스턴스면 다른 인스턴스 메모리 고정 직후 · DB 기록 전 복구 시 rev 그대로 → 고정과 복구를 DB 순번으로 직렬화 | 높음 | 공동 편집 | P6(collab 확장 시) |
+| F-1616 | [TP5103-07 · D-162] apps/collab/src/batch/move-recover.ts:222 — 실행 중 이동 키를 로컬에서만 확인, 문서 열기 복구는 대기 시간 없음 → 공유 DB 실행 상태 확인 | 높음 | 공동 편집 | P6(collab 확장 시) |
+| F-1617 | [TP5103-08 · D-162] apps/collab/src/move-hold.ts:72 — 다른 인스턴스가 복구를 끝내도 이 인스턴스 무기한 막기 남음 → 주기 처리에서 DB 완료 대조 해제 | 높음 | 공동 편집 | P6(collab 확장 시) |
+| F-1618 | [103 수정 2] 복구로 판 rev를 올릴 때 api NOTIFY 없음 — 열린 웹 화면은 다음 확정 신청 때 409를 받고 다시 읽음 | 낮음 | 공동 편집 | P5 G6 |
