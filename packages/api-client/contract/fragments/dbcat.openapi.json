@@ -2718,7 +2718,7 @@
           "dbcat"
         ],
         "summary": "판으로 저장",
-        "description": "BH-db-catalog-017 · 037 · 038. 저장 직전 다시 본다: 미리보기의 원천 · 지문이 지금 원천(domain dbcatFingerprint)과 요청 fingerprint와 모두 같아야 한다 — 다르면 409 DBCAT_PREVIEW_CHANGED(R-04). 미리보기가 reading · failed면 409 DBCAT_PREVIEW_NOT_READY, 막음이 남았으면 422 DBCAT_BLOCKED(detail.blocks). 권한 · 원천 수집 중지 · 시스템 상태는 dbcatWriteGate(403 · 409 DBCAT_WRITE_LOCKED). 새 판 id = CAT-<원천 꼬리>-<seq>(원천을 잠그고 seq + 1), 판 · 판 행을 한 트랜잭션에 넣고 감사 ‘DB 카탈로그 판 저장’(실패하면 되돌림 — 500 SERVER_AUDIT_FAILED). 응답 diff = 이전 판 대비(첫 판이면 null). 판은 불변. 권한 dbcat.collect — 범위 sys(Admin은 모든 시스템 · 그 시스템 담당 DA · 담당 모델러만, CAT-10). 없으면 403 FORBIDDEN(화면은 숨기지 않고 흐리게 + 이유 ‘Admin · 이 시스템 담당 DA · 담당 모델러만 할 수 있습니다’). 서비스가 쓰기 직전 domain dbcatWriteGate로 다시 판정 — 권한이 바뀌었으면 403 FORBIDDEN_STALE_PERMISSION, 시스템 사용 중지 · 삭제 · 대체 시스템 · 원천 수집 중지면 409 DBCAT_WRITE_LOCKED(detail.reason · why). DDL 미리보기(method ddl)를 저장하면 판 method = ddl · fmt = v1 · files = 올린 .sql · .ddl(이름 · 크기 · 해시), 감사 ‘DB 카탈로그 판 저장’ 이유에 ‘DDL 파일’. DDL 미리보기에 막는 문제가 남으면 422 DBCAT_DDL_INVALID(detail.blocks — CSV 막음 DBCAT_BLOCKED 대신, T-P5-208).",
+        "description": "BH-db-catalog-017 · 037 · 038. 저장 직전 다시 본다: 미리보기의 원천 · 지문이 지금 원천(domain dbcatFingerprint)과 요청 fingerprint와 모두 같아야 한다 — 다르면 409 DBCAT_PREVIEW_CHANGED(R-04). 미리보기가 reading · failed면 409 DBCAT_PREVIEW_NOT_READY, 막음이 남았으면 422 DBCAT_BLOCKED(detail.blocks). 권한 · 원천 수집 중지 · 시스템 상태는 dbcatWriteGate(403 · 409 DBCAT_WRITE_LOCKED). 새 판 id = CAT-<원천 꼬리>-<seq>(원천을 잠그고 seq + 1), 판 · 판 행을 한 트랜잭션에 넣고 감사 ‘DB 카탈로그 판 저장’(실패하면 되돌림 — 500 SERVER_AUDIT_FAILED). 응답 diff = 이전 판 대비(첫 판이면 null). 판은 불변. 권한 dbcat.collect — 범위 sys(Admin은 모든 시스템 · 그 시스템 담당 DA · 담당 모델러만, CAT-10). 없으면 403 FORBIDDEN(화면은 숨기지 않고 흐리게 + 이유 ‘Admin · 이 시스템 담당 DA · 담당 모델러만 할 수 있습니다’). 서비스가 쓰기 직전 domain dbcatWriteGate로 다시 판정 — 권한이 바뀌었으면 403 FORBIDDEN_STALE_PERMISSION, 시스템 사용 중지 · 삭제 · 대체 시스템 · 원천 수집 중지면 409 DBCAT_WRITE_LOCKED(detail.reason · why). DDL 미리보기(method ddl)를 저장하면 판 method = ddl · fmt = ddl(C3 §2-3 · D-167 — 파일 · 접속 판만 v1) · files = 올린 .sql · .ddl(이름 · 크기 · 해시), 감사 ‘DB 카탈로그 판 저장’ 이유에 ‘DDL 파일’. DDL 미리보기에 막는 문제가 남으면 422 DBCAT_DDL_INVALID(detail.blocks — CSV 막음 DBCAT_BLOCKED 대신, T-P5-208).",
         "x-perm": "dbcat.collect",
         "x-errors": [
           "AUTH_REQUIRED",
@@ -8148,7 +8148,7 @@
             "description": "읽은 방식 — file = CSV · 엑셀(domain dbcatParse), ddl = .sql · .ddl(@neodb/rules dbcatDdlParse — T-P5-101 파서). 판의 method로 그대로 저장된다"
           }
         },
-        "description": "미리보기(저장하지 않은 읽기 결과). CSV만이면 올리기 응답에서 바로 ready, 엑셀(.xlsx)이 있으면 reading → worker가 시트를 행 배열로 바꿔 domain dbcatParseRows(CSV와 같은 막음/경고)로 판정 → ready · failed. ok · counts · diff는 ready 전에는 null. fingerprint = 만든 때의 원천 id · 스키마 지문(domain dbcatFingerprint) — 판 저장 요청에 그대로 보낸다 · method = ddl이면 .sql · .ddl을 @neodb/rules dbcatDdlParse로 읽은 결과(kinds.ddl = 파일 이름, 판 형식은 v1 그대로 — 행 수 · 통계 칸만 빔, C3 §2)"
+        "description": "미리보기(저장하지 않은 읽기 결과). CSV만이면 올리기 응답에서 바로 ready, 엑셀(.xlsx)이 있으면 reading → worker가 시트를 행 배열로 바꿔 domain dbcatParseRows(CSV와 같은 막음/경고)로 판정 → ready · failed. ok · counts · diff는 ready 전에는 null. fingerprint = 만든 때의 원천 id · 스키마 지문(domain dbcatFingerprint) — 판 저장 요청에 그대로 보낸다 · method = ddl이면 .sql · .ddl을 @neodb/rules dbcatDdlParse로 읽은 결과(kinds.ddl = 파일 이름, 데이터 모양은 CSV 판과 같고 행 수 · 통계 칸만 빔, 저장하면 판 fmt = ddl — C3 §2-3 · D-167)"
       },
       "DbcatSnapshot": {
         "type": "object",

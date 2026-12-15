@@ -3,6 +3,7 @@ import { fileURLToPath } from 'node:url';
 import { describe, expect, it } from 'vitest';
 import { DBCAT_MIXED_FORMAT_WHY, type DbcatInputFile, type DbcatSourceInput } from '@neodb/domain';
 import { PERMS, dbcatDdlParse, ddlParenIssues, permOf } from '../src/index.js';
+import { parseDdl, parseDdlFiles } from '../src/ddl-parse.js';
 
 /** T-P5-208 — DB 카탈로그 C3: 권한 두 개(D-164) · DDL 파일 → 형식 v1 판(12-c3-contract §2-3 · §2-4, 101 파서를 부른다) */
 const ORA: DbcatSourceInput = { id: 'SRC-RQMS-OP', dbms: 'Oracle', schemas: ['RQMS'] };
@@ -154,6 +155,43 @@ describe('[BH-db-catalog-062] DDL → 형식 v1 판 변환(§2-3)', () => {
     expect(e.data.tables.map((x) => [x.t, x.cm])).toEqual([['A_M', '에이'], ['B_M', '']]);
     // 파일 사이 같은 테이블(같은 스키마)도 파일 · 줄
     expect(dbcatDdlParse([f('CREATE TABLE RQMS.A (X NUMBER);', 'a.sql'), f('\nCREATE TABLE rqms.a (Y NUMBER);', 'b.sql')], ORA).blocks).toEqual(['b.sql 2행: 같은 테이블 A을(를) 두 번 만듭니다 — a.sql 1행']);
+  });
+
+  it('[BH-db-catalog-062] 여러 파일의 스키마 생략 혼용 — 생략 = 원천 첫 스키마로 대상 테이블을 찾는다(TP5208-02, 양방향)', () => {
+    const APP: DbcatSourceInput = { id: 'SRC-APP', dbms: 'Oracle', schemas: ['APP', 'ARCH'] };
+    // 앞 파일이 생략, 뒤 파일이 APP. 로 적음
+    const a = 'CREATE TABLE P (\n  ID NUMBER,\n  NM VARCHAR2(10)\n);\nCREATE TABLE ARCH.P (ID NUMBER);';
+    const b = "ALTER TABLE APP.P ADD CONSTRAINT P_PK PRIMARY KEY (ID);\nCOMMENT ON TABLE APP.P IS '부모';\nCOMMENT ON COLUMN APP.P.NM IS '이름';\nCREATE TABLE APP.C (ID NUMBER, P_ID NUMBER, CONSTRAINT C_FK FOREIGN KEY (P_ID) REFERENCES APP.P);";
+    const r = dbcatDdlParse([f(a, 'a.sql'), f(b, 'b.sql')], APP);
+    expect(r.blocks).toEqual([]);
+    expect(r.data.tables.map((x) => [`${x.s}.${x.t}`, x.cm])).toEqual([['APP.P', '부모'], ['ARCH.P', ''], ['APP.C', '']]);
+    expect(r.data.columns.filter((x) => x.s === 'APP' && x.t === 'P').map((x) => [x.c, x.nl, x.cm])).toEqual([['ID', 'N', ''], ['NM', 'Y', '이름']]);
+    expect(r.data.cons.map((x) => `${x.s}.${x.t}.${x.k}:${x.ty}:${x.c}→${x.rs}.${x.rt}.${x.rc}`)).toEqual(['APP.P.P_PK:P:ID→..', 'APP.C.C_FK:R:P_ID→APP.P.ID']);
+    const w = Object.fromEntries(r.warns.map((x) => [x.k, x]));
+    expect(w['없는 테이블에 대한 ALTER(넣지 않음)']).toBeUndefined();
+    expect(w['대상이 없는 COMMENT(넣지 않음)']).toBeUndefined();
+    expect(w['참조 테이블이 이 DDL에 없는 FK(스키마를 적은 참조 — 넣지 않음)']).toBeUndefined();
+    // 반대 — 앞 파일이 APP. 로 적고 뒤 파일이 생략(생략은 첫 스키마 APP — 다른 스키마 ARCH.Q에 붙이지 않음)
+    const a2 = 'CREATE TABLE ARCH.Q (ID NUMBER);\nCREATE TABLE APP.Q (ID NUMBER, NM VARCHAR2(10));';
+    const b2 = "ALTER TABLE Q ADD CONSTRAINT Q_PK PRIMARY KEY (ID);\nCOMMENT ON TABLE Q IS '큐';\nCOMMENT ON COLUMN Q.NM IS '이름';\nCREATE TABLE D (ID NUMBER REFERENCES Q);";
+    const r2 = dbcatDdlParse([f(a2, 'a.sql'), f(b2, 'b.sql')], APP);
+    expect(r2.blocks).toEqual([]);
+    expect(r2.data.tables.map((x) => [`${x.s}.${x.t}`, x.cm])).toEqual([['ARCH.Q', ''], ['APP.Q', '큐'], ['APP.D', '']]);
+    expect(r2.data.columns.find((x) => x.s === 'APP' && x.t === 'Q' && x.c === 'NM')).toMatchObject({ cm: '이름' });
+    expect(r2.data.cons.map((x) => `${x.s}.${x.t}.${x.k}:${x.ty}:${x.c}→${x.rs}.${x.rt}.${x.rc}`)).toEqual(['APP.Q.Q_PK:P:ID→..', 'APP.D.D_FK1:R:ID→APP.Q.ID']);
+    // 같은 테이블을 생략 · APP. 두 번 만들면 파일 사이 같은 테이블로 막는다
+    expect(dbcatDdlParse([f('CREATE TABLE P (X NUMBER);', 'a.sql'), f('\nCREATE TABLE APP.P (Y NUMBER);', 'b.sql')], APP).blocks).toEqual(['b.sql 2행: 같은 테이블 P을(를) 두 번 만듭니다 — a.sql 1행']);
+  });
+
+  it('[BH-db-catalog-062] parseDdlFiles defaultSchema — 생략 = 그 스키마, 주지 않으면 기존 동작(스키마 없는 테이블 → 첫 같은 이름)', () => {
+    const files = [{ name: 'a.sql', text: 'CREATE TABLE P (ID NUMBER);' }, { name: 'b.sql', text: "COMMENT ON TABLE APP.P IS '부모';" }];
+    expect(parseDdlFiles(files, 'Oracle', { foldNames: true, defaultSchema: 'APP' }).tables[0]).toMatchObject({ name: 'P', schema: null, comment: '부모' });
+    const old = parseDdlFiles(files, 'Oracle', { foldNames: true });
+    expect(old.tables[0]!.comment ?? null).toBeNull();
+    expect(old.notes.map((n) => n.code)).toContain('DDL_TARGET_MISSING');
+    // 기존 호출(옵션 없음): 생략 → 스키마 없는 테이블 우선, 없으면 첫 같은 이름
+    const p = parseDdl("CREATE TABLE X.T (A NUMBER);\nCOMMENT ON TABLE T IS 't';", 'Oracle');
+    expect(p.tables[0]!.comment).toBe('t');
   });
 
   it('[BH-db-catalog-062] 스키마 없는 이름은 원천 첫 스키마(경고) · 원천 스키마 밖 테이블은 빼고 저장(경고)', () => {

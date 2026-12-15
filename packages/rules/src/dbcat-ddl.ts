@@ -123,7 +123,7 @@ export function dbcatDdlParse(files: readonly DbcatInputFile[], src: DbcatSource
     srcs.push({ name: file.name, text });
   }
   const inParen = (file: string, line: number) => (parensOf.get(file) ?? []).some((p) => line >= p.from && line <= p.to);
-  const r = parseDdlFiles(srcs, dbms, { foldNames: true });
+  const r = parseDdlFiles(srcs, dbms, { foldNames: true, ...(sch0 ? { defaultSchema: sch0 } : {}) }); // 스키마 생략 = 원천 첫 스키마(TP5208-02)
   for (const n of r.notes) {
     const atN = (line: number) => at(n.file, line);
     if (n.lv === 'err') {

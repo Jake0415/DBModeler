@@ -60,6 +60,17 @@ describe('C3 operation(§5 API)', () => {
     expect(s['x-errors']).toContain('DBCAT_DDL_INVALID');
     expect(s.responses['422']!.content!['application/json']!.examples!.DBCAT_DDL_INVALID!.value).toMatchObject({ detail: { blocks: expect.arrayContaining([expect.stringMatching(/^rqms\.sql \d+행: /)]) } });
     expect(ERRORS.DBCAT_DDL_INVALID.status).toBe(422);
+    // 설명도 DDL 판 = fmt ddl(TP5208-03 재리뷰) — 저장 · 미리보기 설명 포함, DDL을 말하는 설명 어디에도 v1 판이라 적지 않는다
+    expect(s.description).toContain('fmt = ddl');
+    const descs: string[] = [];
+    const walk = (x: unknown): void => {
+      if (Array.isArray(x)) x.forEach(walk);
+      else if (x && typeof x === 'object') for (const [k, v] of Object.entries(x)) { if (k === 'description' && typeof v === 'string') descs.push(v); else walk(v); }
+    };
+    walk(doc);
+    const ddlV1 = descs.filter((d) => /ddl|DDL/.test(d)).flatMap((d) => d.match(/[^.。]{0,60}(fmt\s*=\s*v1|형식은 v1)[^.。]{0,20}/g) ?? []);
+    expect(ddlV1).toEqual([]);
+    expect(descs.filter((d) => d.includes('dbcatDdlParse') && d.includes('fmt = ddl')).length).toBeGreaterThanOrEqual(1);
   });
 
   it('가져오기 — 판에서 시스템을 정하고 미리보기 · 실행 모두 권한 · 소속을 다시 본다 · 서명 · rev · 멱등 · 행위자', () => {

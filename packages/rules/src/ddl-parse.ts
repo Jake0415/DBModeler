@@ -316,6 +316,12 @@ interface Ctx {
  */
 let nameKey: (s: string) => string = lowName;
 const sameName = (s: string): string => s;
+/**
+ * 스키마 생략 = 이 스키마(T-P5-208 C3 §2-3 '스키마 없는 이름은 원천 첫 스키마' · TP5208-02). 주면 대상 테이블 찾기 · 같은 테이블 검사에서
+ * 생략한 쪽을 이 스키마로 보고 비교한다(파일마다 적은 방식이 달라도 같은 테이블). 주지 않으면(null) 기존 규칙. 읽는 동안만 바꾼다.
+ */
+let defSchema: string | null = null;
+const schemaKey = (s: string | null): string | null => (s ?? defSchema) == null ? null : nameKey((s ?? defSchema)!);
 const FOLD: Partial<Record<DdlDialect, (s: string) => string>> = {
   Oracle: (s) => s.toUpperCase(), Tibero: (s) => s.toUpperCase(), PostgreSQL: (s) => s.toLowerCase(),
 };
@@ -712,7 +718,7 @@ function createTable(ctx: Ctx, c: Cur, st: Stmt, head: string): void {
   }
   if (unsupported && !table.columns.length) return;
   // PK 컬럼 표시 · 같은 테이블 두 번
-  const dup = ctx.byName.get(nameKey(table.name))?.find((x) => nameKey(x.schema ?? '') === nameKey(table.schema ?? ''));
+  const dup = ctx.byName.get(nameKey(table.name))?.find((x) => (schemaKey(x.schema) ?? '') === (schemaKey(table.schema) ?? ''));
   if (dup) {
     const firstFile = ctx.names?.[ctx.tableFi?.get(dup) ?? 0];
     note(ctx, st.line, 'DDL_DUP_TABLE', head, { table: table.name, first: dup.line, ...(firstFile != null ? { firstFile } : {}) });
@@ -859,6 +865,7 @@ function tableIndex(tables: readonly DdlParsedTable[]): TableIndex {
 }
 function findTable(ix: TableIndex, schema: string | null, name: string): DdlParsedTable | undefined {
   const hits = ix.get(nameKey(name)) ?? [];
+  if (defSchema != null) { const want = schemaKey(schema); return hits.find((t) => schemaKey(t.schema) === want); } // 생략 = defaultSchema(양쪽)
   if (schema) return hits.find((t) => t.schema !== null && nameKey(t.schema) === nameKey(schema));
   return hits.find((t) => t.schema === null) ?? hits[0];
 }
@@ -897,7 +904,7 @@ function checkFks(ctx: Ctx): void {
   for (const t of ctx.tables) {
     t.fks = t.fks.filter((f) => {
       ctx.fi = ctx.fkFi?.get(f) ?? ctx.tableFi?.get(t) ?? 0;
-      const sameSchemaOutside = !!t.schema && nameKey(t.schema) === nameKey(f.refSchema ?? '') && !findTable(ctx.byName, null, f.refTable);
+      const sameSchemaOutside = !!t.schema && nameKey(t.schema) === nameKey(f.refSchema ?? '') && !ctx.byName.get(nameKey(f.refTable))?.length;
       if (f.refSchema && !findTable(ctx.byName, f.refSchema, f.refTable) && !sameSchemaOutside) {
         note(ctx, f.line, 'DDL_TARGET_MISSING', '', { what: 'FOREIGN KEY … REFERENCES', table: qualified(f.refSchema, f.refTable) });
         return false;
@@ -937,7 +944,11 @@ export function ddlParenIssues(src: string, dialect: DdlDialect): DdlParenIssue[
 }
 
 /** 읽기 선택 — foldNames = C3 §2-3 이름 규칙(따옴표 없는 이름은 DBMS가 접는 대로 · 접은 철자로 비교, MySQL은 그대로 · 대소문자 무시) */
-export interface DdlParseOptions { foldNames?: boolean }
+export interface DdlParseOptions {
+  foldNames?: boolean;
+  /** 스키마 생략 = 이 스키마(C3 §2-3 원천 첫 스키마) — ALTER · COMMENT · INDEX 대상 · FK 부모 찾기와 같은 테이블 검사에서 생략 쪽을 이 스키마로 본다 */
+  defaultSchema?: string;
+}
 /** 여러 파일 읽기의 입력 — 파일 하나 */
 export interface DdlSourceFile { name: string; text: string }
 /** 여러 파일 읽기 결과 — 알림 · 테이블 · 인덱스에 나온 파일 이름(줄 번호는 그 파일 안), ALTER로 붙은 CHECK에도 file */
@@ -949,8 +960,9 @@ export interface DdlFilesResult extends Omit<DdlParseResult, 'notes' | 'tables' 
 
 function run(files: readonly DdlSourceFile[], dialect: DdlDialect, opts: DdlParseOptions, multi: boolean): { ctx: Ctx; indexes: DdlParsedIndex[]; notes: DdlNote[]; statements: number } {
   const fold = opts.foldNames ? FOLD[dialect] : undefined;
-  const prevKey = nameKey;
+  const prevKey = nameKey, prevDef = defSchema;
   nameKey = opts.foldNames && dialect !== 'MySQL' ? sameName : lowName;
+  defSchema = opts.defaultSchema || null;
   try {
     const ctx: Ctx = {
       src: '', dialect, notes: [], tables: [], byName: new Map(), pending: [], fi: 0,
@@ -986,6 +998,7 @@ function run(files: readonly DdlSourceFile[], dialect: DdlDialect, opts: DdlPars
     return { ctx, indexes, notes, statements };
   } finally {
     nameKey = prevKey;
+    defSchema = prevDef;
   }
 }
 
