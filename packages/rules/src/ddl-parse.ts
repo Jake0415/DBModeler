@@ -213,7 +213,8 @@ class SyntaxErr extends Error {
 
 class Cur {
   i = 0;
-  constructor(readonly ts: Tok[], readonly endLine: number) {}
+  /** mysql = 이름 뒤 숫자 괄호 n(5)를 앞부분 길이로 읽는 방언(MySQL만 — TP5101-05) */
+  constructor(readonly ts: Tok[], readonly endLine: number, readonly mysql = false) {}
   peek(k = 0): Tok | undefined { return this.ts[this.i + k]; }
   next(): Tok | undefined { const t = this.ts[this.i]; if (t) this.i += 1; return t; }
   done(): boolean { return this.i >= this.ts.length; }
@@ -317,8 +318,8 @@ function note(ctx: Ctx, line: number, code: DdlNoteCode, head: string, params: D
 const tname = (parts: Tok[]): { schema: string | null; name: string } => ({ schema: parts.length > 1 ? parts[parts.length - 2]!.v : null, name: parts[parts.length - 1]!.v });
 
 /**
- * (a, b DESC, c(10)) — 컬럼 이름 + 식이 섞였는지. 이름 뒤 괄호가 숫자 하나면 MySQL 앞부분 길이(컬럼), 그 밖의 괄호 · 연산자는 식
- * (lower(n) · (a + b) — TP5101-05: 식을 컬럼으로 적지 않는다). 이름 뒤 ASC · DESC · NULLS · COLLATE · 연산자 클래스 낱말은 건너뜀.
+ * (a, b DESC, c(10)) — 컬럼 이름 + 식이 섞였는지. MySQL에서만 이름 뒤 괄호가 숫자 하나면 앞부분 길이(컬럼), 그 밖의 괄호 · 연산자는 식
+ * (lower(n) · (a + b) · PostgreSQL · Oracle abs(1) — TP5101-05: 식을 컬럼으로 적지 않는다). 이름 뒤 ASC · DESC · NULLS · COLLATE · 연산자 클래스 낱말은 건너뜀.
  */
 function colList(c: Cur): { cols: string[]; expr: boolean } {
   c.expectP('(');
@@ -329,7 +330,7 @@ function colList(c: Cur): { cols: string[]; expr: boolean } {
     if (t && (t.t === 'id' || t.t === 'qid')) {
       cols.push(c.next()!.v);
       if (c.isP('(')) {
-        const prefixLen = c.peek(1)?.t === 'num' && c.isP(')', 2);
+        const prefixLen = c.mysql && c.peek(1)?.t === 'num' && c.isP(')', 2);
         c.skipGroup();
         if (!prefixLen) expr = true;
       }
@@ -607,38 +608,67 @@ function createTable(ctx: Ctx, c: Cur, st: Stmt, head: string): void {
   };
   const indexes: Array<{ name: string | null; cols: string[]; line: number }> = [];
   let unsupported = false;
+  // 항목 하나 읽기 — 표 수준 제약 · 컬럼. 실패하면 SyntaxErr(그때까지 table에 넣은 것은 restore로 되돌림)
+  const item = (cur: Cur, itemStart: number): 'end' | 'ok' => {
+    const t = cur.peek()!;
+    if (t.t === 'p' && t.v === ')') {
+      if (table.columns.length || table.pk) return 'end';
+      cur.fail('컬럼 이름');
+    }
+    if (t.t === 'id' && TABLE_ITEM.has(t.v.toUpperCase())) {
+      if (kw(t, 'LIKE', 'EXCLUDE', 'PERIOD', 'SUPPLEMENTAL')) { unsupported = true; note(ctx, t.line, 'DDL_UNSUPPORTED', head, { what: `CREATE TABLE … ${t.v.toUpperCase()}`, head }); cur.skipItem(); }
+      else {
+        const k = tableConstraint(ctx, cur);
+        if (k.exprIndex !== undefined) note(ctx, k.exprIndex, 'DDL_UNSUPPORTED', head, { what: '식 인덱스', head });
+        else if (k.kind === 'pk') {
+          table.pk = k.key!;
+        } else if (k.kind === 'unique') table.uniques.push(k.key!);
+        else if (k.kind === 'fk') table.fks.push(k.fk!);
+        else if (k.kind === 'check') table.checks.push(k.check!);
+        else indexes.push(k.index!);
+      }
+    } else {
+      columnDef(ctx, cur, table);
+      const col = table.columns[table.columns.length - 1]!;
+      col.note = trailOf(cur.ts, itemStart, cur.i);
+    }
+    return 'ok';
+  };
   for (;;) {
     if (c.done()) throw new SyntaxErr(st.endTok ? st.endTok.line : c.endLine, '‘)’', '문장 끝');
     const itemStart = c.i;
+    const snap = { pk: table.pk, cols: table.columns.length, uniques: table.uniques.length, fks: table.fks.length, checks: table.checks.length, indexes: indexes.length, notes: ctx.notes.length };
+    const restore = (): void => {
+      table.pk = snap.pk;
+      table.columns.length = snap.cols; table.uniques.length = snap.uniques; table.fks.length = snap.fks; table.checks.length = snap.checks; indexes.length = snap.indexes;
+      ctx.notes.length = snap.notes;
+    };
     try {
-      const t = c.peek()!;
-      if (t.t === 'p' && t.v === ')') {
-        if (table.columns.length || table.pk) break;
-        c.fail('컬럼 이름');
-      }
-      if (t.t === 'id' && TABLE_ITEM.has(t.v.toUpperCase())) {
-        if (kw(t, 'LIKE', 'EXCLUDE', 'PERIOD', 'SUPPLEMENTAL')) { unsupported = true; note(ctx, t.line, 'DDL_UNSUPPORTED', head, { what: `CREATE TABLE … ${t.v.toUpperCase()}`, head }); c.skipItem(); }
-        else {
-          const k = tableConstraint(ctx, c);
-          if (k.exprIndex !== undefined) note(ctx, k.exprIndex, 'DDL_UNSUPPORTED', head, { what: '식 인덱스', head });
-          else if (k.kind === 'pk') {
-            table.pk = k.key!;
-          } else if (k.kind === 'unique') table.uniques.push(k.key!);
-          else if (k.kind === 'fk') table.fks.push(k.fk!);
-          else if (k.kind === 'check') table.checks.push(k.check!);
-          else indexes.push(k.index!);
-        }
-      } else {
-        columnDef(ctx, c, table);
-        const col = table.columns[table.columns.length - 1]!;
-        col.note = trailOf(c.ts, itemStart, c.i);
-      }
+      if (item(c, itemStart) === 'end') break;
     } catch (err) {
       if (!(err instanceof SyntaxErr)) throw err;
+      restore();
+      // 오류가 항목 첫 줄보다 뒤 줄이면(줄바꿈 뒤 쉼표 누락 — TP5101-01 재리뷰) 그 줄 앞까지를 항목 하나로 다시 읽어 앞 줄 컬럼 · PK를 보존
+      const firstLine = c.ts[itemStart]?.line ?? err.line;
+      let cut = itemStart;
+      while (cut < c.ts.length && c.ts[cut]!.line < err.line) cut += 1;
+      let resumeAt = itemStart;
+      if (err.line > firstLine && cut > itemStart) {
+        const sub = new Cur(c.ts.slice(0, cut), c.ts[cut - 1]!.line, c.mysql);
+        sub.i = itemStart;
+        try {
+          item(sub, itemStart);
+          if (!sub.done()) sub.fail('‘,’');
+          resumeAt = cut;
+        } catch (e2) {
+          if (!(e2 instanceof SyntaxErr)) throw e2;
+          restore();
+        }
+      }
       note(ctx, err.line, 'DDL_SYNTAX', head, { expected: err.expected, got: err.got });
       // 그 항목 줄만 버리고 테이블은 유지(목업 parse() ‘읽을 수 없는 줄’ — TP5101-01)
       if (!table.dropped.some((d) => d.line === err.line)) table.dropped.push({ line: err.line, text: lineText(ctx, err.line) });
-      c.i = Math.max(c.i, itemStart);
+      c.i = resumeAt === itemStart ? Math.max(c.i, itemStart) : resumeAt;
       if (c.isP(',') && c.i === itemStart) { /* 빈 항목 */ } else c.skipItem();
       if (c.done()) throw new SyntaxErr(err.line, '‘)’', '문장 끝');
     }
@@ -758,7 +788,7 @@ function createIndex(ctx: Ctx, c: Cur, st: Stmt, head: string, unique: boolean):
 
 function statement(ctx: Ctx, st: Stmt): void {
   const head = headOf(ctx.src, st);
-  const c = new Cur(st.toks, st.endTok ? st.endTok.line : st.toks[st.toks.length - 1]!.line);
+  const c = new Cur(st.toks, st.endTok ? st.endTok.line : st.toks[st.toks.length - 1]!.line, ctx.dialect === 'MySQL');
   try {
     if (c.eatKw('CREATE')) {
       c.eatKw('OR', 'REPLACE');
@@ -815,13 +845,15 @@ function applyPending(ctx: Ctx, indexes: DdlParsedIndex[]): void {
 }
 
 /**
- * FK 뒤 검사 — ① 스키마를 적은 부모가 이 DDL에 그 스키마로는 없고 다른 스키마에만 같은 이름이 있으면 FK를 빼고 경고(TP5101-02,
- * 이 DDL에 그 이름이 아예 없으면 대상 영역 부모일 수 있어 그대로 둔다) ② 참조 컬럼 수가 FK 컬럼 수와 다르면 경고(TP5101-03 — ddlSheet가 채우지 않음)
+ * FK 뒤 검사 — ① 스키마를 적은 부모가 이 DDL에 그 스키마로 없으면 FK를 빼고 경고(TP5101-02 — 가져오기 계획은 스키마를 모르므로
+ * 대상 영역의 같은 이름에 잇지 않는다). 단 자식 테이블과 같은 스키마(app.c → app.p)이고 이 DDL에 그 이름이 아예 없으면 대상 영역 부모일 수
+ * 있어 그대로 둔다 ② 참조 컬럼 수가 FK 컬럼 수와 다르면 경고(TP5101-03 — ddlSheet가 채우지 않음)
  */
 function checkFks(ctx: Ctx): void {
   for (const t of ctx.tables) {
     t.fks = t.fks.filter((f) => {
-      if (f.refSchema && !findTable(ctx.tables, f.refSchema, f.refTable) && findTable(ctx.tables, null, f.refTable)) {
+      const sameSchemaOutside = !!t.schema && lowName(t.schema) === lowName(f.refSchema ?? '') && !findTable(ctx.tables, null, f.refTable);
+      if (f.refSchema && !findTable(ctx.tables, f.refSchema, f.refTable) && !sameSchemaOutside) {
         note(ctx, f.line, 'DDL_TARGET_MISSING', '', { what: 'FOREIGN KEY … REFERENCES', table: qualified(f.refSchema, f.refTable) });
         return false;
       }

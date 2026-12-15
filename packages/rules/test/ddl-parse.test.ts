@@ -2,8 +2,9 @@ import { describe, expect, it } from 'vitest';
 import { readFileSync } from 'node:fs';
 import { dirname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { DDL_SHEET, type DdlDialect, type DdlParseResult } from '@neodb/domain';
+import { DDL_SHEET, DEFAULT_IMPORT_CHOICES, type DdlDialect, type DdlParseResult } from '@neodb/domain';
 import { checkDdl, ddlSheet, parseDdl } from '../src/ddl-parse.js';
+import { planModelDef, type ModelDefPlanInput, type PlanArea } from '../src/model-def-plan.js';
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 /** 방언별 정상 · 경고 · 오류 표본 = fixtures/ddl/parse, DDL 생성기 골든 = fixtures/ddl(ddl.test.ts가 8개만 있기를 요구) */
@@ -296,7 +297,8 @@ describe('[RV-R03] DDL 파서 — 리뷰 1 높음(TP5101-01 ~ 08)', () => {
     const r = parseDdl('create table t (\n k int,\n id int not null\n name varchar2(20)\n);', 'Oracle');
     expect(notes(r)).toEqual(['4:DDL_SYNTAX']);
     expect(r.notes[0]!.params).toEqual({ expected: '컬럼 옵션 또는 ‘,’', got: 'name' });
-    expect(tbl(r, 't').columns.map((c) => c.name)).toEqual(['k']);
+    // 수정 2(재리뷰 1 TP5101-01): 쉼표가 빠진 앞 줄(id)은 보존하고 오류 줄(name)만 버린다
+    expect(tbl(r, 't').columns.map((c) => c.name)).toEqual(['k', 'id']);
     expect(tbl(r, 't').dropped.map((x) => x.line)).toEqual([4]);
   });
 
@@ -406,4 +408,72 @@ describe('[RV-R03] DDL → 엑셀과 같은 검사(checkDdl) — 초안 · 문�
       expect(d.draft.tables.length).toBeGreaterThan(1);
     },
   );
+});
+
+describe('[RV-R03] DDL 파서 — 재리뷰 1 높음(TP5101-01 · 02 · 05, 수정 2)', () => {
+  const planOf = (src: string, dialect: DdlDialect, o: Partial<ModelDefPlanInput> = {}) => {
+    const d = checkDdl(parseDdl(src, dialect));
+    return planModelDef({
+      draft: d.draft, fileIssues: d.issues.map((i, k) => ({ n: k + 1, code: i.code, lv: i.lv, whole: i.whole, tables: i.tables })),
+      target: 'new_area', areaId: null, areas: [], dbms: 'PostgreSQL', dbmsLabel: 'PostgreSQL 16', typeNames: [], choices: { ...DEFAULT_IMPORT_CHOICES }, ...o,
+    });
+  };
+  const TGT = 'aaaaaaaa-0000-4000-8000-000000000001';
+  const tgtArea: PlanArea = {
+    areaId: TGT, name: '대상', visible: true, confirmed: null,
+    working: { ver: 1, entities: [{ id: 'e-p', phys: 'p', name: '부모', desc: '', ref: false, attrs: [{ id: 'a-id', phys: 'id', name: 'id', type: 'INT', len: null, scale: null, pk: true, nn: true, desc: '' }] }], deleted: [] },
+  };
+
+  it('[TP5101-01] 줄바꿈 뒤 쉼표가 빠지면(id INT NOT NULL ⏎ name VARCHAR2(20)) 오류 줄(name)만 버리고 앞 줄 id 컬럼은 남긴다', () => {
+    const r = parseDdl('create table t (\n id INT NOT NULL\n name VARCHAR2(20),\n k INT\n);', 'Oracle');
+    expect(notes(r)).toEqual(['3:DDL_SYNTAX']);
+    expect(tbl(r, 't').columns.map((c) => [c.name, c.notNull])).toEqual([['id', true], ['k', false]]);
+    expect(tbl(r, 't').dropped).toEqual([{ line: 3, text: 'name VARCHAR2(20),' }]);
+    const d = checkDdl(r);
+    expect(d.draft.tables[0]!.columns.map((c) => c.phys)).toEqual(['id', 'k']);
+  });
+
+  it('[TP5101-01] 앞 줄 컬럼의 PK도 보존(id INT PRIMARY KEY ⏎ name …) — 실패한 시도의 제약은 남기지 않고 다시 읽은 앞 줄만', () => {
+    const r = parseDdl('create table t (\n id INT PRIMARY KEY\n name VARCHAR2(20) UNIQUE\n);', 'Oracle');
+    expect(notes(r)).toEqual(['3:DDL_SYNTAX']);
+    expect(tbl(r, 't').columns.map((c) => [c.name, c.pk, c.notNull])).toEqual([['id', true, true]]);
+    expect(tbl(r, 't').pk).toMatchObject({ cols: ['id'] });
+    expect(tbl(r, 't').uniques).toEqual([]);
+    expect(checkDdl(r).draft.tables[0]!.columns.map((c) => [c.phys, c.pk])).toEqual([['id', true]]);
+    // 앞 줄도 읽지 못하면(이름 뒤 옵션 오류) 항목 전체를 버린다 — 실패한 시도의 PK도 남기지 않음
+    const bad = parseDdl('create table t (\n k INT,\n id INT PRIMARY KEY garbage\n name INT\n);', 'Oracle');
+    expect(tbl(bad, 't').columns.map((c) => c.name)).toEqual(['k']);
+    expect(tbl(bad, 't').pk).toBeNull();
+  });
+
+  it('[TP5101-02] REFERENCES missing.p(id) — 적은 스키마에 없으면 경고 + 관계 제외(대상 영역 p.id에 잇지 않음, 가져오기 계획까지)', () => {
+    const src = 'create table c (\n id int primary key,\n pid int references missing.p (id)\n);';
+    const r = parseDdl(src, 'PostgreSQL');
+    expect(notes(r)).toEqual(['3:DDL_TARGET_MISSING']);
+    expect(r.notes[0]!.params).toMatchObject({ what: 'FOREIGN KEY … REFERENCES', table: 'missing.p' });
+    expect(tbl(r, 'c').fks).toEqual([]);
+    expect(ddlSheet(r).sheet.rows.find((x) => x.cells[2] === 'pid')!.cells.slice(10)).toEqual(['', '']);
+    const plan = planOf(src, 'PostgreSQL', { target: 'existing_area', areaId: TGT, areas: [tgtArea] });
+    expect(plan.plan.relations).toEqual([]);
+    // 같은 스키마(app.c → app.p)이고 DDL에 그 이름이 없으면 대상 영역 부모로 잇는다(스키마 보존)
+    const same = 'create table app.c (\n id int primary key,\n pid int references app.p (id)\n);';
+    expect(notes(parseDdl(same, 'PostgreSQL'))).toEqual([]);
+    const ok = planOf(same, 'PostgreSQL', { target: 'existing_area', areaId: TGT, areas: [tgtArea] });
+    expect(ok.plan.relations).toMatchObject([{ child: 'c', parentKind: 'target', parentPhys: 'p', columns: [{ col: 'pid', parentCol: 'id' }] }]);
+  });
+
+  it('[TP5101-05] 숫자 괄호를 앞부분 길이로 읽는 것은 MySQL만 — PostgreSQL · Oracle abs(1)은 식 인덱스(컬럼 인덱스로 적지 않음)', () => {
+    for (const dialect of ['PostgreSQL', 'Oracle'] as DdlDialect[]) {
+      const r = parseDdl('create table t (abs int, n int);\ncreate index ix on t (abs(1));\ncreate index ix2 on t (n);', dialect);
+      expect(notes(r)).toEqual(['2:DDL_UNSUPPORTED']);
+      expect(r.notes[0]!.params.what).toBe('식 인덱스');
+      expect(r.indexes.map((i) => [i.name, i.cols])).toEqual([['ix2', ['n']]]);
+    }
+    const pg = parseDdl('create table t (abs int, unique (abs(1)));', 'PostgreSQL');
+    expect(notes(pg)).toEqual(['1:DDL_UNSUPPORTED']);
+    expect(tbl(pg, 't').uniques).toEqual([]);
+    const my = parseDdl('create table t (n varchar(10));\ncreate index ix on t (n(5));', 'MySQL');
+    expect(notes(my)).toEqual([]);
+    expect(my.indexes.map((i) => [i.name, i.cols])).toEqual([['ix', ['n']]]);
+  });
 });
