@@ -1627,3 +1627,7 @@
 | F-1626 | [005 보고] BH-settings-141 E2E 불안정(전체 실행 3번 중 2번 실패, 단독 통과) | 중간 | QA | P5 G6 |
 | F-1627 | [TP5103-10] apps/collab/test/integration/p5-103.move.test.ts:257 — 주기 복구가 먼저 시작됐을 때도 같은 키 요청이 대기하고 처음 423을 재응답하는지 시험 | 중간 | 공동 편집 | P5 G6 전 |
 | F-1628 | [TP5103-11] apps/collab/src/batch/move-run.ts:73 — 처음 실패가 저장되지 않은 개발 중 복구 기록은 재요청에 503 — 대체 응답 문서화 | 낮음 | 공동 편집 | P6 |
+| F-1629 | [TP5006-04] apps/web/src/pages/home/useHome.ts:173 — F-1532 작업본 · 제출 사본 검증이 ver 달라도 통과. 영역 버전 · 제출 문서 번호를 응답과 대조, 불일치면 준수율 비우고 목록 갱신 | 중간 | FE | P5 G6 전 |
+| F-1630 | [TP5006-05] apps/web/src/pages/home/todo.ts:92 — 재검사 실패 행 가장 오래 칸 항상 —. 집계 계약에 최장 일수(home.html:102 oldest(fail)) | 중간 | 계약 · FE | P5 G6 전 |
+| F-1631 | [TP5006-06] e2e/behaviors/p4-g6s5-home.spec.ts:709 — BH-home-012가 승인 응답을 버리고 집계 1건 이상만 확인. 이번 문서의 재검사 실패 · 집계 증가 · 문서 링크 단언 | 중간 | FE | P5 G6 전 |
+| F-1632 | [TP5006-07] apps/web/src/pages/excel-import/ExcelImportPage.tsx:947 — 겹침 대상 행 번호가 남아 파일 바꾸면 같은 번호 행 자동 선택. 대상 행을 묶음 ID에 묶고 선택 뒤 초기화 | 중간 | FE | P5 G6 전 |
