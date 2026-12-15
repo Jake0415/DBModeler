@@ -17,6 +17,21 @@ import { BatchError, type BatchKindHandler, type ReviewKind } from '../types.js'
 import { replyOf, rowsOf } from './shared.js';
 
 const docsOf = (prepared: unknown): Map<string, Y.Doc> => (prepared as { docs?: Map<string, Y.Doc> } | undefined)?.docs ?? new Map();
+
+/**
+ * (수정 2 TP5403-07) 같은 원본 영역에서 이 대상 문서(영역 · 버전)로 앞서 커밋된 넣기(move_in)의 결과 — 원본 엔터티 id → 실제 대상 id.
+ * 근거 = 그 묶음 감사 after { move: 'in', entityId, from, id }(build가 남긴 이동 결과). 서브타입 하위 목록은 이 매핑으로만 잇는다(moveInEntity opts.moved).
+ */
+export async function movedResults(q: Pick<DbTx, 'execute'>, areaId: string, ver: number, srcArea: string): Promise<Record<string, string>> {
+  const rows = rowsOf<{ src: string | null; id: string | null }>(await q.execute(sql`select a.after->>'entityId' as src, a.after->>'id' as id
+    from model.change_batches cb join audit.events a on a.after->>'changeBatchId' = cb.id::text
+    where cb.area_id = ${areaId} and cb.ver = ${ver} and cb.kind = 'move' and a.after->>'move' = 'in' and a.after->>'from' = ${srcArea}
+    order by a.id`));
+  const out: Record<string, string> = {};
+  for (const r of rows) if (typeof r.src === 'string' && typeof r.id === 'string') out[r.src] = r.id;
+  return out;
+}
+const movedOf = (prepared: unknown): Record<string, string> => (prepared as { base?: { moved?: Record<string, string> } } | undefined)?.base?.moved ?? {};
 const noop = async (): Promise<void> => undefined;
 
 /** 같은 요청 키의 첫 결과(DB 근거) — 복구(move_revert) · 따라가기(move_follow)용: 실행자 · 지문을 보지 않는다 */
@@ -122,19 +137,23 @@ export const moveInKind: BatchKindHandler = {
   recordRequestKey: true,
   extraDocs: (req) => [(req.payload as MoveInPayload).source],
   replay: (q, req) => replayMove(q, req),
+  /** TP5403-07 — 대상 쓰기 차례를 기다리는 동안 커밋된 넣기도 포함한다. */
+  async prepareTx(tx, req, at) {
+    return { moved: await movedResults(tx, at.areaId, at.ver, (req.payload as MoveInPayload).source.areaId) };
+  },
 
   build(doc, req, ctx, prepared) {
     const p = req.payload as MoveInPayload;
     const sdoc = docsOf(prepared).get(docName(p.source.areaId, p.source.ver));
     if (!sdoc) throw new BatchError('not_found', {}, '원본 업무 영역 버전이 없습니다');
     const name = String(entitiesMap(sdoc).get(p.entityId)?.get('name') ?? p.entityId);
-    const res = moveInEntity(doc, sdoc, p.entityId, { grp: p.outBatchId, srcArea: p.source.areaId, by: req.actor.id });
+    const res = moveInEntity(doc, sdoc, p.entityId, { grp: p.outBatchId, srcArea: p.source.areaId, by: req.actor.id, moved: movedOf(prepared) });
     if (!res.ok) throw new BatchError('stale', {}, 'not_moved_out — 원본에서 이 묶음으로 뺀 엔터티가 없습니다');
     return {
       createdIds: [res.id], linkedRelIds: res.relations, review: [], watch: new Map(), fileHash: p.fp ?? null,
       checkpointLabel: `엔터티 영역 이동 전 — ${name}`,
       auditAfter: { move: 'in', entityId: p.entityId, from: p.source.areaId, id: res.id, promoted: res.promoted, outBatchId: p.outBatchId },
-      validate: { refPromote: res.promoted ? [res.id] : [] },
+      validate: { refPromote: res.promoted ? [res.id] : [], libChange: [res.id] }, // TP5403-01 옮겨 온 엔터티의 등록(lib)은 그대로 따라온다
       moveHold: { key: p.moveKey, release: true },
     };
   },

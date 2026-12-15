@@ -1,12 +1,20 @@
 // T-P3-041 통합 — 참조 사본을 원본의 새 확정본으로 갱신(F-757 · BH-model-249): 허용 · 거절 · 차례 · 조회 없음.
-import { createHash } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
+import { mkdtempSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import path from 'node:path';
 import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
-import { defaultCheckPolicy } from '@neodb/domain';
-import { addEntity, attrsOf, docName, entitiesMap, refreshRefCopy, type RefSource } from '@neodb/model-doc';
+import { COLLAB_RPC_PREFIX, defaultCheckPolicy } from '@neodb/domain';
+import { checkpointRestoreRequestKey } from '@neodb/rules';
+import * as Y from 'yjs';
+import {
+  SCHEMA_VER, addEntity, attrsOf, batchPath, docName, entitiesMap, refSourceFromSnapshot, refreshRefCopies, refreshRefCopy, relationsMap, type RefSource,
+} from '@neodb/model-doc';
 import { startCollab, type CollabServer } from '../../src/server.js';
 import { TestClient, waitFor } from './client.js';
 import { startWorld, type World } from './setup.js';
 
+const SECRET = 'p3-041-secret';
 const attr = (len: number) => ({ id: 'sa', name: '코드', phys: 'CD', type: 'V', len, scale: null, pk: true, nn: true, dom: null, desc: '' });
 const sourceOf = (area: string, ver: number, len = ver * 10): RefSource => ({ area, id: 'e-src', ver, entity: { name: `코드 v${ver}`, phys: 'TB_CD', desc: '', attrs: [attr(len)] } });
 
@@ -17,6 +25,16 @@ describe('통합: 참조 사본을 원본 새 판으로 갱신(T-P3-041)', () =>
   const clients: TestClient[] = [];
   const open = async (areaId: string, who = 'mod', tok = w.tok[who]!) => { const c = await TestClient.open({ url: srv.url, name: docName(areaId, 1), cookie: tok }); clients.push(c); return c; };
   const saved = async (areaId: string) => (await w.sql('select 1 from model.ydoc_updates where area_id = $1', [areaId])).length;
+  const lastSeq = async (areaId: string) => Number((await w.sql<{ s: string | null }>(`select max(seq) as s from model.ydoc_updates where area_id = $1 and ver = 1`, [areaId]))[0]!.s ?? 0);
+  const sessRev = async (who: string) => Number((await w.sql<{ sess_rev: string }>(`select sess_rev from iam.users where id = $1`, [who]))[0]!.sess_rev);
+  /** 내부 RPC 묶음(수정 2 D-170 — 체크포인트 되돌리기) */
+  async function post(areaId: string, body: unknown) {
+    const res = await fetch(`${srv.rpcUrl}${batchPath(COLLAB_RPC_PREFIX, areaId, 1)}`, {
+      method: 'POST', headers: { 'content-type': 'application/json', 'x-neodb-rpc-secret': SECRET, 'x-request-id': 'rid-p3041' }, body: JSON.stringify(body),
+    });
+    const text = await res.text();
+    return { status: res.status, body: (text ? JSON.parse(text) : null) as Record<string, unknown> | null };
+  }
   /** 확정본 v1 … v<vers>가 있는 원본 영역(last = 마지막 판의 상태) */
   async function source(system: string, vers: number, last: 'review' | 'confirmed' = 'confirmed'): Promise<string> {
     const area = await w.newArea(system, `원본${++n}`);
@@ -51,7 +69,9 @@ describe('통합: 참조 사본을 원본 새 판으로 갱신(T-P3-041)', () =>
 
   beforeAll(async () => {
     w = await startWorld();
-    srv = await startCollab(w.cfg(), () => undefined);
+    const secretFile = path.join(mkdtempSync(path.join(tmpdir(), 'collab-p3041-')), 'secret');
+    writeFileSync(secretFile, `${SECRET}\n`);
+    srv = await startCollab(w.cfg({ COLLAB_RPC_PORT: '0', COLLAB_RPC_HOST: '127.0.0.1', COLLAB_RPC_SECRET_FILE: secretFile, COLLAB_BATCH_TIMEOUT_MS: '5000' }), () => undefined);
   }, 300_000);
   afterEach(() => { vi.restoreAllMocks(); });
   afterAll(async () => {
@@ -82,6 +102,7 @@ describe('통합: 참조 사본을 원본 새 판으로 갱신(T-P3-041)', () =>
     await rejected(c, area, 1);
   });
 
+  // 원래 단언 복원(T-P5-403 수정 2 · D-170): 갱신 뒤 옛 판 확정본과 내용까지 똑같이 맞춰 판을 내려도(수동 하향) 일반 공동 편집이면 거절
   it('[F-757][BH-model-249] 옛 판으로 되돌리면 거절', async () => {
     const s = await source('HR', 2);
     const { c, ctl } = await withRef(s);
@@ -92,6 +113,93 @@ describe('통합: 참조 사본을 원본 새 판으로 갱신(T-P3-041)', () =>
     await waitFor(() => c.of('reject').length > 0, 10_000, '거절');
     expect(c.of('reject')[0]!.reason).toBe('ref-modified');
     expect(entitiesMap(ctl.document).get('e-ref')!.get('ref')).toMatchObject({ ver: 2 });
+  });
+
+  it('[F-757][BH-model-249] 수정 2 D-170 — 한 번도 참조하지 않은 옛 판으로 바꾸면(옛 판 확정본과 내용이 같아도) 거절', async () => {
+    const s = await source('HR', 2);
+    const area = await w.newArea('HR', `사본${++n}`);
+    const c = await open(area);
+    // v2로 처음 가져온 사본(v1을 거친 적 없음)
+    addEntity(c.doc, { id: 'e-ref', name: '코드 v2', phys: 'TB_CD', ref: { area: s, id: 'e-src', ver: 2 }, attrs: [{ ...attr(20), id: 'c1' }] });
+    await waitFor(() => c.lastAckSeq >= 1, 10_000, '첫 저장');
+    const ctl = srv.ctls.get(docName(area, 1))!;
+    const e = entitiesMap(c.doc).get('e-ref')!;
+    c.doc.transact(() => { e.set('name', '코드 v1'); e.set('ref', { area: s, id: 'e-src', ver: 1 }); attrsOf(c.doc, 'e-ref')!.get('c1')!.set('len', 10); });
+    await waitFor(() => c.of('reject').length > 0, 10_000, '거절');
+    expect(c.of('reject')[0]).toMatchObject({ reason: 'ref-modified', issues: [{ code: 'ref-modified', path: 'entities.e-ref' }] });
+    await ctl.flush();
+    expect(entitiesMap(ctl.document).get('e-ref')!.get('ref')).toMatchObject({ ver: 2 });
+    expect(await saved(area)).toBe(1);
+  });
+
+  // 수정 2 D-170(조정자 결정): 서버는 내용만 보므로 클라이언트 실행 취소와 같은 내용의 수동 하향을 구별할 수 없다 — 일반 공동 편집의 판 내리기는 모두 거절하고,
+  // 복원은 실제 이전 상태(체크포인트)를 근거로 넘기는 checkpoint_restore 묶음만 받는다. 수정 1의 ‘클라이언트 실행 취소 저장’ 단언을 이렇게 바꿨다.
+  it('[BH-model-559] TP5403-04 D-170 — 사본 둘의 갱신은 한 번에 저장, 클라이언트 실행 취소는 ref-modified 거절, 체크포인트 되돌리기 한 묶음으로 두 사본 복원 저장', async () => {
+    const s = await source('HR', 2);
+    const { area, c, ctl } = await withRef(s);
+    // 둘째 사본 = 원본 'other'(속성 없음 — 확정본 v1 · v2 모두 이름 ‘딴것’)의 v1
+    addEntity(c.doc, { id: 'e-ref2', name: '딴것', ref: { area: s, id: 'other', ver: 1 }, attrs: [] });
+    await waitFor(() => c.lastAckSeq >= 2 || c.of('reject').length > 0, 10_000, '둘째 사본');
+    expect(c.of('reject')).toEqual([]);
+    await ctl.flush();
+    // 갱신 직전 상태 = 체크포인트
+    const cpSeq = await lastSeq(area);
+    await w.sql(`insert into model.ydoc_checkpoints (area_id, ver, seq, kind, state, schema_ver) values ($1, 1, $2, 'manual', $3, $4)`, [area, cpSeq, Buffer.from(Y.encodeStateAsUpdate(ctl.document)), SCHEMA_VER]);
+    const peer = await open(area, 'mod2');
+    const other = (v: number): RefSource => ({ area: s, id: 'other', ver: v, entity: { name: '딴것', phys: '', desc: '', attrs: [] } });
+    const um = new Y.UndoManager([entitiesMap(c.doc), relationsMap(c.doc)], { trackedOrigins: new Set(['ref-refresh']) });
+    const before = await saved(area);
+    expect(refreshRefCopies(c.doc, [{ entityId: 'e-ref', src: sourceOf(s, 2) }, { entityId: 'e-ref2', src: other(2) }], { by: 'mod' }, 'ref-refresh').every((x) => x.ok)).toBe(true);
+    await waitFor(() => c.lastAckSeq > 2 || c.of('reject').length > 0, 10_000, '갱신 저장');
+    expect(c.of('reject')).toEqual([]);
+    expect(await saved(area)).toBe(before + 1);
+    await waitFor(() => (entitiesMap(peer.doc).get('e-ref2')?.get('ref') as { ver?: number } | undefined)?.ver === 2, 10_000, '다른 편집자 — 갱신');
+    // 클라이언트 실행 취소 = 일반 편집의 판 내리기 → 거절(저장 안 됨)
+    um.undo();
+    await waitFor(() => c.of('reject').length > 0, 10_000, '실행 취소 거절');
+    expect(c.of('reject')[0]!.reason).toBe('ref-modified');
+    await ctl.flush();
+    expect(await saved(area)).toBe(before + 1);
+    for (const id of ['e-ref', 'e-ref2']) expect(entitiesMap(ctl.document).get(id)!.get('ref')).toMatchObject({ ver: 2 });
+    // 체크포인트 되돌리기(checkpoint_restore) 한 묶음 — 근거 = 그 시점 상태의 사본 ref · 내용
+    const r = await post(area, {
+      kind: 'checkpoint_restore', requestKey: checkpointRestoreRequestKey(area, 1, 'mod', randomUUID()), baseSeq: await lastSeq(area),
+      expect: { importBatchId: null, importBatchRev: null }, actor: { id: 'mod', name: '시험 mod', sessRev: await sessRev('mod') },
+      origin: { ip: '127.0.0.1', ua: null, requestId: null },
+      audit: { act: '작업본 전체 되돌리기', kind: 'work', target: `${area}:1`, why: '시점', sysCode: 'HR' },
+      payload: { source: { kind: 'checkpoint', seq: cpSeq, cpKind: 'manual' }, mode: 'all', keys: [], label: '작업본 전체 되돌리기 전' },
+    });
+    expect(r.status, JSON.stringify(r.body)).toBe(200);
+    expect(await saved(area)).toBe(before + 2);
+    for (const id of ['e-ref', 'e-ref2']) expect(entitiesMap(ctl.document).get(id)!.get('ref')).toMatchObject({ ver: 1 });
+    expect(entitiesMap(ctl.document).get('e-ref')!.get('name')).toBe('코드 v1');
+    await waitFor(() => (entitiesMap(peer.doc).get('e-ref')?.get('ref') as { ver?: number } | undefined)?.ver === 1, 10_000, '다른 편집자 — 복원');
+    await waitFor(() => (entitiesMap(peer.doc).get('e-ref2')?.get('ref') as { ver?: number } | undefined)?.ver === 1, 10_000, '다른 편집자 — 복원 둘째');
+    expect(attrsOf(peer.doc, 'e-ref')!.get('c1')!.get('len')).toBe(10);
+  });
+
+  it('[BH-model-249] 수정 2 TP5403-03 — 확정본의 W2 칸(cls · lv · ty · uks · ix · sec · codeId)이 있는 원본도 서버와 같은 변환(refSourceFromSnapshot)으로 갱신하면 받는다', async () => {
+    const SEC = { kind: 'unique', enc: null, basis: null, why: '주민번호' };
+    const area0 = await w.newArea('HR', `원본${++n}`);
+    const ent = (v: number) => ({ id: 'e-src', name: `코드 v${v}`, phys: 'TB_CD', desc: '', ...(v > 1 ? { cls: 'K', lv: 'essential', ty: 'added', uks: [['sa']], ix: [{ n: 'IX_CD', c: ['sa'] }] } : {}),
+      attrs: [{ ...attr(v * 10), ...(v > 1 ? { sec: SEC, codeId: 'CD01' } : {}) }] });
+    for (let v = 1; v <= 2; v++) {
+      if (v > 1) await w.sql(`insert into model.model_versions (area_id, ver, state, base_ver) values ($1, $2, 'edit', $3)`, [area0, v, v - 1]);
+      const body = JSON.stringify({ entities: [ent(v)], relations: [], views: [], memos: [] });
+      const [sn] = await w.sql<{ id: string }>(`insert into model.snapshots (area_id, ver, hash, body, seq, by, check_ver) values ($1, $2, $3, $4, 1, 'mod', $5) returning id`,
+        [area0, v, createHash('sha256').update(`${area0}w2${v}`).digest('hex'), body, defaultCheckPolicy().ver]);
+      await w.sql(`update model.model_versions set state = 'confirmed', snapshot_id = $3 where area_id = $1 and ver = $2`, [area0, v, sn!.id]);
+    }
+    const { c, ctl } = await withRef(area0);
+    // 웹 갱신 · 가져오기가 쓰는 변환(서버 sourceEntity와 같은 함수)
+    refresh(c, { area: area0, id: 'e-src', ver: 2, entity: refSourceFromSnapshot(ent(2))! });
+    await waitFor(() => c.lastAckSeq >= 2 || c.of('reject').length > 0, 10_000, '저장');
+    expect(c.of('reject')).toEqual([]);
+    await ctl.flush();
+    const e = entitiesMap(ctl.document).get('e-ref')!;
+    expect(e.get('ref')).toMatchObject({ ver: 2 });
+    expect([e.get('cls'), e.get('lv'), e.get('ty'), e.get('uks'), e.get('ix')]).toEqual(['K', 'essential', 'added', [['c1']], [{ n: 'IX_CD', c: ['c1'] }]]);
+    expect([attrsOf(ctl.document, 'e-ref')!.get('c1')!.get('sec'), attrsOf(ctl.document, 'e-ref')!.get('c1')!.get('codeId')]).toEqual([SEC, 'CD01']);
   });
 
   it('[F-757][BH-model-249] 원본 영역을 볼 수 없는 사람의 갱신은 거절 — 볼 수 있는 사람은 같은 갱신이 된다', async () => {

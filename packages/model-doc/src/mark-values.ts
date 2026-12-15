@@ -1,5 +1,8 @@
 // T-P2-602m 선택 칸 값 — 형식 판정(읽기 · 쓰기 검증 공통)과 쓰기 값 정리(빈 값 = 칸 없음 · 형식이 틀리면 던짐). 의존성은 schema와 @neodb/domain 파서(T-P3-802 — 개인정보 · 코드 그룹 칸)만.
-import { PRIVACY_LIMITS, attrCodeIdOf, attrSecurityFrom, type AttrSecurity } from '@neodb/domain';
+import {
+  PRIVACY_LIMITS, attrCodeIdOf, attrSecurityFrom, isEntityLevel, isEntityType, subtypeDefFrom,
+  type AttrSecurity, type EntityLevel, type EntityType, type SubtypeDef,
+} from '@neodb/domain';
 import { isDocStdStatus, type DocStdStatus, type EntityRef, type IndexSnap, type PhysBasis, type TermSig } from './schema.js';
 
 export const isFilledStr = (v: unknown): v is string => typeof v === 'string' && v !== '';
@@ -120,6 +123,40 @@ export function orderValue(v: number | null | undefined, what: string): number |
 /** 보기 맵에서 숨긴 관계선 키(관계마다 키 하나 — 값 true) */
 export const HIDE_PREFIX = 'hide:';
 export const hideKey = (relationId: string): string => HIDE_PREFIX + relationId;
+
+/* ---------- W2 엔터티 칸(T-P5-403 — 계약 @neodb/domain model-w2 머리 주석) ---------- */
+
+/** 단계 칸 — essential · practical만 */
+export const isLvValue = (v: unknown): v is EntityLevel => isEntityLevel(v);
+/** 유형 칸 — normal(기본)은 저장하지 않으므로 칸 값으로는 받지 않는다 */
+export const isTyValue = (v: unknown): v is Exclude<EntityType, 'normal'> => isEntityType(v) && v !== 'normal';
+const SUB_KEYS = new Set(['kind', 'disc', 'kids', 'phys']);
+/** 저장된 서브타입 칸 — 파서(subtypeDefFrom)가 받고, 정규형(phys one 없음 · 같은 id 한 번 · 아는 키만)일 때만 */
+export function isSubValue(v: unknown): v is SubtypeDef {
+  const d = subtypeDefFrom(v);
+  if (!d) return false;
+  const o = v as Record<string, unknown>;
+  return Object.keys(o).every((k) => SUB_KEYS.has(k)) && o.phys !== 'one' && (o.kids as unknown[]).length === d.kids.length;
+}
+/** 단계 쓰기 값 — null · 빈 값이면 칸 없음, 모르는 값은 던짐 */
+export function lvValue(v: EntityLevel | null | undefined): EntityLevel | undefined {
+  if (isEmpty(v)) return undefined;
+  if (!isEntityLevel(v)) throw new Error(`단계는 essential · practical이어야 합니다: ${String(v)}`);
+  return v;
+}
+/** 유형 쓰기 값 — normal · null · 빈 값이면 칸 없음(저장 안 함), 모르는 값은 던짐 */
+export function tyValue(v: EntityType | null | undefined): Exclude<EntityType, 'normal'> | undefined {
+  if (isEmpty(v) || v === 'normal') return undefined;
+  if (!isTyValue(v)) throw new Error(`유형은 virtual · added · external · retired 가운데 하나여야 합니다: ${String(v)}`);
+  return v;
+}
+/** 서브타입 쓰기 값 — null이면 칸 없음, 모양이 틀리면 던짐. 정규형(phys one 뗌 · 같은 id 한 번)으로 */
+export function subValue(v: SubtypeDef | null | undefined): SubtypeDef | undefined {
+  if (v === undefined || v === null) return undefined;
+  const d = subtypeDefFrom(v);
+  if (!d) throw new Error('서브타입 정의는 kind(excl · incl) · disc(속성 id 또는 null) · kids(엔터티 id 목록) · phys(one · split · each)여야 합니다');
+  return d;
+}
 
 /** ref 쓰기 값 — ver는 1 이상 정수일 때만(없으면 칸 없음) */
 export function refValue(r: EntityRef | null | undefined): EntityRef | null {

@@ -425,6 +425,7 @@ const entFields = (e: EntitySnap): Record<string, unknown> => ({
   name: e.name, phys: e.phys, desc: e.desc, ref: e.ref, imp: e.imp,
   xDiff: OPT(e.xDiff), reqDoc: OPT(e.reqDoc), term: OPT(e.term), ix: OPT(e.ix), uks: OPT(e.uks), ex: OPT(e.ex), exReason: OPT(e.exReason),
   cls: OPT(e.cls), sig: OPT(e.sig), // TP3012-04 — 비교가 보여 주는 칸은 적용도 쓴다(그 시점에 없으면 뗀다)
+  lv: OPT(e.lv), ty: OPT(e.ty), sub: OPT(e.sub), lib: e.ref ? undefined : OPT(e.lib), // T-P5-403 W2 칸(스냅샷의 sub = 그 시점 살아 있던 하위 목록)
 });
 const attrFields = (a: AttrSnap): Record<string, unknown> => ({
   name: a.name, phys: a.phys, type: a.type, len: a.len, scale: a.scale, pk: a.pk, nn: a.nn, dom: a.dom, desc: a.desc, imp: a.imp,

@@ -20,7 +20,7 @@ import type { Store } from '../store.js';
 import type { MoveHoldChange, MoveHolds } from '../move-hold.js';
 import { runBatchTx, type BatchTxInput } from './tx.js';
 import { beginMoveIn, type MoveRefs } from './move-follow.js';
-import { BatchError, CommitUnknownError, type BatchKindHandler, type BuildResult, type ExtraDocRef } from './types.js';
+import { BatchError, CommitUnknownError, type BatchKindHandler, type BatchWhere, type BuildResult, type ExtraDocRef } from './types.js';
 
 export interface BatchDeps {
   store: Store;
@@ -134,7 +134,9 @@ export async function gateOpened(deps: Pick<BatchDeps, 'ctls' | 'now' | 'signal'
  *  - 응답 쪽: 조회 전체(연결 얻기 포함)를 기한 타이머 · 종료 신호와 경합시킨다 — 먼저 오면 늦게 끝나는 조회를 기다리지 않고 503.
  *    남은 조회는 걸린 문장 기한(≤ 남은 시간) 안에 끝나 되돌려지고 연결을 놓는다. 커밋 뒤 결과를 돌려주기 전에 한 번 더 본다(늦은 200 금지).
  */
-export async function replayWithin(db: Db, h: BatchKindHandler, req: BatchRequest, deadline: number, now: () => number, signal?: AbortSignal): Promise<BatchReply | null> {
+export async function replayWithin(
+  db: Db, h: BatchKindHandler, req: BatchRequest, at: BatchWhere, deadline: number, now: () => number, signal?: AbortSignal,
+): Promise<BatchReply | null> {
   const left = (): number => {
     if (signal?.aborted) throw new BatchError('unavailable', {}, 'collab 종료 중 — 묶음 취소');
     const ms = deadline - now();
@@ -166,7 +168,7 @@ export async function replayWithin(db: Db, h: BatchKindHandler, req: BatchReques
         return typeof v === 'function' ? (v as (...a: unknown[]) => unknown).bind(t) : v;
       },
     });
-    const r = await h.replay(guarded, req);
+    const r = await h.replay(guarded, req, at);
     left();
     return r;
   });
@@ -200,15 +202,15 @@ export async function runBatch(deps: BatchDeps, areaId: string, ver: number, bod
     // F-602: 이 조회도 묶음 기한 · 종료 신호 안에서(replayWithin) — 잠긴 표를 기다리느라 api 호출 기한을 넘기지 않게
     const fast: BatchKindHandler = {
       ...h,
-      async replay(tx, r0) {
-        const r = await h.replay(tx, r0);
+      async replay(tx, r0, at0) {
+        const r = await h.replay(tx, r0, at0);
         if (r) return r;
         try {
           await h.check(tx, r0, { areaId, ver, changeBatchId: '', at: '' });
         } catch (e) {
           // TP2503c-02: 같은 키의 첫 묶음이 위 조회 뒤 커밋되고 그 뒤 업무 상태(예: 판정 세대)가 바뀌었을 수 있다 — stale로 끝내기 전에 첫 결과를 다시 본다(문장마다 새 스냅샷)
           if (e instanceof BatchError && e.code === 'stale') {
-            const again = await h.replay(tx, r0);
+            const again = await h.replay(tx, r0, at0);
             if (again) return again;
           }
           throw e;
@@ -216,12 +218,12 @@ export async function runBatch(deps: BatchDeps, areaId: string, ver: number, bod
         return null;
       },
     };
-    const replay = await replayWithin(deps.store.db, fast, req, now() + deps.cfg.batchTimeoutMs, now, deps.signal);
+    const replay = await replayWithin(deps.store.db, fast, req, { areaId, ver }, now() + deps.cfg.batchTimeoutMs, now, deps.signal);
     const name = docName(areaId, ver);
     // 문서 밖 자료 미리 읽기(T-P2-406kc — 예: 되돌릴 시점 상태). 재응답이면 읽지 않는다
     let prepared = !replay && h.prepare ? await h.prepare(deps.store.db, req, { areaId, ver }) : undefined;
     // T-P5-103 다른 문서(이동 원본 · 대상)를 build 전에 읽는다 — prepared = { base, docs }
-    if (!replay && h.extraDocs) prepared = { base: prepared, docs: await readExtraDocs(deps, h.extraDocs(req)) };
+    if (!replay && h.extraDocs && !h.prepareTx) prepared = { base: prepared, docs: await readExtraDocs(deps, h.extraDocs(req)) };
     if (replay) {
       // 최초 요청이 DB 커밋 뒤 아직 문서에 반영하기 전일 수 있다(§13.1 — 커밋 → 반영 → 쓰기 문 열기). 진행 중인 묶음이 쓰기 문을 놓은 뒤에만
       // 순번을 본다(TP2403b-R1-01). 기한 안에 안 열리면 그 묶음이 스스로 반영 · 무효화를 끝내므로 문서는 건드리지 않는다
@@ -272,22 +274,43 @@ async function apply(
   areaId: string, ver: number, deadline: number, now: () => number, tag: string, prepared?: unknown, refs?: MoveRefs,
 ): Promise<RpcReply> {
   // TP2406kc-06: 쓰기 차례를 얻은 뒤 계획을 만들기 전에 같은 요청 키의 첫 결과를 다시 본다 — 겹친 요청이 첫 요청이 바꾼 문서로 계획을 다시 만들지 않게
-  const early = await replayWithin(deps.store.db, h, req, deadline, now, deps.signal);
+  const early = await replayWithin(deps.store.db, h, req, { areaId, ver }, deadline, now, deps.signal);
   if (early) { dropIfBehind(deps, ctl.name, early, tag); return ok(early); }
   // T-P5-103 원본 저장 확인(move_out) — 요청이 본 순번 뒤 저장된 편집이 있으면(관련 없는 편집이라도) 409 stale
   if (h.strictBaseSeq && req.baseSeq !== ctl.lastSeq) return fail('stale', { message: `source_unsaved — 요청 순번 ${req.baseSeq} · 문서 순번 ${ctl.lastSeq}` });
-  const plan = planBatch(deps, ctl, h, req, areaId, ver, deadline, now, tag, prepared);
-  if ('status' in plan) return plan;
-  const { input, applied } = plan;
-  const changeBatchId = input.ctx.changeBatchId;
-  if (refs) input.moveRefs = { versions: refs.versions, write: refs.prepare(input.built.createdIds[0]!, planBatch) };
+  const build = (data: unknown) => planBatch(deps, ctl, h, req, areaId, ver, deadline, now, tag, data);
+  let plan!: { input: BatchTxInput; applied: () => RpcReply };
+  let input: Parameters<typeof runBatchTx>[0];
+  const prepareTx = h.prepareTx;
+  if (prepareTx) {
+    // TP5403-07: 대기 중 다른 이동이 원본에서 빠지고 대상에 도착할 수 있다. 원본의 지움 표시도 쓰기 차례를 얻은 뒤 읽는다.
+    const docs = h.extraDocs ? await readExtraDocs(deps, h.extraDocs(req)) : undefined;
+    input = {
+      db: deps.store.db, areaId, ver, req, handler: h, deadline, now, signal: deps.signal, versions: refs?.versions,
+      async plan(tx) {
+        const result = build({ base: await prepareTx(tx, req, { areaId, ver }), docs });
+        if ('status' in result) {
+          const failure = result.body as BatchFailure;
+          throw new BatchError(failure.code, failure, failure.message);
+        }
+        plan = result;
+        if (refs) plan.input.moveRefs = { versions: refs.versions, write: refs.prepare(plan.input.built.createdIds[0]!, planBatch) };
+        return plan.input;
+      },
+    };
+  } else {
+    const result = build(prepared);
+    if ('status' in result) return result;
+    plan = result;
+    input = plan.input;
+  }
   let res;
   try {
     res = await (deps.runTx ?? runBatchTx)(input);
   } catch (e) {
     if (e instanceof CommitUnknownError) {
       // 커밋 결과가 불명이면 쓰기 문을 닫은 채 저장 행을 확인한다. 같은 커밋에 든 참조도 함께 반영하거나 무효화한다.
-      const committed = await deps.store.batchCommitted(changeBatchId).catch(() => null);
+      const committed = await deps.store.batchCommitted(plan.input.ctx.changeBatchId).catch(() => null);
       if (committed !== true) {
         deps.log(`${tag} — 커밋 결과 불명(${e.message}) → ${committed === false ? '저장 행 없음' : '확인 실패'}, 문서 무효화`);
         ctl.invalidate('서버 묶음 커밋 결과 불명');
@@ -303,7 +326,7 @@ async function apply(
   }
   if (res?.kind === 'replayed') { dropIfBehind(deps, ctl.name, res.reply, tag); return ok(res.reply); }
   refs?.publish();
-  return applied();
+  return plan.applied();
 }
 
 /** 쓰기 문을 닫은 문서에서 검증한 갱신과 커밋 뒤에만 부를 반영 함수를 만든다. */

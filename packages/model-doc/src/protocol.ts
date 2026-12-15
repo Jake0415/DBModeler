@@ -19,7 +19,10 @@ export type DocState = 'edit' | 'review' | 'confirmed';
  *  · incomplete: 서버에 없는 편집에 기대어 통째로 반영될 수 없음(보류가 생김) · invalid: 갱신을 읽을 수 없음
  *  · 그 밖: 쓰기 검증(validateUpdate)의 Issue 코드 — 구조 손상 · 참조 무결성
  */
-export type RejectReason = 'read-only' | 'frozen' | 'moving' | 'update-too-large' | 'rate-limited' | 'incomplete' | 'invalid' | IssueCode;
+export type RejectReason = 'read-only' | 'frozen' | 'moving' | 'update-too-large' | 'rate-limited' | 'incomplete' | 'invalid' | IssueCode | 'MODEL_SUBTYPE_INVALID';
+// · MODEL_SUBTYPE_INVALID(T-P5-403 · 계약 domain model-w2 · rules subtypeSaveBlock): 서브타입 칸(sub)을 바꾼 갱신이 하위 목록 검사(self · missing · ref · taken · disc)나
+//   전략 전제(noKids · noDisc · noPk)를 어김 — reject.detail = { entityId: 슈퍼타입 id, reason: 그 코드 }. 하위 엔터티를 지우는 것은 거부하지 않는다(스냅샷이 kids를 거른다).
+export interface RejectDetail { entityId: string; reason: string }
 // · moving(T-P5-103 · ERD-06): 영역 이동 중인 엔터티(원본 · 대상 두 문서의 그 엔터티 · 속성 · 관계)를 건드린 쓰기 — 이동이 끝나거나(넣기 · 되돌리기) 기한이 지나면 풀린다.
 //   이동 중 표시는 ServerNotice 'moving'으로 온다. 모르는 클라이언트는 다른 거부와 같이 복구 사본으로 처리하면 된다.
 
@@ -58,7 +61,7 @@ export type ServerNotice =
    * 클라이언트는 Y.encodeStateAsUpdate(로컬, sv)로 서버에 들어가지 못한 편집을 떼어 복구 사본으로 옮기고 문서를 다시 받는다.
    * issues = 검증 거부일 때 손상 위치
    */
-  | { t: 'reject'; reason: RejectReason; seq: number; sv: string; issues?: { code: IssueCode; path: string }[] }
+  | { t: 'reject'; reason: RejectReason; seq: number; sv: string; issues?: { code: IssueCode; path: string }[]; detail?: RejectDetail }
   /** 보정 트랜잭션 — 합쳐져 생긴 참조 손상을 서버가 고침(관계를 같은 grp로 제자리 지움). ids = 지운 관계 id */
   | { t: 'fixed'; ids: string[]; grp: string }
   /** 저장이 오래 실패해 문서를 조회 전용으로 잠금 — ACK 없는 편집은 복구 사본으로 */
@@ -77,7 +80,7 @@ export type ServerNotice =
    *   all이면 접속 중인 공동 편집자 화면이 ‘<모델> v<n> — 작업본 전체 되돌리기’ 토스트를 띄운다(BH-522 · 문구는 406r 연결 작업이 화면에서 만든다).
    * 받는 쪽은 모르는 kind를 일반 묶음 반영으로 처리한다(D-051 ③과 같은 꼴 — 새 종류가 생겨도 화면이 깨지지 않게).
    */
-  | { t: 'batch'; kind: 'import_excel' | 'import_ddl' | 'restore' | 'bulk' | 'checkpoint_restore' | 'move' | 'move_out' | 'move_in' | 'move_revert' | 'move_follow'; changeBatchId: string; seqTo: number; mode?: 'pick' | 'all' }
+  | { t: 'batch'; kind: 'import_excel' | 'import_ddl' | 'restore' | 'bulk' | 'checkpoint_restore' | 'move' | 'move_out' | 'move_in' | 'move_revert' | 'move_follow' | 'lib_flag'; changeBatchId: string; seqTo: number; mode?: 'pick' | 'all' }
   /**
    * 엔터티 영역 이동 중 표시(T-P5-103 · ERD-06) — on: true = 이동 시작(원본에서 뺌 — 원본 · 대상 문서 모두), false = 끝(대상에 넣음 · 원본 되돌림 · 기한 지남).
    * entity = 그 문서에서의 엔터티 id(원본 = 원본 id · 대상 = 넣을 id). 이동 중 그 엔터티를 건드린 쓰기는 reject 'moving'.

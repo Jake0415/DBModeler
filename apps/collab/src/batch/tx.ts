@@ -67,19 +67,25 @@ export interface BatchTxInput {
 
 export type BatchTxResult = { kind: 'done' } | { kind: 'replayed'; reply: BatchReply };
 
-export async function runBatchTx(o: BatchTxInput): Promise<BatchTxResult> {
-  const now = o.now ?? Date.now;
+/** move_in은 잠금 전에 대상 · 참조 버전만 정하고, 잠금 뒤 같은 트랜잭션에서 이동 결과를 읽어 갱신을 만든다. */
+type PendingMoveIn = Pick<BatchTxInput, 'db' | 'areaId' | 'ver' | 'req' | 'handler' | 'deadline' | 'now' | 'signal'> & {
+  versions?: ExtraDocRef[];
+  plan(tx: DbTx): Promise<BatchTxInput>;
+};
+
+export async function runBatchTx(start: BatchTxInput | PendingMoveIn): Promise<BatchTxResult> {
+  const now = start.now ?? Date.now;
   const left = (): number => {
-    if (o.signal?.aborted) throw new BatchError('unavailable', {}, 'collab 종료 중 — 묶음 취소');
-    const ms = o.deadline - now();
+    if (start.signal?.aborted) throw new BatchError('unavailable', {}, 'collab 종료 중 — 묶음 취소');
+    const ms = start.deadline - now();
     if (ms <= 0) throw new BatchError('unavailable', {}, '묶음 기한을 넘김');
     return Math.min(ms, 2_147_483_647);
   };
-  const { req, areaId, ver } = o;
+  const { req, areaId, ver, handler } = start;
   // 본문이 끝난 뒤(COMMIT 중) 난 오류는 결과 불명이다 — 본문 안에서 난 오류는 확실히 되돌려졌다(TP2403b-01)
   let bodyDone = false;
   try {
-    return await o.db.transaction(async (tx: DbTx) => {
+    return await start.db.transaction(async (tx: DbTx) => {
       const r = await body(tx);
       bodyDone = r.kind === 'done';
       return r;
@@ -108,7 +114,7 @@ export async function runBatchTx(o: BatchTxInput): Promise<BatchTxResult> {
     await tx.execute(sql`select id from iam.users where id = ${req.actor.id} for share`);
     const [u] = rowsOf<Record<string, unknown>>(await tx.execute(sql`select ${sql.raw(USER_COLUMNS)} from iam.users u where u.id = ${req.actor.id}`));
     // 시스템 복구(move_revert — TP5103-01)는 실행자를 다시 보지 않는다: 빼기 뒤 권한이 회수돼도 원본을 되살린다(감사 · 기록의 실행자는 그대로)
-    const verdict = o.handler.systemRecovery ? null : judgeBatchActor(u ? userFromRow(u) : null, req.actor.sessRev, a0.system_code, todayStr());
+    const verdict = handler.systemRecovery ? null : judgeBatchActor(u ? userFromRow(u) : null, req.actor.sessRev, a0.system_code, todayStr());
     if (verdict) throw new BatchError(verdict);
     await step();
     const [area] = rowsOf<{ deleted_at: Date | null }>(await tx.execute(sql`select deleted_at from catalog.areas where id = ${areaId} for share`));
@@ -117,21 +123,24 @@ export async function runBatchTx(o: BatchTxInput): Promise<BatchTxResult> {
      * 버전 행은 처음부터 FOR NO KEY UPDATE로 잠근다(TPG6F39-02 · T-P3-013) — 뒤에서 작성 상태를 기록하므로, 공유로 잠근 뒤 올리면 그 행에 FOR UPDATE로
      * 줄 선 PUT …/work와 교착할 수 있다. 기록(recordWork)은 재응답 · 거절이 갈린 뒤에만 — 재응답이 그 뒤의 작업 완료를 풀지 않게.
      */
-    if (o.moveRefs) {
+    const refs = 'plan' in start ? start.versions : start.moveRefs?.versions;
+    if (refs) {
       // 다음 이동의 대상도 이번 참조일 수 있다. API의 두 영역 잠금과 같은 순서로 대상과 참조를 먼저 잠근다.
-      const versions = o.moveRefs.versions.map((d) => sql`(${d.areaId}::uuid, ${d.ver}::int)`);
+      const versions = refs.map((d) => sql`(${d.areaId}::uuid, ${d.ver}::int)`);
       await tx.execute(sql`select area_id from model.model_versions where (area_id, ver) in (${sql.join(versions, sql`, `)})
         order by area_id, ver for no key update`);
     }
     const v = await lockVersion(tx, areaId, ver);
     if (!v) throw new BatchError('not_found');
     if (v.state === 'confirmed') throw new BatchError('confirmed');
-    if (v.state !== 'edit' || (v.frozen && !o.handler.systemRecovery)) throw new BatchError('locked');
+    if (v.state !== 'edit' || (v.frozen && !handler.systemRecovery)) throw new BatchError('locked');
 
     // 같은 requestKey의 첫 결과(멱등 — DB 근거)
     await step();
-    const replay = await o.handler.replay(tx, req);
+    // TP5403-02 수정 2: 사전 조회 뒤 같은 키의 첫 요청이 커밋됐을 수 있다 — 여기서도 이 요청의 영역 · 버전으로 견준다
+    const replay = await handler.replay(tx, req, { areaId, ver });
     if (replay) return { kind: 'replayed', reply: replay } as BatchTxResult;
+    const o = 'plan' in start ? await start.plan(tx) : start;
     await o.handler.check(tx, req, o.ctx);
 
     // 시스템 잠금 아래의 문서 밖 재판정(TP2403b-03 — 예: 같은 시스템 다른 영역에 그사이 커밋된 같은 이름)

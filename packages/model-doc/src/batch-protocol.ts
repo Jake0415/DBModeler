@@ -22,8 +22,20 @@ import type { ImportPlanRelation, ImportPlanTable, ImportSourceEntity, ImportTab
  * move(D-161) = api 포트 MODEL_MOVE_PORT의 이동 요청 하나(MoveRequest — 경로 {prefix}/moves, 묶음 경로로는 받지 않는다). collab이 move_out → move_in
  * (실패하면 move_revert) 단계 묶음으로 두 문서에 반영한다.
  */
-export const BATCH_KINDS = ['import_excel', 'import_ddl', 'restore', 'bulk', 'checkpoint_restore', 'move', 'move_out', 'move_in', 'move_revert', 'move_follow'] as const;
+export const BATCH_KINDS = ['import_excel', 'import_ddl', 'restore', 'bulk', 'checkpoint_restore', 'move', 'move_out', 'move_in', 'move_revert', 'move_follow', 'lib_flag'] as const;
 export type BatchKind = (typeof BATCH_KINDS)[number];
+
+/**
+ * lib_flag(T-P5-403 · D-169 §7) = 공통 엔터티 라이브러리 등록 · 해제(api 404 modelRegisterLibraryEntity · modelUnregisterLibraryEntity가 원본 영역 작업본에 보낸다).
+ * payload { entityId, lib } — lib true면 엔터티 lib 칸 = true, false면 칸을 지운다(true만 저장). requestKey는 api가 만든다(접두사 'lib_flag:' · 300자만 검사 ·
+ * 근거 = model.change_batches.request_key). 가져오기 묶음 칸(expect.importBatchId · importBatchRev)은 null. change_batches.kind = bulk · 시점 before_bulk(DB 종류 칸 그대로).
+ * 거부(400 bad_request + issues[0].code — 계약 400 VALIDATION_FORMAT reason): deleted = 없거나 지운 엔터티 · ref = 참조 엔터티. 갱신 하나 = 실행 취소 한 번.
+ */
+export interface LibFlagPayload { entityId: string; lib: boolean }
+export const LIB_FLAG_REQUEST_KEY_PREFIX = 'lib_flag:';
+/** lib_flag 거부 이유(BatchFailure issues[0].code — path = entities.<entityId>) */
+export const LIB_FLAG_REJECT_REASONS = ['deleted', 'ref'] as const;
+export type LibFlagRejectReason = (typeof LIB_FLAG_REJECT_REASONS)[number];
 
 /**
  * 엔터티 영역 이동 묶음(T-P5-103 · ERD-06 · 101 계약 modelEntitiesMove — 서버 102가 순서대로 부른다):
@@ -287,6 +299,7 @@ function payloadOk(kind: BatchKind, p: unknown): boolean {
   if (!o) return false;
   if (isMoveKind(kind)) return moveOk(kind, o);
   if (kind === 'bulk') return bulkOk(o);
+  if (kind === 'lib_flag') return isStr(o.entityId, 200) && typeof o.lib === 'boolean' && Object.keys(o).every((k) => k === 'entityId' || k === 'lib');
   if (kind === 'checkpoint_restore') {
     const src = obj(o.source);
     const srcOk = !!src && (
@@ -318,6 +331,8 @@ export function parseBatchRequest(v: unknown): BatchRequest | null {
     if (kind === 'move_follow' ? !((o.requestKey as string).startsWith(want) && UUID.test((o.requestKey as string).slice(want.length))) : o.requestKey !== want) return null;
   } else if (kind === 'checkpoint_restore') {
     if (importBatchId !== null || importBatchRev !== null || !(o.requestKey as string).startsWith(CHECKPOINT_REQUEST_KEY_PREFIX)) return null;
+  } else if (kind === 'lib_flag') {
+    if (importBatchId !== null || importBatchRev !== null || !(o.requestKey as string).startsWith(LIB_FLAG_REQUEST_KEY_PREFIX)) return null;
   } else if (kind === 'bulk') {
     if (!(o.requestKey as string).startsWith(BULK_REQUEST_KEY_PREFIX)) return null;
     if (!(importBatchId === null || (isStr(importBatchId) && UUID.test(importBatchId))) || !(importBatchRev === null || posInt(importBatchRev))) return null;

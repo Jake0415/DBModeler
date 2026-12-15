@@ -1,9 +1,10 @@
 // 문서 모양(계약) — 브라우저 · collab · API · worker가 같이 쓴다. Node 전용 모듈 금지, 의존성은 yjs와 @neodb/domain(순수 — T-P3-802 칸 파서)만.
-import type { AttrSecurity } from '@neodb/domain';
+import type { AttrSecurity, EntityLevel, EntityType, SubtypeDef } from '@neodb/domain';
 //
 // Y.Doc 최상위(모두 Y.Map, 키 = 안정 id):
 //   meta       { schemaVer, systemCode, area, ver, pm? }   — 키 이름은 T-P2-401(catalog.systems.code · catalog.areas.id · model.model_versions.ver) · pm 물리 반영 기준(T-P3-012 PhysBasis)
-//   entities   id → Y.Map { id, name, phys, desc, ref, imp, del?, seq?, cls?, sig?, attrs: Y.Map(id → Y.Map 속성) }  — seq 생성 순번(T-P3-012 F-821)
+//   entities   id → Y.Map { id, name, phys, desc, ref, imp, del?, seq?, cls?, sig?, lv?, ty?, sub?, lib?, attrs: Y.Map(id → Y.Map 속성) }  — seq 생성 순번(T-P3-012 F-821)
+//              lv · ty · sub · lib = W2 칸(T-P5-403 — 값이 있을 때만, SCHEMA_VER 그대로)
 //   relations  id → Y.Map { id, from, to, kind, name, card, opt, onDelete, imp, del?, fk: Y.Map(자식 속성 id → 부모 속성 id) }
 //   views      id → Y.Map { id, name, imp, del?, ord?, 'hide:<관계 id>'?: true, pos: Y.Map(엔터티 id → { x, y }) }  — ord 보기 순서 · hide: 숨긴 관계선(T-P3-012)
 //              (숨김은 관계마다 보기 맵의 키 하나 — 두 사람이 동시에 다른 관계를 숨겨도 하위 맵 통째 덮어쓰기로 잃지 않게)
@@ -102,6 +103,12 @@ export interface EntitySnap {
   cls?: string; sig?: TermSig;
   /** F-821 생성 순번(그린 순서) — 칸이 있는 엔터티만(TP3012-03 같은 꼴 — 배열이 id 순이어도 왕복에서 지킨다) */
   seq?: number;
+  /**
+   * T-P5-403 W2 칸(계약 @neodb/domain model-w2 머리 주석 — 모두 값이 있을 때만, 옛 문서는 칸 없음 · 해시 그대로):
+   * lv 단계(없으면 분류가 정한 단계 — rules entityLevelOf) · ty 유형(normal은 저장 안 함) · lib 공통 엔터티 라이브러리 등록(true만) ·
+   * sub 서브타입 정의(슈퍼타입에만 — 스냅샷은 살아 있는 엔터티의 kids · 살아 있는 속성의 disc만, 문서 칸은 그대로 두어 되살리면 돌아온다)
+   */
+  lv?: EntityLevel; ty?: Exclude<EntityType, 'normal'>; sub?: SubtypeDef; lib?: true;
 }
 export interface RelationSnap {
   id: string; from: string; to: string; kind: RelKind; name: string;
@@ -150,6 +157,8 @@ export interface EntityInput {
   ex?: boolean | null; exReason?: string | null;
   /** T-P3-012 — seq 생성 순번(createEntity가 끝 번호를 준다) · cls 분류 · sig 서명. null · 빈 값이면 칸을 쓰지 않는다 */
   seq?: number | null; cls?: string | null; sig?: TermSig | null;
+  /** T-P5-403 — null · normal(ty) · false(lib)이면 칸을 쓰지 않는다. 모르는 값은 던진다 */
+  lv?: EntityLevel | null; ty?: EntityType | null; sub?: SubtypeDef | null; lib?: boolean | null;
 }
 export interface RelationInput {
   id?: string; from: string; to: string; kind: RelKind; name?: string;

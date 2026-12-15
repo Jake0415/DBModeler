@@ -22,3 +22,4 @@ export { isPhysBasis, isOrderNum, hideKey, HIDE_PREFIX } from './mark-values.js'
 export * from './entity-move.js';
 export * from './ref-import.js';
 export * from './undo.js';
+export * from './w2-fields.js';
