@@ -892,7 +892,17 @@ test.describe('설정 › 사용자 · 역할(T-P4-G6S4)', () => {
     expect(mk.status(), await mk.text()).toBe(201);
     const ar = await adm.post('/api/v1/systems/GAPU/areas', { headers: write('tadm'), data: { name: 'E2E공백만들기 영역' } });
     expect(ar.status(), await ar.text()).toBe(201);
-    await makeUser('tgapda', 'E2E 공백 DA', ['da'], ['GAPU', 'ERP']);
+    const gapTemp = (await makeUser('tgapda', 'E2E 공백 DA', ['da'], ['GAPU', 'ERP']))!;
+    // 임시 비밀번호 계정은 결재할 수 있는 사람으로 세지 않는다(rules usable · pwTemp) — 첫 로그인 · 비밀번호 바꾸기(계정 사건뿐)
+    const gu = await request.newContext({ baseURL: base, extraHTTPHeaders: { origin: base } });
+    try {
+      const l = await gu.post('/api/v1/auth/login', { data: { id: 'tgapda', password: gapTemp } });
+      expect(l.status(), await l.text()).toBe(200);
+      const pw = await gu.post('/api/v1/auth/password', { data: { current: gapTemp, next: testPassword() } });
+      expect(pw.status(), await pw.text()).toBe(200);
+    } finally {
+      await gu.dispose();
+    }
     expect((await getUser(adm, 'tgapda')).systems.sort()).toEqual(['ERP', 'GAPU']);
     // 저장 전 — GAPU는 공백 아님(담당 DA가 있다)
     expect((await approvalGaps()).map((g) => g.code), '저장 전 공백 없음').not.toContain('GAPU');
@@ -1029,7 +1039,9 @@ test.describe('설정 › 사용자 · 역할(T-P4-G6S4)', () => {
     expect((await sso.get('/api/v1/users/tbg1')).status(), '지우지 않음').toBe(200);
     // 다시 [삭제] — 새로 읽은 삭제 확인(last_admin)으로 바로 오류 · 확인 띠 없음
     await recheck;
-    await expect(toast(page, BG)).toHaveCount(0, { timeout: 15_000 }); // 앞 알림이 닫힌 뒤 — 새 알림인지 가린다
+    // 오류 알림은 [닫기]로만 닫힌다(Toast danger) — 닫은 뒤 다시 [삭제]해 새 알림인지 가린다
+    await toast(page, BG).getByRole('button', { name: '닫기' }).click();
+    await expect(toast(page, BG)).toHaveCount(0);
     await page.locator('#ua-del').click();
     await expect(toast(page, BG)).toBeVisible();
     await expect(page.locator('#ua-delask')).toHaveCount(0);
