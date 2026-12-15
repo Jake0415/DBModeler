@@ -240,9 +240,9 @@ describe('공통 엔터티 변경 알림 (RP-R03 — 토픽 model.lib_changed)',
     expect(parseLibChangedPayload(p)).toEqual(p);
     expect(parseLibChangedPayload({ ...p, targets: [{ areaId: 'x', entityIds: [] }] })).toBeNull();
     expect(parseLibChangedPayload({ ...p, targets: [] })).toBeNull();
-    // 처리기가 없는 토픽을 쓰면 worker가 알림 없이 전달 완료로 표시한다 — 발행 가능 목록 · 처리기 맵에 아직 없다
-    expect(NOTIFY_TOPICS as readonly string[]).not.toContain('model.lib_changed');
-    expect(OUTBOX_TOPICS as readonly string[]).not.toContain('model.lib_changed');
+    // T-P5-404가 발행 · 처리기(0046 · worker 처리기)와 함께 켰다 — 발행 가능 목록 · outbox 토픽에 있어야 한다(404 병합 통합 보정)
+    expect(NOTIFY_TOPICS as readonly string[]).toContain('model.lib_changed');
+    expect(OUTBOX_TOPICS as readonly string[]).toContain('model.lib_changed');
   });
 });
 
