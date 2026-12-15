@@ -12,6 +12,7 @@ import { loadConfig } from '../src/config.js';
 import { DocCtl } from '../src/doc-ctl.js';
 import { Store } from '../src/store.js';
 import { libFlagKind, replayLibFlag } from '../src/batch/kinds/lib-flag.js';
+import { moveInKind, movedResults } from '../src/batch/kinds/move.js';
 import { BatchError } from '../src/batch/types.js';
 import { refWants, sourceEntity } from '../src/ref-source.js';
 
@@ -111,7 +112,20 @@ describe('TP5403-02 lib_flag 재응답 — 지금 권한 + 첫 요청과 같은 
   });
 });
 
-describe('TP5403-04 참조 갱신 실행 취소 — 옛 판 확정본을 근거로 받는다', () => {
+describe('TP5403-07 수정 2 — 앞선 넣기 결과(원본 id → 대상 id)를 DB 감사 after에서 읽는다', () => {
+  it('같은 대상 문서 · 같은 원본 영역의 move_in 결과만, 뒤 결과가 앞을 덮고 모양이 틀린 행은 뺀다', async () => {
+    const seen: string[] = [];
+    const q = { execute: async (s: unknown) => { seen.push(JSON.stringify(s)); return { rows: [{ src: 'e-k1', id: 'loc-k1' }, { src: 'e-k2', id: null }, { src: 'e-k1', id: 'loc-k1b' }, { src: 'e-k3', id: 'x3' }] }; } };
+    expect(await movedResults(q as never, AREA, 1, SRC)).toEqual({ 'e-k1': 'loc-k1b', 'e-k3': 'x3' });
+    expect(seen[0]).toContain(AREA);
+    expect(seen[0]).toContain(SRC);
+    expect(seen[0]).toMatch(/move'.*'in'|'in'/);
+    const none = { execute: async () => ({ rows: [] }) };
+    expect(await moveInKind.prepare!(none as never, { payload: { source: { areaId: SRC, ver: 1 } } } as never, { areaId: AREA, ver: 1 })).toEqual({ moved: {} });
+  });
+});
+
+describe('TP5403-04 참조 판 내리기 — 일반 편집은 거부(D-170)', () => {
   const src = (id: string, ver: number): RefSource => ({
     area: SRC, id, ver,
     entity: { name: `코드 v${ver}`, phys: 'TB_CD', desc: '', lv: ver > 1 ? 'essential' : undefined, attrs: [{ name: '코드', phys: 'CD', type: 'V', len: 10 * ver, scale: null, pk: true, nn: true, dom: null, desc: '' }] },
@@ -134,18 +148,19 @@ describe('TP5403-04 참조 갱신 실행 취소 — 옛 판 확정본을 근거�
     out.length = 0;
     um.undo();
     expect(out).toHaveLength(1); // 사본 둘의 복원 = 한 갱신
-    expect(world(v2doc).ctl.trial(out[0]!)).toMatchObject({ ok: false, reason: 'ref-modified', wants: [{ area: SRC, id: 'e-s1', ver: 1 }, { area: SRC, id: 'e-s2', ver: 1 }] });
-    expect(world(v2doc).ctl.trial(out[0]!, [src('e-s1', 1)])).toMatchObject({ ok: false, issues: [{ code: 'ref-modified', path: 'entities.e-r2' }] });
-    const w = world(v2doc);
-    expect(w.ctl.trial(out[0]!, [src('e-s1', 1), src('e-s2', 1)])).toMatchObject({ ok: true, changed: true });
+    // 수정 2 D-170: 일반 공동 편집의 판 내리기(클라이언트 실행 취소 포함)는 거부 — 낮은 판은 읽을 원본으로 내지 않고, 옛 판 확정본을 줘도 받지 않는다
+    const r = world(v2doc).ctl.trial(out[0]!);
+    expect(r).toMatchObject({ ok: false, reason: 'ref-modified', issues: [{ code: 'ref-modified', path: 'entities.e-r1' }, { code: 'ref-modified', path: 'entities.e-r2' }] });
+    expect(r).not.toHaveProperty('wants');
+    expect(world(v2doc).ctl.trial(out[0]!, [src('e-s1', 1), src('e-s2', 1)])).toMatchObject({ ok: false, reason: 'ref-modified' });
   });
-  it('읽을 원본 — 같은 판은 내지 않고(바뀐 판이 아님) 낮은 판 · 높은 판은 낸다', () => {
+  it('읽을 원본 — 같은 판 · 낮은 판(D-170 판 내리기 거부)은 내지 않고 높은 판만 낸다', () => {
     const d = createDoc({ systemCode: 'HR', area: AREA, ver: 1 });
     addEntity(d, { id: 'e-r', name: '코드', ref: { area: SRC, id: 'e-s', ver: 3 } });
     const base = structureBaseline(d);
     const at = (ver: number) => { const x = new Y.Doc(); Y.applyUpdate(x, Y.encodeStateAsUpdate(d)); entitiesMap(x).get('e-r')!.set('ref', { area: SRC, id: 'e-s', ver }); return x; };
     const issue = [{ code: 'ref-modified' as const, path: 'entities.e-r', message: '' }];
-    expect(refWants(base, at(2), issue)).toEqual([{ area: SRC, id: 'e-s', ver: 2 }]);
+    expect(refWants(base, at(2), issue)).toEqual([]);
     expect(refWants(base, at(4), issue)).toEqual([{ area: SRC, id: 'e-s', ver: 4 }]);
     expect(refWants(base, at(3), issue)).toEqual([]);
   });

@@ -129,7 +129,7 @@ describe('lib_flag 묶음(D-169 §7 — 공통 엔터티 등록 · 해제)', () 
     const first = { id: cb.id, area_id: AREA, ver: 1, by: 'u1' };
     expect(await replayLibFlag(fake([[first], [{ entity_id: 'e-k1', lib: 'true' }], [cb]]), r, { areaId: AREA, ver: 1 }, pass))
       .toEqual({ seqFrom: 7, seqTo: 7, changeBatchId: cb.id, createdIds: [], linkedRelIds: [], replayed: true });
-    expect(await libFlagKind.replay(fake([[]]), r)).toBeNull();
+    expect(await libFlagKind.replay(fake([[]]), r, { areaId: AREA, ver: 1 })).toBeNull();
     const none = { execute: () => { throw new Error('DB 호출 없음이어야 함'); } } as never;
     await libFlagKind.check(none, r, ctx);
     await libFlagKind.businessTx(none, r, { ...ctx, seqFrom: 7, seqTo: 7 });

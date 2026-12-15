@@ -21,7 +21,8 @@ import { DocCtl } from '../src/doc-ctl.js';
 import type { Store } from '../src/store.js';
 
 const META = { systemCode: 'HR', area: '00000000-0000-4000-8000-000000000001', ver: 1 };
-const CTX: BatchCtx = { areaId: META.area, ver: 1, changeBatchId: '11111111-1111-4111-8111-111111111111', at: '2026-12-08T00:00:00.000Z' };
+const AT = { areaId: META.area, ver: 1 };
+const CTX: BatchCtx ={ areaId: META.area, ver: 1, changeBatchId: '11111111-1111-4111-8111-111111111111', at: '2026-12-08T00:00:00.000Z' };
 
 function doc0(): Y.Doc {
   const d = createDoc(META);
@@ -192,12 +193,12 @@ describe('[ARCH-13.1] 수정 2 — TP2406kc-R1-02', () => {
     let replays = 0;
     const h = { ...checkpointRestoreKind, replay: async () => { replays++; return null; } };
     const r = req({});
-    await expect(replayWithin(db, h, r, 1000, () => 2000)).rejects.toMatchObject({ code: 'unavailable' });
+    await expect(replayWithin(db, h, r, AT, 1000, () => 2000)).rejects.toMatchObject({ code: 'unavailable' });
     const ac = new AbortController();
     ac.abort();
-    await expect(replayWithin(db, h, r, 5000, () => 1000, ac.signal)).rejects.toMatchObject({ code: 'unavailable' });
+    await expect(replayWithin(db, h, r, AT, 5000, () => 1000, ac.signal)).rejects.toMatchObject({ code: 'unavailable' });
     expect(replays).toBe(0);
-    expect(await replayWithin(db, h, r, 1500, () => 1000)).toBeNull();
+    expect(await replayWithin(db, h, r, AT, 1500, () => 1000)).toBeNull();
     expect(replays).toBe(1);
     expect(calls[0]).toContain('statement_timeout = 500');
     expect(calls[0]).toContain('lock_timeout = 500');
@@ -220,7 +221,7 @@ describe('[ARCH-13.1] 수정 3 — TP2406kc-R1-02 조회 도중 · 끝난 뒤', 
     let clock = 1000;
     const { db, ends } = fakeDb(quietTx);
     const h = { ...checkpointRestoreKind, replay: async () => { clock = 2500; return reply; } };
-    await expect(replayWithin(db, h, req({}), 2000, () => clock)).rejects.toMatchObject({ code: 'unavailable' });
+    await expect(replayWithin(db, h, req({}), AT,2000, () => clock)).rejects.toMatchObject({ code: 'unavailable' });
     expect(ends).toEqual(['rollback']);
   });
 
@@ -228,7 +229,7 @@ describe('[ARCH-13.1] 수정 3 — TP2406kc-R1-02 조회 도중 · 끝난 뒤', 
     const { db, ends } = fakeDb(quietTx);
     const h = { ...checkpointRestoreKind, replay: async () => { await wait(300); return reply; } };
     const t0 = Date.now();
-    await expect(replayWithin(db, h, req({}), Date.now() + 50, Date.now)).rejects.toMatchObject({ code: 'unavailable' });
+    await expect(replayWithin(db, h, req({}), AT,Date.now() + 50, Date.now)).rejects.toMatchObject({ code: 'unavailable' });
     expect(Date.now() - t0).toBeLessThan(250);
     await wait(320);
     expect(ends).toEqual(['rollback']);
@@ -240,7 +241,7 @@ describe('[ARCH-13.1] 수정 3 — TP2406kc-R1-02 조회 도중 · 끝난 뒤', 
     const ac = new AbortController();
     setTimeout(() => ac.abort(), 30);
     const t0 = Date.now();
-    await expect(replayWithin(db, h, req({}), Date.now() + 10_000, Date.now, ac.signal)).rejects.toMatchObject({ code: 'unavailable' });
+    await expect(replayWithin(db, h, req({}), AT,Date.now() + 10_000, Date.now, ac.signal)).rejects.toMatchObject({ code: 'unavailable' });
     expect(Date.now() - t0).toBeLessThan(250);
     await wait(320);
     expect(ends).toEqual(['rollback']);
@@ -250,7 +251,7 @@ describe('[ARCH-13.1] 수정 3 — TP2406kc-R1-02 조회 도중 · 끝난 뒤', 
     const tx = { tag: 'tx-1', execute: async () => ({ rows: [] }), who(this: { tag: string }) { return this.tag; } };
     const { db } = fakeDb(tx);
     const h = { ...checkpointRestoreKind, replay: async (q: unknown) => { const t = q as typeof tx; return t.who() === 'tx-1' && t.tag === 'tx-1' ? reply : null; } };
-    expect(await replayWithin(db, h, req({}), 5000, () => 1000)).toEqual(reply);
+    expect(await replayWithin(db, h, req({}), AT,5000, () => 1000)).toEqual(reply);
   });
 
   // R3-01: 문장 기한(SET LOCAL) 응답을 붙잡아 둔 사이 취소 · 기한 만료 → 503. 응답을 풀어도 다음 조회 문장은 나가지 않고 되돌림
@@ -271,7 +272,7 @@ describe('[ARCH-13.1] 수정 3 — TP2406kc-R1-02 조회 도중 · 끝난 뒤', 
     const { db, ends } = fakeDb(s.tx);
     const ac = new AbortController();
     setTimeout(() => ac.abort(), 30);
-    await expect(replayWithin(db, checkpointRestoreKind, req({}), Date.now() + 10_000, Date.now, ac.signal)).rejects.toMatchObject({ code: 'unavailable' });
+    await expect(replayWithin(db, checkpointRestoreKind, req({}), AT,Date.now() + 10_000, Date.now, ac.signal)).rejects.toMatchObject({ code: 'unavailable' });
     expect(s.count()).toEqual({ sets: 2, queries: 0 });
     s.release();
     await wait(20);
@@ -282,7 +283,7 @@ describe('[ARCH-13.1] 수정 3 — TP2406kc-R1-02 조회 도중 · 끝난 뒤', 
   it('[ARCH-13.1] R3-01 문장 기한 응답을 기다리는 사이 기한 만료 → 503 · 응답이 풀려도 다음 조회 문장을 내지 않고 되돌림', async () => {
     const s = heldSet();
     const { db, ends } = fakeDb(s.tx);
-    await expect(replayWithin(db, checkpointRestoreKind, req({}), Date.now() + 50, Date.now)).rejects.toMatchObject({ code: 'unavailable' });
+    await expect(replayWithin(db, checkpointRestoreKind, req({}), AT,Date.now() + 50, Date.now)).rejects.toMatchObject({ code: 'unavailable' });
     expect(s.count()).toEqual({ sets: 2, queries: 0 });
     s.release();
     await wait(20);
@@ -310,7 +311,7 @@ describe('[ARCH-13.1] 수정 3 — TP2406kc-R1-02 조회 도중 · 끝난 뒤', 
         return { rows: [k.row] };
       } };
       const { db, ends } = fakeDb(tx);
-      await expect(replayWithin(db, k.h, k.r, 1000, () => clock)).rejects.toMatchObject({ code: 'unavailable' });
+      await expect(replayWithin(db, k.h, k.r, AT,1000, () => clock)).rejects.toMatchObject({ code: 'unavailable' });
       expect(ends).toEqual(['rollback']);
       // 문장마다 남은 시간을 다시 건다 — 앞 문장이 쓴 만큼 줄어든다
       expect(sets.slice(0, 3)).toEqual([1000, 1000, 400]);
@@ -320,7 +321,7 @@ describe('[ARCH-13.1] 수정 3 — TP2406kc-R1-02 조회 도중 · 끝난 뒤', 
       let clock = 0;
       const tx: Tx = { execute: async (q) => { if (!/statement_timeout/.test(JSON.stringify(q))) clock += 10; return { rows: [k.row] }; } };
       const { db, ends } = fakeDb(tx);
-      expect(await replayWithin(db, k.h, k.r, 1000, () => clock)).toMatchObject({ changeBatchId: 'cb-1', replayed: true });
+      expect(await replayWithin(db, k.h, k.r, AT,1000, () => clock)).toMatchObject({ changeBatchId: 'cb-1', replayed: true });
       expect(ends).toEqual(['commit']);
     });
   }

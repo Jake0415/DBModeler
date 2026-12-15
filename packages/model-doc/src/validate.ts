@@ -5,7 +5,9 @@
 import * as Y from 'yjs';
 import { REL_KINDS, TOP, isDocStdStatus } from './schema.js';
 import { HIDE_PREFIX, isAttrCodeId, isAttrSec, isIndexList, isLvValue, isOrderNum, isPhysBasis, isRefVer, isSubValue, isTermSig, isTyValue, isUkList } from './mark-values.js';
-import { REF_COPY_ATTR_KEYS, REF_COPY_ENTITY_KEYS, matchRefAttrs, refSourceMatches, type RefAttrKey, type RefSource } from './ref-refresh.js';
+import {
+  REF_COPY_ATTR_KEYS, REF_COPY_ENTITY_KEYS, matchRefAttrs, refContentPrint, refCopyContent, refSourceMatches, type RefAttrKey, type RefRestore, type RefSource,
+} from './ref-refresh.js';
 
 /** lib-modified = 일반 편집이 공통 엔터티 라이브러리 등록(lib 칸)을 바꿈(TP5403-01 — 등록 · 해제는 lib_flag 묶음 · 승인된 되돌리기만) */
 export type IssueCode = 'format' | 'missing-field' | 'missing-id' | 'dangling-relation' | 'dangling-fk' | 'ref-modified' | 'lib-modified';
@@ -351,43 +353,18 @@ function refreshAllowed(base: StructureBaseline, id: string, a: Y.Map<unknown>, 
 }
 
 /**
- * 참조 사본 갱신의 실행 취소인가(TP5403-04) — 원본 새 판 갱신(refreshRefCopy)을 Y 실행 취소로 되돌려 옛 판(ref.ver가 내려감)으로 돌아온 사본.
- * · 같은 원본 · 판이 내려감(1 이상) · 내용 밖 칸 그대로 · 돌아온 사본 내용 = 그 옛 판 원본 확정본(근거 refSources — 서버가 읽음).
- * · 속성: 갱신이 만든 속성은 맵에서 없어지고(실행 취소), 갱신이 지운 속성은 되살아나며(del만 빠짐), 나머지 속성은 내용 밖 칸 그대로.
- * · 속성 id ↔ 열 대응: 돌아온 사본(옛 판)을 다시 갱신하면 지금(기준선) 사본이 되는가 — 돌아온 살아 있는 속성으로 matchRefAttrs(갱신과 같은 함수)를
- *   기준선의 살아 있는 속성(순번 순)에 짝 지어, 짝 = 기준선 속성 id · 짝 없는 기준선 속성 = 없어짐 · 짝 없는 돌아온 속성 = 되살아난 속성인지 본다.
+ * 참조 사본의 승인된 복원인가(TP5403-04 수정 2 · D-170) — 근거 = 실제 이전 상태(opts.refRestore — 체크포인트 · 확정본 시점의 사본 ref · 내용)뿐이다.
+ * 서버는 내용만 보므로 Y 실행 취소와 같은 내용의 수동 하향을 구별할 수 없다 — 일반 공동 편집에는 근거를 주지 않아 판 내리기(한 번도 참조하지 않은 옛 판 포함)는
+ * ref-modified로 거부하고, 서버 묶음(checkpoint_restore)만 그 시점 상태를 근거로 넘긴다. 같은 원본 · 판 · 사본 내용(REF_COPY_* 칸)이 근거와 같아야 한다.
  */
-function restoreAllowed(base: StructureBaseline, id: string, a: Y.Map<unknown>, sources: readonly RefSource[] | undefined): boolean {
+function restoreAllowed(base: StructureBaseline, id: string, a: Y.Map<unknown>, basis: readonly RefRestore[] | undefined): boolean {
   const orig = base.refOrig?.get(id);
-  if (!orig?.attrs || !sources?.length) return false;
+  if (!orig || !basis?.length) return false;
   const r = refOf(a) as { area?: unknown; id?: unknown; ver?: unknown } | null;
-  if (!r || typeof r !== 'object' || r.area !== orig.area || r.id !== orig.id || !isRefVer(r.ver) || r.ver >= orig.ver) return false;
-  if (restPrint(a) !== orig.rest) return false;
-  const after = attrJsons(a);
-  const prevLive: Array<{ id: string; name: unknown; phys: unknown; ord: number }> = [];
-  const revived = new Set<string>();
-  for (const [aid, s] of orig.attrs) {
-    const p = JSON.parse(s) as Record<string, unknown>;
-    const j = after.get(aid);
-    if (p.del == null) {
-      prevLive.push({ id: aid, name: p.name, phys: p.phys, ord: Number(p.ord) });
-      if (j && (j.del != null || without(j, REFRESH_ATTR_KEYS) !== without(p, REFRESH_ATTR_KEYS))) return false;
-    } else {
-      if (!j) return false;
-      if (j.del == null) { if (without(j, ['del']) !== without(p, ['del'])) return false; revived.add(aid); } else if (stable(j) !== s) return false;
-    }
-  }
-  for (const aid of after.keys()) if (!orig.attrs.has(aid)) return false; // 실행 취소는 새 속성을 만들지 않는다
-  const nowLive: RefAttrKey[] = [];
-  for (const [aid, j] of after) if (j.del == null) nowLive.push({ id: aid, name: j.name, phys: j.phys, ord: j.ord });
-  prevLive.sort((x, y) => x.ord - y.ord || (x.id < y.id ? -1 : x.id > y.id ? 1 : 0));
-  const { pairs, removed } = matchRefAttrs(nowLive, prevLive.map((p) => ({ name: String(p.name ?? ''), phys: String(p.phys ?? '') })));
-  for (let i = 0; i < prevLive.length; i++) {
-    const p = prevLive[i]!;
-    if (pairs[i] === null ? after.has(p.id) : pairs[i] !== p.id) return false;
-  }
-  if (!removed.every((rid) => revived.has(rid))) return false;
-  return sources.some((s) => refSourceMatches(a, s));
+  if (!r || typeof r !== 'object' || !isRefVer(r.ver)) return false;
+  const want = basis.find((b) => b.entityId === id);
+  if (!want || r.area !== want.area || r.id !== want.id || r.ver !== want.ver) return false;
+  return refContentPrint(refCopyContent(a)) === refContentPrint(want.entity);
 }
 
 /**
@@ -423,6 +400,11 @@ export interface ValidateOptions {
    * 묶음 lib_flag = [그 엔터티] · move_in = [옮겨 온 엔터티](등록 그대로 따라옴) · 승인된 되돌리기(checkpoint_restore) = true(모든 엔터티).
    */
   libChange?: readonly string[] | true;
+  /**
+   * (수정 2 TP5403-04 · D-170) 참조 사본 복원 근거 — 실제 이전 상태(체크포인트 · 확정본 시점)의 사본 ref · 내용(refRestoreBasis). 이것과 같은 판 · 내용으로
+   * 돌아온 사본만 받는다. 기본은 없음(일반 공동 편집의 참조 판 내리기 = ref-modified). checkpoint_restore 묶음만 넘긴다.
+   */
+  refRestore?: readonly RefRestore[];
 }
 
 /** 새 참조 사본 칸 — importRefCopies가 쓰는 칸만(손편집 칸이 섞이지 않게) */
@@ -509,7 +491,7 @@ export function newIssuesSince(base: StructureBaseline, after: Y.Doc, opts: Vali
     const a = ents.get(id), print = base.refs.get(id) ?? null;
     if (!(a instanceof Y.Map)) continue;
     if (print !== null && entityPrint(a) !== print && refreshAllowed(base, id, a, opts.refSources)) continue; // T-P3-012 원본 새 판 갱신(F-757)
-    if (print !== null && entityPrint(a) !== print && restoreAllowed(base, id, a, opts.refSources)) continue; // TP5403-04 그 갱신의 실행 취소(옛 판)
+    if (print !== null && entityPrint(a) !== print && restoreAllowed(base, id, a, opts.refRestore)) continue; // TP5403-04 · D-170 실제 이전 상태 근거의 복원(서버 묶음만)
     if (print !== null && refOf(a) === null && opts.refPromote?.includes(id)) continue; // T-P5-103 이동 — 대상 참조가 실체로(X-03)
     if (print !== null && entityPrint(a) !== print && repointAllowed(base, id, a, opts.refRepoint)) continue; // T-P5-103 이동 — 참조가 새 원본을 따라감
     if ((print !== null && entityPrint(a) !== print) || (print === null && refOf(a) !== null)) c.add('ref-modified', `entities.${id}`);

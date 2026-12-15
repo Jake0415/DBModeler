@@ -91,6 +91,24 @@ export function refContentPrint(e: RefSourceEntity): string {
   return canonicalize(out);
 }
 
+/**
+ * (수정 2 TP5403-04 · D-170) 참조 사본 복원 근거 — 실제 이전 상태(체크포인트 · 확정본 시점)에 있던 참조 사본 하나의 원본 ref와 그때 내용.
+ * 쓰기 검증(ValidateOptions.refRestore)은 이것과 같은 판 · 내용으로 돌아온 사본만 복원으로 받는다(일반 공동 편집에는 근거가 없다 — 판 내리기 거부).
+ */
+export interface RefRestore { entityId: string; area: string; id: string; ver: number; entity: RefSourceEntity }
+/** 시점 상태의 엔터티 목록(Snapshot.entities — 지운 것은 이미 빠짐) → 참조 사본마다 복원 근거 */
+export function refRestoreBasis(entities: readonly unknown[]): RefRestore[] {
+  const out: RefRestore[] = [];
+  for (const raw of entities) {
+    const e = raw && typeof raw === 'object' ? (raw as { id?: unknown; ref?: { area?: unknown; id?: unknown; ver?: unknown } | null }) : null;
+    const r = e?.ref;
+    if (!e || typeof e.id !== 'string' || !r || typeof r.area !== 'string' || typeof r.id !== 'string' || !isRefVer(r.ver)) continue;
+    const entity = contentOf(raw);
+    if (entity) out.push({ entityId: e.id, area: r.area, id: r.id, ver: r.ver, entity });
+  }
+  return out;
+}
+
 /** 문서의 참조 사본 내용(REF_COPY_* 칸 — 살아 있는 속성 · 순번 순) */
 export function refCopyContent(copy: YMap): RefSourceEntity {
   return contentOf(readEntity(copy))!;

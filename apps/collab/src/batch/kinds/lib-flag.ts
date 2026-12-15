@@ -6,7 +6,7 @@
 import { sql } from 'drizzle-orm';
 import { applyLibFlag, type BatchRequest, type LibFlagPayload } from '@neodb/model-doc';
 import type { DbTx } from '@neodb/db';
-import { BatchError, type BatchKindHandler } from '../types.js';
+import { BatchError, type BatchKindHandler, type BatchWhere } from '../types.js';
 import { judgeMoveActorDb, type MoveActorJudge } from './move.js';
 import { replyOf, rowsOf } from './shared.js';
 
@@ -18,7 +18,7 @@ const payloadOf = (req: { payload: unknown }): LibFlagPayload => req.payload as 
  * 다르면 409 stale(request_key_reused — 이동 묶음과 같은 멱등 충돌 코드, api CONFLICT_STATE).
  */
 export async function replayLibFlag(
-  q: DbTx, req: BatchRequest, at?: { areaId: string; ver: number }, judge: MoveActorJudge = judgeMoveActorDb,
+  q: DbTx, req: BatchRequest, at: BatchWhere, judge: MoveActorJudge = judgeMoveActorDb,
 ): Promise<Awaited<ReturnType<typeof replyOf>>> {
   const [cb] = rowsOf<{ id: string; area_id: string; ver: number | string; by: string }>(
     await q.execute(sql`select id, area_id, ver, by from model.change_batches where request_key = ${req.requestKey}`));
@@ -28,7 +28,7 @@ export async function replayLibFlag(
   const [a] = rowsOf<{ entity_id: string | null; lib: string | null }>(await q.execute(sql`select after->>'entityId' as entity_id, after->>'lib' as lib from audit.events
     where after->>'changeBatchId' = ${cb.id} order by id limit 1`));
   const p = payloadOf(req);
-  const same = cb.by === req.actor.id && (!at || (cb.area_id === at.areaId && Number(cb.ver) === at.ver))
+  const same = cb.by === req.actor.id && cb.area_id === at.areaId && Number(cb.ver) === at.ver
     && a?.entity_id === p.entityId && a?.lib === String(p.lib);
   if (!same) throw new BatchError('stale', {}, 'request_key_reused — 같은 요청 키로 다른 등록 · 해제(영역 · 버전 · 실행자 · 본문)를 보냈습니다');
   return replyOf(q, cb.id);

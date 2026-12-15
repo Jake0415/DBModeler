@@ -5,8 +5,8 @@ import { describe, expect, it } from 'vitest';
 import * as Y from 'yjs';
 import type { AttrSecurity } from '@neodb/domain';
 import {
-  REF_COPY_ATTR_KEYS, REF_COPY_ENTITY_KEYS, addEntity, attrsOf, createDoc, deleteEntity, entitiesMap, importRefCopies, liveItems, moveInEntity, moveOutEntity,
-  newIssuesSince, refContentPrint, refCopyContent, refSourceFromSnapshot, refreshRefCopies, refreshRefCopy, relationsMap, setEntityLib, setEntitySubtype,
+  REF_COPY_ATTR_KEYS, REF_COPY_ENTITY_KEYS, addEntity, createDoc, deleteEntity, entitiesMap, importRefCopies, liveItems, moveInEntity, moveOutEntity,
+  newIssuesSince, refContentPrint, refCopyContent, refRestoreBasis, refSourceFromSnapshot, refreshRefCopies, refreshRefCopy, relationsMap, setEntityLib, setEntitySubtype,
   structureBaseline, toSnapshot, validateUpdate,
   type RefSource, type RefSourceEntity,
 } from '../src/index.js';
@@ -143,7 +143,7 @@ describe('TP5403-03 참조 사본 칸 = 확정본 엔터티 전체(D-169 §3) �
   });
 });
 
-describe('TP5403-04 참조 갱신 실행 취소 — 옛 판으로 돌아온 사본을 쓰기 검증이 받는다', () => {
+describe('TP5403-04 참조 판 내리기 — 일반 편집은 거부, 실제 이전 상태(refRestore) 근거의 복원만 받는다(D-170)', () => {
   /** 사본 둘(e-r1 · e-r2) — 원본 v1. 원본 v2는 속성 하나를 지우고(CD_NM) 하나를 더하고(CD_X) 이름을 바꾼다 */
   const v1 = (id: string): RefSource => ({ ...source(1), id });
   const v2 = (id: string): RefSource => ({
@@ -156,9 +156,13 @@ describe('TP5403-04 참조 갱신 실행 취소 — 옛 판으로 돌아온 사�
     return { d };
   };
 
-  it('[BH-model-559] 사본 여러 개의 갱신 · 실행 취소가 각각 한 갱신으로 서버 검증(근거 = 그 판 확정본)을 통과하고 원래 내용 · 속성 id로 돌아온다', () => {
+  // 수정 2(D-170 A안): 서버는 내용만 보므로 Y 실행 취소와 같은 내용의 수동 하향을 구별할 수 없다 — 일반 공동 편집의 참조 판 내리기는 모두 거부하고,
+  // 복원은 실제 이전 상태(체크포인트 · 확정본 시점)를 근거(refRestore = refRestoreBasis)로 넘기는 서버 묶음(checkpoint_restore)만 받는다.
+  it('[BH-model-559] D-170 — 사본 둘의 갱신은 받고, 클라이언트 실행 취소(옛 판)는 옛 판 확정본 근거가 있어도 거부 · 체크포인트 근거(refRestore)로만 한 갱신에 복원', () => {
     const { d } = world();
     const before = toSnapshot(d);
+    const basis = refRestoreBasis(before.entities); // 갱신 직전 상태(체크포인트)의 사본 ref · 내용
+    expect(basis.map((b) => [b.entityId, b.ver])).toEqual([['e-r1', 1], ['e-r2', 1]]);
     const peer = new Y.Doc();
     Y.applyUpdate(peer, Y.encodeStateAsUpdate(d));
     const um = new Y.UndoManager([entitiesMap(peer), relationsMap(peer)], { trackedOrigins: new Set(['me']) });
@@ -173,39 +177,38 @@ describe('TP5403-04 참조 갱신 실행 취소 — 옛 판으로 돌아온 사�
     updates = [];
     um.undo();
     expect(updates).toHaveLength(1);
-    // 근거 없이는 거부(옛 판 내용을 서버가 확인해야 함) · 옛 판 근거 하나만 있어도 거부(사본 둘 다 근거 필요)
+    // 일반 편집의 판 내리기 = 거부(근거 없음 · 옛 판 확정본 근거 · 둘 다 같음)
     expect(validateUpdate(d, updates[0]!).issues.map((i) => i.code)).toEqual(['ref-modified', 'ref-modified']);
-    expect(validateUpdate(d, updates[0]!, { refSources: [v1('e-s1')] }).issues.map((i) => i.path)).toEqual(['entities.e-r2']);
-    expect(validateUpdate(d, updates[0]!, { refSources: [v1('e-s1'), v1('e-s2')] })).toEqual({ ok: true, issues: [] });
+    expect(validateUpdate(d, updates[0]!, { refSources: [v1('e-s1'), v1('e-s2')] }).issues.map((i) => i.path)).toEqual(['entities.e-r1', 'entities.e-r2']);
+    // 체크포인트 근거: 사본 하나만 근거가 있으면 다른 하나는 거부, 둘 다 있으면 한 갱신으로 복원
+    expect(validateUpdate(d, updates[0]!, { refRestore: basis.filter((b) => b.entityId === 'e-r1') }).issues.map((i) => i.path)).toEqual(['entities.e-r2']);
+    expect(validateUpdate(d, updates[0]!, { refRestore: basis })).toEqual({ ok: true, issues: [] });
     Y.applyUpdate(d, updates[0]!);
     expect(toSnapshot(d)).toEqual(before);
-    // 다시 실행(redo)도 새 판 갱신으로 받는다
-    updates = [];
-    um.redo();
-    expect(validateUpdate(d, updates[0]!, { refSources: [v2('e-s1'), v2('e-s2')] }).ok).toBe(true);
   });
 
-  it('옛 판 근거와 내용이 다르거나 · 속성 id를 바꿔치거나 · 새 속성을 섞은 되돌림은 거부', () => {
-    const { d } = world();
-    expect(refreshRefCopy(d, 'e-r1', v2('e-s1'), { by: 'u1' }).ok).toBe(true);
-    const ver1 = (p: Y.Doc) => {
+  it('D-170 — 한 번도 참조하지 않은 옛 판으로 바꾸는 일반 편집은 거부(옛 판 확정본과 내용이 같아도) · 근거와 판 · 내용이 다른 복원도 거부', () => {
+    // v2로 처음 가져온 사본(v1을 거친 적 없음)
+    const d = createDoc({ systemCode: 'HR', area: AREA, ver: 1 });
+    importRefCopies(d, [{ source: v2('e-s1'), localId: 'e-r1', x: 0, y: 0 }]);
+    const toV1 = (p: Y.Doc) => {
       const e = entitiesMap(p).get('e-r1')!;
+      refreshRefCopy(p, 'e-r1', { ...v1('e-s1'), ver: 3 }, { by: 'u1' }); // 내용을 v1로(판은 임시 3)
       e.set('ref', { area: SRC, id: 'e-s1', ver: 1 });
     };
-    const opts = { refSources: [v1('e-s1')] };
-    // 판만 내리고 내용은 v2 그대로
-    expect(judge(d, ver1, opts).ok).toBe(false);
-    // 내용을 손으로 v1처럼 맞추되 새 속성(id 새로)을 만들어 넣음 — 실행 취소는 새 id를 만들지 않는다
-    expect(judge(d, (p) => {
-      ver1(p);
-      const e = entitiesMap(p).get('e-r1')!;
-      e.set('name', '코드 v1');
-      const attrs = attrsOf(p, 'e-r1')!;
-      for (const a of attrs.values()) a.set('del', { at: 'x', by: 'u1', grp: 'g' });
-      const fresh = new Y.Map<unknown>();
-      fresh.set('id', 'zz');
-      attrs.set('zz', fresh);
-    }, opts).ok).toBe(false);
+    const peer = new Y.Doc();
+    Y.applyUpdate(peer, Y.encodeStateAsUpdate(d));
+    toV1(peer);
+    expect(refContentPrint(refCopyContent(entitiesMap(peer).get('e-r1')!))).toBe(refContentPrint(v1('e-s1').entity)); // 내용은 v1 확정본과 같다
+    expect(judge(d, toV1).issues.map((i) => i.code)).toEqual(['ref-modified']);
+    expect(judge(d, toV1, { refSources: [v1('e-s1')] }).issues.map((i) => i.code)).toEqual(['ref-modified']);
+    // 근거(refRestore)가 지금 상태(v2)뿐이면 v1로 못 내린다
+    expect(judge(d, toV1, { refRestore: refRestoreBasis(toSnapshot(d).entities) }).ok).toBe(false);
+    // 근거는 v1인데 내용이 근거와 다름(판만 내림)
+    const v1Basis = refRestoreBasis(toSnapshot(peer).entities);
+    expect(judge(d, (p) => entitiesMap(p).get('e-r1')!.set('ref', { area: SRC, id: 'e-s1', ver: 1 }), { refRestore: v1Basis }).ok).toBe(false);
+    // 근거와 같은 판 · 내용이면 받는다(체크포인트 되돌리기)
+    expect(judge(d, toV1, { refRestore: v1Basis }).ok).toBe(true);
   });
 });
 
@@ -222,10 +225,14 @@ describe('TP5403-07 영역 이동 뒤 서브타입 칸(sub.kids · disc)을 대�
     addEntity(t, { id: 'e-k2', name: '딴것', phys: 'TB_OTHER' });
     return { s, t };
   };
+  /** 수정 2 TP5403-07: 성공한 move_in 결과(원본 id → 실제 대상 id)를 문서 쌍마다 모아 다음 넣기에 넘긴다(collab은 감사 after { entityId, id }에서 읽는다) */
+  const results = new WeakMap<Y.Doc, Record<string, string>>();
   const move = (s: Y.Doc, t: Y.Doc, id: string, grp: string) => {
     expect(moveOutEntity(s, id, { by: 'u1', grp }).ok).toBe(true);
-    const r = moveInEntity(t, s, id, { grp, srcArea: SRCA, by: 'u1' });
+    const moved = results.get(t) ?? {};
+    const r = moveInEntity(t, s, id, { grp, srcArea: SRCA, by: 'u1', moved });
     expect(r.ok).toBe(true);
+    results.set(t, { ...moved, [id]: (r as { id: string }).id });
     return (r as { id: string }).id;
   };
   const subOf = (d: Y.Doc, id: string) => entitiesMap(d).get(id)!.get('sub') as { kids: string[]; disc: string | null };
@@ -263,5 +270,30 @@ describe('TP5403-07 영역 이동 뒤 서브타입 칸(sub.kids · disc)을 대�
     entitiesMap(s2).get('e-sup')!.set('sub', { kind: 'excl', disc: 'gone', kids: [] });
     const sup = move(s2, t2, 'e-sup', 'g9');
     expect(subOf(t2, sup).disc).toBeNull();
+  });
+
+  it('수정 2 — 이동 결과에 없는 하위는 추정하지 않는다: 원본에서 그냥 지운 하위와 이름 · 물리명 · id가 같은 대상의 무관 엔터티를 잇지 않음', () => {
+    const { s, t } = docs();
+    addEntity(t, { id: 'e-k1', name: '개인고객', phys: 'TB_PCUST' }); // 대상에서 따로 만든 무관 엔터티(원본 e-k1과 이름 · 물리명 · id 같음)
+    addEntity(t, { id: `${SRCA}_e-k2`, name: '법인고객', phys: 'TB_CCUST' }); // 넣기 id 꼴이지만 이동 결과가 아님
+    deleteEntity(s, 'e-k1', { by: 'u1' }); // 원본에서 지움(이동 아님)
+    deleteEntity(s, 'e-k2', { by: 'u1' });
+    const sup = move(s, t, 'e-sup', 'g1');
+    expect(subOf(t, sup).kids).toEqual([]);
+  });
+
+  it('수정 2 — 기존 참조 사본의 로컬 id로 승격된 하위도 이동 결과 매핑으로 잇는다(빠뜨리지 않음)', () => {
+    const { s, t } = docs();
+    addEntity(t, { id: 'loc-k1', name: '개인고객', phys: 'TB_PCUST', ref: { area: SRCA, id: 'e-k1', ver: 1 } });
+    const k1 = move(s, t, 'e-k1', 'g1');
+    expect(k1).toBe('loc-k1'); // 참조 사본이 실체로(사본 id 유지)
+    const sup = move(s, t, 'e-sup', 'g2');
+    expect(subOf(t, sup).kids).toEqual(['loc-k1']);
+    // 반대 차례(상위 먼저)도 같은 매핑으로 — 하위가 들어올 때 대상 슈퍼타입 kids 끝에
+    const { s: s2, t: t2 } = docs();
+    addEntity(t2, { id: 'loc-k1', name: '개인고객', phys: 'TB_PCUST', ref: { area: SRCA, id: 'e-k1', ver: 1 } });
+    const sup2 = move(s2, t2, 'e-sup', 'g3');
+    expect(move(s2, t2, 'e-k1', 'g4')).toBe('loc-k1');
+    expect(subOf(t2, sup2).kids).toEqual(['loc-k1']);
   });
 });

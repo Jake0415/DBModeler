@@ -30,7 +30,8 @@ export function refWants(base: StructureBaseline, after: Y.Doc, blocking: readon
     if ((!orig && !fresh) || !ref || typeof ref !== 'object') return [];
     const { area, id, ver } = ref;
     if (typeof area !== 'string' || typeof id !== 'string' || typeof ver !== 'number' || !Number.isInteger(ver) || ver < 1) return [];
-    if (orig && (area !== orig.area || id !== orig.id || ver === orig.ver)) return [];
+    // 수정 2 D-170: 일반 편집의 판 내리기는 어떤 근거로도 받지 않는다 — 낮은 판은 읽지 않는다(새 판 갱신만)
+    if (orig && (area !== orig.area || id !== orig.id || ver <= orig.ver)) return [];
     if (!UUID.test(area) || ver > INT_MAX) return [];
     out.set(JSON.stringify([area, id, ver]), { area, id, ver });
   }

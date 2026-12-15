@@ -8,7 +8,10 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import * as Y from 'yjs';
 import { COLLAB_RPC_PREFIX } from '@neodb/domain';
 import { SCHEMA_VER, addEntity, batchPath, createDoc, deleteEntity, docName, entitiesMap, setEntitySubtype, type LibFlagPayload } from '@neodb/model-doc';
+import type { BatchRequest } from '@neodb/model-doc';
 import { startCollab, type CollabServer } from '../../src/server.js';
+import { runBatchTx } from '../../src/batch/tx.js';
+import { libFlagKind } from '../../src/batch/kinds/lib-flag.js';
 import { TestClient, waitFor } from './client.js';
 import { startWorld, type World } from './setup.js';
 
@@ -145,5 +148,26 @@ describe('통합: W2 모델 문서 칸(T-P5-403)', () => {
     const gone = await post(areaId, reg);
     expect(gone.status, JSON.stringify(gone.body)).toBe(403);
     expect(gone.body).toMatchObject({ code: 'revoked' });
+  });
+
+  it('[BH-model-549] 수정 2 TP5403-02 — 사전 조회 뒤 첫 요청이 커밋된 경합: 저장 트랜잭션 안 재응답도 영역 · 버전을 견줘 다른 영역 · 같은 키는 409 request_key_reused', async () => {
+    const a1 = await area('공통-경합1');
+    const a2 = await area('공통-경합2');
+    await open('mod', a1);
+    const reg1 = await libReq(a1, { entityId: 'e-k1', lib: true }, 'k-race');
+    const first = await post(a1, reg1);
+    expect(first.status, JSON.stringify(first.body)).toBe(200);
+    // 다른 영역의 같은 키 요청이 사전 조회(replayWithin)를 지난 뒤 위 첫 요청이 커밋된 상황 — 저장 트랜잭션(runBatchTx)만 다시 본다
+    const reg2 = { ...(await libReq(a2, { entityId: 'e-k1', lib: true }, 'k-race')), requestKey: reg1.requestKey };
+    const ctx = { areaId: a2, ver: 1, changeBatchId: '00000000-0000-4000-8000-00000000c0de', at: new Date().toISOString() };
+    const run = runBatchTx({
+      db: w.pg.db, areaId: a2, ver: 1, req: reg2 as unknown as BatchRequest, handler: libFlagKind, ctx,
+      built: { createdIds: [], linkedRelIds: [], review: [], watch: new Map(), fileHash: null, checkpointLabel: null },
+      update: new Uint8Array(), keys: [], seq: 1, cpSeq: 0, cpState: new Uint8Array(), deadline: Date.now() + 5000,
+    });
+    await expect(run).rejects.toMatchObject({ code: 'stale' });
+    await expect(run).rejects.toThrow(/request_key_reused/);
+    const n = await w.sql<{ n: string }>(`select count(*) as n from model.change_batches where area_id = $1`, [a2]);
+    expect(Number(n[0]!.n)).toBe(0);
   });
 });

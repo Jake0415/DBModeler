@@ -2,7 +2,7 @@
 import { describe, expect, it, vi } from 'vitest';
 import * as Y from 'yjs';
 import type { ApiClient } from '@neodb/api-client';
-import { addEntity, addRelation, attrsOf, entitiesMap, liveItems, relationsMap, transactAtomic, validateUpdate } from '@neodb/model-doc';
+import { addEntity, addRelation, attrsOf, entitiesMap, liveItems, refSourceFromSnapshot, relationsMap, transactAtomic, validateUpdate } from '@neodb/model-doc';
 import { LOCAL, REF_REFRESH, isMine } from '../src/pages/model/collabPort';
 import { createEntity, createUndo, remoteGuard, setEntityDesc } from '../src/pages/model/edits';
 import { refSource, refreshRef } from '../src/pages/model/refs/refs';
@@ -76,6 +76,41 @@ describe('참조 사본 갱신', () => {
     expect(refSource(body, 'e')).toMatchObject({ desc: 'ㄴ', attrs: [{ defaultValue: "'A'" }, {}] });
     expect(refSource(body, 'e')!.attrs[1]).not.toHaveProperty('defaultValue');
     expect(refSource(body, 'r')).toBeNull();
+  });
+});
+
+describe('T-P5-403 수정 2 TP5403-03 — 확정본의 W2 칸(cls · lv · ty · uks · ix · sec · codeId)까지 서버와 같은 사본 변환', () => {
+  const SEC = { kind: 'unique', enc: null, basis: null, why: '주민번호' };
+  const W2_ATTRS = [at('s1', '코드', 'CD', { pk: true, nn: true, len: 20, sec: SEC, codeId: 'CD01' }), at('s2', '코드명', 'CD_NM')];
+  const W2_ENT = { id: 'e-src', name: '공통코드', phys: 'CMN_CD', desc: '새 설명', cls: 'K', lv: 'essential', ty: 'added', uks: [['s2']], ix: [{ n: 'IX_CD_NM', c: ['s2'] }], attrs: W2_ATTRS };
+  it('[BH-model-249][BH-model-407] 웹 갱신 = collab 쓰기 검증(서버 refSourceFromSnapshot 근거) 통과 · 사본에 W2 칸이 실린다', async () => {
+    const doc = model();
+    const server = new Y.Doc();
+    Y.applyUpdate(server, Y.encodeStateAsUpdate(doc));
+    // 서버(collab ref-source sourceEntity)가 확정본 본문에서 읽는 것과 같은 함수
+    const refSources = [{ area: 'src', id: 'e-src', ver: 2, entity: refSourceFromSnapshot(W2_ENT)! }];
+    const rejects: string[] = [];
+    doc.on('update', (u: Uint8Array) => {
+      const r = validateUpdate(server, u, { refSources });
+      if (r.ok) Y.applyUpdate(server, u);
+      else rejects.push(...r.issues.map((i) => i.code));
+    });
+    await setup({ doc, snap: { ok: true, status: 200, data: { kind: 'confirmed', docId: null, meta: {}, body: { entities: [W2_ENT] } } } }).run();
+    expect(rejects).toEqual([]);
+    const e = liveItems(server).entities.find((x) => x.id === 'e-ref')!;
+    expect(e).toMatchObject({ ref: { ver: 2 }, cls: 'K', lv: 'essential', ty: 'added' });
+    expect(e.attrs[0]).toMatchObject({ id: 'c1', sec: SEC, codeId: 'CD01' });
+    const s2 = e.attrs.find((a) => a.name === '코드명')!.id;
+    expect(e.uks).toEqual([[s2]]);
+    expect(e.ix).toEqual([{ n: 'IX_CD_NM', c: [s2] }]);
+  });
+  it('[BH-model-249] refSource = 서버 변환(refSourceFromSnapshot) 결과 + 원본 속성 id', () => {
+    const got = refSource({ entities: [W2_ENT] }, 'e-src')!;
+    const { attrs, ...rest } = got;
+    const { attrs: want, ...wantRest } = refSourceFromSnapshot(W2_ENT)!;
+    expect(rest).toEqual(wantRest);
+    expect(attrs.map(({ id: _id, ...a }) => a)).toEqual(want);
+    expect(attrs.map((a) => a.id)).toEqual(['s1', 's2']);
   });
 });
 

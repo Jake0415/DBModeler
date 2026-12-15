@@ -134,6 +134,11 @@ export interface MoveInOptions {
   srcArea: string;
   by: string;
   newId?: () => string;
+  /**
+   * (수정 2 TP5403-07) 같은 원본 영역에서 이 대상으로 앞서 성공한 넣기(move_in)의 결과 — 원본 엔터티 id → 실제 대상 id(결과 id).
+   * 서브타입 하위 목록(sub.kids)은 이 매핑으로만 잇는다(collab은 그 묶음 감사 after { entityId, id }에서 읽어 넘긴다). 없으면 잇지 않는다.
+   */
+  moved?: Readonly<Record<string, string>>;
 }
 export type MoveInResult =
   | { ok: true; id: string; promoted: boolean; attrIds: Record<string, string>; relations: string[] }
@@ -160,36 +165,29 @@ function remapIds(v: unknown, ids: Record<string, string>): unknown {
 }
 
 /**
- * 원본 엔터티 k가 이미 대상으로 옮겨 왔다면 대상에서의 id(수정 1 TP5403-07 — 서브타입 하위 목록 잇기). 원본의 k는 지운(옮겨 나간) 실체여야 하고,
- * 대상 후보는 넣기가 쓰는 id 꼴(k · 원본영역_k · 원본영역_k_2 …) 가운데 살아 있는 실체이면서 이름 · 물리명이 원본 k와 같은 것(첫 번째). 없으면 null.
+ * 원본 엔터티 k가 이미 대상으로 옮겨 왔다면 대상에서의 id(TP5403-07 — 서브타입 하위 목록 잇기).
+ * 수정 2: 근거는 성공한 move_in의 결과(원본 id → 실제 대상 id — opts.moved)뿐이다. 이름 · 물리명 · id 꼴로 추정하지 않는다(매핑에 없으면 null).
+ * 원본의 k는 지운(옮겨 나간) 실체여야 하고, 매핑의 대상 id는 지금 살아 있는 실체여야 한다(그사이 지웠거나 참조가 됐으면 잇지 않음).
  */
-function movedIdIn(target: Y.Doc, src: Y.Doc, srcArea: string, k: string): string | null {
+function movedIdIn(target: Y.Doc, src: Y.Doc, moved: Readonly<Record<string, string>> | undefined, k: string): string | null {
   const raw = entitiesMap(src).get(k);
-  if (!(raw instanceof Y.Map) || isLive(raw)) return null;
-  const se: YMap = raw;
-  if (refOf(se) !== null) return null;
-  const m = entitiesMap(target);
-  const same = (id: string): boolean => {
-    const t = m.get(id);
-    return isLive(t) && refOf(t) === null && t.get('name') === se.get('name') && (t.get('phys') ?? '') === (se.get('phys') ?? '');
-  };
-  if (same(k)) return k;
-  const base = `${srcArea}_${k}`;
-  if (same(base)) return base;
-  for (let n = 2; m.has(`${base}_${n}`); n += 1) if (same(`${base}_${n}`)) return `${base}_${n}`;
-  return null;
+  if (!(raw instanceof Y.Map) || isLive(raw) || refOf(raw as YMap) !== null) return null;
+  const id = moved && Object.prototype.hasOwnProperty.call(moved, k) ? moved[k] : undefined;
+  if (typeof id !== 'string') return null;
+  const t = entitiesMap(target).get(id);
+  return isLive(t) && refOf(t) === null ? id : null;
 }
 
 /**
  * 서브타입 칸을 대상 id로(수정 1 TP5403-07) — kids는 이미 옮겨 온 하위만 대상 id로(원본에 남은 하위 · 없는 id는 뺀다 — 다른 영역 엔터티는 하위가 될 수 없다),
  * disc는 옮긴 속성 id로(없으면 null). 반대로 이 엔터티가 원본에서 어느 슈퍼타입의 하위였고 그 슈퍼타입이 먼저 옮겨 왔으면 대상 슈퍼타입의 kids 끝에 잇는다.
  */
-function remapSubtype(w: Y.Doc, src: Y.Doc, srcArea: string, entityId: string, id: string, em: YMap, attrIds: Record<string, string>): void {
+function remapSubtype(w: Y.Doc, src: Y.Doc, moved: Readonly<Record<string, string>> | undefined, entityId: string, id: string, em: YMap, attrIds: Record<string, string>): void {
   const sub = em.get('sub') as { kind?: unknown; disc?: unknown; kids?: unknown; phys?: unknown } | undefined;
   if (sub && typeof sub === 'object' && Array.isArray(sub.kids)) {
     const kids: string[] = [];
     for (const k of sub.kids) {
-      const t = typeof k === 'string' && k !== entityId ? movedIdIn(w, src, srcArea, k) : null;
+      const t = typeof k === 'string' && k !== entityId ? movedIdIn(w, src, moved, k) : null;
       if (t !== null && t !== id && !kids.includes(t)) kids.push(t);
     }
     const disc = typeof sub.disc === 'string' ? attrIds[sub.disc] ?? null : null;
@@ -198,7 +196,7 @@ function remapSubtype(w: Y.Doc, src: Y.Doc, srcArea: string, entityId: string, i
   entitiesMap(src).forEach((s, sid) => {
     const def = s instanceof Y.Map ? (s.get('sub') as { kids?: unknown } | undefined) : undefined;
     if (sid === entityId || !def || !Array.isArray(def.kids) || !def.kids.includes(entityId)) return;
-    const t = movedIdIn(w, src, srcArea, sid);
+    const t = movedIdIn(w, src, moved, sid);
     const te = t !== null ? entitiesMap(w).get(t) : undefined;
     const tdef = te instanceof Y.Map ? (te.get('sub') as { kids?: unknown } | undefined) : undefined;
     if (te instanceof Y.Map && tdef && Array.isArray(tdef.kids) && !tdef.kids.includes(id)) te.set('sub', { ...tdef, kids: [...(tdef.kids as string[]), id] });
@@ -277,7 +275,7 @@ export function moveInEntity(target: Y.Doc, src: Y.Doc, entityId: string, opts: 
       for (const k of [...m.keys()]) if (!SKIP_ATTR.has(k) && !(k in a)) m.delete(k);
       for (const [k, v] of Object.entries(a)) if (!SKIP_ATTR.has(k) && v !== undefined && m.get(k) !== v) m.set(k, v);
     }
-    remapSubtype(w, src, opts.srcArea, entityId, id, em, attrIds);
+    remapSubtype(w, src, opts.moved, entityId, id, em, attrIds);
     const relations: string[] = [];
     for (const r of selfJson) {
       const rid = relationsMap(w).has(String(r.id)) ? mk() : String(r.id);

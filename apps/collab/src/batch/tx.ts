@@ -130,7 +130,8 @@ export async function runBatchTx(o: BatchTxInput): Promise<BatchTxResult> {
 
     // 같은 requestKey의 첫 결과(멱등 — DB 근거)
     await step();
-    const replay = await o.handler.replay(tx, req);
+    // TP5403-02 수정 2: 사전 조회 뒤 같은 키의 첫 요청이 커밋됐을 수 있다 — 여기서도 이 요청의 영역 · 버전으로 견준다
+    const replay = await o.handler.replay(tx, req, { areaId, ver });
     if (replay) return { kind: 'replayed', reply: replay } as BatchTxResult;
     await o.handler.check(tx, req, o.ctx);
 

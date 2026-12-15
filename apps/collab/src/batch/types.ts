@@ -11,6 +11,12 @@ import type { Db, DbTx } from '@neodb/db';
 
 export type ReviewKind = BatchReviewItem['kind'];
 
+/** 묶음이 겨냥한 문서(영역 · 버전) — 재응답이 첫 요청과 같은 문서인지 견주는 근거 */
+export interface BatchWhere {
+  areaId: string;
+  ver: number;
+}
+
 export interface BatchCtx {
   areaId: string;
   ver: number;
@@ -75,8 +81,11 @@ export interface BatchKindHandler {
   extraDocs?(req: BatchRequest): ExtraDocRef[];
   /** change_batches.request_key에 req.requestKey를 쓴다(0015 — 멱등 재응답 근거가 그 칸인 종류만: checkpoint_restore · bulk) */
   recordRequestKey?: boolean;
-  /** at = 이 요청의 영역 · 버전(TP5403-02 — 첫 요청과 같은 문서인지 견줄 때. 옛 호출 · 시험은 생략) */
-  replay(q: DbTx, req: BatchRequest, at?: { areaId: string; ver: number }): Promise<BatchReply | null>;
+  /**
+   * at = 이 요청의 영역 · 버전(TP5403-02 — 첫 요청과 같은 문서인지 견줄 때). 수정 2: 필수 — 사전 조회(replayWithin)와 저장 트랜잭션 안(runBatchTx)의
+   * 모든 재응답 호출이 넘긴다(타입으로 강제). 같은 키의 첫 요청이 사전 조회 뒤 커밋돼도 다른 문서 요청에 첫 결과를 돌려주지 않게.
+   */
+  replay(q: DbTx, req: BatchRequest, at: BatchWhere): Promise<BatchReply | null>;
   prepare?(q: Db, req: BatchRequest, ctx: { areaId: string; ver: number }): Promise<unknown>;
   build(doc: Y.Doc, req: BatchRequest, ctx: BatchCtx, prepared?: unknown): BuildResult;
   check(tx: DbTx, req: BatchRequest, ctx: BatchCtx): Promise<void>;

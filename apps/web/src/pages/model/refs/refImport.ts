@@ -122,7 +122,8 @@ export async function addRef(src: string, id: string, d: RefImportDeps, at?: { x
   const p = dropAt ?? { x: 60 + (n % 5) * 60, y: 60 };
   const r = importRefCopies(
     d.doc,
-    [{ source: { area: src, id, ver: area.baseVer, entity: { name: entity.name, phys: entity.phys, desc: entity.desc, attrs: entity.attrs.map(({ id: _id, ...a }) => a) } }, localId: row.localId, x: Math.round(p.x / 8) * 8, y: Math.round(p.y / 8) * 8, ...(d.viewId !== ALL ? { view: d.viewId } : {}) }],
+    // TP5403-03: 서버와 같은 변환 결과 전부(REF_COPY_* — cls · lv · ty · uks · ix · sec · codeId 포함). 원본 속성 id(화면 표시용)만 뺀다
+    [{ source: { area: src, id, ver: area.baseVer, entity: { ...entity, attrs: entity.attrs.map(({ id: _id, ...a }) => a) } }, localId: row.localId, x: Math.round(p.x / 8) * 8, y: Math.round(p.y / 8) * 8, ...(d.viewId !== ALL ? { view: d.viewId } : {}) }],
     {},
     LOCAL,
   );

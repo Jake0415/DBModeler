@@ -20,7 +20,7 @@ import type { Store } from '../store.js';
 import type { MoveHoldChange, MoveHolds } from '../move-hold.js';
 import { runBatchTx, type BatchTxInput } from './tx.js';
 import { beginMoveIn, type MoveRefs } from './move-follow.js';
-import { BatchError, CommitUnknownError, type BatchKindHandler, type BuildResult, type ExtraDocRef } from './types.js';
+import { BatchError, CommitUnknownError, type BatchKindHandler, type BatchWhere, type BuildResult, type ExtraDocRef } from './types.js';
 
 export interface BatchDeps {
   store: Store;
@@ -135,7 +135,7 @@ export async function gateOpened(deps: Pick<BatchDeps, 'ctls' | 'now' | 'signal'
  *    남은 조회는 걸린 문장 기한(≤ 남은 시간) 안에 끝나 되돌려지고 연결을 놓는다. 커밋 뒤 결과를 돌려주기 전에 한 번 더 본다(늦은 200 금지).
  */
 export async function replayWithin(
-  db: Db, h: BatchKindHandler, req: BatchRequest, deadline: number, now: () => number, signal?: AbortSignal, at?: { areaId: string; ver: number },
+  db: Db, h: BatchKindHandler, req: BatchRequest, at: BatchWhere, deadline: number, now: () => number, signal?: AbortSignal,
 ): Promise<BatchReply | null> {
   const left = (): number => {
     if (signal?.aborted) throw new BatchError('unavailable', {}, 'collab 종료 중 — 묶음 취소');
@@ -218,7 +218,7 @@ export async function runBatch(deps: BatchDeps, areaId: string, ver: number, bod
         return null;
       },
     };
-    const replay = await replayWithin(deps.store.db, fast, req, now() + deps.cfg.batchTimeoutMs, now, deps.signal, { areaId, ver });
+    const replay = await replayWithin(deps.store.db, fast, req, { areaId, ver }, now() + deps.cfg.batchTimeoutMs, now, deps.signal);
     const name = docName(areaId, ver);
     // 문서 밖 자료 미리 읽기(T-P2-406kc — 예: 되돌릴 시점 상태). 재응답이면 읽지 않는다
     let prepared = !replay && h.prepare ? await h.prepare(deps.store.db, req, { areaId, ver }) : undefined;
@@ -274,7 +274,7 @@ async function apply(
   areaId: string, ver: number, deadline: number, now: () => number, tag: string, prepared?: unknown, refs?: MoveRefs,
 ): Promise<RpcReply> {
   // TP2406kc-06: 쓰기 차례를 얻은 뒤 계획을 만들기 전에 같은 요청 키의 첫 결과를 다시 본다 — 겹친 요청이 첫 요청이 바꾼 문서로 계획을 다시 만들지 않게
-  const early = await replayWithin(deps.store.db, h, req, deadline, now, deps.signal, { areaId, ver });
+  const early = await replayWithin(deps.store.db, h, req, { areaId, ver }, deadline, now, deps.signal);
   if (early) { dropIfBehind(deps, ctl.name, early, tag); return ok(early); }
   // T-P5-103 원본 저장 확인(move_out) — 요청이 본 순번 뒤 저장된 편집이 있으면(관련 없는 편집이라도) 409 stale
   if (h.strictBaseSeq && req.baseSeq !== ctl.lastSeq) return fail('stale', { message: `source_unsaved — 요청 순번 ${req.baseSeq} · 문서 순번 ${ctl.lastSeq}` });

@@ -6,7 +6,7 @@
 import { sql } from 'drizzle-orm';
 import * as Y from 'yjs';
 import {
-  MIN_SCHEMA_VER, SCHEMA_VER, allPick, checkpointApply, checkpointDiff, checkpointPick, entitiesMap, isSupportedSchemaVer, memosMap, relationsMap, rowItemKeys, toSnapshot, viewsMap,
+  MIN_SCHEMA_VER, SCHEMA_VER, allPick, checkpointApply, checkpointDiff, checkpointPick, entitiesMap, isSupportedSchemaVer, memosMap, refRestoreBasis, relationsMap, rowItemKeys, toSnapshot, viewsMap,
   type BatchRequest, type BatchReviewItem, type CheckpointListedKind, type CheckpointRestorePayload, type CheckpointRow, type LiveItems, type Snapshot,
 } from '@neodb/model-doc';
 import type { Db, DbTx } from '@neodb/db';
@@ -168,7 +168,8 @@ export const checkpointRestoreKind: BatchKindHandler = {
       applied: res.done.length,
       auditAfter: { mode: p.mode, source: p.source, applied: res.done.length, picked: keys.length },
       notice: { mode: p.mode },
-      validate: { libChange: true }, // TP5403-01 승인된 되돌리기 — 시점의 공통 엔터티 등록(lib)도 되돌린다
+      // TP5403-01 승인된 되돌리기 — 시점의 공통 엔터티 등록(lib)도 되돌린다 · TP5403-04(D-170) 참조 사본은 그 시점 상태(실제 이전 ref · 내용)로만 복원
+      validate: { libChange: true, refRestore: refRestoreBasis(cp.entities) },
       ...(p.mode === 'all' ? { restoreAll: { label: label ?? p.label } } : {}),
     };
   },
