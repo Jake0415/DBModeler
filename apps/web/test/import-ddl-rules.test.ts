@@ -2,7 +2,7 @@
 import { describe, expect, it } from 'vitest';
 import type { Area, ModelImportPlan, PlanTable } from '@neodb/api-client';
 import { parseDdl } from '@neodb/rules';
-import { MAX_FILE, SAMPLE, T, areaOption, areaReason, checkOf, fileProblem, footOf, isBinary, planCounts, readOnlyText, viewOf } from '../src/pages/import/importDdl';
+import { MAX_FILE, SAMPLE, T, areaOption, areaReason, checkOf, fileProblem, footOf, isBinary, pinOf, planCounts, readOnlyText, revCountsText, revItemText, samePin, sysOffText, sysStateOf, viewOf } from '../src/pages/import/importDdl';
 
 const ora = (s: string) => viewOf(parseDdl(s, 'Oracle'));
 
@@ -123,5 +123,51 @@ describe('가져올 위치 · 조회 전용 · 파일', () => {
     expect(fileProblem({ size: MAX_FILE + 1 })).toBe('2MB를 넘는 파일은 읽지 않습니다');
     expect(isBinary('a\u0000b')).toBe(true);
     expect(isBinary('CREATE TABLE')).toBe(false);
+  });
+});
+
+describe('리뷰 1 수정 규칙(TP5104-01 · 03 · 05 · 06 · 08)', () => {
+  const v = ora(SAMPLE);
+  const base = { view: v, sysOff: '', canImport: true, isNew: true, canCreate: true, areaWhy: '' };
+  it('[TP5104-01] 낡은 미리보기 — 막는 이유 = 다시 읽기 안내(조회 전용이면 이유 없음), 시스템 막음이 먼저', () => {
+    expect(footOf({ ...base, plan: null, stale: true })).toEqual({ why: T.stale, text: '', n: 0 });
+    expect(footOf({ ...base, canImport: false, plan: null, stale: true })).toEqual({ why: '', text: '', n: 0 });
+    expect(footOf({ ...base, sysOff: '막힘', plan: null, stale: true }).why).toBe('막힘');
+  });
+  it('[TP5104-03] needChoice — 오류 테이블을 빼고 n개 · [가져오기]가 빼고 가져온다는 안내', () => {
+    const f = footOf({ ...base, plan: plan([pt('A', 'add'), pt('B', 'add'), pt('C', 'exclude')], 'needChoice') });
+    expect(f.why).toBe('');
+    expect(f.n).toBe(2);
+    expect(f.text).toContain('오류 테이블 1개는 빼고 2개를 추가합니다 · [가져오기]를 누르면 오류 테이블을 빼고 가져옵니다');
+  });
+  it('[TP5104-06] 시스템 상태 문구 · 서버 409 사유 읽기', () => {
+    expect(sysOffText('통합ERP', 'off')).toBe('이 시스템(통합ERP)은 사용 중지됨 — 가져올 수 없습니다');
+    expect(sysOffText('통합ERP', 'deleted')).toBe('이 시스템(통합ERP)은 삭제됨(30일 보관) — 가져올 수 없습니다');
+    expect(sysStateOf({ code: 'CONFLICT_STATE', detail: { reason: 'system_off' } })).toBe('off');
+    expect(sysStateOf({ code: 'CONFLICT_STATE', detail: { reason: 'system_deleted' } })).toBe('deleted');
+    expect(sysStateOf({ code: 'CONFLICT_STATE', detail: { reason: 'state' } })).toBeNull();
+    expect(sysStateOf({ code: 'CONFLICT_STATE' })).toBeNull();
+    expect(sysStateOf({ code: 'LOCK_HELD', detail: { reason: 'system_off' } })).toBeNull();
+  });
+  it('[TP5104-05] 고정(영역 · 작업 버전 · 저장본) — 셋 다 같아야 같다', () => {
+    const a = area({});
+    const p = pinOf(a)!;
+    expect(p).toEqual({ areaId: 'a1', ver: 2, rev: a.version.rev });
+    expect(samePin(p, { ...p })).toBe(true);
+    expect(samePin(p, { ...p, ver: 3 })).toBe(false);
+    expect(samePin(p, { ...p, rev: p.rev + 1 })).toBe(false);
+    expect(samePin(p, { ...p, areaId: 'a2' })).toBe(false);
+    expect(samePin(null, p)).toBe(false);
+    expect(pinOf(undefined)).toBeNull();
+  });
+  it('[TP5104-08][RV-R03] 리버스 점검 줄 · 수', () => {
+    const it0 = { table: 'T', column: null, logical: '', type: null, std: null, line: 1 } as const;
+    expect(revItemText({ ...it0, kind: 'no_pk' })).toBe('T — PK 없음');
+    expect(revItemText({ ...it0, kind: 'no_type', column: 'C' })).toBe('T.C — 타입 없음');
+    expect(revItemText({ ...it0, kind: 'type_unmapped', column: 'C', type: 'CLOB' })).toBe('T.C — 타입 매핑 없음(CLOB)');
+    expect(revItemText({ ...it0, kind: 'type_unmapped', column: 'C' })).toBe('T.C — 타입 매핑 없음');
+    expect(revItemText({ ...it0, kind: 'std_unmapped', column: 'C', std: 'comb' })).toBe('T.C — 표준용어 미매핑(조합 가능)');
+    expect(revItemText({ ...it0, kind: 'std_unmapped', column: 'C', std: 'unreg' })).toBe('T.C — 표준용어 미매핑(미등록)');
+    expect(revCountsText({ no_pk: 1, no_type: 2, type_unmapped: 3, std_unmapped: 4 })).toBe('PK 없음 1 · 타입 없음 2 · 타입 매핑 없음 3 · 표준용어 미매핑 4');
   });
 });

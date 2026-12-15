@@ -91,6 +91,41 @@ const readDdl = async (p: Page, text: string) => {
 const areasOf = async (api: APIRequestContext) => ((await (await api.get(`/api/v1/systems/${SYS.code}/areas?limit=200`)).json()) as { items: Array<{ id: string; name: string; off: boolean; version: { ver: number; state: string } }> }).items;
 const historyOf = async (api: APIRequestContext, area: string) => ((await (await api.get(`/api/v1/areas/${area}/model-imports?limit=50`)).json()) as { items: Array<{ id: string; kind?: string; fileName?: string; status?: string }> }).items;
 
+/** API로 DDL 가져오기(올리기 → 계획 → 반영) — 준비 자료 · 서버 상태 읽기용(화면 판정은 화면으로) */
+async function apiImport(api: APIRequestContext, sql: string, dst: { target: 'new_area'; areaName: string } | { target: 'existing_area'; areaId: string }): Promise<{ batchId: string; areaId: string; ver: number }> {
+  const up = await api.post(`/api/v1/systems/${SYS.code}/model-imports/ddl`, { headers: { 'idempotency-key': randomUUID() }, data: { sql, ...dst } });
+  expect(up.status(), `DDL 올리기 — ${await up.text()}`).toBe(201);
+  const b = ((await up.json()) as { batch: { id: string; rev: number } }).batch;
+  const pr = await api.get(`/api/v1/model-imports/${b.id}/plan`);
+  expect(pr.status(), `계획 — ${await pr.text()}`).toBe(200);
+  const planSeq = ((await pr.json()) as { planSeq: number }).planSeq;
+  const cm = await api.post(`/api/v1/model-imports/${b.id}/commit`, { headers: { 'if-match': String(b.rev), 'idempotency-key': randomUUID() }, data: { planSeq } });
+  expect(cm.status(), `반영 — ${await cm.text()}`).toBe(200);
+  const r = (await cm.json()) as { areaId: string; ver: number };
+  return { batchId: b.id, areaId: r.areaId, ver: r.ver };
+}
+type CkSnap = { entities: Array<{ id: string; phys: string; cls?: string; attrs: Array<{ id: string; phys: string; pk: boolean; nn: boolean; s?: string }> }>; relations: Array<{ from: string; to: string; kind: string; name: string; fk: Array<{ child: string; parent: string }> }>; views: Array<{ pos: Array<{ entity: string; x: number; y: number }> }> };
+/** 작업 버전의 가져오기 직전(before_import) 시점 — 새 것부터 */
+const importPoints = async (api: APIRequestContext, area: string, ver: number) =>
+  ((await (await api.get(`/api/v1/areas/${area}/versions/${ver}/checkpoints`)).json()) as { items: Array<{ id: string; kind: string }> }).items.filter((x) => x.kind === 'before_import');
+/** 시점 하나의 스냅샷(서버 checkpoint state → toSnapshot) */
+async function pointSnap(api: APIRequestContext, area: string, ver: number, cpId: string): Promise<CkSnap> {
+  const r = await api.get(`/api/v1/areas/${area}/versions/${ver}/checkpoints/${encodeURIComponent(cpId)}`);
+  expect(r.status(), `시점 ${cpId} — ${await r.text()}`).toBe(200);
+  // ModelCheckpointDetail — { id · seq · kind · … · snapshot(toSnapshot) }
+  const j = (await r.json()) as { kind: string; snapshot: CkSnap };
+  expect(j.kind).toBe('before_import');
+  return j.snapshot;
+}
+/** 지금 작업본을 서버에서 읽는다 — 아무 테이블 하나를 API로 더 가져오면 그 직전(before_import) 시점이 지금 작업본이다 */
+async function modelNow(api: APIRequestContext, area: string, ver: number, tag: string): Promise<CkSnap> {
+  const before = new Set((await importPoints(api, area, ver)).map((x) => x.id));
+  await apiImport(api, `CREATE TABLE ERP.${tag}PROBE_K ( -- 읽기용 ${tag}\n  K_ID VARCHAR2(10) NOT NULL, -- 키\n  CONSTRAINT ${tag}PROBE_PK PRIMARY KEY (K_ID)\n);`, { target: 'existing_area', areaId: area });
+  const cp = (await importPoints(api, area, ver)).find((x) => !before.has(x.id));
+  expect(cp, '새 가져오기 직전 시점').toBeTruthy();
+  return pointSnap(api, area, ver, cp!.id);
+}
+
 test.describe('DDL 가져오기 — 읽기 · 미리보기', () => {
   test('[SC-36][MS-import-1][BH-import-001][BH-import-007][BH-import-008][BH-import-011][BH-import-012][BH-import-013][BH-import-014] tmod — 경로 첫 칸 = 시스템, 빈 상태, [읽기] → 테이블 · 논리명 · 컬럼 · PK · FK · 점검, 배지 ‘읽음’, 요약 · ‘3개 테이블 가져오기’', async ({ browser }) => {
     const p = await openAs(browser, BASEURL, 'tmod');
@@ -245,8 +280,11 @@ test.describe('DDL 가져오기 — 권한 · 대상 시스템', () => {
     await p.context().close();
   });
 
-  test('[BH-import-028] 요청한 시스템과 다른 시스템으로 열림 — 막는 띠 ‘요청한 시스템(X)은 … — 가져올 수 없습니다. 지금 시스템은 통합ERP입니다’ · [가져오기] 막음(올리지 않음)', async ({ browser }) => {
+  test('[BH-import-028] 요청한 시스템과 다른 시스템으로 열림 — 막는 띠 ‘요청한 시스템(X)은 … — 가져올 수 없습니다. 지금 시스템은 통합ERP입니다’ · [가져오기] 막음(올리지 않음) · 이력의 [가져오기 취소]도 막음', async ({ browser }) => {
     const W = await mkArea(adm!, SYS.code, { name: `IMP028 ${RUN}` });
+    // 이력에 취소할 수 있는 가져오기 한 건(API로 준비)
+    const P0 = pre();
+    const prior = await apiImport(mod!, `CREATE TABLE ERP.${P0}H_M ( -- 이력 ${P0}\n  H_ID VARCHAR2(10) NOT NULL, -- 이력ID\n  CONSTRAINT ${P0}H_PK PRIMARY KEY (H_ID)\n);`, { target: 'existing_area', areaId: W });
     // 주소의 시스템(RQMS)과 영역의 시스템(ERP)이 다르다 — 영역이 이겨 ERP로 열리고, 이 주소로는 쓰지 않는다(엑셀 가져오기 reqSysText와 같은 문구).
     // tmodin = 내부 조회 범위(기관 전체 — RQMS도 읽음) · ERP 모델러(권한으로 막힌 것이 아님을 보이려고)
     const p = await openAs(browser, BASEURL, 'tmodin');
@@ -263,6 +301,46 @@ test.describe('DDL 가져오기 — 권한 · 대상 시스템', () => {
     });
     await go(p).click({ force: true });
     await expect(lastToast(p)).toContainText(want);
+    // 두 번째 쓰기 경로 — 가져오기 이력의 [가져오기 취소]: 흐리게 + 이유, 눌러도 취소 요청을 보내지 않는다
+    const hist = p.locator('#dd-hist');
+    const undo = hist.getByRole('button', { name: '가져오기 취소' });
+    await expect(undo).toHaveAttribute('aria-disabled', 'true', { timeout: 30_000 });
+    await expect(p.locator(`#ih-why-${prior.batchId}`)).toContainText(want);
+    await undo.click({ force: true });
+    await expect(lastToast(p)).toContainText(want);
+    expect(posted, '가져오기 · 가져오기 취소 요청을 보내지 않는다').toBe(0);
+    expect((await historyOf(mod!, W)).find((h) => h.id === prior.batchId)?.status, '이력은 그대로(적용)').toBe('applied');
+    await p.context().close();
+  });
+
+  test('[BH-import-028][TP5104-06] 지금 시스템이 사용 중지됨 — 막는 띠 ‘이 시스템(X)은 사용 중지됨 — 가져올 수 없습니다’ · 시스템 설정에서 되살리기 · [가져오기] 막음(올리지 않음)', async ({ browser }) => {
+    // 영역이 없는 새 시스템을 만들어 사용 중지(사용 중인 업무 영역이 있으면 멈출 수 없다 — 그래서 이 시스템에는 취소할 가져오기 이력도 없다)
+    const code = `OFF${RUN}`;
+    const name = `중지 시스템 ${RUN}`;
+    const mk = await adm!.post('/api/v1/systems', { headers: { 'idempotency-key': randomUUID() }, data: { code, name, schema: code, dbms: 'Oracle', dbmsVersion: '19c' } });
+    expect(mk.status(), `시스템 만들기 — ${await mk.text()}`).toBe(201);
+    const rev = String(((await (await adm!.get(`/api/v1/systems/${code}`)).json()) as { rev: number }).rev);
+    const st = await adm!.post(`/api/v1/systems/${code}/stop`, { headers: { 'if-match': rev } });
+    expect(st.status(), `사용 중지 — ${await st.text()}`).toBeLessThan(300);
+    const want = `이 시스템(${name})은 사용 중지됨 — 가져올 수 없습니다`;
+    // 화면 — Admin(시스템 설정에서 되살리기 안내)
+    const p = await openAs(browser, BASEURL, 'tadm');
+    await openImport(p, `system=${code}`);
+    await expect(p.locator('nav.crumbs a').first()).toHaveText(name);
+    await expect(p.locator('#sys-off')).toContainText(want);
+    await expect(p.locator('#sys-off').getByRole('link', { name: '시스템 설정에서 되살리기' })).toHaveAttribute('href', '/settings?tab=sys');
+    await readDdl(p, ddl3(pre()));
+    await expect(p.locator('#foot-note')).toHaveText(want);
+    await expect(go(p)).toHaveAttribute('aria-disabled', 'true');
+    let posted = 0;
+    p.on('request', (r) => {
+      if (r.method() === 'POST' && /\/model-imports/.test(r.url())) posted++;
+    });
+    await go(p).click({ force: true });
+    await expect(lastToast(p)).toContainText(want);
+    // 가져올 위치 = 기존 업무 영역: 이 시스템에는 영역이 없어 이력(가져오기 취소)도 없다
+    await p.locator('input[name="dst"][value="cur"]').check();
+    await expect(p.locator('#dd-hist')).toHaveCount(0);
     expect(posted, '가져오기 요청을 보내지 않는다').toBe(0);
     await p.context().close();
   });
@@ -387,6 +465,33 @@ test.describe('DDL 가져오기 — 가져오기 · 완료 · 이력 · 취소',
     const hist = await historyOf(mod!, a.id);
     expect(hist.map((h) => h.id)).toContain(body.batch.id);
     await expect(p.locator('#xi-done-hist')).toContainText('가져오기 이력');
+    // RV-R03: 서버 리버스 점검을 완료 화면에 — 종류별 수 + 점검 줄(PK 없는 TMP_LOG), 표준 맞추기로 잇는다
+    const rc = p.locator('#dd-rcheck');
+    const cnt = body.ddl.reverse.counts as unknown as Record<'no_pk' | 'no_type' | 'type_unmapped' | 'std_unmapped', number>;
+    await expect(rc).toContainText(`PK 없음 ${cnt.no_pk} · 타입 없음 ${cnt.no_type} · 타입 매핑 없음 ${cnt.type_unmapped} · 표준용어 미매핑 ${cnt.std_unmapped}`);
+    await expect(rc).toContainText(`${P}TMP_LOG — PK 없음`);
+    await expect(rc).toContainText('[표준 맞추기]에서 확인한 뒤에만 바뀝니다');
+    // 026: ‘가져오기 직전’ 시점(before_import — 새 영역은 seq 0)이 서버에 남았다
+    expect((await importPoints(mod!, a.id, 1)).map((x) => x.id), '가져오기 직전 시점').toContain('0-before_import');
+    // 021: 서버 작업본 — PK · NOT NULL, FK마다 비식별 관계(이름 비움) · FK 컬럼 짝
+    const m = await modelNow(mod!, a.id, 1, `${P}N`);
+    const ent = (phys: string) => m.entities.find((e) => e.phys === `${P}${phys}`)!;
+    expect(m.entities.map((e) => e.phys).sort(), '가져온 테이블 3').toEqual([`${P}PRJ_M`, `${P}RQRM_D`, `${P}TMP_LOG`].sort());
+    expect(ent('PRJ_M').attrs.map((x) => [x.phys, x.pk, x.nn])).toEqual([
+      ['PRJ_ID', true, true],
+      ['PRJ_NM', false, false],
+    ]);
+    expect(ent('RQRM_D').attrs.map((x) => [x.phys, x.pk, x.nn])).toEqual([
+      ['RQ_ID', true, true],
+      ['RQ_NM', false, false],
+      ['PRJ_ID', false, false],
+    ]);
+    expect(ent('TMP_LOG').attrs.map((x) => [x.phys, x.pk, x.nn])).toEqual([['LOG_TEXT', false, false]]);
+    expect(m.relations.map((r) => ({ from: r.from, to: r.to, kind: r.kind, name: r.name }))).toEqual([{ from: ent('PRJ_M').id, to: ent('RQRM_D').id, kind: 'nonid', name: '' }]);
+    const aid = (phys: string, col: string) => ent(phys).attrs.find((x) => x.phys === col)!.id;
+    expect(m.relations[0]!.fk).toEqual([{ child: aid('RQRM_D', 'PRJ_ID'), parent: aid('PRJ_M', 'PRJ_ID') }]);
+    await p.getByRole('link', { name: '표준 맞추기' }).click();
+    await expect(p).toHaveURL(new RegExp(`/standardize\\?area=${a.id}`));
     await p.context().close();
   });
 
@@ -406,7 +511,25 @@ test.describe('DDL 가져오기 — 가져오기 · 완료 · 이력 · 취소',
     ]);
     await expect(p.locator('#xi-done-t')).toHaveText(`가져왔습니다 — IMP021 ${RUN} v1 작업 중`, { timeout: 30_000 });
     await expect(p.locator('#dd-done-wrap')).toContainText('테이블 1개 추가 · 만든 관계 0');
+    // 서버 작업본 — PK · NOT NULL 반영, 부모가 없는 FK는 관계 없음
+    const a = (await areasOf(mod!)).find((x) => x.name === `IMP021 ${RUN}`)!;
+    const m = await modelNow(mod!, a.id, 1, `${P}N`);
+    expect(m.entities.find((e) => e.phys === `${P}CHILD_D`)!.attrs.map((x) => [x.phys, x.pk, x.nn])).toEqual([
+      ['C_ID', true, true],
+      ['P_ID', false, false],
+    ]);
+    expect(m.relations, '부모가 이번 DDL에 없으면 관계를 만들지 않음').toEqual([]);
     await p.context().close();
+  });
+
+  // BH-import-021의 나머지(분류 _M 기본 · _D 내역 · 그 밖 코드 계열, 3열 격자 배치, 표준 상태 표준 · 조합 가능 · 미등록)는 서버가 가져올 때 저장하지 않는다
+  // (packages/model-doc import-build.ts addEntity — cls · 보기(views) 위치 · 속성 s 없음, 분류는 화면 entityCls가 이름으로 계산). 서버 작업본으로 단언할 수 없어 보류 — 조정자 보고(F 후속)
+  test.fixme('[BH-import-021] 가져온 모델의 분류(cls) · 3열 격자 배치 · 표준 상태(s)가 서버 작업본에 저장된다', async () => {
+    const a = (await areasOf(mod!)).find((x) => x.name === `IMP019 ${RUN}`)!;
+    const m = await modelNow(mod!, a.id, 1, pre());
+    expect(m.entities.every((e) => !!e.cls)).toBe(true);
+    expect(m.views[0]?.pos.length).toBe(m.entities.length);
+    expect(m.entities.flatMap((e) => e.attrs).every((x) => !!x.s)).toBe(true);
   });
 
   test('[BH-import-020][BH-import-025][BH-import-027][BH-import-024] 기존 영역에 추가 — 이미 있는 테이블은 ‘건너뜀 — 이미 있음’ 띠 · 다시 눌러 추가, [가져오기 취소] 뒤 같은 DDL은 ‘되살림 — 지운 테이블’(기본 되살림 · 새로 추가는 DROP/CREATE 주의)', async ({ browser }) => {
@@ -420,17 +543,33 @@ test.describe('DDL 가져오기 — 가져오기 · 완료 · 이력 · 취소',
     await p.getByLabel('새 업무 영역 이름 *').fill(`IMP020 앞 ${RUN}`);
     await go(p).click();
     await expect(p.locator('#xi-done-t')).toContainText('가져왔습니다', { timeout: 30_000 });
+    const A0 = (await areasOf(mod!)).find((x) => x.name === `IMP020 앞 ${RUN}`)!;
     // 020 · 025: 기존 영역 W에 3개 — PRJ_M은 이미 있어 건너뜀, 나머지 2개 추가
     await openImport(p, `area=${W}`);
     await readDdl(p, ddl3(P));
+    const planP = p.waitForResponse((r) => /\/api\/v1\/model-imports\/[^/]+\/plan$/.test(new URL(r.url()).pathname));
     await go(p).click();
+    const plan20 = (await (await planP).json()) as { plan: { tables: Array<{ phys: string; action: string; fileDiff: { items: string[] } | null }> } };
     await expect(rowOf(p, `${P}PRJ_M`).locator('td').last()).toContainText('건너뜀 — 이미 있음', { timeout: 30_000 });
+    // 025: [파일과 다른 점 n] — 서버 fileDiff 내용을 펼친다(DDL은 컬럼 2개, 기존 PRJ_M은 1개)
+    const diff = plan20.plan.tables.find((t) => t.phys === `${P}PRJ_M`)!.fileDiff!.items;
+    expect(diff.length, '서버가 찾은 다른 점').toBeGreaterThan(0);
+    const dfb = rowOf(p, `${P}PRJ_M`).getByRole('button', { name: `파일과 다른 점 ${diff.length}` });
+    await expect(dfb).toHaveAttribute('aria-expanded', 'false');
+    const dfl = p.locator(`#${await dfb.getAttribute('aria-controls')}`);
+    await expect(dfl).toBeHidden();
+    await dfb.click();
+    await expect(dfb).toHaveAttribute('aria-expanded', 'true');
+    await expect(dfl.locator('li')).toHaveText(diff);
     await expect(p.locator('#dd-exist')).toContainText('이미 있는 테이블 1개는 건너뜁니다');
     await expect(p.locator('#foot-note')).toContainText('이미 있는 테이블 1개는 건너뛰고 2개를 추가합니다');
     await expect(go(p)).toHaveText('2개 테이블 가져오기');
     await go(p).click();
     await expect(p.locator('#xi-done-t')).toHaveText(`가져왔습니다 — IMP020 ${RUN} v1 작업 중`, { timeout: 30_000 });
     await expect(p.locator('#dd-done-wrap')).toContainText(`추가만 · 테이블 2개 추가 · 이미 있어 건너뜀 1(${P}PRJ_M)`);
+    // 025: 기존 테이블은 바꾸지 않았다 — 앞 영역의 PRJ_M은 여전히 컬럼 1개(PRJ_ID)(서버 작업본)
+    const a0 = await modelNow(mod!, A0.id, A0.version.ver, `${P}A`);
+    expect(a0.entities.find((e) => e.phys === `${P}PRJ_M`)?.attrs.map((x) => x.phys), '앞 영역 PRJ_M 그대로').toEqual(['PRJ_ID']);
     // 027: [가져오기 취소] — 한 번 더 눌러 확인 → 그 묶음이 만든 것만 지운 항목으로
     const undo = p.locator('#xi-undo');
     await undo.click();
@@ -440,6 +579,9 @@ test.describe('DDL 가져오기 — 가져오기 · 완료 · 이력 · 취소',
     await expect(p.locator('#dd-body'), '입력 화면으로 돌아온다').toBeVisible();
     const hist = await historyOf(mod!, W);
     expect(hist[0]?.status).toBe('undone');
+    // 027: 감사 ‘모델 DDL 가져오기 취소’(그 묶음) — 서버 감사 로그
+    const ev = (await (await adm!.get(`/api/v1/audit/events?q=${encodeURIComponent(hist[0]!.id)}`)).json()) as { items: Array<{ act: string; target: string }> };
+    expect(ev.items.map((x) => x.act), '취소 감사').toContain('모델 DDL 가져오기 취소');
     // 024: 같은 DDL을 다시 W로 — 지운 테이블과 물리명이 같다 → 되살림 띠 · 기본 되살림
     await openImport(p, `area=${W}`);
     await readDdl(p, ddl3(P));

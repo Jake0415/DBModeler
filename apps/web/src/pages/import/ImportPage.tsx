@@ -8,7 +8,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { useQueryClient } from '@tanstack/react-query';
 import { Link, Navigate, useLocation, useNavigate } from 'react-router';
-import type { Area, ModelImport, ModelImportCommitResult, ModelImportPlan, System } from '@neodb/api-client';
+import type { Area, DdlReverseCheck, ModelImport, ModelImportCommitResult, ModelImportPlan, System } from '@neodb/api-client';
 import { formatMessage, type DdlDialect } from '@neodb/domain';
 import { canUser, parseDdl } from '@neodb/rules';
 import { useApi, useMeData, useToday } from '../../context';
@@ -27,7 +27,30 @@ import { CatalogError, useAreas, useSystem, useSystems } from '../system/useCata
 import { DoneCard, History } from '../import-excel/Done';
 import { reqSysText, T as XT } from '../import-excel/importRules';
 import { useImportFail } from '../import-excel/useImportFail';
-import { DEFAULT_AREA_NAME, PASTE_NAME, SAMPLE, T, areaOption, areaReason, checkOf, fileProblem, footOf, isBinary, planCounts, readOnlyText, viewOf, type View } from './importDdl';
+import {
+  DEFAULT_AREA_NAME,
+  PASTE_NAME,
+  REV_SHOW,
+  SAMPLE,
+  T,
+  areaOption,
+  areaReason,
+  checkOf,
+  fileProblem,
+  footOf,
+  isBinary,
+  pinOf,
+  planCounts,
+  readOnlyText,
+  revCountsText,
+  revItemText,
+  samePin,
+  sysOffText,
+  sysStateOf,
+  viewOf,
+  type Pin,
+  type View,
+} from './importDdl';
 
 export const IMPORT_TITLE = 'DDL 가져오기 · NeoDB';
 /** 가져오기 취소 끝 안내(엑셀 가져오기와 같은 문구) */
@@ -73,12 +96,19 @@ export function ImportPage() {
 }
 
 type Dst = { target: 'new_area'; areaName: string } | { target: 'existing_area'; areaId: string };
-interface Planned {
-  /** 이 계획을 만든 입력(DDL · 대상) — 바뀌면 계획은 버린다 */
+/** 서버에 올린 묶음(TP5104-02 — 올린 직후부터 들고 있다) */
+interface Held {
+  /** 이 묶음을 만든 입력(DDL · 파일 · 대상) — 바뀌면 묶음은 버린다(서버 Discard) */
   sig: string;
   batch: ModelImport;
-  plan: ModelImportPlan;
+  /** null = 올렸지만 계획을 아직 받지 못함 — 같은 입력이면 계획부터 다시(새 묶음 없음) */
+  plan: ModelImportPlan | null;
+  /** 기존 영역 — 미리보기 때 본 작업 버전 · 저장본(WR-09) */
+  pin: Pin | null;
+  /** RV-R03 서버 리버스 점검(201 응답) */
+  reverse: DdlReverseCheck;
 }
+type Planned = Held & { plan: ModelImportPlan };
 interface Done {
   batchId: string;
   result: ModelImportCommitResult;
@@ -87,6 +117,31 @@ interface Done {
   skipped: string[];
   excluded: string[];
   warns: number;
+  reverse: DdlReverseCheck;
+}
+type Api = ReturnType<typeof useApi>;
+const DISCARDABLE: ReadonlySet<ModelImport['status']> = new Set(['reading', 'ready', 'failed']);
+
+/**
+ * 묶음 버리기(TP5104-02) — 서버 응답까지 본다. 낡은 rev(409 CONFLICT_STALE_REVISION)면 묶음을 다시 읽어 최신 rev로 한 번 더,
+ * 이미 버릴 수 없는 상태(반영 · 버림 — 409 CONFLICT_STATE · 404)면 버릴 것이 없다. true = 끝(버림 · 버릴 것 없음), false = 실패.
+ */
+async function discardBatch(api: Api, b: ModelImport, handled: ReturnType<typeof useImportFail>): Promise<boolean> {
+  let rev = b.rev;
+  for (let i = 0; i < 3; i++) {
+    const r = await api.call('modelImportsDiscard', { path: { id: b.id }, headers: { 'If-Match': String(rev) } });
+    if (r.ok) return true;
+    if (handled(r)) return true;
+    if (r.error.code === 'CONFLICT_STALE_REVISION') {
+      const g = await api.call('modelImportsGet', { path: { id: b.id } });
+      if (!g.ok) return false;
+      if (!DISCARDABLE.has(g.data.batch.status)) return true;
+      rev = g.data.batch.rev;
+      continue;
+    }
+    return r.error.code === 'CONFLICT_STATE' || r.status === 404;
+  }
+  return false;
 }
 
 function ImportFlow({ system, reqSys }: { system: System; reqSys: string }) {
@@ -114,6 +169,14 @@ function ImportFlow({ system, reqSys }: { system: System; reqSys: string }) {
   const areaWhy = (a: Area | undefined) => (a ? areaReason(a, canUser(ctx, actor, 'model.edit', { system: a.systemCode })) : '업무 영역 없음');
   const from = areas.find((a) => a.id === fromId) ?? null;
   const firstOk = (from && !areaWhy(from) ? from : null) ?? areas.find((a) => !areaWhy(a)) ?? null;
+  /* ---- 대상 시스템 상태(BH-import-028 · 목업 113 SYS_OFF) — 시스템 목록(사용 중 · 삭제 안 됨만)에 없으면 사용 중지, 서버 409(system_*)가 오면 그 상태 ---- */
+  const sysList = useSystems(true);
+  const [srvOff, setSrvOff] = useState<'off' | 'deleted' | null>(null);
+  const offSt = srvOff ?? (sysList.data && !sysList.data.some((s) => s.code === system.code) ? 'off' : null);
+  const sysOff = offSt ? sysOffText(system.name, offSt) : '';
+  /** 이 화면에서 쓰지 않는 이유(요청 시스템 다름 · 시스템 사용 중지 · 삭제) — [가져오기] · 이력의 [가져오기 취소] 막음 */
+  const sysWhy = reqSys || sysOff;
+  const canManage = canUser(ctx, actor, 'area.manage', { system: system.code });
 
   /* ---- 상태 ---- */
   const [text, setText] = useState('');
@@ -128,28 +191,44 @@ function ImportFlow({ system, reqSys }: { system: System; reqSys: string }) {
   const [areaSel, setAreaSel] = useState<string | null>(null);
   const areaId = areaSel ?? firstOk?.id ?? from?.id ?? areas[0]?.id ?? '';
   const area = areas.find((a) => a.id === areaId);
-  const [planned, setPlanned] = useState<Planned | null>(null);
+  const [held, setHeld] = useState<Held | null>(null);
   const [busy, setBusy] = useState(false);
   const [revPend, setRevPend] = useState<{ phys: string; v: 'revive' | 'new' } | null>(null);
   const [done, setDone] = useState<Done | null>(null);
+  /** 미리보기를 만든 DDL(TP5104-01) — 칸의 글이 이것과 다르면 미리보기는 낡았다 */
+  const [viewSrc, setViewSrc] = useState('');
+  /** 펼친 [파일과 다른 점](BH-import-025) — 물리명 */
+  const [openDiff, setOpenDiff] = useState<ReadonlySet<string>>(() => new Set());
   const readTok = useRef(0);
   const fileRef = useRef<HTMLInputElement>(null);
   const nameRef = useRef<HTMLInputElement>(null);
 
   const dst = (): Dst => (kind === 'new' ? { target: 'new_area', areaName: name.trim() } : { target: 'existing_area', areaId });
   const sigNow = JSON.stringify([text, file, dst()]);
-  const plan = planned && planned.sig === sigNow ? planned.plan : null;
-  // 입력이 바뀌어 계획이 낡으면 서버 묶음을 버린다(아직 버릴 수 있는 것만 — 실패해도 화면은 계속)
+  // 기다리던 응답이 돌아왔을 때 지금 입력 · 대상과 비교한다(TP5104-01)
+  const sigRef = useRef(sigNow);
   useEffect(() => {
-    if (!planned || planned.sig === sigNow) return;
-    const b = planned.batch;
-    setPlanned(null);
-    if (b.status === 'ready' || b.status === 'failed') void api.call('modelImportsDiscard', { path: { id: b.id }, headers: { 'If-Match': String(b.rev) } });
-  }, [sigNow, planned, api]);
+    sigRef.current = sigNow;
+  });
+  const cur = held && held.sig === sigNow ? held : null;
+  const plan = cur?.plan ?? null;
+  const stale = !!view && !fileErr && viewSrc !== text;
+  const drop = (b: ModelImport) => {
+    void discardBatch(api, b, handled).then((ok) => {
+      if (!ok) toast(T.discardFail, 'danger', [{ label: '다시 시도', fn: () => drop(b) }]);
+    });
+  };
+  // 입력이 바뀌어 묶음이 낡으면 서버 묶음을 버린다(TP5104-02 — 서버 응답까지 · 실패하면 안내 + 다시 시도)
+  useEffect(() => {
+    if (!held || held.sig === sigNow) return;
+    setHeld(null);
+    if (DISCARDABLE.has(held.batch.status)) drop(held.batch);
+  });
 
   /* ---- 읽기 ---- */
   const parseNow = (src: string) => {
     setFileErr(null);
+    setViewSrc(src);
     setView(viewOf(parseDdl(src, system.dbms as DdlDialect)));
   };
   const cancelRead = () => {
@@ -199,9 +278,19 @@ function ImportFlow({ system, reqSys }: { system: System; reqSys: string }) {
 
   /* ---- 가져오기 ---- */
   const isNew = kind === 'new';
-  const foot = footOf({ view: fileErr ? null : view, plan, sysOff: reqSys, canImport, isNew, canCreate, areaWhy: isNew ? '' : areaWhy(area) });
+  const foot = footOf({ view: fileErr ? null : view, plan, sysOff: sysWhy, canImport, isNew, canCreate, areaWhy: isNew ? '' : areaWhy(area), stale });
   const goOff = !view || !view.rows.length || !!fileErr || reading || parsing || busy || !canImport || !!foot.why || !foot.n;
-  const finish = (b: ModelImport, p: ModelImportPlan, r: ModelImportCommitResult) => {
+  const moved = (sig: string) => sigRef.current !== sig;
+  /** 서버가 시스템 사용 중지 · 삭제로 거절(409 CONFLICT_STATE system_*) — 그때부터 막는 띠 · 쓰기 막음 */
+  const sysRefused = (err: { code: string; detail?: unknown }): boolean => {
+    const st = sysStateOf(err);
+    if (!st) return false;
+    setSrvOff(st);
+    toast(sysOffText(system.name, st), 'danger');
+    return true;
+  };
+  const finish = (h: Planned, r: ModelImportCommitResult) => {
+    const { batch: b, plan: p } = h;
     const ts = p.plan.tables;
     const nw = b.target === 'new_area';
     setDone({
@@ -212,39 +301,75 @@ function ImportFlow({ system, reqSys }: { system: System; reqSys: string }) {
       skipped: ts.filter((t) => t.action === 'skip').map((t) => t.phys),
       excluded: ts.filter((t) => t.action === 'exclude').map((t) => t.phys),
       warns: p.plan.summary.warns,
+      reverse: h.reverse,
     });
-    setPlanned(null);
+    setHeld(null);
     void qc.invalidateQueries({ queryKey: ['catalog'] });
     setTimeout(() => document.getElementById('xi-done-t')?.focus(), 0);
   };
-  const refetchPlan = async (b: ModelImport, sig: string): Promise<Planned | null> => {
-    const p = await api.call('modelImportsGetPlan', { path: { id: b.id } });
+  /** 계획 받기 — 기다리는 동안 입력 · 대상이 바뀌었으면 그 응답은 버린다(null) */
+  const fetchPlan = async (h: Held): Promise<Planned | null> => {
+    const p = await api.call('modelImportsGetPlan', { path: { id: h.batch.id } });
     if (!p.ok) {
       if (!handled(p, true)) toast(failureSentence('검사 결과를 받지 못했습니다', p.status >= 500 || p.status === 0 ? undefined : p.error), 'danger');
       return null;
     }
-    const next = { sig, batch: b, plan: p.data };
-    setPlanned(next);
+    if (moved(h.sig)) return null;
+    const next = { ...h, plan: p.data };
+    setHeld(next);
     return next;
   };
+  /** WR-09 — 기존 영역은 고정한 작업 버전 · 저장본 그대로일 때만 쓴다. 바뀌었으면 그 묶음은 버리고 다시 검사하게 한다 */
+  const pinHolds = async (h: Held): Promise<boolean> => {
+    if (!h.pin) return true;
+    const fresh = (await areasQ.refetch()).data?.find((a) => a.id === h.pin!.areaId);
+    const w = areaWhy(fresh);
+    if (w) {
+      toast(`${T.locked}(${w}) — 가져오지 않았습니다`, 'danger');
+      return false;
+    }
+    if (samePin(h.pin, pinOf(fresh))) return true;
+    setHeld(null);
+    drop(h.batch);
+    toast(T.pinMoved, 'info');
+    return false;
+  };
   const commit = async (pl: Planned) => {
+    // Commit 직전 — 지금 입력 · 대상이 이 계획을 만든 것과 같고, 기존 영역이면 작업 버전 · 저장본도 그대로일 때만
+    if (moved(pl.sig)) return void toast(T.moved, 'info');
+    if (!(await pinHolds(pl))) return;
+    if (moved(pl.sig)) return void toast(T.moved, 'info');
     const b = pl.batch;
     const r = await api.call('modelImportsCommit', { path: { id: b.id }, body: { planSeq: pl.plan.planSeq }, headers: { 'If-Match': String(b.rev), 'Idempotency-Key': commitIdem.key(`${b.id}:${b.rev}:${pl.plan.planSeq}`) } });
     commitIdem.settle(r);
-    if (r.ok) return finish(b, pl.plan, r.data);
+    if (r.ok) return finish(pl, r.data);
     if (handled(r)) return;
+    if (sysRefused(r.error)) return;
     const c = r.error.code;
     if (c === 'IMPORT_PLAN_CHANGED' || c === 'IMPORT_BLOCKED' || c === 'CONFLICT_STALE_REVISION') {
       const g = await api.call('modelImportsGet', { path: { id: b.id } });
-      if (g.ok) await refetchPlan(g.data.batch, pl.sig);
+      if (g.ok) await fetchPlan({ ...pl, batch: g.data.batch });
       toast(c === 'CONFLICT_STALE_REVISION' ? formatMessage('error.conflict.staleRevision') : '그사이 모델이 바뀌어 추가 · 건너뜀 · 되살릴 대상이 달라졌습니다 — 미리보기를 확인한 뒤 다시 누르세요', 'info');
       return;
     }
     if (!isNew && (r.status === 403 || c === 'LOCK_HELD' || c === 'CONFLICT_STATE')) return void toast(failureSentence(`${T.locked} — 가져오지 않았습니다`, r.error), 'danger');
     toast(failureSentence('가져오지 않았습니다', r.status >= 500 || r.status === 0 ? undefined : r.error), 'danger');
   };
+  /** TP5104-03: 새 영역에 막힌 테이블(needChoice) — ‘빼고 가져오기’(skipBlocked)를 저장하고 새 계획이 ok면 그 계획으로 반영 */
+  const skipBlocked = async (pl: Planned) => {
+    const b = pl.batch;
+    const u = await api.call('modelImportsUpdateChoices', { path: { id: b.id }, body: { choices: { ...b.choices, skipBlocked: true } }, headers: { 'If-Match': String(b.rev) } });
+    if (!u.ok) {
+      if (!handled(u)) toast(failureSentence('오류 테이블을 빼는 선택을 저장하지 못했습니다 — 가져오지 않았습니다', u.status >= 500 || u.status === 0 ? undefined : u.error), 'danger');
+      return;
+    }
+    const nx = await fetchPlan({ ...pl, batch: u.data.batch });
+    if (!nx) return void (moved(pl.sig) ? toast(T.moved, 'info') : undefined);
+    if (nx.plan.commitGate !== 'ok') return void toast(T.recheck, 'info');
+    await commit(nx);
+  };
   const onGo = async () => {
-    if (reqSys) return void toast(reqSys, 'danger');
+    if (sysWhy) return void toast(sysWhy, 'danger');
     if (goOff && !(foot.why && !busy)) return;
     if (isNew && !name.trim()) {
       toast(T.noName, 'danger');
@@ -252,43 +377,75 @@ function ImportFlow({ system, reqSys }: { system: System; reqSys: string }) {
       return;
     }
     if (foot.why) return void toast(foot.why, 'danger');
+    const sig0 = sigNow;
+    const had = cur;
+    // WR-09: 화면이 보인 작업 버전 · 저장본(이미 올린 묶음이 있으면 그때 고정한 것)
+    const seen = isNew ? null : (had?.pin ?? pinOf(area));
     setBusy(true);
     try {
-      // BH-import-018: 다른 탭에서 사용자가 바뀌었으면(같은 세션 쿠키) 가져오지 않는다
+      // BH-import-018: 같은 사용자임이 확인될 때만 쓴다 — 다른 탭에서 바뀌었거나(같은 세션 쿠키) 확인하지 못했으면 가져오지 않는다
       const who = await api.call('authGetMe', {});
-      if (who.ok && who.data.id !== me.id) {
+      if (!who.ok) {
+        if (!handled(who)) toast(T.meFail, 'danger');
+        return;
+      }
+      if (who.data.id !== me.id) {
         toast(`다른 탭에서 사용자가 바뀌었습니다(지금 ${who.data.name}) — 새로고침한 뒤 다시 처리하세요`, 'danger', [{ label: '새로고침', fn: () => window.location.reload() }]);
         return;
       }
+      let pin: Pin | null = null;
       if (!isNew) {
-        // BH-import-017: 실행 순간의 영역 상태로 다시 판정(결재 · 확정 · 보관)
+        // BH-import-017: 실행 순간의 영역 상태로 다시 판정(결재 · 확정 · 보관), WR-09: 본 작업 버전 · 저장본 그대로인지
         const fresh = (await areasQ.refetch()).data?.find((a) => a.id === areaId);
         const w = areaWhy(fresh);
         if (w) return void toast(`${T.locked}(${w}) — 가져오지 않았습니다`, 'danger');
+        pin = pinOf(fresh);
+        if (!samePin(seen, pin)) {
+          if (had) {
+            setHeld(null);
+            drop(had.batch);
+          }
+          return void toast(T.pinMoved, 'info');
+        }
       }
-      if (plan && planned) return void (await commit(planned));
-      const d = dst();
-      const body = { sql: text, dialect: system.dbms as DdlDialect, ...(file !== PASTE_NAME ? { fileName: file.endsWith('.sql') ? file : `${file}.sql` } : {}), ...d };
-      const up = await api.call('modelImportsUploadDdl', { path: { code: system.code }, body, headers: { 'Idempotency-Key': uploadIdem.key(sigNow) } });
-      uploadIdem.settle(up);
-      if (!up.ok) {
-        if (handled(up)) return;
-        if (isNew && up.error.code === 'CONFLICT_DUPLICATE') {
-          toast(failureSentence('이 시스템에 같은 이름의 업무 영역이 있습니다 — 가져오지 않았습니다', up.error), 'danger');
-          nameRef.current?.focus();
+      if (moved(sig0)) return void toast(T.moved, 'info');
+      if (had?.plan) {
+        const pl = { ...had, plan: had.plan };
+        return void (await (pl.plan.commitGate === 'needChoice' ? skipBlocked(pl) : commit(pl)));
+      }
+      // TP5104-02: 올렸지만 계획을 못 받은 묶음이 있으면(같은 입력) 새로 올리지 않고 계획부터
+      let h = had;
+      if (!h) {
+        const d = dst();
+        const body = { sql: text, dialect: system.dbms as DdlDialect, ...(file !== PASTE_NAME ? { fileName: file.endsWith('.sql') ? file : `${file}.sql` } : {}), ...d };
+        const up = await api.call('modelImportsUploadDdl', { path: { code: system.code }, body, headers: { 'Idempotency-Key': uploadIdem.key(sig0) } });
+        uploadIdem.settle(up);
+        if (!up.ok) {
+          if (handled(up)) return;
+          if (sysRefused(up.error)) return;
+          if (isNew && up.error.code === 'CONFLICT_DUPLICATE') {
+            toast(failureSentence('이 시스템에 같은 이름의 업무 영역이 있습니다 — 가져오지 않았습니다', up.error), 'danger');
+            nameRef.current?.focus();
+            return;
+          }
+          toast(failureSentence('가져오지 않았습니다', up.status >= 500 || up.status === 0 ? undefined : up.error), 'danger');
           return;
         }
-        toast(failureSentence('가져오지 않았습니다', up.status >= 500 || up.status === 0 ? undefined : up.error), 'danger');
-        return;
+        const b = up.data.batch;
+        // 서버가 읽지 못한 묶음(failed — DDL_NO_TABLE 등): 서버 오류 줄 첫 문장을 그대로
+        if (b.status !== 'ready') {
+          const e = up.data.ddl.notes.find((x) => x.lv === 'err');
+          return void toast(`가져오지 않았습니다 — ${e ? `${e.line}줄: ${e.msg}` : (b.errorCode ?? '서버가 DDL을 읽지 못했습니다')}`, 'danger');
+        }
+        if (moved(sig0)) {
+          drop(b);
+          return void toast(T.moved, 'info');
+        }
+        h = { sig: sig0, batch: b, plan: null, pin, reverse: up.data.ddl.reverse };
+        setHeld(h);
       }
-      const b = up.data.batch;
-      // 서버가 읽지 못한 묶음(failed — DDL_NO_TABLE 등): 서버 오류 줄 첫 문장을 그대로
-      if (b.status !== 'ready') {
-        const e = up.data.ddl.notes.find((x) => x.lv === 'err');
-        return void toast(`가져오지 않았습니다 — ${e ? `${e.line}줄: ${e.msg}` : (b.errorCode ?? '서버가 DDL을 읽지 못했습니다')}`, 'danger');
-      }
-      const pl = await refetchPlan(b, sigNow);
-      if (!pl) return;
+      const pl = await fetchPlan(h);
+      if (!pl) return void (moved(sig0) ? toast(T.moved, 'info') : undefined);
       const c = planCounts(pl.plan);
       // 건너뜀 · 되살림 · 제외 · 막음이 없으면 바로 반영, 있으면 표에 덧입혀 멈춘다(사용자가 보고 다시 누름)
       if (pl.plan.commitGate === 'ok' && !c.skip && !c.rev && !c.out && !pl.plan.plan.tables.some((t) => t.revive)) return void (await commit(pl));
@@ -298,18 +455,18 @@ function ImportFlow({ system, reqSys }: { system: System; reqSys: string }) {
     }
   };
   const pickRevive = async (phys: string, v: 'revive' | 'new') => {
-    if (!planned || busy) return;
+    if (!cur || busy) return;
     setBusy(true);
     // 고른 값을 바로 보인다 — 서버가 다시 만든 계획이 오면 그 값으로(실패하면 원래대로)
     setRevPend({ phys, v });
     try {
-      const b = planned.batch;
+      const b = cur.batch;
       const u = await api.call('modelImportsUpdateChoices', { path: { id: b.id }, body: { choices: { ...b.choices, revive: { ...b.choices.revive, [phys]: v } } }, headers: { 'If-Match': String(b.rev) } });
       if (!u.ok) {
         if (!handled(u)) toast(failureSentence('선택을 바꾸지 못했습니다', u.status >= 500 ? undefined : u.error), 'danger');
         return;
       }
-      await refetchPlan(u.data.batch, planned.sig);
+      await fetchPlan({ ...cur, batch: u.data.batch });
     } finally {
       setRevPend(null);
       setBusy(false);
@@ -322,6 +479,13 @@ function ImportFlow({ system, reqSys }: { system: System; reqSys: string }) {
   const blocked = plan?.commitGate === 'blocked';
   const revs = (plan?.plan.tables ?? []).filter((t) => t.revive && (t.action === 'revive' || t.action === 'add'));
   const skips = (plan?.plan.tables ?? []).filter((t) => t.action === 'skip');
+  const outs = plan?.commitGate === 'needChoice' ? plan.plan.tables.filter((t) => t.action === 'exclude') : [];
+  const flipDiff = (phys: string) =>
+    setOpenDiff((s) => {
+      const n = new Set(s);
+      if (!n.delete(phys)) n.add(phys);
+      return n;
+    });
   const badge = reading ? { t: '읽는 중', cls: 'badge' } : fileErr ? { t: '파일 읽기 실패', cls: 'badge b-danger' } : view ? view.badge : null;
 
   const header = (
@@ -354,6 +518,21 @@ function ImportFlow({ system, reqSys }: { system: System; reqSys: string }) {
             <div className="grow">
               <b>{reqSys}</b> — 이 주소로는 아무 곳에도 쓰지 않습니다.
             </div>
+          </div>
+        </div>
+      ) : sysOff ? (
+        <div className="pad u-pb-0">
+          <div className="banner danger" id="sys-off" role="alert">
+            <Icon name="warn" />
+            <div className="grow">
+              <b>{sysOff}</b>
+              {canManage ? '' : ' — 되살리기는 Admin이 시스템 설정에서 합니다'}
+            </div>
+            {canManage ? (
+              <Link className="btn sm" to="/settings?tab=sys">
+                시스템 설정에서 되살리기
+              </Link>
+            ) : null}
           </div>
         </div>
       ) : null}
@@ -391,6 +570,7 @@ function ImportFlow({ system, reqSys }: { system: System; reqSys: string }) {
                 setDone(null);
               }}
             />
+            <RevCheck rv={done.reverse} />
             <div className="flex u-gap-8 u-mt-16">
               <button className="btn" id="dd-again" type="button" onClick={() => window.location.assign(`/import?area=${encodeURIComponent(done.result.areaId)}`)}>
                 다른 DDL 가져오기
@@ -497,9 +677,11 @@ function ImportFlow({ system, reqSys }: { system: System; reqSys: string }) {
                   </tr>
                 ) : (
                   <>
-                    {view.rows.map((r) => {
+                    {view.rows.map((r, i) => {
                       const t = byPhys.get(r.phys.toLowerCase());
                       const ck = checkOf(r, t, blocked);
+                      const diff = t?.fileDiff?.items ?? [];
+                      const dOpen = openDiff.has(r.phys);
                       return (
                         <tr key={`${r.phys}:${r.line}`} className={!r.pk && (!t || t.action === 'add' || t.action === 'revive') ? 'row-warning' : ''} data-phys={r.phys}>
                           <td className="mono">{r.phys}</td>
@@ -518,7 +700,22 @@ function ImportFlow({ system, reqSys }: { system: System; reqSys: string }) {
                           <td className="num">{r.fk}</td>
                           <td>
                             <span className={ck.cls}>{ck.t}</span>
-                            {t?.fileDiff?.items.length ? <span className="caption muted"> 파일과 다른 점 {t.fileDiff.items.length}</span> : null}
+                            {/* BH-import-025 · 목업 217: [파일과 다른 점 n]을 누르면 서버 fileDiff 내용을 펼친다, 다른 점이 없으면 ‘파일과 같음’ */}
+                            {diff.length ? (
+                              <>
+                                {' '}
+                                <button className="btn sm ghost" type="button" aria-expanded={dOpen} aria-controls={`dd-df-${i}`} onClick={() => flipDiff(r.phys)}>
+                                  파일과 다른 점 {diff.length}
+                                </button>
+                                <ul className="xi-diff" id={`dd-df-${i}`} hidden={!dOpen}>
+                                  {diff.map((x, k) => (
+                                    <li key={k}>{x}</li>
+                                  ))}
+                                </ul>
+                              </>
+                            ) : t?.action === 'skip' ? (
+                              <span className="caption muted"> 파일과 같음</span>
+                            ) : null}
                           </td>
                         </tr>
                       );
@@ -616,9 +813,18 @@ function ImportFlow({ system, reqSys }: { system: System; reqSys: string }) {
                   </div>
                 </div>
               ) : null}
+              {outs.length ? (
+                <div className="banner warning u-mt-12" id="dd-skip">
+                  <Icon name="warn" />
+                  <div className="grow">
+                    <b>오류로 등록할 수 없는 테이블 {outs.length}개는 빼고 가져옵니다</b> — {outs.map((t) => t.phys).join(', ')}. [가져오기]를 누르면 이 테이블을 뺀다는 선택을 저장한 뒤 나머지만 새 업무 영역으로 가져옵니다. 고친 DDL을 이 영역에
+                    다시 가져오면 남은 것만 더합니다.
+                  </div>
+                </div>
+              ) : null}
               {kind === 'cur' && area ? (
                 <div className="xi-card u-mt-16" id="dd-hist">
-                  <History areaId={area.id} canRole={canImport} sysWhy={reqSys} />
+                  <History areaId={area.id} canRole={canImport} sysWhy={sysWhy} />
                 </div>
               ) : null}
             </div>
@@ -647,5 +853,32 @@ function ImportFlow({ system, reqSys }: { system: System; reqSys: string }) {
         </div>
       </div>
     </>
+  );
+}
+
+/**
+ * RV-R03 리버스 결과 점검(서버 201 응답 ddl.reverse — domain ddlReverseCheck) — 완료 화면. 종류별 수(PK 없음 · 타입 없음 · 타입 매핑 없음 · 표준용어 미매핑)와
+ * 점검 줄(테이블[.컬럼] — 종류), 이름 · 타입은 위 [표준 맞추기]에서 맞춘다(requirements.json RV-R03 — 표준 맞추기 연결).
+ */
+function RevCheck({ rv }: { rv: DdlReverseCheck }) {
+  const shown = rv.items.slice(0, REV_SHOW);
+  return (
+    <div className="xi-card u-mt-16" id="dd-rcheck">
+      <h3 className="xi-h u-fs-14 u-mt-0">리버스 결과 점검</h3>
+      <div className="caption">{revCountsText(rv.counts)}</div>
+      {shown.length ? (
+        <ul className="caption u-m-0 u-lh-22 xi-ul u-mt-8">
+          {shown.map((x, k) => (
+            <li key={k}>{revItemText(x)}</li>
+          ))}
+          {rv.items.length > shown.length ? <li className="muted">외 {rv.items.length - shown.length}건</li> : null}
+        </ul>
+      ) : (
+        <div className="caption muted u-mt-8">점검에 걸린 항목이 없습니다</div>
+      )}
+      <div className="caption muted u-mt-8">
+        이름 · 타입은 [표준 맞추기]에서 확인한 뒤에만 바뀝니다{rv.stdAlign.columns ? ` — 표준 맞추기 대상 컬럼 ${rv.stdAlign.columns}개(테이블 ${rv.stdAlign.tables.length}개)` : ''}.
+      </div>
+    </div>
   );
 }

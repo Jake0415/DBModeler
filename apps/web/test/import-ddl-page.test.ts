@@ -7,8 +7,8 @@ import type { Area, ModelImport } from '@neodb/api-client';
 import { renderApp, type Responder } from './render';
 import { meOf } from './fixtures';
 import { area, fakeCatalog, sys } from './catalogServer';
-import { batchOf, fakeImports, planOf, ptable, sentOp, type FakeImports } from './modelImportServer';
-import { SAMPLE, T } from '../src/pages/import/importDdl';
+import { batchOf, fakeImports, histEntry, planOf, ptable, sentOp, type FakeImports } from './modelImportServer';
+import { SAMPLE, T, sysOffText } from '../src/pages/import/importDdl';
 
 const AREAS: Area[] = [
   area({ id: 'e_hr', name: '인사관리' }),
@@ -17,15 +17,24 @@ const AREAS: Area[] = [
 const P3 = (o: Parameters<typeof ptable>[0][] = [{ phys: 'RQRM_D' }, { phys: 'PRJ_M' }, { phys: 'TMP_LOG' }]) => planOf({ tables: o.map((t) => ptable(t)) });
 
 type DdlAnswer = { status: number; body?: unknown };
-function setup(meId = 'tmod', o: { path?: string; areas?: Area[]; prep?: (f: FakeImports) => void; ddl?: DdlAnswer[]; status?: ModelImport['status'] } = {}) {
+type Reverse = { counts: Record<'no_pk' | 'no_type' | 'std_unmapped' | 'type_unmapped', number>; items: unknown[]; stdAlign: { columns: number; tables: string[] } };
+function setup(meId = 'tmod', o: { path?: string; areas?: Area[]; prep?: (f: FakeImports) => void; ddl?: DdlAnswer[]; status?: ModelImport['status']; reverse?: Reverse; off?: 'ERP' } = {}) {
   const cat = fakeCatalog(meOf(meId), [sys({ code: 'ERP', name: '통합ERP' }), sys({ code: 'RQMS', name: '요구사항관리' })], o.areas ?? AREAS);
+  if (o.off) cat.life[o.off] = { state: 'off', deletedAt: null, deletedByName: null, purgeAt: null };
   const imp = fakeImports(cat.responder);
   imp.plan = P3();
   o.prep?.(imp);
   const ddlSent: Array<{ body: Record<string, unknown>; key: string | null }> = [];
   const queue = [...(o.ddl ?? [])];
+  /** ctl.meFail = 사용자 다시 확인(auth/me) 실패, ctl.planGate = 계획 응답을 이 약속이 풀릴 때까지 붙잡는다 */
+  const ctl: { meFail: boolean; planGate: Promise<void> | null; planWaits: number } = { meFail: false, planGate: null, planWaits: 0 };
   const responder: Responder = async (url, init) => {
     const path = new URL(url, 'http://x').pathname;
+    if (ctl.meFail && path === '/api/v1/auth/me') return { status: 503, body: { code: 'INTERNAL', message: '처리하지 못했습니다. 서버 오류입니다. 잠시 뒤 다시 하세요' } };
+    if (ctl.planGate && /\/model-imports\/[^/]+\/plan$/.test(path)) {
+      ctl.planWaits += 1;
+      await ctl.planGate;
+    }
     if ((init.method ?? 'GET') === 'POST' && /^\/api\/v1\/systems\/[^/]+\/model-imports\/ddl$/.test(path)) {
       const body = JSON.parse(init.body as string) as Record<string, unknown>;
       ddlSent.push({ body, key: new Headers(init.headers).get('idempotency-key') });
@@ -35,12 +44,13 @@ function setup(meId = 'tmod', o: { path?: string; areas?: Area[]; prep?: (f: Fak
       imp.batch = batchOf({ id, kind: 'ddl', status: o.status ?? 'ready', errorCode: o.status === 'failed' ? 'DDL_NO_TABLE' : null, fileName: String(body.fileName ?? 'DDL 붙여넣기.sql'), target: body.target as ModelImport['target'], areaName: (body.areaName as string) ?? null, areaId: (body.areaId as string) ?? null });
       imp.plan = { ...imp.plan, batchId: id };
       const notes = o.status === 'failed' ? [{ line: 1, code: 'DDL_NO_TABLE', lv: 'err', head: 'SELECT', params: {}, msg: 'CREATE TABLE 문을 찾지 못했습니다' }] : [];
-      return { status: 201, body: { batch: imp.batch, ddl: { dialect: 'Oracle', notes, reverse: { counts: { no_pk: 1, no_type: 0, std_unmapped: 0, type_unmapped: 0 }, items: [], stdAlign: { columns: 0, tables: [] } }, stats: { statements: 4, tables: 3, columns: 9, indexes: 0, warnings: 0, errors: 0 } } } };
+      const reverse = o.reverse ?? { counts: { no_pk: 1, no_type: 0, std_unmapped: 0, type_unmapped: 0 }, items: [], stdAlign: { columns: 0, tables: [] } };
+      return { status: 201, body: { batch: imp.batch, ddl: { dialect: 'Oracle', notes, reverse, stats: { statements: 4, tables: 3, columns: 9, indexes: 0, warnings: 0, errors: 0 } } } };
     }
     return imp.responder(url, init);
   };
   const r = renderApp(o.path ?? '/import?system=ERP', responder);
-  return { cat, imp, r, ddlSent };
+  return { cat, imp, r, ddlSent, ctl };
 }
 
 const $ = <E extends HTMLElement = HTMLElement>(sel: string) => document.querySelector<E>(sel);
@@ -326,5 +336,198 @@ describe('DDL 가져오기 화면 — 가져오기 · 완료 · 취소', () => {
     await waitFor(() => expect($('#foot-note')!.textContent).toBe('막는 오류가 있어 가져올 수 없습니다 — 1건'));
     expect(document.querySelector('#prev tr[data-phys="RQRM_D"]')!.textContent).toContain('오류 — 등록 불가');
     expect(goBtn().getAttribute('aria-disabled')).toBe('true');
+  });
+});
+
+describe('DDL 가져오기 화면 — 리뷰 1 수정(TP5104-01 ~ 08)', () => {
+  const STALE = { status: 409, body: { code: 'CONFLICT_STALE_REVISION', message: '저장하지 않았습니다. 그사이 다른 사람이 바꿨습니다. 새로고침한 뒤 다시 하세요' } };
+  const FAIL500 = { status: 500, body: { code: 'INTERNAL', message: '처리하지 못했습니다. 서버 오류입니다. 잠시 뒤 다시 하세요' } };
+
+  it('[TP5104-01] 읽은 뒤 DDL을 고치면 미리보기가 낡음 — [가져오기] 흐리게 + 다시 [읽기] 안내, 누르면 올리지 않음', async () => {
+    const { ddlSent } = setup();
+    await read();
+    await waitFor(() => expect(goBtn().getAttribute('aria-disabled')).toBeNull());
+    fireEvent.change($('#ddl')!, { target: { value: `${SAMPLE}\n-- 고침` } });
+    await waitFor(() => expect(goBtn().getAttribute('aria-disabled')).toBe('true'));
+    expect($('#foot-note')!.textContent).toBe(T.stale);
+    fireEvent.click(goBtn());
+    await waitFor(() => expect(toasts()).toContain(T.stale));
+    expect(ddlSent).toHaveLength(0);
+    fireEvent.click($('#parse')!);
+    await waitFor(() => expect(goBtn().getAttribute('aria-disabled')).toBeNull());
+  });
+
+  it('[TP5104-01] 계획 응답을 기다리는 동안 입력이 바뀌면 그 응답은 버리고 자동 반영하지 않는다(묶음 버림)', async () => {
+    const { imp, ctl } = setup();
+    let open!: () => void;
+    ctl.planGate = new Promise<void>((r) => (open = r));
+    await read();
+    fireEvent.click(goBtn());
+    await waitFor(() => expect(ctl.planWaits).toBe(1));
+    fireEvent.change($('#newname')!, { target: { value: '다른 이름' } });
+    open();
+    await waitFor(() => expect(toasts()).toContain(T.moved));
+    await waitFor(() => expect(sentOp(imp, 'discard')).toHaveLength(1));
+    expect(sentOp(imp, 'commit')).toHaveLength(0);
+    expect($('#xi-done-t')).toBeNull();
+  });
+
+  it('[TP5104-02] 올린 뒤 계획 받기가 실패하면 묶음을 들고 있다가 같은 입력이면 계획부터 다시(새 묶음 없음)', async () => {
+    const { imp, ddlSent } = setup('tmod', { prep: (f) => (f.queue.plan = [FAIL500]) });
+    await read();
+    fireEvent.click(goBtn());
+    await waitFor(() => expect(toasts()).toContain('검사 결과를 받지 못했습니다'));
+    expect(ddlSent).toHaveLength(1);
+    await waitFor(() => expect(goBtn().getAttribute('aria-busy')).toBeNull());
+    fireEvent.click(goBtn());
+    await waitFor(() => expect($('#xi-done-t')?.textContent).toBe('가져왔습니다 — 현행 요구사항 DB v1 작업 중'));
+    expect(ddlSent).toHaveLength(1);
+    expect(sentOp(imp, 'plan')).toHaveLength(2);
+    expect(sentOp(imp, 'commit')).toHaveLength(1);
+  });
+
+  it('[TP5104-02] 버리기는 서버 응답까지 — 낡은 rev(409)면 최신 rev로 다시, 실패하면 안내 + [다시 시도]', async () => {
+    const { imp } = setup('tmod', { prep: (f) => (f.plan = P3([{ phys: 'RQRM_D', action: 'skip' }, { phys: 'PRJ_M' }, { phys: 'TMP_LOG' }])) });
+    await read();
+    fireEvent.click(goBtn());
+    await waitFor(() => expect($('#dd-exist')).not.toBeNull());
+    // 그사이 묶음 rev가 올라갔다(다른 탭) — 첫 버리기는 낡은 rev → 묶음을 다시 읽어 최신 rev로
+    imp.batch!.rev += 1;
+    fireEvent.change($('#ddl')!, { target: { value: `${SAMPLE}\n` } });
+    await waitFor(() => expect(sentOp(imp, 'discard')).toHaveLength(2));
+    const d = sentOp(imp, 'discard');
+    expect(d[1]!.ifMatch).toBe(String(imp.batch!.rev - 1));
+    await waitFor(() => expect(imp.batch!.status).toBe('discarded'));
+    // 버리기 실패 — 안내 + [다시 시도]
+    cleanup();
+    const s2 = setup('tmod', { prep: (f) => (f.plan = P3([{ phys: 'RQRM_D', action: 'skip' }, { phys: 'PRJ_M' }, { phys: 'TMP_LOG' }])) });
+    await read();
+    fireEvent.click(goBtn());
+    await waitFor(() => expect($('#dd-exist')).not.toBeNull());
+    s2.imp.queue.discard = [FAIL500];
+    fireEvent.change($('#ddl')!, { target: { value: `${SAMPLE}\n` } });
+    await waitFor(() => expect(toasts()).toContain(T.discardFail));
+    fireEvent.click(screen.getByRole('button', { name: '다시 시도' }));
+    await waitFor(() => expect(s2.imp.batch!.status).toBe('discarded'));
+    expect(STALE.status).toBe(409);
+  });
+
+  it('[TP5104-03] 새 영역 계획이 needChoice — 뺄 테이블 목록 · 안내, [가져오기] = 선택 저장(skipBlocked) → 새 계획으로 반영', async () => {
+    const tables = () => [ptable({ phys: 'RQRM_D' }), ptable({ phys: 'PRJ_M' }), ptable({ phys: 'TMP_LOG', action: 'exclude' })];
+    const { imp } = setup('tmod', { prep: (f) => (f.plan = planOf({ tables: tables(), gate: 'needChoice', summary: { blocking: 1 } })) });
+    await read();
+    fireEvent.click(goBtn());
+    await waitFor(() => expect($('#dd-skip')?.textContent).toContain('TMP_LOG'));
+    expect(sentOp(imp, 'commit')).toHaveLength(0);
+    expect($('#foot-note')!.textContent).toContain('오류 테이블 1개는 빼고 2개를 추가합니다');
+    expect(goBtn().textContent).toBe('2개 테이블 가져오기');
+    // 선택 저장 뒤 서버 계획 = ok
+    imp.plan = planOf({ tables: tables(), gate: 'ok', summary: { blocking: 1 } });
+    fireEvent.click(goBtn());
+    await waitFor(() => expect($('#xi-done-t')).not.toBeNull());
+    const ch = sentOp(imp, 'choices');
+    expect(ch).toHaveLength(1);
+    expect((ch[0]!.body as { choices: { skipBlocked: boolean } }).choices.skipBlocked).toBe(true);
+    expect(sentOp(imp, 'commit')).toHaveLength(1);
+    expect(sentOp(imp, 'commit')[0]!.body).toEqual({ planSeq: 4 });
+  });
+
+  it('[TP5104-04] 사용자 다시 확인(auth/me)이 실패하면 쓰지 않고 안내', async () => {
+    const { ddlSent, ctl } = setup();
+    await read();
+    await waitFor(() => expect(goBtn().getAttribute('aria-disabled')).toBeNull());
+    ctl.meFail = true;
+    fireEvent.click(goBtn());
+    await waitFor(() => expect(toasts()).toContain(T.meFail));
+    expect(ddlSent).toHaveLength(0);
+  });
+
+  it('[TP5104-05] 미리보기 때 본 작업 버전 · 수정 번호가 쓰기 전에 바뀌면 다시 확인(올리지 · 반영하지 않음)', async () => {
+    const { cat, imp, ddlSent } = setup('tmod', { path: '/import?area=e_hr', prep: (f) => (f.plan = P3([{ phys: 'RQRM_D', action: 'skip' }, { phys: 'PRJ_M' }, { phys: 'TMP_LOG' }])) });
+    await read();
+    await waitFor(() => expect(goBtn().getAttribute('aria-disabled')).toBeNull());
+    // 화면은 v1을 보였는데 그사이 v1 확정 → v2 작업 중
+    cat.areas[0] = { ...cat.areas[0]!, version: { ver: 2, state: 'edit', baseVer: 1, rev: 1, work: null } };
+    fireEvent.click(goBtn());
+    await waitFor(() => expect(toasts()).toContain(T.pinMoved));
+    expect(ddlSent).toHaveLength(0);
+    await waitFor(() => expect(($<HTMLSelectElement>('#dst-area')!.selectedOptions[0]!.textContent ?? '')).toContain('v2'));
+    fireEvent.click(goBtn());
+    await waitFor(() => expect($('#dd-exist')).not.toBeNull());
+    expect(ddlSent).toHaveLength(1);
+    // 계획을 본 뒤 저장본(rev)이 바뀜 → 반영하지 않고 그 묶음은 버린다
+    cat.areas[0] = { ...cat.areas[0]!, version: { ver: 2, state: 'edit', baseVer: 1, rev: 2, work: null } };
+    fireEvent.click(goBtn());
+    await waitFor(() => expect(sentOp(imp, 'discard')).toHaveLength(1));
+    expect(sentOp(imp, 'commit')).toHaveLength(0);
+  });
+
+  it('[TP5104-06][BH-import-028] 사용 중지된 시스템 — 막는 띠 · [가져오기] 토스트만(올리지 않음) · 이력의 [가져오기 취소] 흐리게', async () => {
+    const { ddlSent } = setup('tmod', { path: '/import?area=e_hr', off: 'ERP', prep: (f) => (f.history = [histEntry({ id: 'h1', kind: 'ddl', fileName: 'a.sql' })]) });
+    const banner = await findEl('#sys-off');
+    expect(banner.textContent).toContain(sysOffText('통합ERP', 'off'));
+    await read();
+    expect($('#foot-note')!.textContent).toBe(sysOffText('통합ERP', 'off'));
+    expect(goBtn().getAttribute('aria-disabled')).toBe('true');
+    fireEvent.click(goBtn());
+    await waitFor(() => expect(toasts()).toContain(sysOffText('통합ERP', 'off')));
+    expect(ddlSent).toHaveLength(0);
+    // 가져오기 취소(이력)도 막음 + 이유
+    const undo = await waitFor(() => screen.getByRole('button', { name: '가져오기 취소' }));
+    expect(undo.getAttribute('aria-disabled')).toBe('true');
+    expect($('#ih-why-h1')!.textContent).toContain(sysOffText('통합ERP', 'off'));
+  });
+
+  it('[TP5104-06][BH-import-028] 서버가 시스템 사용 중지 · 삭제(409 CONFLICT_STATE system_*)로 거절하면 그때부터 막는 띠', async () => {
+    const off = { status: 409, body: { code: 'CONFLICT_STATE', message: '가져오지 않았습니다. 시스템이 삭제됐습니다. 관리자에게 문의하세요', detail: { reason: 'system_deleted' } } };
+    const { ddlSent } = setup('tmod', { ddl: [off] });
+    await read();
+    fireEvent.click(goBtn());
+    await waitFor(() => expect($('#sys-off')?.textContent).toContain(sysOffText('통합ERP', 'deleted')));
+    expect(goBtn().getAttribute('aria-disabled')).toBe('true');
+    fireEvent.click(goBtn());
+    await waitFor(() => expect(ddlSent).toHaveLength(1));
+  });
+
+  it('[TP5104-07][BH-import-025] [파일과 다른 점 N]을 누르면 서버 fileDiff 내용이 펼쳐진다', async () => {
+    setup('tmod', { path: '/import?area=e_hr', prep: (f) => (f.plan = P3([{ phys: 'RQRM_D', action: 'skip', fileDiff: { areaId: 'e_hr', entityId: 'e1', items: ['컬럼 수 — 모델 4 · 파일 5', 'REQ_CUST_NM 타입'] } }, { phys: 'PRJ_M', action: 'skip' }, { phys: 'TMP_LOG' }])) });
+    await read();
+    fireEvent.click(goBtn());
+    const btn = await waitFor(() => screen.getByRole('button', { name: '파일과 다른 점 2' }));
+    expect(btn.getAttribute('aria-expanded')).toBe('false');
+    const list = $(`#${btn.getAttribute('aria-controls')!}`)!;
+    expect(list.hidden).toBe(true);
+    fireEvent.click(btn);
+    expect(btn.getAttribute('aria-expanded')).toBe('true');
+    expect(list.hidden).toBe(false);
+    expect(list.textContent).toContain('컬럼 수 — 모델 4 · 파일 5');
+    expect(list.textContent).toContain('REQ_CUST_NM 타입');
+    expect(document.querySelector('#prev tr[data-phys="PRJ_M"]')!.textContent).toContain('파일과 같음');
+  });
+
+  it('[TP5104-08][RV-R03] 서버 리버스 점검(PK 없음 · 타입 없음 · 미매핑)을 완료 화면에 보이고 [표준 맞추기]로 잇는다', async () => {
+    const reverse: Reverse = {
+      counts: { no_pk: 1, no_type: 1, type_unmapped: 1, std_unmapped: 2 },
+      items: [
+        { kind: 'no_pk', table: 'TMP_LOG', column: null, logical: '임시로그', type: null, std: null, line: 13 },
+        { kind: 'no_type', table: 'PRJ_M', column: 'PRJ_NM', logical: '프로젝트명', type: null, std: null, line: 9 },
+        { kind: 'type_unmapped', table: 'TMP_LOG', column: 'LOG_TEXT', logical: '로그내용', type: 'CLOB', std: null, line: 14 },
+        { kind: 'std_unmapped', table: 'RQRM_D', column: 'RQRM_NM', logical: '요구사항명', type: 'VARCHAR2(100)', std: 'comb', line: 3 },
+        { kind: 'std_unmapped', table: 'RQRM_D', column: 'REQ_CUST_NM', logical: '요청고객명', type: 'VARCHAR2(100)', std: 'unreg', line: 4 },
+      ],
+      stdAlign: { columns: 2, tables: ['RQRM_D'] },
+    };
+    setup('tmod', { reverse });
+    await read();
+    fireEvent.click(goBtn());
+    const card = await findEl('#dd-rcheck');
+    expect(card.textContent).toContain('PK 없음 1 · 타입 없음 1 · 타입 매핑 없음 1 · 표준용어 미매핑 2');
+    expect(card.textContent).toContain('TMP_LOG — PK 없음');
+    expect(card.textContent).toContain('PRJ_M.PRJ_NM — 타입 없음');
+    expect(card.textContent).toContain('TMP_LOG.LOG_TEXT — 타입 매핑 없음(CLOB)');
+    expect(card.textContent).toContain('RQRM_D.RQRM_NM — 표준용어 미매핑(조합 가능)');
+    expect(card.textContent).toContain('RQRM_D.REQ_CUST_NM — 표준용어 미매핑(미등록)');
+    expect(card.textContent).toContain('[표준 맞추기]에서 확인한 뒤에만 바뀝니다 — 표준 맞추기 대상 컬럼 2개(테이블 1개)');
+    expect(screen.getByRole('link', { name: '표준 맞추기' }).getAttribute('href')).toBe('/standardize?area=a-new&from=import&imp=ddl-1');
   });
 });
