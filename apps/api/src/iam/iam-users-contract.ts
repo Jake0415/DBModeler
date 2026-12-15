@@ -611,3 +611,69 @@ export const IAM_USERS_OPS = {
     }
   }
 } as const;
+
+/** 조각 components.parameters(ActorId 제외 — schemas.ts ACTOR_ID_PARAM) — x-adds-to 질의 매개변수(관리 요청 목록 · 감사 목록 · 내보내기) */
+export const IAM_USERS_PARAMS = {
+  "AdminRequestTarget": {
+    "name": "target",
+    "in": "query",
+    "required": false,
+    "description": "받는 사람 ID 정확 일치(BH-settings-121 — 계정 패널 역할 변경 요청 띠: kind=role_change&target={id}&status=wait). 보이는 행 규칙은 그대로(거른 뒤 적용)",
+    "schema": {
+      "type": "string",
+      "maxLength": 20
+    },
+    "x-adds-to": [
+      "org.openapi.json#/paths/~1api~1v1~1admin-requests/get"
+    ]
+  },
+  "AdminRequestKind": {
+    "name": "kind",
+    "in": "query",
+    "required": false,
+    "description": "요청 종류 정확 일치(domain ADMIN_REQUEST_KINDS)",
+    "schema": {
+      "type": "string",
+      "enum": [
+        "policy_loosen",
+        "role_grant",
+        "role_widen",
+        "profile",
+        "role_change"
+      ]
+    },
+    "x-adds-to": [
+      "org.openapi.json#/paths/~1api~1v1~1admin-requests/get"
+    ]
+  },
+  "AuditAct": {
+    "name": "act",
+    "in": "query",
+    "required": false,
+    "description": "감사 내용(act) 정확 일치(F-1529 — 화면이 10페이지까지 따라가며 찾던 것을 대신한다). q · kind · period와 함께 AND. 보는 사람 범위(rules auditScopeFilter)는 그대로",
+    "schema": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 200
+    },
+    "x-adds-to": [
+      "openapi.json#/paths/~1api~1v1~1audit~1events/get",
+      "openapi.json#/paths/~1api~1v1~1audit~1events~1export/get"
+    ]
+  },
+  "AuditTarget": {
+    "name": "target",
+    "in": "query",
+    "required": false,
+    "description": "감사 대상(target) 정확 일치(F-1529). 대소문자 · 공백을 바꾸지 않고 그대로 비교",
+    "schema": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 500
+    },
+    "x-adds-to": [
+      "openapi.json#/paths/~1api~1v1~1audit~1events/get",
+      "openapi.json#/paths/~1api~1v1~1audit~1events~1export/get"
+    ]
+  }
+} as const;

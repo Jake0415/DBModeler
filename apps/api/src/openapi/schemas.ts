@@ -346,6 +346,12 @@ export const SCHEMAS = {
   ...MAIL_SCHEMAS,
   // ---- 계정 삭제 · 인증 방식 변경 · 담당 시스템 꼬리표 · 결재 공백(T-P5-002) — 계약 조각 iam-users.openapi.json 그대로(x-adds-to 칸은 위 UserItem · 등록 · 수정 · 결과에)
   ...IAM_USERS_SCHEMAS,
+  // T-P5-002 — iam-users 조각 CandidateMine(x-adds-to candidates Candidate, 필수 — 목록 · 등록 응답 행): 본인 참여(F-1531)
+  Candidate: {
+    ...CANDIDATES_SCHEMAS.Candidate,
+    required: [...CANDIDATES_SCHEMAS.Candidate.required, ...U_ADD.CandidateMine.required],
+    properties: { ...CANDIDATES_SCHEMAS.Candidate.properties, ...U_ADD.CandidateMine.properties },
+  },
   // ---- 홈 집계(T-P5-002) — 계약 조각 home.openapi.json 그대로
   ...HOME_SCHEMAS,
 } as const;

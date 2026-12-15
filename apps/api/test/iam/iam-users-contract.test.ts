@@ -3,7 +3,7 @@ import { readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { beforeAll, describe, expect, it } from 'vitest';
 import { buildOpenApiDocument } from '../../src/openapi/document.js';
-import { IAM_USERS_OPS, IAM_USERS_SCHEMAS } from '../../src/iam/iam-users-contract.js';
+import { IAM_USERS_OPS, IAM_USERS_PARAMS, IAM_USERS_SCHEMAS } from '../../src/iam/iam-users-contract.js';
 import { HOME_OPS, HOME_SCHEMAS } from '../../src/home/home-contract.js';
 
 /*
@@ -86,10 +86,25 @@ describe('[T-P5-002] iam-users · home 계약 조각 ↔ 앱 OpenAPI 문서', ()
     expect(comps(doc).schemas.UpdateUserResult!.required as string[]).toContain('roleRequestDone');
   });
 
+  it('[BH-settings-121][BH-settings-122][F-1529][F-1531] x-adds-to — 관리 요청 목록 kind · target, 거절 본문 anyOf, 감사 목록 · 내보내기 act · target, Candidate.mine(필수)', () => {
+    const fp = comps(iam).parameters!;
+    const strip = (p: Json) => { const { 'x-adds-to': _x, ...rest } = p; return { name: rest.name, in: rest.in, required: rest.required ?? false, schema: rest.schema }; };
+    const q = (path: string) => params(doc, paths(doc)[path]!.get!);
+    for (const k of ['AdminRequestTarget', 'AdminRequestKind']) expect(q('/api/v1/admin-requests'), k).toContainEqual(strip(fp[k]!));
+    for (const path of ['/api/v1/audit/events', '/api/v1/audit/events/export']) for (const k of ['AuditAct', 'AuditTarget']) expect(q(path), `${path} ${k}`).toContainEqual(strip(fp[k]!));
+    const rej = body(paths(doc)['/api/v1/admin-requests/{id}/reject']!.post!) as Json;
+    expect(rej).toEqual({ anyOf: [{ $ref: '#/components/schemas/AdminRequestRejectBody' }, { $ref: '#/components/schemas/RoleChangeRejectBody' }] });
+    expect(comps(doc).schemas.RoleChangeRejectBody).toEqual(comps(iam).schemas.RoleChangeRejectBody);
+    expect(prop('Candidate', 'mine')).toEqual((comps(iam).schemas.CandidateMine!.properties as Json).mine);
+    expect(comps(doc).schemas.Candidate!.required as string[]).toContain('mine');
+    expect((comps(doc).schemas.CandidateDetail!.properties as Json).mine).toBeUndefined();
+  });
+
   it('앱 계약 사본(iam-users-contract.ts · home-contract.ts)이 조각과 같다 — 스키마(ApiError 제외) · operation 요약 · 설명 · x-errors', () => {
     for (const [frag, schemas, ops] of [[iam, IAM_USERS_SCHEMAS, IAM_USERS_OPS], [home, HOME_SCHEMAS, HOME_OPS]] as const) {
       const { ApiError: _drop, ...want } = comps(frag).schemas;
       expect(schemas).toEqual(want);
+      if (frag === iam) { const { ActorId: _a, ...p } = comps(iam).parameters!; expect(IAM_USERS_PARAMS).toEqual(p); }
       for (const o of opsOf(frag)) {
         const c = (ops as Record<string, { path: string; method: string; summary: string; description: string; perm: unknown; errors: unknown }>)[String(o.op.operationId)];
         expect(c, String(o.op.operationId)).toBeDefined();

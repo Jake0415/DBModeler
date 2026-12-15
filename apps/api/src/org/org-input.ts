@@ -63,6 +63,23 @@ export function parseRejectBody(body: unknown): string {
   return why;
 }
 
+/** 역할 변경 요청(role_change) 거절 본문(BH-settings-122 · iam-users 조각 RoleChangeRejectBody) — why 선택(없거나 빈 글이면 빈 글), 1000자 초과 400 */
+export function parseRoleChangeRejectBody(body: unknown): string {
+  if (body === undefined || body === null) return '';
+  if (!isObj(body) || !Object.keys(body).every((k) => k === 'why')) throw malformed();
+  if (body.why !== undefined && typeof body.why !== 'string') throw fail('VALIDATION_FORMAT', { label: '거절 사유' }, { field: 'why' });
+  const why = typeof body.why === 'string' ? body.why.trim() : '';
+  if (why.length > 1000) throw fail('VALIDATION_FORMAT', { label: '거절 사유' }, { field: 'why' });
+  return why;
+}
+
+/** 관리 요청 목록 target(받는 사람 ID 정확 일치 · 20자까지 — iam-users 조각 AdminRequestTarget). 없으면 null */
+export function parseTargetQuery(v: unknown): string | null {
+  if (v === undefined) return null;
+  if (typeof v !== 'string' || v.length > 20) throw fail('VALIDATION_FORMAT', { label: 'target' }, { field: 'target' });
+  return v;
+}
+
 /** 사업 기간 변경 — 본문 { to } */
 export function parseProjectUpdate(body: unknown): { to: string } {
   if (!isObj(body) || !Object.keys(body).every((k) => k === 'to')) throw malformed();

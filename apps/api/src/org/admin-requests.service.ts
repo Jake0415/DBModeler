@@ -1,7 +1,7 @@
 import { Injectable } from '@nestjs/common';
 import { and, desc, eq, inArray, isNull, sql } from 'drizzle-orm';
 import { replaceUserAreas, schema, type DbTx } from '@neodb/db';
-import { ADMIN_REQUEST_DENY_TEXT, APPR_REVIEW_STEPS, ROLE_NAME, parseProfileRequest, parseRoleChangeRequest, roleChangeLabel, roleChangeTitle, type RoleChangeValues, type Actor, type ApprovalDoc, type AuditValues, type OrgPolicy, type Role } from '@neodb/domain';
+import { ADMIN_REQUEST_DENY_TEXT, ADMIN_REQUEST_KINDS, APPR_REVIEW_STEPS, ROLE_CHANGE_REJECT_AUDIT_ACT, ROLE_NAME, roleChangeRejectedTitle, parseProfileRequest, parseRoleChangeRequest, roleChangeLabel, roleChangeTitle, type RoleChangeValues, type Actor, type ApprovalDoc, type AuditValues, type OrgPolicy, type Role } from '@neodb/domain';
 import {
   adminConfirmDeny,
   adminConfirmersOf,
@@ -32,7 +32,7 @@ import { InjectDb, type Db } from '../common/db.provider.js';
 import { AppError, fail } from '../common/errors.js';
 import { IAM_USERS_LOCK_KEY } from '../iam/users.service.js';
 import { gateAfterChange } from '../iam/user-rules.js';
-import { isUuid, pageCursor, parseEnumQuery, parsePage, parseRejectBody, parseRev, parseRoleImpact } from './org-input.js';
+import { isUuid, pageCursor, parseEnumQuery, parsePage, parseRejectBody, parseRev, parseRoleChangeRejectBody, parseRoleImpact, parseTargetQuery } from './org-input.js';
 import {
   AR,
   adminRequestHref,
@@ -92,6 +92,8 @@ export async function systemGone(q: Q, r: Pick<AdminRequestRow, 'after'>): Promi
   return codes.some((c) => !have.has(c));
 }
 
+/** 사유 없이 거절한 역할 변경 요청의 reject_why(DB 제약 admin_requests_reject_ck 때문 — 위 decide 참고) */
+export const ROLE_CHANGE_REJECT_NO_WHY = '(사유 없음)';
 const ACTION: Record<AdminRequestActionR, string> = { confirm: '확인', reject: '거절', withdraw: '취소', expire: '자동 취소' };
 
 /**
@@ -132,11 +134,17 @@ export class AdminRequestsService {
   // ---- 목록 · 상세
 
   async list(actor: Actor, raw: Record<string, unknown>) {
-    const status = parseEnumQuery(raw.status, 'status', ['wait', 'done', 'all'] as const, 'all');
-    const { limit, offset } = parsePage(raw);
+    const { kind: rawKind, target: rawTarget, ...rest } = raw;
+    const status = parseEnumQuery(rest.status, 'status', ['wait', 'done', 'all'] as const, 'all');
+    // kind · target 정확 일치(BH-settings-121 · iam-users 조각 AdminRequestKind · AdminRequestTarget) — 보이는 행 규칙을 거친 뒤 적용
+    const kind = parseEnumQuery(rawKind, 'kind', [...ADMIN_REQUEST_KINDS, ''] as const, '');
+    const target = parseTargetQuery(rawTarget);
+    const { limit, offset } = parsePage(rest);
     const { ctx, me } = await this.fresh(this.db, actor, null, ['admin.confirm', 'users', 'settings'], '관리 변경 확인 요청을 보');
     const now = Date.now();
-    const all = (await this.db.select().from(AR).orderBy(desc(AR.createdAt), desc(AR.id))).filter((r) => canSeeAdminRequest(ctx, me, r, now));
+    const all = (await this.db.select().from(AR).orderBy(desc(AR.createdAt), desc(AR.id)))
+      .filter((r) => canSeeAdminRequest(ctx, me, r, now))
+      .filter((r) => (!kind || r.kind === kind) && (target === null || r.target === target));
     const wait = all.filter((r) => shownStatus(r, now) === 'wait');
     const done = all.filter((r) => shownStatus(r, now) !== 'wait');
     const rows = status === 'wait' ? wait : status === 'done' ? done : [...wait, ...done];
@@ -165,9 +173,11 @@ export class AdminRequestsService {
     return this.decide(actor, id, ifMatch, 'confirm', null, origin);
   }
 
+  /** 거절 — 본문 검사는 요청 종류별(iam-users 조각 AdminRequestRejectByKind): role_change = why 선택(없으면 빈 글), 그 밖 = why 필수 */
   async reject(actor: Actor, id: string, ifMatch: string | undefined, body: unknown, origin: OrgOrigin) {
     const rev = parseRev(ifMatch);
-    const why = parseRejectBody(body);
+    const [k] = isUuid(id) ? await this.db.select({ kind: AR.kind }).from(AR).where(eq(AR.id, id.toLowerCase())) : [];
+    const why = k?.kind === 'role_change' ? parseRoleChangeRejectBody(body) : parseRejectBody(body);
     return this.decide(actor, id, String(rev), 'reject', why, origin);
   }
 
@@ -241,7 +251,17 @@ export class AdminRequestsService {
       }
       if (!next.ok) throw orgConflict(next.error, verb);
       if (next.to === 'ok') await this.apply(tx, r, me, policy, origin);
-      const row = await done(next.to, me.id, next.to === 'no' ? why : null);
+      // 역할 변경 요청은 사유 없이 거절할 수 있다(계약 RoleChangeRejectBody) — 그러나 DB 제약 admin_requests_reject_ck(거절이면 reject_why 1자 이상)가 있어
+      // 빈 사유는 ‘(사유 없음)’으로 저장한다(계약 ‘빈 글로 저장’과 다름 — T-P5-002 보고 · 조정자 판단). 감사 · 알림에는 사유를 넣지 않는다
+      const row = await done(next.to, me.id, next.to === 'no' ? (why || (isRc ? ROLE_CHANGE_REJECT_NO_WHY : why)) : null);
+      if (next.to === 'no' && isRc) {
+        // 역할 변경 요청 거절(BH-settings-122 · iam-users 조각 AdminRequestRejectByKind) — 감사 ‘역할 요청 거절’ · target 받는 사람 이름 · why 요청 라벨(+ 사유), 본인 알림 제목 domain roleChangeRejectedTitle
+        const label = roleChangeLabel(r.after as unknown as RoleChangeValues, Object.fromEntries((await this.liveSystems(tx)).map((s) => [s.code, s.name])));
+        const who = (await namesOf(tx, [r.target])).get(r.target ?? '') ?? r.target ?? '';
+        await orgAudit(tx, me, origin, { act: ROLE_CHANGE_REJECT_AUDIT_ACT, target: who, why: [label, why].filter(Boolean).join(' · '), before: r.before as AuditValues, after: r.after as AuditValues }, verb);
+        await orgNotify(tx, ctx, `admin-req:${r.id}:no`, [r.requester], 'res', roleChangeRejectedTitle(label), why ? `${r.title} · ${why}` : r.title, '/mypage');
+        return { request: (await this.dto(tx, [row], ctx, me))[0]!, applied: false };
+      }
       await orgAudit(tx, me, origin, { ...adminDecisionAudit(r, next.to === 'ok' || next.to === 'no' ? next.to : 'withdrawn', why, await curName()), before: r.before as AuditValues, after: r.after as AuditValues }, verb);
       if (next.to === 'ok' || next.to === 'no') {
         const to = [r.requester, ...(r.target ? [r.target] : [])];
