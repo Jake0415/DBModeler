@@ -1675,3 +1675,5 @@
 | F-1674 | [TP5214-02] apps/collab/src/batch/run.ts:110 — F-1668 원본 조회 기한을 타이머에만 맡김. 조회마다 · 반환 직전에 남은 기한 · 종료 신호를 다시 확인. | 중간 | 공동 편집 | P6 |
 | F-1675 | [TP5214-03] apps/api/test/integration/p5-209-dbcat-c3.test.ts:158 — F-1662 시험이 300ms 안에 API가 행 잠금 대기에 들어간다고 가정(순서 바뀌면 교착 희생자가 바뀌어 불안정). pg_locks로 API 대기를 확인한 뒤 교착 유도. | 중간 | BE | P6 |
 | F-1676 | [TP5214-04] packages/api-client/contract/fragments/dbcat.openapi.json:6 — 설명 · ModelImport.kind 설명이 옛 operationId `dbcatImport`를 가리킴 → `dbcatImportSnapshot`. | 낮음 | 계약 | P6 |
+| F-1677 | [TP5212-11] e2e/scenarios/s29-dbcat-c3.spec.ts:252 — 컬럼 비교 반복문이 컬럼 행이 모두 빠지면 0회 실행. DDL 판에서 추가된 ERP.CD_M.CD_NM 행을 직접 단언(BH-db-catalog-022). | 중간 | 역할 시나리오 QA | 216 뒤 212 fixme 풀 때 함께 |
+| F-1678 | [속도] 215 · 214 병합 G4에서 apps/web/test/shell-p3-705-ui.test.ts BH-_shell-043 · 044 · 052(단축키 창 한 글자 단축키 체크) 1건 실패 — 단독 재실행 16/16 통과, 부하 때 불안정. F-1671과 함께. | 낮음 | FE | P6 |
