@@ -1591,3 +1591,5 @@
 | F-1590 | [TP5001-09] packages/domain/test/work-state.test.ts:23 — 풀기 버튼 블록이 첫 줄바꿈에서 끝나 같은 분기 안에서 pushAudit를 다음 줄로 옮기기만 해도 실패(블록 표지가 너무 강함) | 중간 | 계약 | P5 G6 |
 | F-1591 | [TP5205-12] apps/web/test/db-catalog-page.test.ts:667 · 726 — 새 BH-040 · 037 태그 시험이 사용 중지 · 삭제 시스템의 쓰기 차단과 원천 변경을 단언하지 않음. 단언 보강 또는 태그 정리(D-094 §6) | 중간 | FE | T-P5-205 후속 |
 | F-1592 | [TP5205-13] apps/web/test/db-catalog-parse.test.ts:16 — [BH-db-catalog-034] 태그가 개별 it 제목에 없음(추적 규칙 00-orchestration-plan:292). it 제목에 태그 | 중간 | FE | T-P5-205 후속 |
+| F-1593 | [TP5203-14] apps/api/src/dbcat/dbcat-files.ts:133 — 전각 공백만 있는 줄을 API · worker 계수기가 데이터 행으로 셈(파서는 빈 줄). 계수기 공백 판정을 파서와 맞춤 | 중간 | BE | T-P5-204 |
+| F-1594 | [T-P5-203 수정 2 보고] DB 카탈로그 파일 키 접두 dbcat/ — 인프라 문서 03 §6.2(uploads/만 적음)에 반영 | 낮음 | 조정자 · 인프라 문서 | P5 G6 |
