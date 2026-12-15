@@ -2,7 +2,7 @@
  * DB 카탈로그(SC-50) 화면 규칙 — 목업 docs/ux/mockups/db-catalog.html · assets/dbcat.js의 문구 · 판정을 순수 함수로.
  * 권한 · 쓰기 판정은 rules canUser · domain dbcatWriteGate가 하고, 여기는 그 결과를 화면 글로 바꾼다.
  */
-import { dbcatWriteGate, type DbcatSysState } from '@neodb/domain';
+import { dbcatExCheck, dbcatWriteGate, type DbcatSysState } from '@neodb/domain';
 import type { DbcatDiff, DbcatEnv, DbcatExRules, DbcatGate, DbcatMethod, DbcatSnapshot, DbcatSource, DbcatTableFilter, DbcatTableType, DbcatCons } from './port';
 
 /* ---------- 문구(목업 그대로) ---------- */
@@ -202,7 +202,9 @@ export const MATCH_BASIS_LINE = '짝 = 물리 테이블명 · 컬럼명(대소�
 export const CONF_LINE =
   '실제 컬럼명을 사용 중인 표준 사전(공통 + 기관)에 대어 판정합니다 — 이름이 표준 용어의 영문약어와 같고 타입 · 길이가 그 용어 도메인과 같으면 ‘표준’. 공통표준 기준은 공통 용어로 표준인 컬럼만 셉니다. 모델이 없어도 판만으로 진단합니다.';
 export const CONF_EX_LINE = '제외 규칙은 모델 비교와 같습니다(테이블 패턴 · 시스템 컬럼 · 뷰).';
-export const TERM_CAND = '단어는 모두 표준 — 용어로 신청할 후보';
+/** DB에만 있는 테이블(영역 미배정) 행 — 다음 단계 안내(05-c2 §7 · 목업 C2판 drawMatch, BH-db-catalog-046) */
+export const DBONLY_NEXT = '모델로 가져오기는 다음 단계(C3)';
+export const TERM_CAND ='단어는 모두 표준 — 용어로 신청할 후보';
 /** 한 화면에 그리는 행 상한(목업 — 나머지는 내려받기) */
 export const ROW_CAP = 500;
 /** 내려받기 파일 이름(서버 Content-Disposition이 없을 때 — 계약 dbcatFileName과 같은 꼴) */
@@ -227,10 +229,23 @@ export function filterConf<T extends { st: string; t: string; c: string; cm: str
 }
 /** 제외 규칙 입력(쉼표 글) → 목록 */
 export const splitList = (v: string): string[] => v.split(',');
-/** 제외 규칙이 바뀌었나 — 공백 · 대소문자 · 중복을 다듬어 비교(목업 nz) */
+/** 제외 규칙이 바뀌었나 — 공백 · 대소문자 · 중복을 다듬어 항목별로 비교(목업 nz, TP5206-01: 글로 이어 붙여 비교하지 않는다) */
 export function exChanged(a: { tables: readonly string[]; cols: readonly string[]; views: boolean }, b: DbcatExRules): boolean {
-  const nz = (x: readonly string[]) => [...new Set(x.map((s) => String(s).trim().toUpperCase()).filter(Boolean))].join('|');
-  return nz(a.tables) !== nz(b.tables) || nz(a.cols) !== nz(b.cols) || a.views !== b.views;
+  const nz = (x: readonly string[]) => [...new Set(x.map((s) => String(s).trim().toUpperCase()).filter(Boolean))];
+  const same = (x: readonly string[], y: readonly string[]) => {
+    const p = nz(x), q = nz(y);
+    return p.length === q.length && p.every((v, i) => v === q[i]);
+  };
+  return !same(a.tables, b.tables) || !same(a.cols, b.cols) || a.views !== b.views;
+}
+/** 제외 규칙 저장 계획(C2X-11) — 먼저 글자 규칙 검사(금지 문자 거절 안내) → 다듬은 배열을 항목별로 비교 */
+export function exPlan(
+  a: { tables: readonly string[]; cols: readonly string[]; views: boolean },
+  b: DbcatExRules,
+): { ok: false; why: string } | { ok: true; changed: boolean; ex: DbcatExRules } {
+  const c = dbcatExCheck(a);
+  if (!c.ok) return { ok: false, why: c.why };
+  return { ok: true, changed: exChanged(c.ex, b), ex: c.ex };
 }
 export const EX_SAVED = '비교 제외 규칙을 바꿨습니다 — 감사 로그에 남았습니다';
 export const BOTH_SAVED = '원천과 비교 제외 규칙을 저장했습니다 — 감사 로그에 남았습니다';

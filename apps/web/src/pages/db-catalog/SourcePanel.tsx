@@ -6,7 +6,7 @@
  * 스키마 · 상태를 저장한 뒤 따로 저장한다(dbcatSaveExclusions — 감사 ‘DB 카탈로그 비교 제외 규칙 변경’, BH-db-catalog-055).
  */
 import { useEffect, useRef, useState } from 'react';
-import { dbcatCheckSchemas, dbcatExCheck } from '@neodb/domain';
+import { dbcatCheckSchemas } from '@neodb/domain';
 import { useApi, useMeData } from '../../context';
 import { newIdemKey } from '../../lib/idempotency';
 import { checkUser, staleUserText, USER_UNKNOWN } from '../../session/userCheck';
@@ -16,7 +16,7 @@ import { useToast } from '../../shell/Toast';
 import type { OnFail } from './parts';
 import { dbcatPort, type DbcatEnv, type DbcatSource, type DbcatSourceList, type DbcatSourceStatus } from './port';
 import { writeFailText } from './queries';
-import { ALL_ENVS, BOTH_SAVED, EX_SAVED, exChanged, freeEnvs, splitList, splitSchemas } from './rules';
+import { ALL_ENVS, BOTH_SAVED, EX_SAVED, exPlan, freeEnvs, splitList, splitSchemas } from './rules';
 
 export function SourcePanel(p: {
   code: string;
@@ -61,10 +61,11 @@ export function SourcePanel(p: {
     if (!c.ok) return setErr(c.why);
     if (!s && !env) return void toast(ALL_ENVS, 'info');
     // C2: 제외 규칙이 바뀌었으면 저장하기 전에 둘 다 검사(C2X-11) — 패턴 글자 규칙 어긋나면 폼 오류
-    const exIn = { tables: splitList(ext), cols: splitList(exc), views: exv };
-    const exCh = !!s && exChanged(exIn, s.ex);
-    const ex0 = exCh ? dbcatExCheck(exIn) : null;
-    if (ex0 && !ex0.ok) return setErr(ex0.why);
+    // 검사 먼저(TP5206-01) — 금지 문자가 든 패턴은 바뀜 판정 전에 거절하고, 다듬은 배열을 항목별로 비교
+    const plan = s ? exPlan({ tables: splitList(ext), cols: splitList(exc), views: exv }, s.ex) : null;
+    if (plan && !plan.ok) return setErr(plan.why);
+    const exCh = !!plan?.ok && plan.changed;
+    const ex0 = plan?.ok && plan.changed ? plan : null;
     setErr('');
     busy.current = true;
     try {

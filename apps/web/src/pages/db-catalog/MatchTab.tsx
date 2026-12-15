@@ -12,7 +12,7 @@ import { Icon } from '../../shell/icons';
 import { Reason } from '../../shell/Reason';
 import { useToast } from '../../shell/Toast';
 import { ReadFail } from './HistTab';
-import { Next, type OnFail } from './parts';
+import { Denied, isDenied, Next, type OnFail } from './parts';
 import { dbcatPort, type DbcatSnapshot, type DbcatSource } from './port';
 import { DBCAT_KEY, DbcatError, useSnaps, writeFailText } from './queries';
 import {
@@ -22,6 +22,7 @@ import {
   CONF_CSV_TOAST,
   CONF_EX_LINE,
   CONF_LINE,
+  DBONLY_NEXT,
   EX_BY_ADMIN,
   MATCH_BASIS_LINE,
   MATCH_CSV_TOAST,
@@ -125,7 +126,8 @@ function SearchBox(p: { id: string; value: string; label: string; onCommit: (v: 
 }
 
 /** 내려받기 — 서버 파일 이름(Content-Disposition) → 없으면 계약 꼴. 실패는 서버 응답대로 */
-function useDownload(onFail: OnFail) {
+/** 내려받기 — 실패는 서버 응답대로 알림. 403(권한 회수)이면 결과도 다시 받아 접근 거부면 전용 안내로 바뀐다(onDenied, TP5206-02) */
+function useDownload(onFail: OnFail, onDenied: () => void) {
   const toast = useToast();
   const busy = useRef(false);
   return async (run: () => ReturnType<typeof dbcatPort.dbcatExportMatch>, name: string, done: string) => {
@@ -136,6 +138,7 @@ function useDownload(onFail: OnFail) {
       if (!r.ok) {
         if (onFail(r.status, r.error)) return;
         toast(writeFailText('내려받기를', r.status, r.error as never), 'danger');
+        if (r.status === 403) onDenied();
         return;
       }
       saveBlob(r.data, r.fileName ?? name);
@@ -174,7 +177,8 @@ export function MatchTab(p: { src: DbcatSource; url: UrlState; setUrl: SetUrl; o
       return r.data;
     },
   });
-  const download = useDownload(p.onFail);
+  const download = useDownload(p.onFail, () => void q.refetch());
+  if (isDenied(snaps.error) || isDenied(q.error)) return <Denied />;
   if (snaps.error) return <ReadFail what="판 목록" error={snaps.error} onRetry={() => void snaps.refetch()} />;
   if (!L) return <div className="pad" aria-busy="true" />;
   if (!L.length) return <NoSnap onGoCollect={p.onGoCollect} />;
@@ -351,12 +355,16 @@ export function MatchTab(p: { src: DbcatSource; url: UrlState; setUrl: SetUrl; o
                     <td className="caption it">
                       {r.kind === 'ex'
                         ? (r.why ?? '')
-                        : r.items.map((x, i) => (
-                            <span key={x}>
-                              {i > 0 && ' '}
-                              <span className="badge b-warning">{x}</span>
-                            </span>
-                          ))}
+                        : r.items.length
+                          ? r.items.map((x, i) => (
+                              <span key={x}>
+                                {i > 0 && ' '}
+                                <span className="badge b-warning">{x}</span>
+                              </span>
+                            ))
+                          : r.kind === 'db' && !r.area
+                            ? DBONLY_NEXT
+                            : ''}
                     </td>
                   </tr>
                 ))
@@ -398,7 +406,8 @@ export function ConformTab(p: { src: DbcatSource; url: UrlState; setUrl: SetUrl;
       return r.data;
     },
   });
-  const download = useDownload(p.onFail);
+  const download = useDownload(p.onFail, () => void q.refetch());
+  if (isDenied(snaps.error) || isDenied(q.error)) return <Denied />;
   if (snaps.error) return <ReadFail what="판 목록" error={snaps.error} onRetry={() => void snaps.refetch()} />;
   if (!L) return <div className="pad" aria-busy="true" />;
   if (!L.length) return <NoSnap onGoCollect={p.onGoCollect} />;

@@ -5,7 +5,7 @@ import { randomUUID } from 'node:crypto';
 import { readFile } from 'node:fs/promises';
 import type { APIRequestContext, Page } from '@playwright/test';
 import { test } from '../fixtures/account-auth';
-import { startFixedCollab } from '../fixtures/area-admin-data';
+import { startFixedCollab, submitArea } from '../fixtures/area-admin-data';
 import { acct, apiLogin, expect, gotoIdle, ok, toastWith } from '../fixtures/p3cov-data';
 import { resetScenarioBeforeAll } from '../fixtures/scenario-db';
 import { stopCollab, type CollabHandle } from '../scenarios/collab-server';
@@ -29,11 +29,11 @@ async function meId(c: APIRequestContext): Promise<string> {
   return (await ok<{ id: string }>(await c.get('/api/v1/auth/me'), '나')).id;
 }
 /** 원천(운영 · ERP)을 Admin API로 만들고 판 하나를 CSV로 저장 */
-async function buildSnap(adm: APIRequestContext): Promise<{ src: string; snap: string }> {
+async function buildSnap(adm: APIRequestContext, env = '운영', schemas = [SCH], files = C2_FILES()): Promise<{ src: string; snap: string }> {
   const actor = await meId(adm);
-  const s = await ok<{ id: string }>(await adm.post(`/api/v1/systems/${SYS}/dbcat/sources`, { headers: { 'idempotency-key': randomUUID(), 'x-neodb-actor': actor }, data: { env: '운영', schemas: [SCH] } }), '원천 만들기');
+  const s = await ok<{ id: string }>(await adm.post(`/api/v1/systems/${SYS}/dbcat/sources`, { headers: { 'idempotency-key': randomUUID(), 'x-neodb-actor': actor }, data: { env, schemas } }), '원천 만들기');
   const fd = new FormData();
-  for (const f of C2_FILES()) fd.append('files', new Blob([Buffer.from(f.text, 'utf8')], { type: 'text/csv' }), f.name);
+  for (const f of files) fd.append('files', new Blob([Buffer.from(f.text, 'utf8')], { type: 'text/csv' }), f.name);
   let pv = await ok<{ id: string; fingerprint: string; status: string }>(await adm.post(`/api/v1/dbcat/sources/${s.id}/previews`, { headers: { 'idempotency-key': randomUUID(), 'x-neodb-actor': actor }, multipart: fd }), '미리보기');
   for (let i = 0; pv.status === 'reading' && i < 50; i++) {
     await new Promise((r) => setTimeout(r, 200));
@@ -95,6 +95,14 @@ async function download(p: Page, sel: string): Promise<{ name: string; buf: Buff
   return { name: d.suggestedFilename(), buf: await readFile((await d.path())!) };
 }
 const BOM = Buffer.from([0xef, 0xbb, 0xbf]);
+const DBONLY_NEXT = '모델로 가져오기는 다음 단계(C3)';
+const NO_VIEW = 'DB 카탈로그를 볼 권한이 없습니다';
+/** 내려받은 SQL · CSV → 줄 */
+const linesOf = (s: string) => s.split(/\r?\n/);
+/** ALTER 머리 둘째 줄 — 원천 · 판 · 기준 모델 글 그대로 + 만든 시각(ISO) */
+const headRe = (s: string) => new RegExp(`^${s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')} · \\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}`);
+/** SQL 줄 묶음이 그 순서 그대로 이어서 있는가(CREATE TABLE 블록 등) */
+const block = (L: string[], want: string[]) => L.some((_, i) => want.every((w, j) => L[i + j] === w));
 const EX_LINE = '비교 제외 규칙 — 테이블 *_BAK, *_TMP, TMP_*, *_YYYYMMDD · 시스템 컬럼 REG_DT, REGR_ID, MDFCN_DT, MDFR_ID · 뷰 제외';
 
 /* ───────────── ④ 모델 비교 ───────────── */
@@ -141,9 +149,10 @@ test('[BH-db-catalog-046] 칩 · 찾기 — 거르고 건수 표시 · 주소 mf
   await expect.poll(() => q(page).get('mf')).toBe('db');
   await expect(chip(page, 'DB에만')).toHaveAttribute('aria-pressed', 'true');
   await expect(page.locator('#dc-mlh')).toHaveText('10개 중 2개 · 컬럼 단위');
+  // DB에만 있는 테이블(영역 미배정) 행 — 다음 단계 안내(05-c2 §7 · 목업 C2판 drawMatch, TP5206-03)
   expect(await rowsOf(page, '#dc-mrows')).toEqual([
-    ['영역 미배정', 'CD_M', 'CD', 'DB에만', '없음', 'VARCHAR2(20 BYTE) NOT NULL PK', ''],
-    ['영역 미배정', 'PRJ_M', 'PRJ_ID', 'DB에만', '없음', 'NUMBER(15) NOT NULL PK', ''],
+    ['영역 미배정', 'CD_M', 'CD', 'DB에만', '없음', 'VARCHAR2(20 BYTE) NOT NULL PK', DBONLY_NEXT],
+    ['영역 미배정', 'PRJ_M', 'PRJ_ID', 'DB에만', '없음', 'NUMBER(15) NOT NULL PK', DBONLY_NEXT],
   ]);
   await page.locator('#dc-mq').fill('prj');
   await expect.poll(() => q(page).get('mq')).toBe('prj');
@@ -224,17 +233,29 @@ test('[BH-db-catalog-049][BH-db-catalog-050] [결과 내려받기] CSV(BOM) · [
   expect(a.name).toBe(`neodb-alter-${SNAP}.sql`);
   expect(a.buf.subarray(0, 3).equals(BOM)).toBe(false);
   const sql = a.buf.toString('utf8');
-  expect(sql).toContain('실행 전 DBA 검토');
-  expect(sql).toMatch(/MODIFY[^\n]*EMP_NM[^\n]*VARCHAR2\(100\)/);
-  const drops = sql.split('\n').filter((l) => /DROP/.test(l));
-  expect(drops.length).toBeGreaterThan(0);
+  const S = linesOf(sql);
+  // 머리 — 원천 · 판 · 기준 모델(실제 기준 글) · 실행 전 DBA 검토 · DBMS(TP5206-05)
+  expect(S[0]).toBe('-- NeoDB DB 카탈로그 ALTER 초안 — 모델 기준으로 DB를 맞추는 글 (실행 전 DBA 검토 필수)');
+  expect(S[1]).toMatch(headRe(`-- 원천 ${SRC} · 판 ${SNAP} · 기준 모델 ${M.aName} v1 확정본`));
+  expect(S[2]).toBe('-- DBMS Oracle');
+  // 다름 = MODIFY(원천 DBMS 문법 · 스키마 붙임 · 모델 타입 글) + 길이 줄임 주의 주석
+  expect(block(S, [`-- EMP_M (${M.aName})`, '-- 주의: EMP_NM 길이 · 정밀도 · 소수점을 줄임(VARCHAR2(200 BYTE) → VARCHAR2(100)) — 기존 데이터가 들어가는지 먼저 확인하세요', `ALTER TABLE ${SCH}.EMP_M MODIFY (EMP_NM VARCHAR2(100));`]), sql).toBe(true);
+  // DB에만 = 실행문 없이 주석(-- 검토 … DROP)
+  for (const t of ['CD_M', 'PRJ_M']) expect(block(S, [`-- 검토: DB에만 있는 테이블 ${t}(영역 미배정) — 모델로 가져오거나 쓰지 않으면 DROP을 검토`, `-- DROP TABLE ${SCH}.${t};`]), `${t}\n${sql}`).toBe(true);
+  const drops = S.filter((l) => /DROP/.test(l));
+  expect(drops).toHaveLength(5); // 머리 안내 한 줄 + DB에만 두 테이블 × (검토 · DROP)
   for (const l of drops) expect(l.trimStart().startsWith('--'), l).toBe(true);
   await expect(toastWith(page, 'ALTER 초안을 내려받았습니다 — DBA가 검토한 뒤 실행하세요(지우는 문장은 주석)')).toBeVisible();
-  // 작업본 기준 — 모델에만 있는 테이블은 CREATE TABLE(PK)
+  // 작업본 기준 — 머리 기준 모델이 작업본, 모델에만 있는 테이블은 모델 전체 컬럼 · PK로 CREATE TABLE
   await page.locator('#dc-basis').selectOption('work');
   await expect(page.locator('#dc-mrate')).toHaveText('55.6%');
   const w = await download(page, '#dc-alter');
-  expect(w.buf.toString('utf8')).toMatch(/CREATE TABLE[^\n]*EMP_ADDR_D/);
+  const W = linesOf(w.buf.toString('utf8'));
+  expect(W[1]).toMatch(headRe(`-- 원천 ${SRC} · 판 ${SNAP} · 기준 모델 ${M.aName} v2 작업본, ${M.bName} v1 작업본`));
+  expect(
+    block(W, [`-- 모델에만 있는 테이블 (${M.aName}) — 제외 규칙과 상관없이 모델의 모든 컬럼`, `CREATE TABLE ${SCH}.EMP_ADDR_D (`, '  EMP_NO VARCHAR2(20) NOT NULL,', '  ADDR VARCHAR2(200),', '  CONSTRAINT EMP_ADDR_D_PK PRIMARY KEY (EMP_NO)', ');']),
+    W.join('\n'),
+  ).toBe(true);
   const wc = await download(page, '#dc-mcsv');
   expect(wc.name).toBe(`neodb-model-db-match-${SNAP}-work.csv`);
 });
@@ -279,9 +300,14 @@ test('[BH-db-catalog-053] 판정 칩 + 건수 · 찾기(테이블 · 컬럼 · �
   const c = await download(page, '#dc-ccsv');
   expect(c.name).toBe(`neodb-db-conform-${SNAP}.csv`);
   expect(c.buf.subarray(0, 3).equals(BOM)).toBe(true);
-  const text = c.buf.subarray(3).toString('utf8');
-  expect(text).toContain('EMP_NO');
-  expect(text).toContain('PRJ');
+  // 본문 — 머리(용어 · 영문약어 · 공통/기관 · 도메인 타입 · 없는 단어 · 코멘트 · 제외 사유) · 대표 행(TP5206-05). 거르기와 상관없이 판 전체
+  const Lc = linesOf(c.buf.subarray(3).toString('utf8'));
+  expect(Lc[0]).toBe('스키마,테이블,컬럼,DB 타입,판정,표준 용어,구분,도메인 타입,코멘트,코멘트 일치,없는 단어,제외 이유');
+  expect(Lc.filter(Boolean)).toHaveLength(11);
+  expect(Lc).toContain(`${SCH},EMP_M,EMP_NO,VARCHAR2(20 BYTE),표준,직원번호(EMP_NO),공통,VARCHAR2(20),사원번호,,,`);
+  expect(Lc).toContain(`${SCH},DEPT_M,DEPT_NM,VARCHAR2(100 BYTE),도메인 다름,부서명(DEPT_NM),공통,VARCHAR2(200),부서명,Y,,`);
+  expect(Lc).toContain(`${SCH},PRJ_M,PRJ_ID,NUMBER(15),단어 미등록,,,,프로젝트ID,,PRJ,`);
+  expect(Lc.some((l) => l.startsWith(`${SCH},EMP_M,REG_DT,DATE,제외,`) && l.endsWith(',등록일시,,,시스템 컬럼'))).toBe(true);
   await expect(toastWith(page, 'DB 표준 준수 진단 결과(CSV)를 내려받았습니다 — 엑셀에서 열 수 있습니다')).toBeVisible();
 });
 
@@ -356,5 +382,114 @@ test('[BH-db-catalog-055][BH-db-catalog-048] Admin이 제외 규칙을 바꿔 [�
     expect(await chips(page)).toEqual(['전체 10', '다름 1', '모델에만 0', 'DB에만 4', '일치 4', '제외 1']);
   } finally {
     await adm.dispose();
+  }
+});
+
+/* ───────────── 여러 스키마 짝짓기 · 결재 중 열람 제한 · 권한 회수(TP5206-02 · 04 · 05) — 영역 A를 결재에 올리므로 끝에 둔다 ───────────── */
+
+test('[BH-db-catalog-047][BH-db-catalog-050] 같은 이름이 여러 스키마에 있으면 원천의 첫 스키마와 짝짓고 나머지는 DB에만(스키마.테이블) — ALTER는 짝지은 스키마에 ADD, 나머지는 DROP 주석', async ({ page, accountAuth }) => {
+  // 원천(개발) 스키마 순서 ERP2 → ERP: 이름순이 아니라 원천 순서로 짝짓는지 본다. ERP2.EMP_M은 EMP_NO만 있다
+  const S2 = 'ERP2';
+  const files = C2_FILES().map((f) => ({
+    ...f,
+    text:
+      f.text +
+      (f.name === 'tables.csv' ? `${S2},EMP_M,TABLE,사원 사본,1\n` : f.name === 'columns.csv' ? `${S2},EMP_M,1,EMP_NO,VARCHAR2,20,B,,,N,사원번호\n` : `${S2},EMP_M,PK_EMP_M2,P,EMP_NO,1,,,\n`),
+  }));
+  const adm = await apiLogin(base(), 'tadm');
+  let dev: { src: string; snap: string };
+  try {
+    dev = await buildSnap(adm, '개발', [S2, SCH], files);
+  } finally {
+    await adm.dispose();
+  }
+  await open(page, accountAuth, 'tmulti', `/db-catalog?system=${SYS}&src=${dev.src}&tab=match`);
+  await mReady(page);
+  await expect(page.locator('#dc-snap')).toHaveValue(dev.snap);
+  await expect(page.locator('#dc-msum')).toContainText(`같은 이름의 테이블이 여러 스키마에 있어 원천의 첫 스키마와 짝지음(나머지는 DB에만): EMP_M — ${S2} · ${SCH}`);
+  const R = (await rowsOf(page, '#dc-mrows')).filter((r) => r[1] === 'EMP_M' || r[1] === `${SCH}.EMP_M`);
+  expect(R).toEqual([
+    [M.aName, 'EMP_M', 'EMP_NO', '일치', 'VARCHAR2(20) NOT NULL PK', 'VARCHAR2(20 BYTE) NOT NULL PK', ''],
+    [M.aName, 'EMP_M', 'EMP_NM', '모델에만', 'VARCHAR2(100)', '없음', ''],
+    [M.aName, 'EMP_M', 'DEPT_CD', '모델에만', 'VARCHAR2(10)', '없음', ''],
+    ['영역 미배정', `${SCH}.EMP_M`, 'EMP_NO', 'DB에만', '없음', 'VARCHAR2(20 BYTE) NOT NULL PK', DBONLY_NEXT],
+    ['영역 미배정', `${SCH}.EMP_M`, 'EMP_NM', 'DB에만', '없음', 'VARCHAR2(200 BYTE)', DBONLY_NEXT],
+    ['영역 미배정', `${SCH}.EMP_M`, 'DEPT_CD', 'DB에만', '없음', 'VARCHAR2(10 BYTE)', DBONLY_NEXT],
+    ['영역 미배정', `${SCH}.EMP_M`, 'REG_DT', '제외', '없음', 'DATE', '시스템 컬럼'],
+  ]);
+  // ALTER — 머리 원천 · 판, 모델에만 컬럼은 짝지은 스키마(ERP2)에 ADD, 다른 스키마의 같은 이름 테이블은 DROP 주석
+  const a = await download(page, '#dc-alter');
+  expect(a.name).toBe(`neodb-alter-${dev.snap}.sql`);
+  const S = linesOf(a.buf.toString('utf8'));
+  expect(S[1]).toMatch(headRe(`-- 원천 ${dev.src} · 판 ${dev.snap} · 기준 모델 ${M.aName} v1 확정본`));
+  expect(block(S, [`-- EMP_M (${M.aName})`, `ALTER TABLE ${S2}.EMP_M ADD (EMP_NM VARCHAR2(100));`, `ALTER TABLE ${S2}.EMP_M ADD (DEPT_CD VARCHAR2(10));`]), S.join('\n')).toBe(true);
+  expect(block(S, [`-- 검토: DB에만 있는 테이블 ${SCH}.EMP_M(영역 미배정) — 모델로 가져오거나 쓰지 않으면 DROP을 검토`, `-- DROP TABLE ${SCH}.EMP_M;`]), S.join('\n')).toBe(true);
+});
+
+test('[BH-db-catalog-047] 작업본 기준은 열람 제한을 따름 — 결재 중 사본을 못 보는 사람은 확정본으로 비교하고 실제 기준을 기준 줄 · ALTER 머리에 씀, 신청자는 결재 중 작업본', async ({ page, accountAuth }) => {
+  const mod = await apiLogin(base(), 'tmod');
+  try {
+    await submitArea(mod, M.a, `C2 A v2 확정 신청 ${RUN}`);
+  } finally {
+    await mod.dispose();
+  }
+  const HIDDEN = `${M.aName} v1 확정본 (v2 결재 중) — 결재 중 사본은 열람 제한이라 확정본으로 비교`;
+  // 결재선 밖 모델러(tmodin) — 결재 중 사본 열람 제한 → 영역 A는 v1 확정본(작업본에만 있는 EMP_ADDR_D 없음)
+  await open(page, accountAuth, 'tmodin', MATCH(`&src=${SRC}&basis=work`));
+  await mReady(page);
+  await expect(page.locator('#dc-basis')).toHaveValue('work');
+  await expect(page.locator('#dc-mused')).toContainText(`판 ${SNAP} ↔ ${HIDDEN} · ${M.bName} v1 작업본 · 짝 = 물리 테이블명`);
+  expect((await rowsOf(page, '#dc-areas')).map((r) => r[0])).toEqual([`${M.aName} v1`, `${M.bName} v1`, '영역 미배정 DB에만 있는 테이블']);
+  expect((await rowsOf(page, '#dc-mrows')).map((r) => r[1])).not.toContain('EMP_ADDR_D');
+  const a = await download(page, '#dc-alter');
+  const S = linesOf(a.buf.toString('utf8'));
+  expect(S[1]).toMatch(headRe(`-- 원천 ${SRC} · 판 ${SNAP} · 기준 모델 ${HIDDEN}, ${M.bName} v1 작업본`));
+  expect(S.some((l) => l.includes('EMP_ADDR_D'))).toBe(false);
+  // 신청자(tmod) — 결재 중 사본을 볼 수 있어 v2 작업본(결재 중)으로 비교
+  await open(page, accountAuth, 'tmod', MATCH(`&src=${SRC}&basis=work`));
+  await mReady(page);
+  await expect(page.locator('#dc-mused')).toContainText(`판 ${SNAP} ↔ ${M.aName} v2 작업본 (결재 중) · ${M.bName} v1 작업본 · 짝 = 물리 테이블명`);
+  expect((await rowsOf(page, '#dc-mrows')).map((r) => r[1])).toContain('EMP_ADDR_D');
+});
+
+test('[BH-db-catalog-049][BH-db-catalog-043] 권한 회수 뒤 — 내려받기는 파일 없이 ‘다시 로그인’ 안내(서버가 세션을 끊음), 다시 들어오면 탭 · 도구 모음 대신 ‘DB 카탈로그를 볼 권한이 없습니다’', async ({ page, accountAuth }) => {
+  // 외주 모델러(tmod)의 조회 범위 = 담당 시스템 — 담당 시스템을 다른 시스템으로 바꿔 ERP 카탈로그 보기(dbcat.view, 범위 view)를 회수한다.
+  // 실제 서버는 계정이 바뀌면 그 계정 세션을 끊는다(세션 rev — 401 SESSION_REVOKED). 그래서 열린 화면의 다음 요청은 403이 아니라 로그인 화면으로 간다.
+  // 세션이 살아 있는 채 받는 403(결재 중 사본 열람이 계산 도중 회수 — TP5204-01)의 탭 전용 안내는 화면 단위 시험(db-catalog-c2.test.ts TP5206-02)이 본다.
+  const OTHER = 'DCDENY';
+  const adm = await apiLogin(base(), 'tadm');
+  const own = await apiLogin(base(), 'town');
+  const setSystems = async (systems: string[]) => {
+    const r = await ok<{ adminRequest: { id: string } | null }>(await adm.patch('/api/v1/users/tmod', { headers: { 'idempotency-key': randomUUID() }, data: { roles: ['modeler'], systems } }), 'tmod 담당 시스템');
+    if (r.adminRequest) {
+      const ar = await ok<{ rev: number }>(await own.get(`/api/v1/admin-requests/${r.adminRequest.id}`), '확인 요청');
+      await ok(await own.post(`/api/v1/admin-requests/${r.adminRequest.id}/confirm`, { headers: { 'if-match': String(ar.rev) } }), '확인');
+    }
+    expect((await ok<{ systems: string[] }>(await adm.get('/api/v1/users/tmod'), 'tmod')).systems, 'tmod 담당 시스템 적용').toEqual(systems);
+  };
+  try {
+    if (!(await adm.get(`/api/v1/systems/${OTHER}`)).ok()) {
+      const r = await adm.post('/api/v1/systems', { headers: { 'idempotency-key': randomUUID() }, data: { code: OTHER, name: '권한회수시험', dbms: 'Oracle', dbmsVersion: '19c', schema: OTHER } });
+      expect(r.status(), await r.text()).toBe(201);
+    }
+    await open(page, accountAuth, 'tmod', MATCH(`&src=${SRC}`));
+    await mReady(page);
+    await setSystems([OTHER]);
+    let got = false;
+    page.on('download', () => void (got = true));
+    await page.locator('#dc-mcsv').click();
+    await page.waitForURL((u) => u.pathname.startsWith('/login'));
+    await expect(page.getByText('계정 상태나 비밀번호가 바뀌어 로그아웃됐습니다. 다시 로그인하세요.')).toBeVisible();
+    expect(got, '파일이 생기지 않음').toBe(false);
+    // 다시 로그인 — ERP는 조회 범위 밖: 탭 · 도구 모음 대신 ‘볼 권한이 없습니다’(목업 dc-gate 문구), 내려받기 단추 없음
+    await open(page, accountAuth, 'tmod', MATCH(`&src=${SRC}`));
+    await expect(page.locator('#dc-gate .et')).toHaveText(NO_VIEW);
+    await expect(page.locator('#dc-gate')).toContainText('역할이 있는 계정(모델러 · DA · 기관 담당자 · Admin · 감리)이 조회 범위 안의 시스템만 봅니다. 필요하면 Admin에게 요청하세요.');
+    for (const id of ['#dc-pane', '#dc-snap', '#dc-basis', '#dc-mcsv', '#dc-alter', '#dc-msum', '#dc-mrows']) await expect(page.locator(id), id).toHaveCount(0);
+    expect(got, '파일이 생기지 않음').toBe(false);
+  } finally {
+    await setSystems([SYS]).catch(() => undefined);
+    await adm.dispose();
+    await own.dispose();
   }
 });

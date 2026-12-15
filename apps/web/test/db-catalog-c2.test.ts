@@ -80,7 +80,8 @@ describe('④ 모델 비교', () => {
     await waitFor(() => expect(q().get('mf')).toBe('db'));
     expect(chip('DB에만').getAttribute('aria-pressed')).toBe('true');
     expect(text('#dc-mlh')).toBe('7개 중 1개 · 컬럼 단위');
-    expect(rows('#dc-mrows')).toEqual([['영역 미배정', 'CD_M', 'CD', 'DB에만', '없음', 'VARCHAR2(20 BYTE)', '']]);
+    // DB에만 있는 테이블(영역 미배정) 행 — 다음 단계 안내(05-c2 §7 · 목업 C2판 · TP5206-03)
+    expect(rows('#dc-mrows')).toEqual([['영역 미배정', 'CD_M', 'CD', 'DB에만', '없음', 'VARCHAR2(20 BYTE)', '모델로 가져오기는 다음 단계(C3)']]);
     fireEvent.change($('#dc-mq')!, { target: { value: 'rq_' } });
     await waitFor(() => expect(q().get('mq')).toBe('rq_'));
     expect(text('#dc-mrows')).toContain('조건에 맞는 컬럼이 없습니다');
@@ -168,6 +169,30 @@ describe('④ 모델 비교', () => {
     expect(a).not.toHaveBeenCalled();
   });
 
+  it('[BH-db-catalog-049][TP5206-02] 내려받기 403 뒤 비교 결과를 다시 받아 403이면 탭 · 도구 모음 대신 ‘DB 카탈로그를 볼 권한이 없습니다’', async () => {
+    const s = fakeDbcat('tda2');
+    const a = vi.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(() => {});
+    renderApp('/db-catalog?system=RQMS&tab=match', s.responder);
+    await mReady();
+    const deny = { status: 403, body: { code: 'FORBIDDEN', message: '권한이 없습니다' } };
+    s.queue['GET /api/v1/dbcat/snapshots/CAT-RQMS-OP-2/match/export'] = [deny];
+    s.queue['GET /api/v1/dbcat/snapshots/CAT-RQMS-OP-2/match'] = [deny];
+    click('#dc-mcsv');
+    await waitFor(() => expect(toasts()).toContain('권한이 바뀌어 이 작업을 할 수 없습니다 — 화면을 새로 고치세요'));
+    await waitFor(() => expect(text('#dc-deny')).toBe('DB 카탈로그를 볼 권한이 없습니다역할이 있는 계정(모델러 · DA · 기관 담당자 · Admin · 감리)이 조회 범위 안의 시스템만 봅니다. 필요하면 Admin에게 요청하세요.'));
+    for (const id of ['#dc-snap', '#dc-basis', '#dc-mcsv', '#dc-alter', '#dc-msum', '#dc-mrows']) expect($(id), id).toBeNull();
+    expect(a).not.toHaveBeenCalled();
+  });
+
+  it('[BH-db-catalog-043][TP5206-02] 비교 결과 조회가 403(카탈로그 접근 거부)이면 탭 · 도구 모음 대신 전용 안내', async () => {
+    const s = fakeDbcat('tda2');
+    s.queue['GET /api/v1/dbcat/snapshots/CAT-RQMS-OP-2/match'] = [{ status: 403, body: { code: 'FORBIDDEN', message: '권한이 없습니다' } }];
+    renderApp('/db-catalog?system=RQMS&tab=match', s.responder);
+    await waitFor(() => expect(text('#dc-deny .et')).toBe('DB 카탈로그를 볼 권한이 없습니다'));
+    for (const id of ['#dc-snap', '#dc-basis', '#dc-mcsv', '#dc-alter']) expect($(id), id).toBeNull();
+    expect(text('#dc-pane')).not.toContain('불러오지 못했습니다');
+  });
+
   it('[BH-db-catalog-043] 비교 결과를 못 받으면(서버 오류) 안내 + [다시 시도]', async () => {
     const s = fakeDbcat('tda2');
     s.queue['GET /api/v1/dbcat/snapshots/CAT-RQMS-OP-2/match'] = [{ status: 500, body: { code: 'SERVER_INTERNAL', message: '서버 오류' } }];
@@ -180,6 +205,14 @@ describe('④ 모델 비교', () => {
 });
 
 describe('⑤ 표준 준수', () => {
+  it('[BH-db-catalog-051][TP5206-02] 준수 결과 조회가 403이면 탭 · 도구 모음 대신 ‘DB 카탈로그를 볼 권한이 없습니다’', async () => {
+    const s = fakeDbcat('tda2');
+    s.queue['GET /api/v1/dbcat/snapshots/CAT-RQMS-OP-2/conform'] = [{ status: 403, body: { code: 'FORBIDDEN', message: '권한이 없습니다' } }];
+    renderApp('/db-catalog?system=RQMS&tab=conform', s.responder);
+    await waitFor(() => expect(text('#dc-deny .et')).toBe('DB 카탈로그를 볼 권한이 없습니다'));
+    for (const id of ['#dc-snap', '#dc-ccsv', '#dc-csum']) expect($(id), id).toBeNull();
+  });
+
   it('[BH-db-catalog-051] 탭 열기 — 판 고르기 · [결과 내려받기], 요약(전체 사전 기준 % + 표준 n / 판정 n · 그중 공통표준 % · 제외), 판정 설명', async () => {
     renderApp('/db-catalog?system=RQMS&tab=conform', fakeDbcat('tda2').responder);
     await cReady();

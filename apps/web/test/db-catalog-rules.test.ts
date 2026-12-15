@@ -31,6 +31,7 @@ import {
   filterConf,
   exRuleText,
   exChanged,
+  exPlan,
   matchCsvName,
   alterName,
   confCsvName,
@@ -172,5 +173,17 @@ describe('C2 규칙(T-P5-206)', () => {
     expect(exChanged({ tables: ['*_BAK'], cols: ['REG_DT'], views: false }, r)).toBe(true);
     expect([matchCsvName('CAT-X-1', 'conf'), alterName('CAT-X-1'), confCsvName('CAT-X-1')]).toEqual(['neodb-model-db-match-CAT-X-1-conf.csv', 'neodb-alter-CAT-X-1.sql', 'neodb-db-conform-CAT-X-1.csv']);
     expect(noConfText(['가', '나'])).toBe('확정본이 없어 뺀 업무 영역: 가, 나 — [기준 모델]을 작업본으로 바꾸면 함께 비교합니다');
+  });
+  it('[BH-db-catalog-055][TP5206-01] 금지 문자 | 가 든 단일 패턴은 여러 패턴과 같다고 보지 않고, 먼저 검사해 거절한다(C2X-11)', () => {
+    const r = { tables: ['A', 'B'], cols: ['X', 'Y'], views: true };
+    // 항목별 비교 — 'A|B' 한 개 ≠ 'A' · 'B' 두 개
+    expect(exChanged({ tables: ['A|B'], cols: ['X', 'Y'], views: true }, r)).toBe(true);
+    expect(exChanged({ tables: ['A', 'B'], cols: ['X|Y'], views: true }, r)).toBe(true);
+    expect(exChanged({ tables: [' a', 'B', 'b'], cols: ['x', 'Y'], views: true }, r)).toBe(false);
+    // 저장 계획 — 검사 먼저(바뀌었는지와 상관없이 금지 문자 거절 안내)
+    expect(exPlan({ tables: ['A|B'], cols: ['X', 'Y'], views: true }, r)).toEqual({ ok: false, why: '테이블 패턴은 영문 · 숫자 · _ $ # 와 * 만 씁니다 — A|B' });
+    expect(exPlan({ tables: ['A', 'B'], cols: ['X|Y'], views: true }, r)).toEqual({ ok: false, why: '시스템 컬럼은 이름을 그대로 씁니다(영문 · 숫자 · _ $ #) — X|Y' });
+    expect(exPlan({ tables: ['a ', 'B'], cols: ['X', 'Y'], views: true }, r)).toEqual({ ok: true, changed: false, ex: { tables: ['A', 'B'], cols: ['X', 'Y'], views: true } });
+    expect(exPlan({ tables: ['A'], cols: ['X', 'Y'], views: true }, r)).toEqual({ ok: true, changed: true, ex: { tables: ['A'], cols: ['X', 'Y'], views: true } });
   });
 });
