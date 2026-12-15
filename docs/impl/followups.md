@@ -1664,3 +1664,5 @@
 | F-1663 | [TP5403-05] apps/collab/src/batch/kinds/lib-flag.ts:33 — 같은 값이라 applied: 0인 lib_flag 요청도 순번 · 체크포인트 · 감사를 남김. 402 무변경 계약대로 실제 변경 없으면 저장 · 되돌리기 시점 생성 건너뛰기 | 중간 | 공동 편집 | P5 W2 묶음 끝(406 전) |
 | F-1664 | [TP5209b-01] apps/api dbcat C3 operationId `dbcatImport`(POST snapshots/{snapshotId}/import)가 {모듈}{동사}{대상} 규칙에 {대상}이 없음 — 예 `dbcatImportSnapshot`. 이름 바꾸면 openapi.test 목록 · api-client 생성물 · web 호출부 함께 | 낮음 | BE | T-P5-214 배정 때 |
 | F-1665 | [TP5210-02] apps/web/src/pages/db-catalog/ImportBox.tsx:82 — DB에만 있는 테이블 후보를 비교 응답으로 계산(사용 중지 · 열람 불가 결재 중 작업본 포함). 서버 후보 operation(C3 §3-1 같은 시스템 모든 영역 기준 · 열람 밖 이름 숨김)을 만들고 화면이 그것을 쓰게 | 높음 | BE + FE | T-P5-214 |
+| F-1666 | [TP5301-x] apps/api systemLifeAddColumn(404) — 앱 openapi 문서의 성공 응답에 조각(model-w2)의 ETag 머리가 빠짐(301 작업자 발견 — model-w2-contract 머리 대조를 301 operation 2개만으로 한정). 앱 문서에 ETag 머리 선언 + 계약 시험 머리 대조를 model-w2 전체로 | 중간 | BE | T-P5-406 전(214 배정 때 함께) |
+| F-1667 | [TP5210-09] apps/web/src/pages/db-catalog/ArchivePage.tsx:34 — 이전 방문의 보관 조회 403이 조회 캐시에 남아 있으면 탭을 다시 열 때 구독 이벤트만으로 접근 거부 화면이 고정될 수 있음. 새로 발생한 403에만 반응하게(210 재리뷰 1, 중간). | 중간 | FE | T-P5-214와 함께 |
