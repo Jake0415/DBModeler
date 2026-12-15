@@ -345,7 +345,7 @@ test.describe('DDL 가져오기 — 권한 · 대상 시스템', () => {
     await p.context().close();
   });
 
-  test('[BH-import-028][TP5104-06] 이력이 있는 영역을 연 뒤 시스템이 사용 중지됨 — [가져오기] · 이력의 [가져오기 취소] 요청을 보내지 않는다(실제 서버)', async ({ browser }) => {
+  test('[BH-import-028][TP5104-06] 시스템 중지 직후 이력 취소를 먼저 눌러도, 가져오기를 먼저 눌러도 POST 0건 · 이유 표시', async ({ browser }) => {
     test.setTimeout(240_000);
     // 이력 있는 영역이 있으면 서버가 사용 중지를 거절한다(사용 중인 영역 없음 — system-life stop). 그래서 화면을 연 채로
     // ① 화면으로 새 영역 가져오기(이력 한 건) → ② 그 영역을 연 화면(이력 · [가져오기 취소] 보임) → ③ API로 그 가져오기 취소(영역 삭제) + 시스템 사용 중지 → ④ 열린 화면에서 쓰기
@@ -375,6 +375,10 @@ test.describe('DDL 가져오기 — 권한 · 대상 시스템', () => {
       await expect(undo).toBeVisible({ timeout: 30_000 });
       await expect(undo).not.toHaveAttribute('aria-disabled', 'true');
       await expect(p.locator('#sys-off')).toHaveCount(0);
+      const other = await p.context().newPage();
+      await openImport(other, `area=${A.id}`);
+      const firstUndo = other.locator('#dd-hist').getByRole('button', { name: '가져오기 취소' });
+      await expect(firstUndo).toBeEnabled();
       // ③ 다른 곳(API)에서 가져오기 취소 → 영역 삭제(30일 보관) → 사용 중인 영역이 없어 시스템 사용 중지
       const rev = String(((await (await modin.get(`/api/v1/model-imports/${prior.id}`)).json()) as { batch: { rev: number } }).batch.rev);
       const dry = await modin.post(`/api/v1/model-imports/${prior.id}/undo`, { headers: { 'if-match': rev, 'idempotency-key': randomUUID() }, data: { dryRun: true } });
@@ -384,12 +388,20 @@ test.describe('DDL 가져오기 — 권한 · 대상 시스템', () => {
       const srev = String(((await (await adm!.get(`/api/v1/systems/${code}`)).json()) as { rev: number }).rev);
       const st = await adm!.post(`/api/v1/systems/${code}/stop`, { headers: { 'if-match': srev } });
       expect(st.status(), `사용 중지 — ${await st.text()}`).toBeLessThan(300);
-      // ④ 열린 화면에서 [가져오기] — 쓰기 직전 시스템을 다시 보고 보내지 않는다, 막는 띠 · 이력 [가져오기 취소] 흐리게
+      // ④ 별도 탭에서 [가져오기 취소]부터 누른다 — [가져오기]로 시스템 목록이 갱신되기 전
       const want = `이 시스템(${name})은 사용 중지됨 — 가져올 수 없습니다`;
       const sent: string[] = [];
-      p.on('request', (r) => {
+      p.context().on('request', (r) => {
         if (r.method() === 'POST' && /\/model-imports/.test(r.url())) sent.push(new URL(r.url()).pathname);
       });
+      await expect(other.locator('#sys-off')).toHaveCount(0);
+      await firstUndo.click();
+      await expect.poll(async () => sent.length > 0 || (await other.locator('#sys-off').isVisible())).toBe(true);
+      expect(sent, '취소 미리보기 POST도 보내지 않는다').toEqual([]);
+      await expect(other.locator('#sys-off')).toContainText(want);
+      await expect(firstUndo).toHaveAttribute('aria-disabled', 'true');
+      await expect(other.locator(`#ih-why-${prior.id}`)).toContainText(want);
+      // 원래 탭에서는 [가져오기]부터 눌러 두 경로를 따로 확인한다
       await readDdl(p, tbl(pre()));
       // 토스트는 그 문구로 찾는다(다른 알림 토스트가 뒤에 붙을 수 있다)
       const offToast = p.locator('#toasts .toast', { hasText: want });
@@ -679,6 +691,52 @@ test.describe('DDL 가져오기 — 가져오기 · 완료 · 이력 · 취소',
     await expect(rowOf(p, `${P}RQRM_D`).locator('td').last()).toContainText('되살림 — 지운 테이블', { timeout: 30_000 });
     await go(p).click();
     await expect(p.locator('#dd-done-wrap')).toContainText('그중 원래 엔터티로 되살림', { timeout: 30_000 });
+    await p.context().close();
+  });
+
+  test('[BH-import-024][TP5104-12] 새로 추가 저장 뒤 계획 조회 실패 — 가져오기 차단 · 다시 시도 후 새 계획 확인', async ({ browser }) => {
+    const area = await mkArea(adm!, SYS.code, { name: `IMP024 ${RUN}` });
+    const phys = `${pre()}ITEM_M`;
+    const sql = `CREATE TABLE ERP.${phys} (ID NUMBER PRIMARY KEY);`;
+    await apiImport(mod!, sql, { target: 'existing_area', areaId: area });
+    const p = await openAs(browser, BASEURL, 'tmod');
+    await openImport(p, `area=${area}`);
+    const hist = p.locator('#dd-hist');
+    await hist.getByRole('button', { name: '가져오기 취소' }).click();
+    await hist.getByRole('button', { name: '취소 확인' }).click();
+    await expect(hist).toContainText('취소됨');
+    await openImport(p, `area=${area}`);
+    await readDdl(p, sql);
+    await go(p).click();
+    const cell = rowOf(p, phys).locator('td').last();
+    await expect(cell).toContainText('되살림 — 지운 테이블');
+    const add = p.getByRole('radio', { name: '새로 추가(새 id)' });
+    const commits: string[] = [];
+    p.on('request', (r) => {
+      if (r.method() === 'POST' && r.url().endsWith('/commit')) commits.push(r.url());
+    });
+    await p.route('**/model-imports/*/plan', (route) => route.fulfill({ status: 500, json: { code: 'SERVER_INTERNAL' } }), { times: 1 });
+    const saved = p.waitForResponse((r) => r.url().endsWith('/choices') && r.request().method() === 'PUT');
+    await add.check();
+    const response = await saved;
+    expect(response.ok()).toBe(true);
+    expect((await response.json()).batch.choices.revive[phys]).toBe('new');
+    await expect(go(p)).not.toHaveAttribute('aria-busy', 'true');
+    await expect(go(p)).toHaveAttribute('aria-disabled', 'true');
+    await expect(go(p)).toHaveAttribute('aria-describedby', 'foot-note');
+    await expect(p.locator('#foot-note')).toContainText('다시 시도');
+    await expect(cell).not.toContainText('되살림');
+    await go(p).click({ force: true });
+    const retry = p.waitForResponse(response.url().replace(/choices$/, 'plan'));
+    await p.getByRole('button', { name: '다시 시도', exact: true }).click();
+    expect((await retry).ok()).toBe(true);
+    await expect(add).toBeChecked();
+    await expect(cell).toContainText('새로 추가 — DROP/CREATE 주의');
+    await expect(go(p)).toBeEnabled();
+    expect(commits, '새 계획을 보고 다시 누르기 전에는 반영하지 않는다').toEqual([]);
+    await go(p).click();
+    await expect(p.locator('#xi-done-t')).toContainText('가져왔습니다');
+    expect(commits).toHaveLength(1);
     await p.context().close();
   });
 

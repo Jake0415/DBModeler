@@ -178,6 +178,13 @@ function ImportFlow({ system, reqSys }: { system: System; reqSys: string }) {
   const sysOff = offSt ? sysOffText(system.name, offSt) : '';
   /** 이 화면에서 쓰지 않는 이유(요청 시스템 다름 · 시스템 사용 중지 · 삭제) — [가져오기] · 이력의 [가져오기 취소] 막음 */
   const sysWhy = reqSys || sysOff;
+  /** BH-import-028 — 가져오기와 이력 취소 모두 실행 직전에 사용 중인 시스템인지 확인한다. */
+  const checkSystem = async () => {
+    const sl = await sysList.refetch();
+    if (sl.isSuccess && sl.data.some((s) => s.code === system.code)) return true;
+    toast(sl.isSuccess ? sysOffText(system.name, 'off') : '시스템 상태를 확인하지 못했습니다 — 잠시 뒤 다시 누르세요', 'danger');
+    return false;
+  };
   const canManage = canUser(ctx, actor, 'area.manage', { system: system.code });
 
   /* ---- 상태 ---- */
@@ -290,7 +297,10 @@ function ImportFlow({ system, reqSys }: { system: System; reqSys: string }) {
 
   /* ---- 가져오기 ---- */
   const isNew = kind === 'new';
-  const foot = footOf({ view: fileErr ? null : view, plan, sysOff: sysWhy, canImport, isNew, canCreate, areaWhy: isNew ? '' : areaWhy(area), stale });
+  const needPlan = cur && !plan && Object.keys(cur.batch.choices.revive).length > 0;
+  const foot = needPlan && !sysWhy
+    ? { why: busy ? '선택을 반영한 검사 결과를 받는 중입니다' : '선택을 반영한 검사 결과를 받지 못했습니다 — [다시 시도]를 누르세요', text: '', n: 0 }
+    : footOf({ view: fileErr ? null : view, plan, sysOff: sysWhy, canImport, isNew, canCreate, areaWhy: isNew ? '' : areaWhy(area), stale });
   const goOff = !view || !view.rows.length || !!fileErr || reading || parsing || busy || !canImport || !!foot.why || !foot.n;
   const moved = (sig: string) => sigRef.current !== sig;
   /** 서버가 시스템 사용 중지 · 삭제로 거절(409 CONFLICT_STATE system_*) — 그때부터 막는 띠 · 쓰기 막음 */
@@ -411,9 +421,7 @@ function ImportFlow({ system, reqSys }: { system: System; reqSys: string }) {
         toast(`다른 탭에서 사용자가 바뀌었습니다(지금 ${who.data.name}) — 새로고침한 뒤 다시 처리하세요`, 'danger', [{ label: '새로고침', fn: () => window.location.reload() }]);
         return;
       }
-      // BH-import-028(TP5104-06 재리뷰): 쓰기 직전 대상 시스템 상태를 다시 본다 — 화면을 연 뒤 사용 중지 · 삭제됐으면 보내지 않는다(띠 · 이력 취소 막음은 목록이 바뀌며 함께)
-      const sl = await sysList.refetch();
-      if (sl.data && !sl.data.some((s) => s.code === system.code)) return void toast(sysOffText(system.name, 'off'), 'danger');
+      if (!(await checkSystem())) return;
       let pin: Pin | null = null;
       if (!isNew) {
         // BH-import-017: 실행 순간의 영역 상태로 다시 판정(결재 · 확정 · 보관), WR-09: 본 작업 버전 · 저장본 그대로인지
@@ -490,12 +498,21 @@ function ImportFlow({ system, reqSys }: { system: System; reqSys: string }) {
         if (!handled(u)) toast(failureSentence('선택을 바꾸지 못했습니다', u.status >= 500 ? undefined : u.error), 'danger');
         return;
       }
-      // 저장 직후 새 rev를 들고 있는다(계획 받기가 실패해도 다음 선택이 낡은 rev로 409가 되지 않게)
-      const saved: Held = { ...cur, batch: u.data.batch };
+      // TP5104-12 — 저장된 선택과 다른 이전 계획으로는 반영할 수 없다.
+      const saved: Held = { ...cur, batch: u.data.batch, plan: null };
       setHeld(saved);
       await fetchPlan(saved);
     } finally {
       setRevPend(null);
+      setBusy(false);
+    }
+  };
+  const retryPlan = async () => {
+    if (!needPlan || busy) return;
+    setBusy(true);
+    try {
+      await fetchPlan(cur);
+    } finally {
       setBusy(false);
     }
   };
@@ -798,6 +815,15 @@ function ImportFlow({ system, reqSys }: { system: System; reqSys: string }) {
                   )}
                 </div>
               </div>
+              {needPlan && !sysWhy && !revPend ? (
+                <div className="banner danger u-mt-12" role="alert">
+                  <Icon name="err" />
+                  <div className="grow">{XT.staleText}</div>
+                  <button className="btn sm" type="button" disabled={busy} onClick={() => void retryPlan()}>
+                    다시 시도
+                  </button>
+                </div>
+              ) : null}
               {revs.length ? (
                 <div className="banner u-mt-12" id="dd-rev">
                   <Icon name="info" />
@@ -851,7 +877,7 @@ function ImportFlow({ system, reqSys }: { system: System; reqSys: string }) {
               ) : null}
               {kind === 'cur' && area ? (
                 <div className="xi-card u-mt-16" id="dd-hist">
-                  <History areaId={area.id} canRole={canImport} sysWhy={sysWhy} />
+                  <History areaId={area.id} canRole={canImport} sysWhy={sysWhy} checkSystem={checkSystem} />
                 </div>
               ) : null}
             </div>
