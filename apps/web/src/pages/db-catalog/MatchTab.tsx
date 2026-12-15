@@ -14,7 +14,9 @@ import { Reason } from '../../shell/Reason';
 import { useToast } from '../../shell/Toast';
 import { ReadFail } from './HistTab';
 import { isNoView, isRestricted, Next, Restricted, type OnFail } from './parts';
-import { dbcatPort, type DbcatSnapshot, type DbcatSource } from './port';
+import { dbcatPort, type DbcatImportGate, type DbcatSnapshot, type DbcatSource } from './port';
+import { IMP_ROW, importBoxWhy } from './c3';
+import { DbOnlyBox, DbOnlyFail, useImportCands } from './ImportBox';
 import { DBCAT_KEY, DbcatError, useSnaps, writeFailText } from './queries';
 import {
   ALTER_TOAST,
@@ -23,7 +25,6 @@ import {
   CONF_CSV_TOAST,
   CONF_EX_LINE,
   CONF_LINE,
-  DBONLY_NEXT,
   EX_BY_ADMIN,
   MATCH_BASIS_LINE,
   MATCH_CSV_TOAST,
@@ -168,12 +169,31 @@ function useSnapPick(src: DbcatSource, url: UrlState) {
 
 /* ───────────── ④ 모델 비교 ───────────── */
 
-export function MatchTab(p: { src: DbcatSource; url: UrlState; setUrl: SetUrl; onGoCollect: () => void; canSource: boolean; lock: string; onExEdit: () => void; onFail: OnFail; onNoView: () => void }) {
+/** C3 — DB에만 있는 테이블 가져오기 상태(페이지가 들고 있다 — 오른쪽 창이 페이지에 있어서) */
+export interface ImpState {
+  gate: DbcatImportGate | undefined;
+  sel: string[];
+  setSel: (k: string[]) => void;
+  onOpen: (snapId: string, why: string) => void;
+}
+
+export function MatchTab(p: { src: DbcatSource; url: UrlState; setUrl: SetUrl; onGoCollect: () => void; canSource: boolean; lock: string; onExEdit: () => void; onFail: OnFail; onNoView: () => void; imp: ImpState }) {
   const { url, setUrl } = p;
   const api = useApi();
   const toast = useToast();
   const { snaps, L, snapId } = useSnapPick(p.src, url);
   const basis = url.basis;
+  // C3 §3-1: 후보는 판 전체로(기준 모델과 상관없이). 가져오기는 최신 판에서만(C3-2)
+  const { cands, error: candsErr, retry: candsRetry } = useImportCands(p.src, snapId);
+  const impKeys = new Set((cands ?? []).filter((t) => !t.dup).map((t) => `${t.s}.${t.t.toUpperCase()}`));
+  const impWhy = importBoxWhy(p.imp.gate, !!L && L[0]?.id === snapId, p.lock);
+  const { setSel, sel } = p.imp;
+  // 고를 수 없게 된 키(판이 바뀌어 후보가 아님 · 같은 이름 뒤 스키마)는 고른 것에서 뺀다(목업 dbOnlyBox)
+  useEffect(() => {
+    if (!cands) return;
+    const ok = new Set(cands.filter((t) => !t.dup).map((t) => t.key));
+    if (sel.some((k) => !ok.has(k))) setSel(sel.filter((k) => ok.has(k)));
+  }, [cands, sel, setSel]);
   const q = useQuery({
     queryKey: [...DBCAT_KEY, 'match', snapId, basis],
     enabled: !!snapId,
@@ -324,6 +344,8 @@ export function MatchTab(p: { src: DbcatSource; url: UrlState; setUrl: SetUrl; o
               )}
             </tbody>
           </table>
+          {!cands && candsErr && <DbOnlyFail error={candsErr} onRetry={candsRetry} />}
+          {cands && <DbOnlyBox cands={cands} gate={p.imp.gate} why={impWhy} sel={p.imp.sel} setSel={p.imp.setSel} onOpen={() => p.imp.onOpen(snapId, impWhy)} />}
           <div className="toolbar u-px-0">
             <SearchBox id="dc-mq" value={url.mq} label="테이블, 컬럼 찾기" onCommit={(v) => setUrl({ mq: v })} />
             <span role="group" aria-label="구분 필터" className="flex u-gap-8">
@@ -374,8 +396,8 @@ export function MatchTab(p: { src: DbcatSource; url: UrlState; setUrl: SetUrl; o
                                 <span className="badge b-warning">{x}</span>
                               </span>
                             ))
-                          : r.kind === 'db' && !r.area
-                            ? DBONLY_NEXT
+                          : r.kind === 'db' && !r.area && impKeys.has(`${r.s}.${r.t.toUpperCase()}`)
+                            ? IMP_ROW
                             : ''}
                     </td>
                   </tr>

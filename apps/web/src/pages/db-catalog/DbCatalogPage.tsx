@@ -30,6 +30,9 @@ import { SourcePanel } from './SourcePanel';
 import { TableDetail, TablesTab } from './TablesTab';
 import { ConformTab, MatchTab } from './MatchTab';
 import { DBCAT_KEY, DbcatError, sourcesKey, useSources } from './queries';
+import { ArchivePage } from './ArchivePage';
+import { ImportPanel } from './ImportBox';
+import { ARCH_BTN } from './c3';
 import type { DbcatSourceList } from './port';
 import {
   NO_VIEW_HEAD,
@@ -67,6 +70,13 @@ const sysBadge = (s: System | undefined, list: DbcatSourceList | undefined): str
   s ? `${s.name} · ${`${s.dbms} ${s.dbmsVersion ?? ''}`.trim()}` : list ? `${list.sys.name} · ${list.sys.dbms}` : '';
 
 export function DbCatalogPage() {
+  const loc = useLocation();
+  // C3 §4: ?archive=1 = 삭제한 시스템 카탈로그 보관(읽기 전용 · Admin · 감리)
+  if (readUrl(loc.search).archive) return <ArchivePage url={readUrl(loc.search)} />;
+  return <LivePage />;
+}
+
+function LivePage() {
   useDocTitle('DB 카탈로그');
   const loc = useLocation();
   const me = useMeData();
@@ -140,6 +150,27 @@ function Body(p: { code: string; url: UrlState; list: DbcatSourceList | undefine
   const rowFocus = useRef<string>('');
   // 파일 올리기 요청 세대 — 미리보기(draft)와 같이 여기서 지킨다. 탭을 옮겨 수집 탭이 다시 그려져도 늦게 끝난 이전 요청을 버린다(BH-037 · R-04, TP5205-04)
   const upSeq = useRef(0);
+  // C3 §3 — DB에만 있는 테이블 고른 것 · 가져오기 창(판 · 열 때의 흐림 이유). 완료 뒤에도 창은 남아 완료 화면을 보인다
+  const [impSel, setImpSel] = useState<string[]>([]);
+  const [imp, setImp] = useState<{ snapId: string; why: string } | null>(null);
+  const impGate = list?.perms.import;
+  const onImpSel = useCallback(
+    (k: string[]) => {
+      setImpSel(k);
+      // 창이 열린 채 고른 것을 모두 풀면 창을 닫는다(목업 data-imk). 가져오기 완료 뒤 비우기는 setImpSel로 바로 — 완료 화면은 남는다
+      if (!k.length) setImp(null);
+    },
+    [],
+  );
+
+  // 판을 바꾸면 가져오기 창 · 확인 대화상자를 닫는다(목업 db-catalog.html bindSnap → closePanel, TP5210-01) — 창은 연 판의 계획으로만 실행한다
+  const snapNow = url.snap;
+  const snapSeen = useRef(snapNow);
+  useEffect(() => {
+    if (snapSeen.current === snapNow) return;
+    snapSeen.current = snapNow;
+    setImp(null);
+  }, [snapNow]);
 
   // 주소 상태 — system(대체 시스템이면 요청한 시스템) · src · tab을 늘 남긴다(BH-db-catalog-001)
   const target: UrlState = { ...url, system: p.reqSystem, src: cur?.id ?? (list ? '' : url.src) };
@@ -170,9 +201,11 @@ function Body(p: { code: string; url: UrlState; list: DbcatSourceList | undefine
     document.getElementById(`dt-${TABS[i]}`)?.focus();
   };
   const tableSel = tab === 'tables' && !!url.sel && !panel;
-  const open = !!panel || tableSel;
+  const impOpen = !!imp && tab === 'match' && !panel && !!cur;
+  const open = !!panel || tableSel || impOpen;
   const closePanel = () => {
-    if (panel) setPanel(null);
+    if (impOpen) setImp(null);
+    else if (panel) setPanel(null);
     else if (url.sel) {
       rowFocus.current = url.sel;
       setUrl({ sel: '' });
@@ -189,6 +222,8 @@ function Body(p: { code: string; url: UrlState; list: DbcatSourceList | undefine
   const onSrcChange = (id: string) => {
     setDraft(null);
     setPanel(null);
+    setImp(null);
+    setImpSel([]);
     setUrl({ src: id, snap: '', sel: '' });
   };
   const refreshSources = () => void qc.invalidateQueries({ queryKey: sourcesKey(code) });
@@ -244,6 +279,12 @@ function Body(p: { code: string; url: UrlState; list: DbcatSourceList | undefine
             <button type="button" className="btn" id="dc-srcmgr" onClick={() => setPanel({ edit: !!cur })}>
               원천 관리
             </button>
+          )}
+          {/* C3 §4: [삭제한 시스템 보관] — dbcat.archive(Admin · 감리)만 보임(BH-db-catalog-070) */}
+          {list?.perms.archive && canUser(ctx, actor, 'dbcat.archive') && (
+            <Link className="btn ghost" id="dc-arch" to="/db-catalog?archive=1">
+              {ARCH_BTN}
+            </Link>
           )}
           {code && (
             <Link className="btn ghost" id="dc-back" to={`/system?system=${encodeURIComponent(code)}`}>
@@ -328,6 +369,16 @@ function Body(p: { code: string; url: UrlState; list: DbcatSourceList | undefine
                   onFail={onFail}
                   onExEdit={() => setPanel({ edit: true, ex: true })}
                   onNoView={onNoView}
+                  imp={{
+                    gate: impGate,
+                    sel: impSel,
+                    setSel: onImpSel,
+                    onOpen: (snapId, why) => {
+                      setPanel(null);
+                      setImp({ snapId, why });
+                      setTimeout(() => document.getElementById('im-area')?.focus(), 0);
+                    },
+                  }}
                 />
               ) : (
                 <ConformTab src={cur} url={url} setUrl={setUrl} onGoCollect={() => selectTab('collect')} onFail={onFail} onNoView={onNoView} />
@@ -378,6 +429,8 @@ function Body(p: { code: string; url: UrlState; list: DbcatSourceList | undefine
                 void qc.invalidateQueries({ queryKey: [...DBCAT_KEY, 'conform'] });
               }}
             />
+          ) : impOpen && cur && imp ? (
+            <ImportPanel key={`${cur.id}|${imp.snapId}`} src={cur} snapId={imp.snapId} sel={impSel} boxWhy={imp.why} onClose={closePanel} onDone={() => setImpSel([])} onFail={onFail} />
           ) : tableSel && cur ? (
             <TableDetail src={cur} url={url} onClose={closePanel} />
           ) : null}

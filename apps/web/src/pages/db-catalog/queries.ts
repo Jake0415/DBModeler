@@ -5,7 +5,7 @@ import { useQuery } from '@tanstack/react-query';
 import type { ApiError } from '@neodb/domain';
 import { useApi } from '../../context';
 import { failureText } from '../../session/failure';
-import { dbcatPort, type DbcatSnapshot, type DbcatSourceList } from './port';
+import { dbcatPort, liveReader, type DbcatReader, type DbcatSnapshot, type DbcatSourceList } from './port';
 import { LIVE_NO } from './rules';
 
 export class DbcatError extends Error {
@@ -20,6 +20,8 @@ export class DbcatError extends Error {
 export const DBCAT_KEY = ['dbcat'] as const;
 export const sourcesKey = (code: string) => [...DBCAT_KEY, 'sources', code] as const;
 export const snapsKey = (srcId: string) => [...DBCAT_KEY, 'snaps', srcId] as const;
+/** 보관 화면 키(C3 §4) — 원래 조회와 섞이지 않게 'arch'를 앞에 둔다 */
+export const archKey = (...k: readonly unknown[]) => [...DBCAT_KEY, 'arch', ...k] as const;
 
 /** 시스템의 원천 목록 · 고른 원천 · 표시 판정(dbcatListSources). code가 없으면 부르지 않는다 */
 export function useSources(code: string | null) {
@@ -36,15 +38,15 @@ export function useSources(code: string | null) {
   });
 }
 
-/** 원천의 판 목록(최근 순, dbcatListSnapshots — 한 번에 200개) */
-export function useSnaps(srcId: string | null) {
+/** 원천의 판 목록(최근 순, dbcatListSnapshots — 한 번에 200개). 보관 화면은 reader = archReader(dbcatListArchivedSnapshots) */
+export function useSnaps(srcId: string | null, reader: DbcatReader = liveReader) {
   const api = useApi();
   return useQuery({
-    queryKey: snapsKey(srcId ?? ''),
+    queryKey: reader.arch ? archKey('snaps', srcId ?? '') : snapsKey(srcId ?? ''),
     enabled: !!srcId,
     retry: false,
     queryFn: async ({ signal }): Promise<DbcatSnapshot[]> => {
-      const r = await dbcatPort.dbcatListSnapshots(api, srcId!, signal);
+      const r = await reader.listSnapshots(api, srcId!, signal);
       if (!r.ok) throw new DbcatError(r.status, r.error);
       return r.data.items;
     },

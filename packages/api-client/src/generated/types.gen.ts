@@ -3738,6 +3738,10 @@ export type DictChange = {
     req: string;
     reqName: string | null;
     /**
+     * 반영 순번(appr.doc_items.applied_seq) — 같은 반영 시각이면 작은 것이 먼저. 공표 행은 null
+     */
+    seq?: number | null;
+    /**
      * 모델 사용처 수 — 호출자가 볼 수 있는 시스템만(DictSearchItem.use와 같은 규칙)
      */
     use?: number;
@@ -4335,6 +4339,72 @@ export type DictCodeValue = {
      * 코드값(앞자리 0 보존)
      */
     value: string;
+};
+
+export type DictCompareDownload = {
+    a: string;
+    b: string;
+};
+
+export type DictComparePoint = {
+    at: string;
+    label: string;
+    v: string;
+};
+
+export type DictCompareResult = {
+    a: DictComparePoint;
+    b: DictComparePoint;
+    /**
+     * 고를 수 있는 시점(시각 순)
+     */
+    points: Array<DictComparePoint>;
+    rows: Array<DictCompareRow>;
+    sum: DictCompareSum;
+    /**
+     * dictCompareSummary — ‘<n>개 항목 · 추가 <a> · …’
+     */
+    summary: string;
+    total: number;
+    truncated: boolean;
+    /**
+     * a ≥ b면 DICT_COMPARE_TEXT.order, 그 밖 빈 문자열
+     */
+    why: string;
+};
+
+/**
+ * @neodb/domain DictCompareRow
+ */
+export type DictCompareRow = {
+    /**
+     * A → B — 필드마다 첫 변경의 이전 값 → 마지막 변경의 새 값(‘ / ’로)
+     */
+    det: string;
+    /**
+     * 신청(결재 문서 id)
+     */
+    docs: Array<string>;
+    item: string;
+    itemId: string | null;
+    /**
+     * ApprovalItemKind(dict-changes 조각)
+     */
+    kind: string;
+    last: string;
+    /**
+     * 변경 수
+     */
+    n: number;
+    res: 'added' | 'added_retired' | 'changed' | 'retired' | 'archived';
+};
+
+export type DictCompareSum = {
+    added: number;
+    added_retired: number;
+    archived: number;
+    changed: number;
+    retired: number;
 };
 
 /**
@@ -5511,6 +5581,14 @@ export type ErdRenderOptions = {
 };
 
 export type Export = {
+    appendix?: {
+        dropped: {
+            rate?: ExportAppendixWhy;
+            unmap?: ExportAppendixWhy;
+        };
+        rate: boolean;
+        unmap: boolean;
+    };
     areaId: string;
     at: string;
     basisKind: 'confirmed' | 'review';
@@ -5567,7 +5645,27 @@ export type Export = {
     ver: number;
 };
 
+/**
+ * 부록(OUT-R05) — rate 표준 준수율 요약(complianceOf — 모델 화면과 같은 계산) · unmap 미매핑 목록(rules complianceUnmapped · 열 UNMAPPED_HEADERS). 처음엔 꺼짐
+ */
+export type ExportAppendix = {
+    /**
+     * 표준 준수율 요약
+     */
+    rate?: boolean;
+    /**
+     * 미매핑 목록
+     */
+    unmap?: boolean;
+};
+
+/**
+ * image 이미지 형식 · dupRate · dupUnmap 본문과 같은 결과(같은 결과 옵션 중복 제거 — OUT-R03)
+ */
+export type ExportAppendixWhy = 'image' | 'dupRate' | 'dupUnmap';
+
 export type ExportCreate = {
+    appendix?: ExportAppendix;
     /**
      * work · ended는 409 CONFLICT_STATE(내려받기와 같은 규칙)
      */
@@ -17558,6 +17656,107 @@ export type DictionaryListChangesResponses = {
 };
 
 export type DictionaryListChangesResponse = DictionaryListChangesResponses[keyof DictionaryListChangesResponses];
+
+export type DictionaryCompareChangesData = {
+    body?: never;
+    path?: never;
+    query?: {
+        /**
+         * 뒤 시점(없으면 now)
+         */
+        b?: string;
+        /**
+         * 앞 시점(없으면 현재 제정 차수 공표 시각, 없으면 start)
+         */
+        a?: string;
+    };
+    url: '/api/v1/dictionary/changes/compare';
+};
+
+export type DictionaryCompareChangesErrors = {
+    /**
+     * 오류 — VALIDATION_FORMAT · VALIDATION_MALFORMED
+     */
+    400: ApiError;
+    /**
+     * 오류 — AUTH_REQUIRED · SESSION_EXPIRED · SESSION_REVOKED
+     */
+    401: ApiError;
+    /**
+     * 오류 — SESSION_PASSWORD_CHANGE_REQUIRED · SESSION_PASSWORD_EXPIRED · FORBIDDEN
+     */
+    403: ApiError;
+    /**
+     * 오류 — SERVER_INTERNAL
+     */
+    500: ApiError;
+};
+
+export type DictionaryCompareChangesError = DictionaryCompareChangesErrors[keyof DictionaryCompareChangesErrors];
+
+export type DictionaryCompareChangesResponses = {
+    /**
+     * 비교 결과
+     */
+    200: DictCompareResult;
+};
+
+export type DictionaryCompareChangesResponse = DictionaryCompareChangesResponses[keyof DictionaryCompareChangesResponses];
+
+export type DictionaryDownloadCompareData = {
+    body: DictCompareDownload;
+    headers: {
+        /**
+         * 행위자 확인(F-721 · D-077 · @neodb/domain ACTOR_HEADER) — 화면이 알고 있는 계정 id(/auth/me의 id). 공용 클라이언트가 쓰기 요청에 붙인다. 세션 계정과 다르거나 없으면 쓰기 전에 409 SESSION_ACTOR_MISMATCH(detail.reason = mismatch · missing). 설정으로 끄지 않는다
+         */
+        'X-NeoDB-Actor': string;
+    };
+    path?: never;
+    query?: never;
+    url: '/api/v1/dictionary/changes/compare/download';
+};
+
+export type DictionaryDownloadCompareErrors = {
+    /**
+     * 오류 — VALIDATION_REQUIRED_INPUT · VALIDATION_FORMAT · VALIDATION_MALFORMED
+     */
+    400: ApiError;
+    /**
+     * 오류 — AUTH_REQUIRED · SESSION_EXPIRED · SESSION_REVOKED
+     */
+    401: ApiError;
+    /**
+     * 오류 — SESSION_PASSWORD_CHANGE_REQUIRED · SESSION_PASSWORD_EXPIRED · SESSION_ORIGIN_MISMATCH · FORBIDDEN · FORBIDDEN_STALE_PERMISSION
+     */
+    403: ApiError;
+    /**
+     * 오류 — SESSION_ACTOR_MISMATCH · CONFLICT_STATE
+     */
+    409: ApiError;
+    /**
+     * 오류 — VALIDATION_MALFORMED
+     */
+    413: ApiError;
+    /**
+     * 오류 — VALIDATION_MALFORMED
+     */
+    415: ApiError;
+    /**
+     * 오류 — SERVER_INTERNAL · SERVER_AUDIT_FAILED
+     */
+    500: ApiError;
+};
+
+export type DictionaryDownloadCompareError = DictionaryDownloadCompareErrors[keyof DictionaryDownloadCompareErrors];
+
+export type DictionaryDownloadCompareResponses = {
+    /**
+     * CSV 파일
+     */
+    200: string;
+};
+
+export type DictionaryDownloadCompareResponse = DictionaryDownloadCompareResponses[keyof DictionaryDownloadCompareResponses];
 
 export type DictionaryExportChangesData = {
     body?: never;

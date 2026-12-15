@@ -3,7 +3,7 @@
 // 계약 조각 모양의 가짜 서버(db-catalog-server — 계약 예시 숫자)로 실제 앱을 그린다. 실제 서버 계산은 E2E(e2e/behaviors/p5-206-db-catalog-c2.spec.ts).
 import { cleanup, fireEvent, screen, waitFor } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { CONFORM, MATCH, fakeDbcat, src } from './db-catalog-server';
+import { CONFORM, MATCH, TABLES, fakeDbcat, src, trow } from './db-catalog-server';
 import { renderApp } from './render';
 
 const $ = <T extends HTMLElement = HTMLElement>(s: string) => document.querySelector<T>(s);
@@ -77,7 +77,8 @@ describe('④ 모델 비교', () => {
   });
 
   it('[BH-db-catalog-046] 칩 · 찾기 — 거르고 건수 표시, 주소 mf · mq, 맞는 것이 없으면 안내 + [필터 지우기]', async () => {
-    renderApp('/db-catalog?system=RQMS&tab=match', fakeDbcat('tda2').responder);
+    // 판 테이블에 CD_M이 있어야 ‘DB에만 있는 테이블’ 후보가 된다(C3 §3-1 — 후보는 판 테이블 목록으로 계산)
+    renderApp('/db-catalog?system=RQMS&tab=match', fakeDbcat('tda2', { tables: [...TABLES, trow({ t: 'CD_M', cm: '코드', cols: 1 })] }).responder);
     await mReady();
     expect($$('#dc-pane .chip').map((c) => c.textContent)).toEqual(['전체 7', '다름 2', '모델에만 1', 'DB에만 1', '일치 2', '제외 1']);
     expect(text('#dc-mlh')).toBe('7개 · 컬럼 단위');
@@ -85,8 +86,8 @@ describe('④ 모델 비교', () => {
     await waitFor(() => expect(q().get('mf')).toBe('db'));
     expect(chip('DB에만').getAttribute('aria-pressed')).toBe('true');
     expect(text('#dc-mlh')).toBe('7개 중 1개 · 컬럼 단위');
-    // DB에만 있는 테이블(영역 미배정) 행 — 다음 단계 안내(05-c2 §7 · 목업 C2판 · TP5206-03)
-    expect(rows('#dc-mrows')).toEqual([['영역 미배정', 'CD_M', 'CD', 'DB에만', '없음', 'VARCHAR2(20 BYTE)', '모델로 가져오기는 다음 단계(C3)']]);
+    // DB에만 있는 테이블(영역 미배정) 행 — 가져올 수 있는 줄은 위 상자 안내(C3 — 목업 db-catalog.html 215행)
+    await waitFor(() => expect(rows('#dc-mrows')).toEqual([['영역 미배정', 'CD_M', 'CD', 'DB에만', '없음', 'VARCHAR2(20 BYTE)', '위 ‘DB에만 있는 테이블’에서 모델로 가져올 수 있음']]));
     fireEvent.change($('#dc-mq')!, { target: { value: 'rq_' } });
     await waitFor(() => expect(q().get('mq')).toBe('rq_'));
     expect(text('#dc-mrows')).toContain('조건에 맞는 컬럼이 없습니다');
@@ -107,7 +108,8 @@ describe('④ 모델 비교', () => {
     fireEvent.change($('#dc-basis')!, { target: { value: 'work' } });
     await waitFor(() => expect(q().get('basis')).toBe('work'));
     await waitFor(() => expect(text('#dc-mrate')).toBe('60.0%'));
-    expect(s.sent.filter((x) => x.path.endsWith('/match')).map((x) => x.query.get('basis'))).toEqual(['conf', 'work']);
+    // C3: DB에만 있는 테이블 후보가 두 기준을 함께 보므로 작업본 요청이 겹칠 수 있다 — 기준 바꾸기 뒤 작업본으로 다시 계산했는지만 본다
+    expect([...new Set(s.sent.filter((x) => x.path.endsWith('/match')).map((x) => x.query.get('basis')))]).toEqual(['conf', 'work']);
     expect(text('#dc-mused')).toContain('요구사항 v4 작업본');
     expect(text('#dc-msum')).not.toContain('확정본이 없어 뺀 업무 영역');
     // 다른 탭으로 옮기면 주소에서 basis가 빠진다(목업 urlSync)

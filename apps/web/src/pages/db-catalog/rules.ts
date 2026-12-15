@@ -60,6 +60,8 @@ export interface UrlState {
   mq: string;
   cf: ConfSt | '';
   cq: string;
+  /** C3 §4 — 삭제한 시스템 보관 화면(?archive=1) */
+  archive: boolean;
 }
 export function readUrl(search: string): UrlState {
   const p = new URLSearchParams(search);
@@ -80,6 +82,7 @@ export function readUrl(search: string): UrlState {
     mq: p.get('mq') ?? '',
     cf: (CF as readonly string[]).includes(cf) ? (cf as ConfSt) : '',
     cq: p.get('cq') ?? '',
+    archive: p.get('archive') === '1',
   };
 }
 /** 주소에 남기는 값 — 빈 값은 뺀다. 지금 주소의 다른 키(as 등)는 그대로 둔다 */
@@ -101,6 +104,7 @@ export function writeUrl(search: string, s: UrlState): string {
   put('mq', m ? s.mq : '');
   put('cf', c ? s.cf : '');
   put('cq', c ? s.cq : '');
+  put('archive', s.archive ? '1' : '');
   const t = p.toString();
   return t ? `?${t}` : '';
 }
@@ -184,9 +188,9 @@ export const saveToast = (id: string, diff: DbcatDiff | null): string => `판 ${
 export const saveConfirm = (c: { t: number; c: number; k: number }, srcId: string, warns: number): string =>
   `테이블 ${c.t} · 컬럼 ${c.c} · 제약 ${c.k}을(를) ${srcId}의 새 판으로 저장합니다. 판은 저장 뒤 고치거나 지울 수 없습니다.${warns ? ` 경고 ${warns}종은 그대로 기록됩니다.` : ''}`;
 export const sqlToast = (dbms: string): string => `추출 SQL(${dbms})을 내려받았습니다 — DBA에게 전달해 실행하세요`;
-/** 받지 않는 파일 안내 — 제품은 CSV · 엑셀(.xlsx)을 받는다(CAT-1, zip은 P6) */
-export const isAccepted = (name: string): boolean => /\.(csv|xlsx)$/i.test(name);
-export const otherFilesToast = (names: readonly string[]): string => `${names.join(', ')}은(는) 올릴 수 없습니다 — CSV · 엑셀(.xlsx) 파일만 받습니다`;
+/** 받지 않는 파일 안내 — 제품은 CSV · 엑셀(.xlsx) · DDL(.sql · .ddl — C3 §2)을 받는다(CAT-1, zip은 P6) */
+export const isAccepted = (name: string): boolean => /\.(csv|xlsx|sql|ddl)$/i.test(name);
+export const otherFilesToast = (names: readonly string[]): string => `${names.join(', ')}은(는) 올릴 수 없습니다 — CSV · 엑셀(.xlsx) · DDL(.sql · .ddl) 파일만 받습니다`;
 
 /* ---------- C2 모델 비교 · 표준 준수(목업 drawMatch · drawConform) ---------- */
 /** 일치율 · 준수율 — 소수 한 자리(C2U-15), 없으면 ‘—’ */
@@ -202,8 +206,6 @@ export const MATCH_BASIS_LINE = '짝 = 물리 테이블명 · 컬럼명(대소�
 export const CONF_LINE =
   '실제 컬럼명을 사용 중인 표준 사전(공통 + 기관)에 대어 판정합니다 — 이름이 표준 용어의 영문약어와 같고 타입 · 길이가 그 용어 도메인과 같으면 ‘표준’. 공통표준 기준은 공통 용어로 표준인 컬럼만 셉니다. 모델이 없어도 판만으로 진단합니다.';
 export const CONF_EX_LINE = '제외 규칙은 모델 비교와 같습니다(테이블 패턴 · 시스템 컬럼 · 뷰).';
-/** DB에만 있는 테이블(영역 미배정) 행 — 다음 단계 안내(05-c2 §7 · 목업 C2판 drawMatch, BH-db-catalog-046) */
-export const DBONLY_NEXT = '모델로 가져오기는 다음 단계(C3)';
 export const TERM_CAND ='단어는 모두 표준 — 용어로 신청할 후보';
 /** 한 화면에 그리는 행 상한(목업 — 나머지는 내려받기) */
 export const ROW_CAP = 500;

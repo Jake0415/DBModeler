@@ -3,7 +3,9 @@
  */
 import { and, eq, inArray } from 'drizzle-orm';
 import { insertAudit, schema, type DbTx } from '@neodb/db';
-import { exportKindSpec, snapHashLabel, type Actor, type DdlBasisKind, type ErdRenderMeta, type ExportFormat, type ExportKind, type ExportStatus } from '@neodb/domain';
+import {
+  exportKindSpec, snapHashLabel, type Actor, type DdlBasisKind, type ErdRenderMeta, type ExportAppendixKind, type ExportAppendixWhy, type ExportFormat, type ExportKind, type ExportStatus,
+} from '@neodb/domain';
 
 /** 감사 before · after 칸 모양(@neodb/db AuditRowInput) */
 export type AuditJsonObject = NonNullable<Parameters<typeof insertAudit>[1]['after']>;
@@ -122,7 +124,7 @@ export interface ExportDto {
   id: string; kind: ExportKind; systemCode: string; areaId: string; ver: number; basisKind: 'confirmed' | 'review'; docId: string | null; snapshotHash: string;
   dbms: ExportRow['dbms']; preset: ExportRow['preset']; options: Record<string, unknown>; typeRulesVer: number; namingTemplate: { id: string; ver: number }; rendererVer: number;
   fileName: string; fileSha256: string | null; bytes: number | null; lineCount: number | null; piiCols: number; reason: string | null; by: string; at: string; status: ExportStatus; byName?: string;
-  format: ExportFormat; entityIds: string[] | null; renderMeta: ErdRenderMeta | null;
+  format: ExportFormat; entityIds: string[] | null; renderMeta: ErdRenderMeta | null; appendix?: ExportAppendixDto;
 }
 
 /** 행 → 응답(EXPORT_API_COLUMNS 대응 표) — docId는 호출 쪽이 열람 판정으로 가린다 */
@@ -135,8 +137,12 @@ export function toExport(r: ExportRow, byName: string | undefined, docId: string
     // T-P3-501 칸 — render_nonce · file_key · snapshot_id는 내보내지 않는다(EXPORT_INTERNAL_COLUMNS)
     format: r.format ?? exportKindSpec(r.kind).formats[0]!, entityIds: r.entityIds.length ? [...r.entityIds] : null,
     renderMeta: r.kind === 'erd' && r.status === 'done' && r.renderMeta ? (r.renderMeta as unknown as ErdRenderMeta) : null,
+    // T-P5-301 — 부록(OUT-R05 · OUT-R03): 만들 때 정한 실제 부록 · 뺀 이유(options.appendix). 부록을 요청하지 않은 행은 칸 없음
+    ...(r.options && typeof r.options === 'object' && (r.options as { appendix?: unknown }).appendix ? { appendix: (r.options as { appendix: ExportAppendixDto }).appendix } : {}),
   };
 }
+/** 응답 Export.appendix(model-w2 ExportAppendixFields) */
+export interface ExportAppendixDto { rate: boolean; unmap: boolean; dropped: Partial<Record<ExportAppendixKind, ExportAppendixWhy>> }
 
 /** 사용자 이름(지워진 계정은 없음 → byName 생략) */
 export async function userNames(db: Q, ids: readonly string[]): Promise<Map<string, string>> {

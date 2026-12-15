@@ -192,6 +192,26 @@ describe('통합: 산출물 나머지 · 렌더 입력 · 공식 ERD(T-P3-502)',
     expect(Object.keys(a!.after as object)).not.toContain('reason');
   });
 
+  it('[OUT-R05][OUT-R03] T-P5-301 부록 — 테이블 정의서에 준수율 요약 · 미매핑 목록 시트(미매핑 수 = 미준수 수), 준수검사 결과는 같은 결과라 빼고 이유, 권한 · 모양은 기존 규칙', async () => {
+    expect((await create('tview', A.a, { kind: 'table_def', appendix: { rate: true } })).status).toBe(403);
+    expect((await create('tmod', A.a, { kind: 'table_def', appendix: { rate: 'y' } })).body).toMatchObject({ code: 'VALIDATION_FORMAT', field: 'appendix' });
+    const t = await made('tmod', A.a, { kind: 'table_def', appendix: { rate: true, unmap: true } });
+    expect(t.dto.appendix).toEqual({ rate: true, unmap: true, dropped: {} });
+    expect(t.dto.options).toMatchObject({ appendix: { rate: true, unmap: true, dropped: {} } });
+    const wb = await sheets(t.file.raw);
+    expect(wb.worksheets.map((w) => w.name).slice(-2)).toEqual(['부록 A · 표준 준수율 요약', '부록 B · 미매핑 목록']);
+    const rate = String(wb.getWorksheet('부록 A · 표준 준수율 요약')!.getRow(3).getCell(1).value);
+    const bad = Number(/미준수 (\d+),/.exec(rate)![1]);
+    expect(rowsOf(wb, '부록 B · 미매핑 목록')).toHaveLength(bad);
+    const c = await made('tmod', A.a, { kind: 'compliance', appendix: { rate: true, unmap: true } });
+    expect(c.dto.appendix).toEqual({ rate: false, unmap: false, dropped: { rate: 'dupRate', unmap: 'dupUnmap' } });
+    expect((await sheets(c.file.raw)).worksheets.map((w) => w.name)).toEqual(['요약', '엔터티별', '속성별', '예외 사유']);
+    // 본문 요약과 부록 A가 같은 계산(BH-outputs-013)
+    expect(String((await sheets(c.file.raw)).getWorksheet('요약')!.getRow(3).getCell(1).value)).toBe(rate);
+    const plain = await made('tmod', A.a, { kind: 'term_usage' });
+    expect(plain.dto).not.toHaveProperty('appendix');
+  });
+
   it('[OUT-R04][F-790] ?snap= 사본 기준 — 산출물 값이 그 제출 사본(v2)과 같고 확정본(v1)과 다르다 · 준수 결과 = 준수율 API(?snap=) 값', async () => {
     const v1 = await made('tmod', A.a, { kind: 'table_def' });
     const v2 = await made('tmod', A.a, { kind: 'table_def', snap: 'RQ-A2' });

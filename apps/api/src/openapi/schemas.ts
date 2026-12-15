@@ -8,6 +8,7 @@ import { DICT_SCHEMAS } from '../dict/dict-schemas.js';
 import { DICT_CHANGES_SCHEMAS } from '../dict/dict-changes-contract.js';
 import { DICT_CHECK_CONTEXT_SCHEMAS } from '../dict/dict-check-context-contract.js';
 import { DICT_PUBLISH_SCHEMAS } from '../dict/dict-publish-contract.js';
+import { DICT_CHANGE_SEQ_PROP, DICT_COMPARE_SCHEMAS, EXPORT_APPENDIX_PROP, EXPORT_CREATE_APPENDIX_PROP } from '../dict/dict-compare-contract.js';
 import { MODEL_IMPORTS_SCHEMAS } from '../model-imports/model-imports-contract.js';
 import { MODEL_CROSS_AREA_SCHEMAS } from '../model-cross-area/cross-area-contract.js';
 import { ENTITY_LIBRARY_SCHEMAS } from '../entity-library/entity-library-contract.js';
@@ -348,6 +349,11 @@ export const SCHEMAS = {
   },
   // ---- 산출물(T-P2-702) — 계약 조각 outputs.openapi.json 그대로
   ...OUTPUTS_SCHEMAS,
+  // ---- 사전 시점 비교 · 산출물 부록(T-P5-301) — 계약 조각 model-w2.openapi.json(T-P5-402) 그대로 + x-adds-to 칸(DictChange.seq · ExportCreate.appendix · Export.appendix)
+  ...DICT_COMPARE_SCHEMAS,
+  DictChange: { ...DICT_CHANGES_SCHEMAS.DictChange, properties: { ...DICT_CHANGES_SCHEMAS.DictChange.properties, ...DICT_CHANGE_SEQ_PROP } },
+  ExportCreate: { ...OUTPUTS_SCHEMAS.ExportCreate, properties: { ...OUTPUTS_SCHEMAS.ExportCreate.properties, ...EXPORT_CREATE_APPENDIX_PROP } },
+  Export: { ...OUTPUTS_SCHEMAS.Export, properties: { ...OUTPUTS_SCHEMAS.Export.properties, ...EXPORT_APPENDIX_PROP } },
   // ---- 모델 버전 · 확정 신청(T-P2-602) — 계약 조각 model-versions.openapi.json 그대로
   ...MODEL_VERSIONS_SCHEMAS,
   // ---- 작성 상태(T-P2-G6F12b) — 계약 조각 model-work.openapi.json 그대로(읽기 칸 work · tables 등은 catalog · model-versions 사본에 옮김)
