@@ -107,8 +107,9 @@ describe('③ 요약 · 상태 · 아래 줄', () => {
 
   it('[BH-import-excel-049][UIR-05] 요약 카드 — 등록 가능 · 건너뜀 · 제외(오류 · 중복) · 컬럼 · 만들 관계 · 막는 오류 · 경고, 막히면 등록 가능 0(전체 막힘)', () => {
     const p = planOf({ tables: [ptable({ phys: 'A' }), ptable({ phys: 'B', action: 'skip' }), ptable({ phys: 'C', action: 'exclude' })], summary: { ok: 1, skipped: 1, excluded: 1, errors: 1, dup: 0, columns: 2, relations: 1, warns: 2 } });
+    // 컬럼 = 이미 있지 않은 테이블 전부(A 2 · 제외 C 2 — 건너뜀 B 빼고) = 4(목업 449 cols · F-1571, 서버 summary.columns 2와 다름)
     const cards = summaryCards(p.commitGate, countsOf(p, []));
-    expect(cards.map((c) => `${c.k}=${c.v}${c.sub ? `(${c.sub})` : ''}`)).toEqual(['등록 가능=1', '건너뜀=1(이미 있음)', '제외=1(오류 1 · 중복 0)', '컬럼=2', '만들 관계=1', '막는 오류=0', '경고=2']);
+    expect(cards.map((c) => `${c.k}=${c.v}${c.sub ? `(${c.sub})` : ''}`)).toEqual(['등록 가능=1', '건너뜀=1(이미 있음)', '제외=1(오류 1 · 중복 0)', '컬럼=4', '만들 관계=1', '막는 오류=0', '경고=2']);
     const blocked = planOf({ gate: 'needChoice', tables: [ptable({ phys: 'A' }), ptable({ phys: 'C', action: 'exclude' })], summary: { ok: 1, excluded: 1, errors: 2 } });
     const bc = summaryCards(blocked.commitGate, countsOf(blocked, []));
     expect(bc[0]).toMatchObject({ k: '등록 가능', v: 0, sub: '전체 막힘' });
@@ -120,7 +121,7 @@ describe('③ 요약 · 상태 · 아래 줄', () => {
     const f = (o: Partial<Parameters<typeof footOf>[0]> & { p: ReturnType<typeof planOf>; is?: ImportIssue[] }) =>
       footOf({ target: o.p.plan.target, gate: o.p.commitGate, c: countsOf(o.p, o.is ?? []), canEdit: o.canEdit ?? true, canCreate: o.canCreate ?? true, sysOff: o.sysOff ?? '' });
     expect(f({ p: planOf(), canEdit: false })).toEqual({ why: '모델러가 담당 시스템에서만 가져올 수 있습니다', text: '' });
-    expect(f({ p: planOf({ gate: 'blocked', summary: { blocking: 2 } }) }).why).toBe('막는 오류 2건(파일 형식)을 엑셀에서 고친 뒤 다시 올리세요');
+    expect(f({ p: planOf({ gate: 'blocked', summary: { blocking: 2 } }) }).why).toBe('막는 오류 2건(파일 형식)을 엑셀에서 고친 뒤 다시 올리세요 — [검사 결과 표시된 엑셀 내려받기]로 위치를 확인할 수 있습니다');
     const sysIss = [iss('err', 3, 'x', { code: 'SYSTEM_TABLE_TAKEN', whole: true, tablePhys: 'EMP_M' })];
     expect(f({ p: planOf({ gate: 'blocked', summary: { blocking: 1 } }), is: sysIss }).why).toBe('같은 시스템 다른 업무 영역에 있는 테이블 물리명 1개 — 물리명은 시스템 안에서 유일해야 해서 이 파일은 가져올 수 없습니다. 엑셀에서 물리명을 바꾼 뒤 다시 올리세요');
     expect(f({ p: planOf({ gate: 'needChoice', summary: { excluded: 2 } }) }).why).toBe('막는 오류가 있는 테이블 2개 — 엑셀에서 고쳐 다시 올리거나, 위의 [막힌 테이블만 빼고 가져오기]를 고르세요');

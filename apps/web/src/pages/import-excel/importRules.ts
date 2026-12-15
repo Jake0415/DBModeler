@@ -22,6 +22,14 @@ export const T = {
   /** model.edit 역할이 없는 계정의 2단계 자리 안내(BH-import-excel-100 — 역할 이름은 PERMS model.edit의 허용 역할) */
   readOnly: `조회 전용 — ERD 엑셀 가져오기는 담당 시스템의 ${permOf('model.edit').roles.map((r) => ROLE_NAME[r as Role] ?? r).join(' · ')}만 할 수 있습니다. 양식은 내려받을 수 있습니다.`,
   noCreate: '업무 영역을 만들 권한이 없습니다',
+  /** [검사 결과 표시된 엑셀 내려받기] 토스트(목업 808) · 원본을 읽지 못했을 때(목업 801 — 엑셀 도구를 못 불러온 경우와 같은 안내) */
+  errxDone: '각 시트 끝에 ‘검사 결과’ 열을 붙인 파일을 내려받았습니다 — 고친 뒤 [다른 파일 올리기](검사 결과 열 · 요약 시트는 무시합니다)',
+  errxNoRaw: '원본 파일을 읽지 못해 결과 파일을 만들 수 없습니다 — 문제 탭의 위치를 보고 고치세요',
+  /** 결과 파일이 10MB(올리기 상한 — 목업 781)를 넘음 · 만들다 실패(TP5010-03 — 목업 801 안내와 같은 꼴) */
+  errxBig: '결과 파일이 10MB를 넘어 내려받지 않았습니다 — 다시 올릴 수 없는 크기입니다. 문제 탭의 위치를 보고 고치세요',
+  errxFail: '결과 파일을 만들지 못했습니다 — 문제 탭의 위치를 보고 고치세요',
+  /** 결과 파일의 압축 해제 크기가 서버 상한 100MB(설계 §13.7 · F-1553)를 넘음 — 다시 올리면 거부되므로 내려받지 않는다(TP5010-03) */
+  errxUnzip: '결과 파일의 압축을 푼 크기가 100MB를 넘어 내려받지 않았습니다 — 다시 올릴 수 없는 크기입니다. 문제 탭의 위치를 보고 고치세요',
   nameRequired: '이름을 입력하세요',
   nameDup: '이 시스템에 같은 이름의 업무 영역이 있습니다(보관함 포함)',
   areaLocked: '이 업무 영역은 지금 올릴 수 없습니다',
@@ -38,6 +46,9 @@ export const T = {
   addOnly:
     '엑셀의 새 테이블만 추가합니다. 같은 시스템에 논리명 또는 물리명이 같은 테이블이 이미 있으면 그 테이블은 건너뛰고(파일과 다른 점은 미리보기에서 펼쳐 봅니다), 기존 테이블 · 관계는 바꾸지 않습니다. 이 영역에서 지운 테이블 · 확정본에만 있는 테이블은 원래 엔터티로 되살려 파일 값으로 채웁니다.',
 } as const;
+
+/** 결과 파일을 못 만든 이유 → 빨간 토스트 문구(TP5010-03 — 압축 후 10MB · 압축 해제 100MB · 그 밖 실패) */
+export const errxText = (why: 'big' | 'unzip' | 'fail'): string => (why === 'big' ? T.errxBig : why === 'unzip' ? T.errxUnzip : T.errxFail);
 
 /**
  * 주소의 요청 시스템(?system=)이 열린 시스템(영역의 시스템)과 다를 때 막는 이유(목업 import-excel.html 139 ~ 143 REQ_SYS · BH-099).
@@ -139,6 +150,26 @@ export interface Counts {
   sysN: number;
 }
 
+/**
+ * 컬럼 카드(목업 import-excel.html 449 cols) — 이미 있지 않은 테이블 전부(추가 · 되살림 · 제외)의 초안 컬럼 수. 건너뜀(이미 있음)만 뺀다.
+ * 같은 테이블의 같은 물리명 컬럼은 하나(목업 335). 서버 summary.columns(가져올 테이블만)와 다르다 — 목업이 사양(F-1571).
+ */
+export function colsOf(p: ModelImportPlan): number {
+  const drafts = new Map(p.draft.tables.map((t) => [t.phys.toLowerCase(), t]));
+  return p.plan.tables
+    .filter((t) => t.action !== 'skip')
+    .reduce((n, t) => n + new Set((drafts.get(t.phys.toLowerCase())?.columns ?? []).map((c) => c.phys.toLowerCase())).size, 0);
+}
+
+/** 완료 목록(목업 660 res.link · res.refs) — 대상 영역 기존 부모와 이은 관계 수 · 가져오는 다른 영역 부모(참조 엔터티) 수(같은 부모는 하나) */
+export function relCounts(p: ModelImportPlan): { link: number; refs: number } {
+  const rs = p.plan.relations.filter((r) => r.status === 'new' && r.take);
+  return {
+    link: rs.filter((r) => r.parentKind === 'target').length,
+    refs: new Set(rs.filter((r) => r.parentKind === 'other' && r.parentEntityId !== null).map((r) => `${r.parentAreaId ?? ''}:${r.parentPhys.toLowerCase()}`)).size,
+  };
+}
+
 export function countsOf(p: ModelImportPlan, issues: readonly ImportIssue[]): Counts {
   const s = p.plan.summary;
   return {
@@ -150,7 +181,7 @@ export function countsOf(p: ModelImportPlan, issues: readonly ImportIssue[]): Co
     rev: s.revived,
     skip: s.skipped,
     w: s.warns,
-    cols: s.columns,
+    cols: colsOf(p),
     rels: s.relations,
     tables: p.plan.tables.length,
     sysN: new Set(issues.filter((i) => i.code === 'SYSTEM_TABLE_TAKEN').map((i) => i.tablePhys ?? `${i.sheet}:${i.row}`)).size,
@@ -204,7 +235,7 @@ export function summaryLine(gate: Gate, c: Counts): string {
 
 /**
  * 아래 줄 · [가져오기] 흐림(목업 foot 409 ~ 416줄) — why가 있으면 흐리게 + 빨간 이유, 없으면 text(무엇을 추가하나).
- * 판정 = 서버 commitGate + 권한(canUser). 목업의 ‘[검사 결과 표시된 엑셀 내려받기]로 위치를 확인’ 꼬리는 그 버튼이 P5(053 · 064)라 뺐다.
+ * 판정 = 서버 commitGate + 권한(canUser). 파일 형식 오류 사유 끝은 ③ 머리 [검사 결과 표시된 엑셀 내려받기] 안내(목업 411 · T-P5-010).
  */
 export function footOf(o: { target: ImportTarget; gate: Gate; c: Counts; canEdit: boolean; canCreate: boolean; sysOff: string }): { why: string; text: string } {
   const { c, gate } = o;
@@ -216,7 +247,7 @@ export function footOf(o: { target: ImportTarget; gate: Gate; c: Counts; canEdit
       : gate === 'blocked'
         ? c.sysN
           ? `같은 시스템 다른 업무 영역에 있는 테이블 물리명 ${c.sysN}개 — 물리명은 시스템 안에서 유일해야 해서 이 파일은 가져올 수 없습니다. 엑셀에서 물리명을 바꾼 뒤 다시 올리세요`
-          : `막는 오류 ${c.e}건(파일 형식)을 엑셀에서 고친 뒤 다시 올리세요`
+          : `막는 오류 ${c.e}건(파일 형식)을 엑셀에서 고친 뒤 다시 올리세요 — [검사 결과 표시된 엑셀 내려받기]로 위치를 확인할 수 있습니다`
         : gate === 'needChoice'
           ? `막는 오류가 있는 테이블 ${c.out}개${c.x && !c.out ? `(오류 ${c.x}건)` : ''} — 엑셀에서 고쳐 다시 올리거나, 위의 [막힌 테이블만 빼고 가져오기]를 고르세요`
           : gate === 'empty'
@@ -315,13 +346,15 @@ export function skipBasisOf(t: PlanTable, issues: readonly ImportIssue[]): strin
 }
 
 /** 테이블 탭 점검 배지(목업 466 ~ 474줄) — 중복으로 빠지면 ‘중복 — 등록 불가|제외’(근거는 tableDups), 그 밖의 막는 오류는 ‘오류 — …’ */
-export function tableCheck(t: PlanTable, stop: boolean, hasPk: boolean, dups: readonly string[] = []): { t: string; cls: string } {
+/** 점검 배지. link = 대상 영역 기존 부모를 잇는 추가 테이블 — ‘정상’ · ‘PK 없음’ 없이 ‘기존 부모 참조(연결)’ 하나만(목업 471 ~ 473) → null */
+export function tableCheck(t: PlanTable, stop: boolean, hasPk: boolean, dups: readonly string[] = [], link = false): { t: string; cls: string } | null {
   if (t.action === 'skip') return { t: '건너뜀 — 이미 있음', cls: '' };
   if (t.action === 'exclude') return { t: `${dups.length ? '중복' : '오류'} — ${stop ? '등록 불가' : '제외'}`, cls: 'b-danger' };
   if (t.revive) {
     if (t.action === 'revive') return { t: `되살림 — ${t.revive.source === 'deleted' ? '지운 테이블' : `v${t.revive.ver ?? ''} 확정본에 있음`}`, cls: 'b-info' };
     return { t: '새로 추가 — DROP/CREATE 주의', cls: 'b-warning' };
   }
+  if (link) return null;
   return hasPk ? { t: '정상', cls: 'b-success' } : { t: 'PK 없음', cls: 'b-warning' };
 }
 
