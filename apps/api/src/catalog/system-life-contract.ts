@@ -67,10 +67,14 @@ export const SYSTEM_LIFE_SCHEMAS = {
     required: ['items'],
     properties: { items: { type: 'array', items: { $ref: '#/components/schemas/ReservedSystemCode' }, description: '코드 순. 비면 화면은 줄을 숨긴다(BH-settings-150)' } },
   },
+  // T-P5-404 — 조각 model-w2 SystemColumnsExtraFields(x-adds-to)의 칸을 더했다: SystemColumn.termId · SystemColumns.excl · SystemColumnsUpdate.excl
   SystemColumn: {
     type: 'object',
     required: ['term', 'name', 'type', 'req'],
-    properties: { term: { type: 'string', description: '표준 용어' }, name: { type: 'string', description: '컬럼명' }, type: { type: 'string' }, req: { type: 'boolean', description: '필수' } },
+    properties: {
+      term: { type: 'string', description: '표준 용어' }, name: { type: 'string', description: '컬럼명' }, type: { type: 'string' }, req: { type: 'boolean', description: '필수' },
+      termId: { type: ['string', 'null'] },
+    },
   },
   SystemColumns: {
     type: 'object',
@@ -80,13 +84,57 @@ export const SYSTEM_LIFE_SCHEMAS = {
       hideInLogical: { type: 'boolean', description: '논리 모델에는 표시하지 않음' },
       codeTableRegOnly: { type: 'boolean', description: '코드성 테이블(_R)은 등록 컬럼만' },
       rev: { type: 'integer', minimum: 1 },
+      excl: { type: 'array', uniqueItems: true, items: { $ref: '#/components/schemas/SyscolExcludable' } },
     },
   },
   SystemColumnsUpdate: {
     type: 'object',
     minProperties: 1,
     additionalProperties: false,
-    properties: { hideInLogical: { type: 'boolean' }, codeTableRegOnly: { type: 'boolean' } },
+    properties: {
+      hideInLogical: { type: 'boolean' }, codeTableRegOnly: { type: 'boolean' },
+      excl: { type: 'array', uniqueItems: true, items: { $ref: '#/components/schemas/SyscolExcludable' } },
+    },
+  },
+  // T-P5-404 — 조각 model-w2(T-P5-402) 그대로(손으로 고치지 않는다): 추가 · 빼기 응답 · 후보 · 추가 요청
+  SystemColumnW2: {
+    type: 'object', additionalProperties: false, required: ['termId', 'term', 'name', 'type', 'req'], description: '@neodb/domain SystemColumnDef',
+    properties: {
+      termId: { type: ['string', 'null'], description: '사전 용어 id(옛 기본 네 줄은 null)' },
+      term: { type: 'string', maxLength: 100 },
+      name: { type: 'string', pattern: '^[A-Z][A-Z0-9_]*$', maxLength: 30 },
+      type: { type: 'string', maxLength: 60 },
+      req: { type: 'boolean' },
+    },
+  },
+  SyscolExcludable: { type: 'string', enum: ['external', 'virtual', 'retired'], description: '제외할 테이블 유형(엔터티 유형 — @neodb/domain SYSCOL_EXCLUDABLE)' },
+  SystemColumnsW2: {
+    type: 'object', additionalProperties: false, required: ['cols', 'hideInLogical', 'codeTableRegOnly', 'excl', 'rev'],
+    description: 'W2 시스템 컬럼 세트(기관 공통 하나 — D-159 ⑧). 기존 SystemColumns(apps/api system-life-contract)에 termId · excl을 더한 모양 — 404가 기존 systemLifeGetColumns · systemLifeUpdateColumns 응답을 이 모양으로 넓힌다(SystemColumnsExtraFields)',
+    properties: {
+      cols: { type: 'array', maxItems: 30, items: { $ref: '#/components/schemas/SystemColumnW2' } },
+      hideInLogical: { type: 'boolean' },
+      codeTableRegOnly: { type: 'boolean', description: '코드성 테이블(_R)은 등록(REG…) 컬럼만' },
+      excl: { type: 'array', uniqueItems: true, items: { $ref: '#/components/schemas/SyscolExcludable' }, description: '빈 배열 = 제외 없음(목업 W2_EXCL 선택지 — domain SYSCOL_EXCL_PRESETS)' },
+      rev: { type: 'integer', minimum: 1 },
+    },
+  },
+  SystemColumnAdd: {
+    type: 'object', additionalProperties: false, required: ['termId', 'req'],
+    properties: { termId: { type: 'string', minLength: 1, maxLength: 64 }, req: { type: 'boolean', description: '필수(NOT NULL)' } },
+  },
+  SystemColumnCandidate: {
+    type: 'object', additionalProperties: false, required: ['termId', 'term', 'name', 'domain', 'type', 'dup'],
+    properties: {
+      termId: { type: 'string' }, term: { type: 'string' }, name: { type: 'string' },
+      domain: { type: 'string', description: '도메인 이름(없으면 빈 문자열)' },
+      type: { type: 'string', description: '도메인 물리 타입' },
+      dup: { type: 'boolean', description: '‘이미 있음’' },
+    },
+  },
+  SystemColumnCandidateList: {
+    type: 'object', additionalProperties: false, required: ['items'],
+    properties: { items: { type: 'array', maxItems: 30, items: { $ref: '#/components/schemas/SystemColumnCandidate' } } },
   },
 } as const;
 
@@ -104,5 +152,30 @@ export const SYSTEM_LIFE_OPS = {
   listReservedCodes: { summary: '영구 삭제한 시스템 코드(예약) 목록(BH-settings-150)', params: {} },
   releaseCode: { summary: '시스템 코드 예약 풀기(BH-settings-151 · 152)', description: '실행 직전 권한 재확인. 예약이 없으면 404. 그 코드를 가리키는 담당 배정(사용자 담당 시스템) · 사업 대상 시스템이 남았거나 같은 코드의 시스템이 있으면 409 CONFLICT_STATE reason refs · exists(예약 · 감사 변화 없음). 감사 ‘시스템 코드 예약 해제’.', params: { code } },
   getColumns: { summary: '시스템 컬럼(모든 시스템 공통) — 공통 컬럼 표 · 두 체크(BH-settings-050)', params: {} },
-  updateColumns: { summary: '시스템 컬럼 두 체크 저장(BH-settings-050)', description: '감사 ‘설정 변경 — 시스템 컬럼’. 바뀐 것이 없으면 저장 · 감사 없이 지금 값.', params: { 'If-Match': ifMatch } },
+  updateColumns: {
+    summary: '시스템 컬럼 두 체크 · 제외 유형 저장(BH-settings-050 · 162)',
+    description: '감사 ‘설정 변경 — 시스템 컬럼’. excl(T-P5-404) = SYSCOL_EXCLUDABLE의 어떤 부분집합(D-169 ⑥ — 틀리면 400 VALIDATION_FORMAT field excl). 바뀐 것이 없으면 저장 · 감사 없이 지금 값. If-Match가 먼저(세트 전체 값을 정하는 요청).',
+    params: { 'If-Match': ifMatch },
+  },
+  // T-P5-404 — 조각 model-w2 operation 3개(설명은 조각 설명 + F-1658 판정 순서)
+  listColumnCandidates: {
+    summary: '시스템 컬럼 [용어로 추가] 후보 — 사용 중인 표준 용어(BH-settings-051)',
+    description: '권한: settings. 표준 사전의 사용 중 용어 가운데 영문 약어(컬럼명)가 SYSCOL_NAME_RE에 맞는 것, q(용어 · 영문 약어 부분 일치 — 공백 · 대소문자 무시)로 걸러 SYSCOL_CAND_LIMIT(30)개까지. type = 그 용어 도메인의 물리 타입(기본 DBMS Oracle 매핑). dup = 이미 세트에 있는 컬럼명.',
+    params: { q: { name: 'q', in: 'query', required: false, schema: { type: 'string', maxLength: 100 }, description: '검색어(용어 · 물리명)' } },
+  },
+  addColumn: {
+    summary: '시스템 컬럼 추가 — 사전 표준 용어로만 · 바로 저장 · 감사(BH-settings-160)',
+    description:
+      '권한: settings(가드 + 실행 직전 재검사). termId = 사용 중인 표준 용어(없거나 사용 중 아님 → 400 VALIDATION_FORMAT field termId). 서버가 용어에서 term · name · type을 읽어 세트 끝에 더한다(30줄 넘음 · 컬럼명 규칙 400 field cols). ' +
+      '판정 순서(F-1658): 같은 컬럼명이 이미 있으면 If-Match와 상관없이 쓰지 않고 200 지금 세트(첫 응답을 잃은 재시도 안전 — Idempotency-Key 없음). 더할 것이 있을 때만 If-Match = SystemColumns.rev를 보고 다르면 409 CONFLICT_STALE_REVISION. ' +
+      '감사 ‘설정 변경 — 시스템 컬럼 추가’(같은 트랜잭션).',
+    params: { 'If-Match': ifMatch },
+  },
+  removeColumn: {
+    summary: '시스템 컬럼 빼기 — 바로 저장 · 감사(BH-settings-161)',
+    description:
+      '권한: settings. name = 컬럼명(대소문자 무시). 판정 순서(F-1658): 그 컬럼이 없으면 If-Match와 상관없이 쓰지 않고 200 지금 세트(재시도 안전). 뺄 것이 있을 때만 If-Match를 보고 다르면 409 CONFLICT_STALE_REVISION. ' +
+      '감사 ‘설정 변경 — 시스템 컬럼 빼기’. 증분 DDL에서는 DROP COLUMN(데이터 손실 경고 — rules syscolsDdlDelta).',
+    params: { name: { name: 'name', in: 'path', required: true, schema: { type: 'string', minLength: 1, maxLength: 30 }, description: '시스템 컬럼명(대소문자 무시)' }, 'If-Match': ifMatch },
+  },
 } as const;

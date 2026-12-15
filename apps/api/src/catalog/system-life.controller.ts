@@ -1,5 +1,5 @@
-import { Body, Controller, Delete, Get, Headers, HttpCode, Injectable, Logger, Param, Post, Put, Req, Res, type OnApplicationShutdown, type OnModuleInit } from '@nestjs/common';
-import { ApiBody, ApiHeader, ApiOkResponse, ApiOperation, ApiParam } from '@nestjs/swagger';
+import { Body, Controller, Delete, Get, Headers, HttpCode, Injectable, Logger, Param, Post, Put, Query, Req, Res, type OnApplicationShutdown, type OnModuleInit } from '@nestjs/common';
+import { ApiBody, ApiHeader, ApiOkResponse, ApiOperation, ApiParam, ApiQuery } from '@nestjs/swagger';
 import type { FastifyReply, FastifyRequest } from 'fastify';
 import type { Actor } from '@neodb/domain';
 import { Can, CurrentActor } from '../auth/guards.js';
@@ -142,6 +142,40 @@ export class SystemLifeController {
   @Put('system-columns')
   updateColumns(@CurrentActor() me: Actor, @Headers('if-match') ifMatch: string | undefined, @Body() body: unknown, @Req() req: FastifyRequest, @Res({ passthrough: true }) reply: FastifyReply) {
     return etag(reply, this.svc.updateColumns(me, ifMatch, body, origin(req)));
+  }
+
+  // T-P5-404 — 시스템 컬럼 세트 W2(조각 model-w2): [용어로 추가] 후보 · 추가 · 빼기. 권한 settings — 가드 + 서비스 재검사(CatalogService.write)
+  @Can('settings')
+  @Errors('VALIDATION_FORMAT', 'VALIDATION_MALFORMED', 'SERVER_INTERNAL')
+  @ApiOperation({ tags: ['catalog'], summary: OPS.listColumnCandidates.summary, description: OPS.listColumnCandidates.description })
+  @ApiQuery(OPS.listColumnCandidates.params.q)
+  @ApiOkResponse({ description: '후보', schema: ref('SystemColumnCandidateList') })
+  @Get('system-columns/candidates')
+  listColumnCandidates(@CurrentActor() me: Actor, @Query('q') q: unknown) {
+    return this.svc.listColumnCandidates(me, q);
+  }
+
+  @Can('settings')
+  @Errors('FORBIDDEN_STALE_PERMISSION', 'VALIDATION_REQUIRED_INPUT', 'VALIDATION_FORMAT', 'VALIDATION_MALFORMED', 'CONFLICT_STALE_REVISION', 'SERVER_INTERNAL', 'SERVER_AUDIT_FAILED')
+  @ApiOperation({ tags: ['catalog'], summary: OPS.addColumn.summary, description: OPS.addColumn.description })
+  @ApiHeader(OPS.addColumn.params['If-Match'])
+  @ApiBody({ schema: ref('SystemColumnAdd') })
+  @ApiOkResponse({ description: '더함(이미 있으면 지금 값)', schema: ref('SystemColumnsW2') })
+  @HttpCode(200)
+  @Post('system-columns/cols')
+  addColumn(@CurrentActor() me: Actor, @Headers('if-match') ifMatch: string | undefined, @Body() body: unknown, @Req() req: FastifyRequest, @Res({ passthrough: true }) reply: FastifyReply) {
+    return etag(reply, this.svc.addColumn(me, ifMatch, body, origin(req)));
+  }
+
+  @Can('settings')
+  @Errors('FORBIDDEN_STALE_PERMISSION', 'VALIDATION_MALFORMED', 'CONFLICT_STALE_REVISION', 'SERVER_INTERNAL', 'SERVER_AUDIT_FAILED')
+  @ApiOperation({ tags: ['catalog'], summary: OPS.removeColumn.summary, description: OPS.removeColumn.description })
+  @ApiParam(OPS.removeColumn.params.name)
+  @ApiHeader(OPS.removeColumn.params['If-Match'])
+  @ApiOkResponse({ description: '뺌(없으면 지금 값)', schema: ref('SystemColumnsW2') })
+  @Delete('system-columns/cols/:name')
+  removeColumn(@CurrentActor() me: Actor, @Param('name') name: string, @Headers('if-match') ifMatch: string | undefined, @Req() req: FastifyRequest, @Res({ passthrough: true }) reply: FastifyReply) {
+    return etag(reply, this.svc.removeColumn(me, name, ifMatch, origin(req)));
   }
 }
 

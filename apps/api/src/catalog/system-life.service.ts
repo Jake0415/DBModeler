@@ -1,14 +1,16 @@
 import { Injectable, Logger } from '@nestjs/common';
 import { and, asc, eq, inArray, isNotNull, isNull, sql } from 'drizzle-orm';
 import { insertAudit, schema, type DbTx } from '@neodb/db';
-import { kstDate, type Actor } from '@neodb/domain';
+import { ENTITY_TYPE_NAME, SYSCOL_AUDIT, SYSCOL_CAND_LIMIT, kstDate, type Actor, type SyscolExcludable, type SystemColumnDef } from '@neodb/domain';
 import { canUser, denyCodeOf, visibleSystems } from '@neodb/rules';
 import { InjectDb, type Db } from '../common/db.provider.js';
 import { AppError, fail } from '../common/errors.js';
 import { loadRulesCtx } from '../approvals/approvals.sql.js';
 import { staleSystemPolicyRequests } from '../org/org-store.js';
+import { loadLogicalTypes } from '../types/type-rows.js';
 import { parseIfMatch, systemCodeOrNull } from './catalog-input.js';
 import { CatalogService, editorCounter, toSystem, type SysRow, type SystemDto, type WriteOrigin } from './catalog.service.js';
+import { exclOf, parseAddBody, parseCandQuery, parseColName, parseExcl, planAdd, planRemove, syscolLine, syscolsOf, syscolTypeOf, syscolWriteGate, termUsable } from './system-columns.js';
 
 /** CAT-9 트리거 거절(0041 dbcat.code_held — restrict_violation 23001 · 제약 dbcat_code_held)인가 — drizzle이 감싼 원인까지 본다 */
 export function codeHeld(e: unknown): boolean {
@@ -40,7 +42,11 @@ export interface SystemAdminDto {
   areas: { live: string[]; total: number };
 }
 export interface SystemPurgedDto { code: string; name: string; refs: { users: number; projects: number } }
-export interface SystemColumnsDto { cols: Array<{ term: string; name: string; type: string; req: boolean }>; hideInLogical: boolean; codeTableRegOnly: boolean; rev: number }
+/** 시스템 컬럼 세트(T-P5-404 — termId · excl을 더한 W2 모양, 계약 SystemColumns + SystemColumnsExtraFields = SystemColumnsW2) */
+export interface SystemColumnsDto { cols: SystemColumnDef[]; hideInLogical: boolean; codeTableRegOnly: boolean; excl: SyscolExcludable[]; rev: number }
+export interface SystemColumnCandidateDto { termId: string; term: string; name: string; domain: string; type: string; dup: boolean }
+const SYSCOL_TARGET = '시스템 컬럼(모든 시스템 공통)';
+const TERM = schema.terms, DOM = schema.domains;
 
 const KO = new Intl.Collator('ko');
 const DAY = 24 * 3600 * 1000;
@@ -309,7 +315,7 @@ export class SystemLifeService {
   private async columns(db: Db | DbTx): Promise<SystemColumnsDto> {
     const [r] = await db.select().from(COLS).where(eq(COLS.id, 1));
     if (!r) throw fail('NOT_FOUND');
-    return { cols: r.cols, hideInLogical: r.hideInLogical, codeTableRegOnly: r.codeTableRegOnly, rev: r.rev };
+    return { cols: syscolsOf(r.cols), hideInLogical: r.hideInLogical, codeTableRegOnly: r.codeTableRegOnly, excl: exclOf(r.exclTypes), rev: r.rev };
   }
 
   async getColumns(actor: Actor): Promise<SystemColumnsDto> {
@@ -318,14 +324,18 @@ export class SystemLifeService {
     return this.columns(this.db);
   }
 
-  /** 두 체크 저장(BH-settings-050) — If-Match rev, 바뀐 것 없으면 지금 값. 감사 ‘설정 변경 — 시스템 컬럼’ */
+  /**
+   * 저장 바(BH-settings-050 · 162) — 두 체크 · 제외 유형(excl, T-P5-404 — 받으면 rules syscolsExcl로 정규화, 틀리면 400 field excl). If-Match rev, 바뀐 것 없으면 지금 값.
+   * 감사 ‘설정 변경 — 시스템 컬럼’(제외 유형이 바뀌었을 때만 그 글을 더한다)
+   */
   async updateColumns(actor: Actor, ifMatch: string | undefined, body: unknown, origin: WriteOrigin): Promise<SystemColumnsDto> {
     this.gate(actor, '시스템 컬럼 저장');
     const rev = parseIfMatch(ifMatch);
-    const keys = ['hideInLogical', 'codeTableRegOnly'] as const;
+    const keys = ['hideInLogical', 'codeTableRegOnly', 'excl'] as const;
     if (!body || typeof body !== 'object' || Array.isArray(body) || !Object.keys(body).length || Object.keys(body).some((k) => !(keys as readonly string[]).includes(k))) throw fail('VALIDATION_MALFORMED');
     const b = body as Partial<Record<(typeof keys)[number], unknown>>;
-    for (const k of keys) if (k in b && typeof b[k] !== 'boolean') throw fail('VALIDATION_FORMAT', { label: k }, { field: k });
+    for (const k of ['hideInLogical', 'codeTableRegOnly'] as const) if (k in b && typeof b[k] !== 'boolean') throw fail('VALIDATION_FORMAT', { label: k }, { field: k });
+    const excl = 'excl' in b ? parseExcl(b.excl) : null;
     return this.catalog.write(actor, origin, 'settings', async (tx) => {
       const [r] = await tx.select({ rev: COLS.rev }).from(COLS).where(eq(COLS.id, 1)).for('update');
       if (!r) throw fail('NOT_FOUND');
@@ -334,11 +344,87 @@ export class SystemLifeService {
       if (l.rev !== rev) throw stale();
       const cur = await this.columns(tx);
       const next = { hideInLogical: (b.hideInLogical as boolean | undefined) ?? cur.hideInLogical, codeTableRegOnly: (b.codeTableRegOnly as boolean | undefined) ?? cur.codeTableRegOnly };
-      if (next.hideInLogical === cur.hideInLogical && next.codeTableRegOnly === cur.codeTableRegOnly) return cur;
-      await tx.update(COLS).set({ ...next, rev: cur.rev + 1, updatedAt: sql`now()`, updatedBy: actor.id }).where(eq(COLS.id, 1));
-      const on = (x: typeof next) => `논리 모델에 ${x.hideInLogical ? '숨김' : '표시'} · 코드성 테이블(_R) ${x.codeTableRegOnly ? '등록 컬럼만' : '모든 컬럼'}`;
-      await this.catalog.audit(tx, actor, origin, { act: '설정 변경 — 시스템 컬럼', target: '시스템 컬럼(모든 시스템 공통)', why: `${on(cur)} → ${on(next)}`, sysCode: null, before: { hideInLogical: cur.hideInLogical, codeTableRegOnly: cur.codeTableRegOnly }, after: { ...next } }, '저장하');
+      const nextExcl = excl ?? cur.excl;
+      const exclChanged = nextExcl.join() !== cur.excl.join();
+      if (next.hideInLogical === cur.hideInLogical && next.codeTableRegOnly === cur.codeTableRegOnly && !exclChanged) return cur;
+      await tx.update(COLS).set({ ...next, exclTypes: nextExcl, rev: cur.rev + 1, updatedAt: sql`now()`, updatedBy: actor.id }).where(eq(COLS.id, 1));
+      const exText = (xs: readonly SyscolExcludable[]) => (xs.length ? `제외 ${xs.map((x) => ENTITY_TYPE_NAME[x]).join(' · ')}` : '제외 없음');
+      const on = (x: typeof next, xs: readonly SyscolExcludable[]) =>
+        `논리 모델에 ${x.hideInLogical ? '숨김' : '표시'} · 코드성 테이블(_R) ${x.codeTableRegOnly ? '등록 컬럼만' : '모든 컬럼'}${exclChanged ? ` · ${exText(xs)}` : ''}`;
+      await this.catalog.audit(tx, actor, origin, {
+        act: SYSCOL_AUDIT.update, target: SYSCOL_TARGET, why: `${on(cur, cur.excl)} → ${on(next, nextExcl)}`, sysCode: null,
+        before: { hideInLogical: cur.hideInLogical, codeTableRegOnly: cur.codeTableRegOnly, ...(exclChanged ? { excl: cur.excl } : {}) }, after: { ...next, ...(exclChanged ? { excl: nextExcl } : {}) },
+      }, '저장하');
       return this.columns(tx);
     });
+  }
+
+  /**
+   * [용어로 추가] 후보(BH-settings-051 · T-P5-404) — 사용 중인 표준 용어 가운데 영문 약어가 컬럼명 규칙에 맞는 것(termUsable), q = 이름 · 영문 약어 부분 일치(공백 무시 · 대소문자 무시).
+   * 이름 순 SYSCOL_CAND_LIMIT개. type = 도메인의 기본 DBMS 표준 타입(syscolTypeOf), dup = 지금 세트에 같은 컬럼명.
+   */
+  async listColumnCandidates(actor: Actor, rawQ: unknown): Promise<{ items: SystemColumnCandidateDto[] }> {
+    this.gate(actor, '시스템 컬럼 후보 조회');
+    const q = parseCandQuery(rawQ);
+    const pat = `%${q.replace(/[\\%_]/g, (c) => `\\${c}`)}%`;
+    const rows = await this.db.select({ id: TERM.id, name: TERM.name, abbr: TERM.abbr, status: TERM.status, dName: DOM.name, dataType: DOM.dataType, length: DOM.length, scale: DOM.scale })
+      .from(TERM).innerJoin(DOM, eq(DOM.id, TERM.domainId))
+      .where(and(eq(TERM.status, 'active'), sql`${TERM.abbr} ~ '^[A-Z][A-Z0-9_]*$'`, sql`char_length(${TERM.abbr}) <= 30`,
+        q ? sql`(replace(lower(${TERM.name}), ' ', '') like ${pat} or lower(${TERM.abbr}) like ${pat})` : sql`true`))
+      .orderBy(asc(TERM.name), asc(TERM.id)).limit(SYSCOL_CAND_LIMIT);
+    const cur = await this.columns(this.db);
+    const have = new Set(cur.cols.map((c) => c.name.toUpperCase()));
+    const types = await loadLogicalTypes(this.db);
+    return {
+      items: rows.filter((r) => termUsable(r)).map((r) => ({
+        termId: r.id, term: r.name, name: r.abbr, domain: r.dName, type: syscolTypeOf({ name: r.dName, dataType: r.dataType, length: r.length, scale: r.scale }, types), dup: have.has(r.abbr.toUpperCase()),
+      })),
+    };
+  }
+
+  /** 시스템 컬럼 추가(BH-settings-160) — 사전 용어로만 · 바로 저장 · 감사 SYSCOL_AUDIT.add. 판정 순서는 system-columns.ts(F-1658 — 무변경이 먼저) */
+  async addColumn(actor: Actor, ifMatch: string | undefined, body: unknown, origin: WriteOrigin): Promise<SystemColumnsDto> {
+    this.gate(actor, '시스템 컬럼 추가');
+    const rev = parseIfMatch(ifMatch);
+    const b = parseAddBody(body);
+    return this.catalog.write(actor, origin, 'settings', (tx) => this.lockColumns(tx), async (tx, l) => {
+      const [t] = await tx.select({ id: TERM.id, name: TERM.name, abbr: TERM.abbr, status: TERM.status, dName: DOM.name, dataType: DOM.dataType, length: DOM.length, scale: DOM.scale })
+        .from(TERM).innerJoin(DOM, eq(DOM.id, TERM.domainId)).where(eq(TERM.id, b.termId));
+      if (!t || !termUsable(t)) throw fail('VALIDATION_FORMAT', { label: '표준 용어' }, { field: 'termId', detail: { reason: t ? 'unusable' : 'missing' } });
+      const cur = await this.columns(tx);
+      const col: SystemColumnDef = { termId: t.id, term: t.name, name: t.abbr, type: syscolTypeOf({ name: t.dName, dataType: t.dataType, length: t.length, scale: t.scale }, await loadLogicalTypes(tx)), req: b.req };
+      const plan = planAdd(cur.cols, col, cur.excl);
+      if (!syscolWriteGate(plan, l.rev, rev)) return cur;
+      await tx.update(COLS).set({ cols: plan.next, rev: cur.rev + 1, updatedAt: sql`now()`, updatedBy: actor.id }).where(eq(COLS.id, 1));
+      await this.catalog.audit(tx, actor, origin, {
+        act: SYSCOL_AUDIT.add, target: SYSCOL_TARGET, why: `${syscolLine(col)} 추가 — 사전 용어 ${col.termId} · 모든 시스템의 물리 보기에 바로, DDL은 다음 만들기부터`, sysCode: null,
+        before: { cols: cur.cols.map((c) => c.name) }, after: { cols: plan.next.map((c) => c.name), added: { ...col } },
+      }, '추가하');
+      return this.columns(tx);
+    });
+  }
+
+  /** 시스템 컬럼 빼기(BH-settings-161) — 컬럼명(대소문자 무시) · 바로 저장 · 감사 SYSCOL_AUDIT.remove. 없으면 지금 값(F-1658) */
+  async removeColumn(actor: Actor, rawName: string | undefined, ifMatch: string | undefined, origin: WriteOrigin): Promise<SystemColumnsDto> {
+    this.gate(actor, '시스템 컬럼 빼기');
+    const rev = parseIfMatch(ifMatch);
+    const name = parseColName(rawName);
+    return this.catalog.write(actor, origin, 'settings', (tx) => this.lockColumns(tx), async (tx, l) => {
+      const cur = await this.columns(tx);
+      const plan = planRemove(cur.cols, name);
+      if (!syscolWriteGate(plan, l.rev, rev)) return cur;
+      await tx.update(COLS).set({ cols: plan.next, rev: cur.rev + 1, updatedAt: sql`now()`, updatedBy: actor.id }).where(eq(COLS.id, 1));
+      await this.catalog.audit(tx, actor, origin, {
+        act: SYSCOL_AUDIT.remove, target: SYSCOL_TARGET, why: `${syscolLine(plan.col)} 빼기 — 증분 DDL에서는 DROP COLUMN(데이터 손실 경고)`, sysCode: null,
+        before: { cols: cur.cols.map((c) => c.name), removed: { ...plan.col } }, after: { cols: plan.next.map((c) => c.name) },
+      }, '빼');
+      return this.columns(tx);
+    });
+  }
+
+  private async lockColumns(tx: DbTx): Promise<{ system: null; locked: { rev: number } }> {
+    const [r] = await tx.select({ rev: COLS.rev }).from(COLS).where(eq(COLS.id, 1)).for('update');
+    if (!r) throw fail('NOT_FOUND');
+    return { system: null, locked: r };
   }
 }

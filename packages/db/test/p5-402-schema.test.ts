@@ -13,8 +13,8 @@ describe('0045 W2', () => {
   it('outbox 토픽 목록이 domain과 같고 알림 토픽을 모두 담는다', () => {
     expect(OUTBOX_TOPICS_DB).toEqual(OUTBOX_TOPICS);
     for (const t of NOTIFY_TOPICS) expect(OUTBOX_TOPICS_DB).toContain(t);
-    // TP5402-01 — 공통 엔터티 변경 토픽은 404가 발행 · 처리기와 함께 켠다(0045는 토픽 값 목록을 건드리지 않는다)
-    expect(OUTBOX_TOPICS_DB).not.toContain('model.lib_changed');
+    // TP5402-01 — 공통 엔터티 변경 토픽은 404가 발행 · 처리기와 함께 켰다(0046). 0045는 토픽 값 목록을 건드리지 않는다
+    expect(OUTBOX_TOPICS_DB).toContain('model.lib_changed');
     expect(SQL).not.toMatch(/events_topic_ck/);
   });
   it('doc_items.applied_seq — 빈 칸 허용 · applied일 때만 · 겹치지 않음', () => {
@@ -34,6 +34,6 @@ describe('0045 W2', () => {
     expect(SQL).toMatch(/CREATE TRIGGER doc_items_apply_seq BEFORE INSERT OR UPDATE ON appr\.doc_items/);
     expect(SQL).toMatch(/ORDER BY d\.done_at NULLS LAST, i\.doc_id, i\.seq, i\.key/);
     const journal = JSON.parse(readFileSync(fileURLToPath(new URL('../migrations/meta/_journal.json', import.meta.url)), 'utf8')) as { entries: Array<{ idx: number; tag: string }> };
-    expect(journal.entries.at(-1)).toMatchObject({ idx: 45, tag: '0045_p5_402_w2' });
+    expect(journal.entries.find((e) => e.idx === 45)).toMatchObject({ idx: 45, tag: '0045_p5_402_w2' });
   });
 });

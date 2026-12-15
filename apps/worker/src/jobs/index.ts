@@ -131,6 +131,8 @@ export const productionOutboxHandlers: OutboxHandlers = {
     'model.work': notify['model.work'],
     'model.restore_all': notify['model.restore_all'],
     'job.done': notify['job.done'],
+    // T-P5-404 — 공통 엔터티 원본 새 확정본 → 사용처 영역 담당 모델러(rev 알림, TP5402-01)
+    'model.lib_changed': notify['model.lib_changed'],
     // T-P4-303 — 관리자 비상 로그인 공지(BH-login-027 · TP4303-04): 그 사람 말고 사용 중인 Admin 전원에게 앱 알림
     'auth.break_glass': createBreakGlassHandler({ getDb: notifyDb }),
 };
