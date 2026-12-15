@@ -96,6 +96,7 @@ import {
   savedPart,
   ACTOR_GONE,
   isRecheckBlocked,
+  overlapOf,
   type Entry,
 } from './submitRules';
 import type { ViewFilter } from './review';
@@ -279,6 +280,8 @@ export function ExcelImportPage() {
   const [reload, setReload] = useState(0);
   /** 5단계를 열 때의 보기 필터(결재 재검사 막힘 → 오류 필터 — BH-excel-import-123) */
   const [filter5, setFilter5] = useState<ViewFilter | undefined>(undefined);
+  /** 5단계를 열 때 고를 행(겹친 신청 → 그 행 — BH-excel-import-124) */
+  const [row5, setRow5] = useState<number | undefined>(undefined);
   const [why6, setWhy6] = useState('');
   const [ack6, setAck6] = useState(false);
   const [revalidating, setRevalidating] = useState(false);
@@ -714,6 +717,7 @@ export function ExcelImportPage() {
     setStaleHit(false);
     setSavedNote(null);
     setFilter5(undefined);
+    setRow5(undefined);
     setReload((n) => n + 1);
     toast(REVALIDATED, 'success');
   };
@@ -932,6 +936,20 @@ export function ExcelImportPage() {
       if (handleAuth(r.status, r.error)) return;
       const code = String(r.error.code);
       const det = (r.error.detail ?? {}) as { what?: string; from?: number; to?: number };
+      // 진행 중인 다른 신청과 겹침(BH-excel-import-124 · F-1600) — overlap이 있으면 기준 바뀜 문구보다 먼저(domain dictBatchOverlapRows 설명).
+      // 서버가 그 행을 결재 대기로 다시 판정해 저장했다: 묶음을 다시 읽고 결과 검토에서 그 행을 열어 토스트(목업 1027줄)
+      const ov = overlapOf(code, r.error.detail);
+      if (ov) {
+        const g = await port.get(b.id);
+        if (!live()) return;
+        if (g.ok) setBatch(g.data.batch);
+        setFilter5(undefined);
+        setRow5(ov.row);
+        setReload((n) => n + 1);
+        goto(5);
+        toast(ov.toast, 'danger');
+        return;
+      }
       if (code === 'DICT_BATCH_CHANGED' && (det.what === 'policy' || det.what === 'dict')) {
         const msg = changedToast({ what: det.what, ...(det.from != null ? { from: det.from } : {}), ...(det.to != null ? { to: det.to } : {}) });
         setStaleHit(true);
@@ -946,6 +964,7 @@ export function ExcelImportPage() {
         if (!live()) return;
         if (g.ok) setBatch(g.data.batch);
         setFilter5({ st: 'err', rule: '', recent: false });
+        setRow5(undefined);
         setReload((n) => n + 1);
         goto(5);
         toast(dictBatchRecheckToast(r.error.detail as DictBatchRecheckBlocked), 'danger');
@@ -1697,6 +1716,7 @@ export function ExcelImportPage() {
                 stopped={() => goneRef.current}
                 chipsRef={chipsRef}
                 initFilter={filter5}
+                initRow={row5}
               />
             ) : null}
             {cur === 5 && entry?.kind === 'demo' ? <div className="pad">{demoEmpty}</div> : null}

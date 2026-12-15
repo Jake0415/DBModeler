@@ -1,5 +1,5 @@
 // 종류 move_out · move_in · move_revert · move_follow — 엔터티 다른 영역으로 옮기기(T-P5-103 · ERD-06 · 101 계약 modelEntitiesMove).
-// 두 문서 순서(api 102가 차례로 부른다): ① move_out(원본) → ② move_in(대상) → 대상 실패면 ③ move_revert(원본) · 끝나면 ④ move_follow(다른 작업 중 영역마다).
+// 이동 순서: ① move_out(원본) → ② move_in(대상)과 move_follow(다른 작업 중 영역마다)를 함께 커밋 → 실패면 ③ move_revert(원본).
 // 권한 · 상태 재검사는 공통 흐름(tx.ts — 실행자 model.edit · 버전 edit · 고정 아님)이 문서마다 한다(같은 시스템이라 두 영역 모두 같은 판정 — check가 같은 시스템을 확인).
 // 단 ③ move_revert는 시스템 복구(systemRecovery — 실행자 · 판 고정을 보지 않음, 이 이동 키의 빼기 묶음이 있을 때만)라 빼기 뒤 권한 회수 · 판 고정에도 원본을 되살린다(TP5103-01).
 // 멱등 = change_batches.request_key(moveRequestKey). ① · ② 재응답은 실행자를 다시 판정하고 본문 지문(file_hash)을 대조한다(replayMove — TP5103-02). 시점 체크포인트 종류는 before_bulk(전용 종류는 마이그레이션이 필요 — followups), 이름 ‘엔터티 영역 이동 전 …’.
@@ -200,7 +200,7 @@ export const moveFollowKind: BatchKindHandler = {
       validate: { refRepoint: [{ from, to }] },
     };
   },
-  /** 넣기 커밋 후, 버전 행을 잠근 시점에도 제3영역이 같은 시스템의 편집 가능한 작업본이어야 한다. */
+  /** 넣기 행을 쓴 뒤 같은 트랜잭션에서 제3영역이 같은 시스템의 편집 가능한 작업본인지 다시 확인한다. */
   async check(tx, req, ctx) {
     const p = req.payload as MoveFollowPayload;
     const inn = await stepBatch(tx, moveRequestKey('move_in', p.moveKey));

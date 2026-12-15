@@ -62,3 +62,17 @@
 | TP5103-14 | 중간 | apps/api/src/model-cross-area/collab-move.client.ts:36 | 503 + audit_failed 본문을 확정 실패로 분류 — 503은 결과 불명(CollabApplyClient 선례) | F-1639 · 103b에 함께 |
 
 - 병합 조건 4개(D-161 · D-163 · 실제 collab 재시도 통합 · TP5103-01 ~ 11)는 지적 없음. 103b는 D-166(사용자 지시)으로 구현 · 리뷰 모두 Codex Astra 6.3 high.
+
+## T-P5-103b 리뷰 1 (2026-12-15, gpt-6.3-astra high — D-166) — 커밋 d573a55b
+치명 0 · 높음 1 · 중간 1 · 낮음 0 → **막는 실패 1(이번 수정 회귀) → [103b 수정 1](../specs/T-P5-103b-fix1.md)**(Astra 6.3 high)
+
+| 번호 | 심각도 | 위치 | 내용 | 처리 |
+|---|---|---|---|---|
+| TP5103-12 · 13 · 14 | — | — | 고쳐짐 | — |
+| TP5103-15 | 높음(회귀) | apps/collab/src/batch/move-follow.ts:39 | 제3영역 하나의 적재 · 쓰기 차례 확보 실패가 이동 전체를 취소 — 전에는 그 영역만 refsLater | 수정 1 |
+| TP5103-16 | 중간 | apps/collab/src/batch/move-run.ts:110 | 이전 버전에서 대상 커밋 뒤 참조 감사 전 중단된 이동의 같은 키 재시도 복구 | F-1640 |
+
+- 103b 수정 1 결과(커밋 1db77f16, gpt-6.3-astra high): move-follow.ts 참조별 준비 실패 격리 — 실패 영역만 refsLater. 통합 p5-103.move 24 · collab 단위 260 통과.
+
+## T-P5-103b 재리뷰 1 (2026-12-15, gpt-6.3-astra high — D-166) — 커밋 1db77f16
+치명 0 · 높음 0 · 중간 0 · 낮음 0 → **통과**. TP5103-15 고쳐짐, 12 · 13 유지. D-165의 남은 높음 2(F-1637 · F-1638) · F-1639 닫음. 병합.

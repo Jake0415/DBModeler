@@ -1638,3 +1638,16 @@
 | F-1637 | [속도] [TP5103-12] apps/collab/src/batch/kinds/move.ts:207 — 연쇄 이동(A→B 참조 반영 전 B→C 끝남)에서 사라진 B를 가리키는 제3영역 참조가 refsFollowed에 들어감. 원래 심각도 높음(D-165) | 높음 | 공동 편집 · T-P5-103b | P5 G6 전 |
 | F-1638 | [속도] [TP5103-13] apps/collab/src/batch/move-follow.ts:39 — 참조 결과 감사 저장 실패 시 커밋한 변경이 남고 409. 되돌리고 500 SERVER_AUDIT_FAILED. 원래 심각도 높음(D-165) | 높음 | 공동 편집 · T-P5-103b | P5 G6 전 |
 | F-1639 | [TP5103-14] apps/api/src/model-cross-area/collab-move.client.ts:36 — 503 + audit_failed 본문을 확정 실패로 분류. 503은 결과 불명(CollabApplyClient 선례) | 중간 | BE · T-P5-103b | P5 G6 전 |
+| F-1640 | [TP5103-16] apps/collab/src/batch/move-run.ts:110 — 이전 버전에서 대상 커밋 뒤 참조 결과 감사 전 중단된 이동은 같은 키 재시도로 참조 처리를 잇지 못함(D-163 미완료 기록 복구 경로) | 중간 | 공동 편집 | P5 G6 전 |
+| F-1641 | [T-P5-207] BH-settings-154 — 시스템 코드 [예약 풀기] 409 detail이 { code }뿐이라 목업 문구의 ‘원천 n개’ 수를 못 붙임. 서버 409 detail에 원천 수 추가(계약 · BE) 뒤 FE 문구에 수 표시 | 낮음 | 계약 · BE · FE | P5 G6 전 |
+| F-1642 | [TP5208-05] packages/db/migrations/0044_p5_208_dbcat_c3.sql:44 — 앱 DB 역할에 보관 사본 열 직접 쓰기 권한, 트리거는 최초 기록 뒤 변경만 막음. 최초 기록도 보관 트리거로 한정 | 중간 | 계약 | P5 G6 전 |
+| F-1643 | [TP5208-06] packages/rules/src/dbcat-ddl.ts:152 — 컬럼 중복 검사가 앞 컬럼 전부를 순회(제곱 비용). 테이블별 식별자 집합 | 중간 | 계약 | P5 G6 전 |
+| F-1644 | [TP5207-05] apps/web/src/pages/ddl/DbmsCmpPanel.tsx:87 — 판 조회 전 ALTER 버튼을 누르면 판 없는 시스템에서도 프리셋 변경(BH-ddl-030) | 중간 | FE | P5 G6 전 |
+| F-1645 | [TP5207-06] e2e/behaviors/p5-207-catalog-links.spec.ts:208 — 운영 원천 우선(C2X-12) · 원천 전환 E2E 없음 | 중간 | FE · QA | P5 G6 전 |
+| F-1646 | [속도] [TP5207-02] BH-settings-154 — 보관 원천이 걸린 시스템 코드 [예약 풀기] 409를 실제 서버 E2E로(지금 모의 409 · verify unit). 원래 심각도 높음(D-167) | 높음 | FE · QA | 209 병합 뒤 · P5 G6 전 |
+| F-1647 | [TP5006-08] e2e/behaviors/p4-g6s5-home.spec.ts:965 — 기존 대기 문서로 단계 평균이 이미 5일 이상이면 흐름에 고정 3일을 넘겨도 통과. 4일 시점 단계 평균을 3 ~ 5일로 맞추고 병목 없음 단언 | 낮음 | FE · QA | P5 G6 전 |
+| F-1648 | [TP5104-10] apps/web/src/pages/import/ImportPage.tsx:276 — 같은 멱등 키 처리 중 409(idempotency_in_progress)를 새 영역 이름 중복으로 표시. 구분해 재시도 안내 + 같은 키 단일 반영 시험 | 중간 | FE | P5 G6 전 |
+| F-1649 | [TP5104-11] e2e/behaviors/p5-104-import-ddl.spec.ts:225 — 서버 403 사유 화면 표시 경로를 실제 서버 E2E로(권한 바뀐 뒤 쓰기 거부) | 중간 | FE · QA | P5 G6 전 |
+| F-1650 | [속도] 209 DB 카탈로그 가져오기 — change_batches kind가 import_ddl · 시점 이름 'DDL 가져오기 전 — DB 카탈로그 <판>'(C3 계약은 import_dbcat · 'DB 카탈로그 가져오기 전 — …'). collab import_dbcat 종류(packages/model-doc · apps/collab) 작업으로 맞춘다(D-168). 원래 심각도 중간 | 중간 | 공동 편집 · BE | 402 병합 뒤 · P5 G6 전 |
+| F-1651 | [속도] apps/api/test/dbcat/dbcat-contract.test.ts — 208 G4 실패로 비교를 C1 · C2 23개로 좁힘(D-168). 209 구현 뒤 C3 포함 전체 비교로 되돌림 | 높음 | BE | 209 병합 전 |
+| F-1652 | [TP5105-09] 자동 배치 선택 영역만 적용 — 지시서 T-P5-105 19행(DG-R02)에는 있으나 목업 model.html 2351 ~ 2363은 보기 전체 배치만. UX가 목업에 선택 영역 배치를 넣을지 결정 → 넣으면 FE | 중간 | UX · FE | P6 |

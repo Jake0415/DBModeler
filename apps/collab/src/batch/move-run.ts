@@ -1,5 +1,5 @@
 // 이동 요청 하나(D-161 — api 포트 MODEL_MOVE_PORT) → 두 문서 반영(T-P5-103 · ERD-06). 경로 POST {COLLAB_RPC_PREFIX}/moves.
-// 순서: ① move_out(원본 — baseSeq 엄격 · 커밋 뒤 두 문서 막기) → ② move_in(대상 — 커밋 뒤 막기 풂).
+// 순서: ① move_out(원본 — baseSeq 엄격 · 커밋 뒤 두 문서 막기) → ② move_in(대상 · 참조 반영 · 결과 감사 함께 커밋 뒤 막기 풂).
 // ②가 실패하면 ③ move_revert(원본 — 그 grp만 되살림 · 막기 풂 · 시스템 복구라 빼기 뒤 권한 회수 · 판 고정에도 · 503이면 몇 번 더)를 하고 ②의 실패를 돌려준다(reverted: true). ③이 stale이면(②가 실은 커밋됨 —
 // 결과 불명 뒤) ②를 같은 키로 다시 보내 재응답을 받는다. 각 단계는 같은 공통 흐름(runBatch — 실행자 · 버전 재검사 · 한 DB 트랜잭션 · 멱등 · 감사)을 지난다.
 // D-163: API가 보낸 move: 접두의 키에 단계 접미사를 붙인다. 이전 내부 호출의 키는 기존 저장 기록과 같은 방식으로 찾는다.
@@ -11,7 +11,6 @@ import {
 } from '@neodb/model-doc';
 import type { RpcReply, RpcRoute } from '../rpc/server.js';
 import { REVERT_TRIES } from './move-recover.js';
-import { followMoveRefs } from './move-follow.js';
 import { runBatch, type BatchDeps } from './run.js';
 
 export const moveKeyFor = (requestKey: string): string => requestKey.startsWith(MOVE_REQUEST_KEY_PREFIX)
@@ -109,10 +108,6 @@ async function moveSteps(deps: BatchDeps, m: MoveRequest, key: string, fp: strin
   }
   const inR = parseBatchReply(inn.body) as BatchReply;
   const reply: MoveReply = { entityId: inR.createdIds[0] ?? m.entityId, out: outR, in: inR, replayed: outR.replayed && inR.replayed };
-  const planned = m.audit.after?.refsFollow;
-  if (Array.isArray(planned) && (planned.length || outR.replayed)) {
-    await followMoveRefs(deps, m, key, reply, requestId, run);
-  }
   return { status: 200, body: reply };
 }
 

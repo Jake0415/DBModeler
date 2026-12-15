@@ -9,6 +9,8 @@ import { readCsvBounded as workerCsv } from '../../../worker/src/dbcat/read-prev
 import { fileLockName as workerLock } from '../../../worker/src/dbcat/purge.js';
 import { CsvRowCounter, fileLockName, readCsvBounded } from '../../src/dbcat/dbcat-files.js';
 import { CsvRowCounter as WorkerCounter } from '../../../worker/src/dbcat/csv-count.js';
+import { cp949Decode as apiDecode, cp949Table as apiTable } from '../../src/dbcat/cp949.js';
+import { cp949Decode as workerDecode, cp949Table as workerTable } from '../../../worker/src/dbcat/cp949.js';
 import { csvRowsOrNull, dbcatNumBlocks, INSERT_CHUNK } from '../../src/dbcat/dbcat-data.js';
 import { contentLengthTooLarge, dbcatUploadLimits, extOf } from '../../src/dbcat/dbcat-upload.js';
 import { throwGate } from '../../src/dbcat/dbcat-access.js';
@@ -228,8 +230,9 @@ describe('수정 2 — CSV 읽는 중 셈은 domain 파서(R-01 · R-12)와 같�
   });
   it('[TP5204-04][F-1593] 파일 전체가 CP949면 UTF-8 공백으로도 풀리는 줄도 CP949 글자 — 한 바이트씩 공급해도 파서와 같은 수(api · worker)', async () => {
     const { dbcatDecode } = await import('@neodb/domain');
-    // 머리 · ‘EF BB BF E2 80 80’ 줄(UTF-8 = U+FEFF U+2000 공백, CP949 = 글자) · ‘B0 A1’(CP949 ‘가’, UTF-8로는 풀 수 없음 → 파일 전체가 CP949)
-    const WS2 = [0xef, 0xbb, 0xbf, 0xe2, 0x80, 0x80];
+    // 머리 · ‘EF BB BF EF BB BF’ 줄(UTF-8 = U+FEFF 두 개 = 공백, CP949 = KS X 1001 글자 ‘癤울뼁’) · ‘B0 A1’(CP949 ‘가’, UTF-8로는 풀 수 없음 → 파일 전체가 CP949)
+    // (T-P5-211: 예전 자료 ‘E2 80 80’은 CP949에서 0x80이 Node에서만 C1 글자로 넘어가던 바이트라 지금은 읽기 오류 — 의미가 같은 KS X 1001 바이트로 바꿈)
+    const WS2 = [0xef, 0xbb, 0xbf, 0xef, 0xbb, 0xbf];
     const b = Buffer.concat([Buffer.from(`${H}\n`), Buffer.from([...WS2, 0x0a, 0xb0, 0xa1, 0x0a])]);
     const d = dbcatDecode(new Uint8Array(b));
     expect('enc' in d && d.enc).toBe('cp949');
@@ -259,8 +262,8 @@ describe('수정 2 — CSV 읽는 중 셈은 domain 파서(R-01 · R-12)와 같�
     for (const read of [readCsvBounded, workerCsv]) expect(await read(big, 10)).toEqual({ err: (want as { err: string }).err });
   });
   it('[TP5204-04] 상한을 넘어 앞부분만 모아도 파일 전체 인코딩(CP949)으로 푼다 — 앞부분이 UTF-8로 풀려도 UTF-8로 읽지 않는다(api · worker)', async () => {
-    // 앞부분: 머리 + ‘EF BB BF E2 80 80’ 행(UTF-8 = 공백 줄, CP949 = 글자) 12개 — 상한 10을 넘는 곳에서 자른다. 파일 끝에 CP949 ‘가’(UTF-8로 풀 수 없음)
-    const WS2 = [0xef, 0xbb, 0xbf, 0xe2, 0x80, 0x80, 0x0a];
+    // 앞부분: 머리 + ‘EF BB BF EF BB BF’ 행(UTF-8 = 공백 줄, CP949 = KS X 1001 글자) 12개 — 상한 10을 넘는 곳에서 자른다. 파일 끝에 CP949 ‘가’(UTF-8로 풀 수 없음)
+    const WS2 = [0xef, 0xbb, 0xbf, 0xef, 0xbb, 0xbf, 0x0a];
     const b = Buffer.concat([Buffer.from(`${H}\n`), Buffer.from(Array.from({ length: 12 }, () => WS2).flat()), Buffer.from([0xb0, 0xa1, 0x0a])]);
     const r = await both(b, 10);
     expect(r.over).toBe(13);
@@ -273,5 +276,64 @@ describe('수정 2 — CSV 읽는 중 셈은 domain 파서(R-01 · R-12)와 같�
     expect(want).toBe(5);
     expect(await both(text, want)).toEqual({ text });
     expect((await both(text, want - 1)).over).toBe(want);
+  });
+});
+
+describe('수정 1(T-P5-211) — CP949 확장 글자(UHC)를 바르게 읽는다(TP5211-01 · C1 계약 §3)', () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'neodb-dbcat-cp949-'));
+  let k = 0;
+  const put = (b: Buffer) => { const f = path.join(dir, `f${k++}.csv`); fs.writeFileSync(f, b); return f; };
+  const H = 'SCHEMA_NAME,TABLE_NAME,TABLE_TYPE,COMMENTS';
+  // ‘RQMS,T1,TABLE,똠방각하 갂’ — 똠 8C 63 · 갂 81 41(확장), 방각하(KS X 1001)
+  const ROW = [0x52, 0x51, 0x4d, 0x53, 0x2c, 0x54, 0x31, 0x2c, 0x54, 0x41, 0x42, 0x4c, 0x45, 0x2c, 0x8c, 0x63, 0xb9, 0xe6, 0xb0, 0xa2, 0xc7, 0xcf, 0x20, 0x81, 0x41];
+  const file = Buffer.concat([Buffer.from(`${H}\r\n`), Buffer.from(ROW), Buffer.from('\r\n')]);
+  const text = `${H}\r\nRQMS,T1,TABLE,똠방각하 갂\r\n`;
+
+  it('[TP5211-01] api · worker readCsvBounded — 확장 글자가 든 CP949 파일을 원문대로(읽기 오류 아님)', async () => {
+    const f = put(file);
+    expect(await readCsvBounded(f, 10)).toEqual({ text });
+    expect(await workerCsv(f, 10)).toEqual({ text });
+    expect((await readCsvBounded(f, 0)).valueOf()).toMatchObject({ over: 1 });
+  });
+  it('[TP5211-01] CsvRowCounter(api · worker) — 한 바이트씩 넣어도 enc = euc-kr · decode가 원문', () => {
+    for (const C of [CsvRowCounter, WorkerCounter]) {
+      const c = new C(10);
+      for (const x of file) c.feed(Uint8Array.of(x));
+      expect(c.end()).toBe(1);
+      expect(c.enc).toBe('euc-kr');
+      expect(c.decode(new Uint8Array(file))).toEqual({ text });
+    }
+  });
+  it('[TP5211-01] 0x80 · 정의 없는 두 바이트 · 끝에 남은 앞 바이트는 지금처럼 읽기 오류(api · worker)', async () => {
+    for (const bad of [[0x80, 0x41], [0x81, 0x5b], [0xc6, 0x53], [0xb0]]) {
+      const f = put(Buffer.concat([Buffer.from(`${H}\nRQMS,T1,TABLE,`), Buffer.from(bad), Buffer.from(bad.length === 1 ? [] : [0x0a])]));
+      const want = { err: 'UTF-8로도 CP949(EUC-KR)로도 풀 수 없는 글자가 있습니다' };
+      expect(await readCsvBounded(f, 10), bad.join(',')).toEqual(want);
+      expect(await workerCsv(f, 10), bad.join(',')).toEqual(want);
+    }
+  });
+  it('[TP5211-01] 세 사본 동치 — 두 바이트 전부(앞 0x81 ~ 0xFE × 뒤 0x41 ~ 0xFE)에서 api · worker cp949Decode · domain dbcatDecode가 같은 글 · 같은 오류', async () => {
+    const { dbcatDecode } = await import('@neodb/domain');
+    expect(Array.from(workerTable())).toEqual(Array.from(apiTable()));
+    const ok: number[] = [];
+    let bad = 0;
+    for (let lead = 0x81; lead <= 0xfe; lead++) {
+      for (let tr = 0x41; tr <= 0xfe; tr++) {
+        const b = Uint8Array.of(lead, tr);
+        let a: string | null = null;
+        try { a = apiDecode(b); } catch { /* 정의 없음 */ }
+        let w: string | null = null;
+        try { w = workerDecode(b); } catch { /* 정의 없음 */ }
+        expect(w).toBe(a);
+        // 정의 없는 두 바이트 — domain도 CP949로 풀지 않는다(엄격한 UTF-8로 풀리는 C2 80 같은 바이트만 utf-8)
+        if (a === null) { bad++; const d = dbcatDecode(b); expect('err' in d || d.enc === 'utf-8', `${lead.toString(16)}${tr.toString(16)}`).toBe(true); } else ok.push(lead, tr);
+      }
+    }
+    expect(ok.length / 2).toBe(17237); // KS X 1001 8224 + € · ® · ㉾ 3 + UHC 확장 한글 8822 + 사용자 정의 영역(C9 · FE) 188 → PUA(Windows 949 · ICU와 같음)
+    const all = new Uint8Array(ok);
+    const d = dbcatDecode(all) as { text: string; enc: string };
+    expect(d.enc).toBe('cp949');
+    expect(d.text).toBe(apiDecode(all));
+    expect(bad).toBe(126 * 190 - 17237);
   });
 });
