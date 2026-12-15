@@ -121,7 +121,7 @@ describe('TP5403-07 수정 2 — 앞선 넣기 결과(원본 id → 대상 id)�
     expect(seen[0]).toContain(SRC);
     expect(seen[0]).toMatch(/move'.*'in'|'in'/);
     const none = { execute: async () => ({ rows: [] }) };
-    expect(await moveInKind.prepare!(none as never, { payload: { source: { areaId: SRC, ver: 1 } } } as never, { areaId: AREA, ver: 1 })).toEqual({ moved: {} });
+    expect(await moveInKind.prepareTx!(none as never, { payload: { source: { areaId: SRC, ver: 1 } } } as never, { areaId: AREA, ver: 1 })).toEqual({ moved: {} });
   });
 });
 

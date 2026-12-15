@@ -137,9 +137,9 @@ export const moveInKind: BatchKindHandler = {
   recordRequestKey: true,
   extraDocs: (req) => [(req.payload as MoveInPayload).source],
   replay: (q, req) => replayMove(q, req),
-  /** (수정 2 TP5403-07) 앞선 넣기 결과(원본 id → 대상 id) — 서브타입 하위 목록 잇기 근거 */
-  async prepare(q, req, at) {
-    return { moved: await movedResults(q, at.areaId, at.ver, (req.payload as MoveInPayload).source.areaId) };
+  /** TP5403-07 — 대상 쓰기 차례를 기다리는 동안 커밋된 넣기도 포함한다. */
+  async prepareTx(tx, req, at) {
+    return { moved: await movedResults(tx, at.areaId, at.ver, (req.payload as MoveInPayload).source.areaId) };
   },
 
   build(doc, req, ctx, prepared) {

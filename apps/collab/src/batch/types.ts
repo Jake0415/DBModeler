@@ -87,6 +87,8 @@ export interface BatchKindHandler {
    */
   replay(q: DbTx, req: BatchRequest, at: BatchWhere): Promise<BatchReply | null>;
   prepare?(q: Db, req: BatchRequest, ctx: { areaId: string; ver: number }): Promise<unknown>;
+  /** move_in — 대상 버전을 잠근 저장 트랜잭션에서 앞선 이동 결과를 읽는다. */
+  prepareTx?(tx: DbTx, req: BatchRequest, at: BatchWhere): Promise<unknown>;
   build(doc: Y.Doc, req: BatchRequest, ctx: BatchCtx, prepared?: unknown): BuildResult;
   check(tx: DbTx, req: BatchRequest, ctx: BatchCtx): Promise<void>;
   businessTx(tx: DbTx, req: BatchRequest, ctx: BatchCtx & { seqFrom: number; seqTo: number }): Promise<void>;
