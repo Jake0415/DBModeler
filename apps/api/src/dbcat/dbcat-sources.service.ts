@@ -1,0 +1,171 @@
+/**
+ * dbcat 수집 원천(T-P5-203) — 목록(열람) · 등록 · 스키마 변경 · 수집 중지 · 다시 사용(Admin) · 추출 SQL 내려받기(수집 권한).
+ * 계약 dbcat.openapi.json(dbcatListSources · CreateSource · UpdateSource · StopSource · ResumeSource · GetExtractSql).
+ * 권한: 가드(@Can) + 서비스가 대상 시스템 범위로 다시 판정(lookupDenyCode), 쓰기는 원천 · 시스템 행을 잠근 뒤 실행자 재확인 → dbcatWriteGate.
+ * 감사는 업무 변경과 같은 트랜잭션 — 실패하면 되돌린다(500 SERVER_AUDIT_FAILED).
+ */
+import { Injectable } from '@nestjs/common';
+import { and, eq, sql } from 'drizzle-orm';
+import {
+  DBCAT_ENVS, DBCAT_ENV_CODES, SYSTEM_CODE_RE, dbcatCheckSchemas, dbcatPickSource, dbcatSourceId, dbcatSql, dbcatSqlFileName, dbcatWriteGate,
+  type Actor, type DbcatDbms, type DbcatEnv,
+} from '@neodb/domain';
+import { InjectDb, type Db } from '../common/db.provider.js';
+import { AppError, fail } from '../common/errors.js';
+import { audit, uniqueViolation } from '../model-imports/access.js';
+import { loadActorRow, rulesCtx } from '../model-imports/plan-context.js';
+import { canUser } from '@neodb/rules';
+import {
+  SRC, canOn, gateSystem, loadSource, notFound, sourceDto, srcTarget, statusOf, sysState, throwGate, writeRecheck,
+  type SourceDto, type SourceRow, type WriteOrigin,
+} from './dbcat-access.js';
+
+export interface GateDto { ok: boolean; reason: string; why: string | null }
+export interface SourceListDto {
+  sys: { code: string; name: string; dbms: DbcatDbms; off: boolean; deleted: boolean };
+  items: SourceDto[];
+  picked: string | null;
+  perms: { collect: GateDto; source: boolean };
+}
+
+const ENV_ORDER = Object.values(DBCAT_ENV_CODES);
+const malformed = (field: string) => fail('VALIDATION_MALFORMED', undefined, { field });
+
+/** 스키마 입력 검사(domain dbcatCheckSchemas) — 비면 400 필수, 그 밖 400 형식(detail.why) */
+export function checkSchemasInput(dbms: DbcatDbms, v: unknown): string[] {
+  if (!Array.isArray(v) || v.length > 50 || v.some((x) => typeof x !== 'string' || x.length > 128)) throw malformed('schemas');
+  const r = dbcatCheckSchemas(dbms, v);
+  if (r.ok) return r.schemas;
+  if (!v.some((x) => String(x).trim())) throw fail('VALIDATION_REQUIRED_INPUT', { label: '대상 스키마' }, { field: 'schemas' });
+  throw fail('VALIDATION_FORMAT', { label: '대상 스키마' }, { field: 'schemas', detail: { why: r.why } });
+}
+
+/** If-Match(필수) — 원천 rev. ETag 따옴표 · W/ 앞붙임은 벗긴다. 없으면 400 필수, 정수가 아니면 400 VALIDATION_MALFORMED(중지 · 다시 사용 계약에 형식 오류 코드가 없다) */
+export function parseIfMatch(v: string | undefined): number {
+  if (v === undefined || !v.trim()) throw fail('VALIDATION_REQUIRED_INPUT', { label: 'If-Match' }, { field: 'If-Match' });
+  const t = v.trim().replace(/^W\//, '').replace(/^"(.*)"$/, '$1');
+  if (!/^[1-9]\d{0,15}$/.test(t)) throw malformed('If-Match');
+  return Number(t);
+}
+
+const isObj = (v: unknown): v is Record<string, unknown> => !!v && typeof v === 'object' && !Array.isArray(v);
+
+/** 시스템 코드(경로) — 형식이 틀리면 찾지 못함 */
+export function systemCodeOf(raw: string): string {
+  const c = String(raw ?? '');
+  if (!SYSTEM_CODE_RE.test(c)) throw notFound();
+  return c;
+}
+
+@Injectable()
+export class DbcatSourcesService {
+  constructor(@InjectDb() private readonly db: Db) {}
+
+  /** 원천 목록(dbcatListSources) — 사용 중지 · 삭제(30일 보관) 시스템은 설정 권한이 있을 때만 열린다(R-14 · SYS_REDIRECT는 화면 몫) */
+  async list(actor: Actor, rawCode: string): Promise<SourceListDto> {
+    const code = systemCodeOf(rawCode);
+    const s = await sysState(this.db, code);
+    gateSystem(actor, 'dbcat.view', code, !!s, 'DB 카탈로그 보기');
+    if (!s || ((s.off || s.deleted) && !canOn(actor, 'settings', code))) throw notFound();
+    const rows = (await this.db.select().from(SRC).where(eq(SRC.systemCode, code))).sort((a, b) => ENV_ORDER.indexOf(a.env as never) - ENV_ORDER.indexOf(b.env as never));
+    const items = await Promise.all(rows.map((r) => sourceDto(this.db, r)));
+    const pick = dbcatPickSource(items.map((x) => ({ id: x.id, env: x.env, st: x.status, snaps: x.snapCount })));
+    const g = dbcatWriteGate({ action: 'collect', can: canOn(actor, 'dbcat.collect', code), sys: s, sourceStatus: pick ? items.find((x) => x.id === pick.id)!.status : null });
+    return {
+      sys: { code: s.code, name: s.name, dbms: s.dbms, off: s.off, deleted: s.deleted },
+      items, picked: pick?.id ?? null,
+      perms: { collect: g.ok ? { ok: true, reason: '', why: null } : { ok: false, reason: g.reason, why: g.why }, source: canOn(actor, 'dbcat.source', code) },
+    };
+  }
+
+  /** 원천 등록(dbcatCreateSource) — id = SRC-<시스템>-<OP|QA|DV>, DBMS = 시스템 DBMS(바꾸지 않음) */
+  async create(actor: Actor, rawCode: string, body: unknown, origin: WriteOrigin): Promise<SourceDto> {
+    const code = systemCodeOf(rawCode);
+    const s0 = await sysState(this.db, code);
+    gateSystem(actor, 'dbcat.source', code, !!s0, 'DB 카탈로그 원천 등록');
+    if (!isObj(body)) throw malformed('body');
+    if (body.env === undefined || body.env === null || body.env === '') throw fail('VALIDATION_REQUIRED_SELECT', { label: '환경' }, { field: 'env' });
+    if (!(DBCAT_ENVS as readonly unknown[]).includes(body.env)) throw malformed('env');
+    const env = body.env as DbcatEnv;
+    const schemas = checkSchemasInput(s0!.dbms, body.schemas);
+    const id = dbcatSourceId(code, env);
+    try {
+      const row = await this.db.transaction(async (tx) => {
+        const s = await writeRecheck(tx, actor, origin, { action: 'source', pid: 'dbcat.source', code, label: '원천을 등록' });
+        const dup = await tx.select({ id: SRC.id }).from(SRC).where(and(eq(SRC.systemCode, code), eq(SRC.env, DBCAT_ENV_CODES[env])));
+        if (dup.length) throw fail('CONFLICT_DUPLICATE', { label: '환경의 원천' }, { field: 'env' });
+        const [r] = await tx.insert(SRC).values({ id, systemCode: code, env: DBCAT_ENV_CODES[env], dbms: s.dbms, schemas, createdBy: actor.id, updatedBy: actor.id }).returning();
+        await audit(tx, actor, origin, {
+          act: 'DB 카탈로그 원천 등록', target: srcTarget(r!), sysCode: code,
+          why: `${env} · ${s.dbms} · 스키마 ${schemas.join(', ')}`, after: { id, env, dbms: s.dbms, schemas: schemas.join(', ') },
+        }, '등록하');
+        return r!;
+      });
+      return sourceDto(this.db, row);
+    } catch (e) {
+      if (e instanceof AppError) throw e;
+      if (uniqueViolation(e) !== null) throw fail('CONFLICT_DUPLICATE', { label: '환경의 원천' }, { field: 'env' });
+      throw e;
+    }
+  }
+
+  /** 스키마 변경(dbcatUpdateSource) — 바뀐 것이 없으면 저장 · 감사 없이 지금 값(C2X-11) */
+  async update(actor: Actor, id: string, ifMatch: string | undefined, body: unknown, origin: WriteOrigin): Promise<SourceDto> {
+    const r0 = await loadSource(this.db, id);
+    gateSystem(actor, 'dbcat.source', r0.systemCode, true, 'DB 카탈로그 원천 변경');
+    const rev = parseIfMatch(ifMatch);
+    if (!isObj(body)) throw malformed('body');
+    const schemas = checkSchemasInput(r0.dbms as DbcatDbms, body.schemas);
+    const row = await this.db.transaction(async (tx) => {
+      const r = await loadSource(tx, id, 'update');
+      await writeRecheck(tx, actor, origin, { action: 'source', pid: 'dbcat.source', code: r.systemCode, label: '원천을 변경' });
+      if (Number(r.rev) !== rev) throw fail('CONFLICT_STALE_REVISION');
+      if (r.schemas.join('\u0001') === schemas.join('\u0001')) return r;
+      const [u] = await tx.update(SRC).set({ schemas, rev: sql`${SRC.rev} + 1`, updatedAt: new Date(), updatedBy: actor.id }).where(eq(SRC.id, id)).returning();
+      await audit(tx, actor, origin, {
+        act: 'DB 카탈로그 원천 변경', target: srcTarget(r), sysCode: r.systemCode,
+        why: `대상 스키마 ${r.schemas.join(', ')} → ${schemas.join(', ')} — 이 원천으로 만든 미리보기는 저장되지 않습니다`,
+        before: { schemas: r.schemas.join(', ') }, after: { schemas: schemas.join(', ') },
+      }, '변경하');
+      return u!;
+    });
+    return sourceDto(this.db, row);
+  }
+
+  /** 수집 중지 · 다시 사용(dbcatStopSource · dbcatResumeSource) — 이미 그 상태면 409 CONFLICT_STATE. 중지해도 저장한 판은 그대로 */
+  async setStatus(actor: Actor, id: string, ifMatch: string | undefined, to: 'active' | 'stopped', origin: WriteOrigin): Promise<SourceDto> {
+    const r0 = await loadSource(this.db, id);
+    const label = to === 'stopped' ? '수집 중지' : '수집 다시 사용';
+    gateSystem(actor, 'dbcat.source', r0.systemCode, true, `DB 카탈로그 원천 ${label}`);
+    const rev = parseIfMatch(ifMatch);
+    const row = await this.db.transaction(async (tx) => {
+      const r = await loadSource(tx, id, 'update');
+      await writeRecheck(tx, actor, origin, { action: 'source', pid: 'dbcat.source', code: r.systemCode, label: '원천을 변경' });
+      if (Number(r.rev) !== rev) throw fail('CONFLICT_STALE_REVISION');
+      if (r.status === to) throw fail('CONFLICT_STATE', { action: label });
+      const [u] = await tx.update(SRC).set({ status: to, rev: sql`${SRC.rev} + 1`, updatedAt: new Date(), updatedBy: actor.id }).where(eq(SRC.id, id)).returning();
+      await audit(tx, actor, origin, {
+        act: 'DB 카탈로그 원천 변경', target: srcTarget(r), sysCode: r.systemCode,
+        why: `상태 ${statusOf(r.status)} → ${statusOf(to)}`, before: { status: statusOf(r.status) }, after: { status: statusOf(to) },
+      }, '변경하');
+      return u!;
+    });
+    return sourceDto(this.db, row);
+  }
+
+  /** 추출 SQL(dbcatGetExtractSql) — 실행자를 DB에서 다시 읽어 판정(권한 회수 403 FORBIDDEN_STALE_PERMISSION · 잠금 409) */
+  async extractSql(actor: Actor, id: string): Promise<{ text: string; fileName: string }> {
+    const r = await loadSource(this.db, id);
+    gateSystem(actor, 'dbcat.collect', r.systemCode, true, '추출 SQL 내려받기');
+    await this.freshGate(actor, r, '추출 SQL을 내려받');
+    const src = { id: r.id, dbms: r.dbms as DbcatDbms, schemas: r.schemas };
+    return { text: dbcatSql(src), fileName: dbcatSqlFileName(src) };
+  }
+
+  /** 읽기 쪽 쓰기 판정(트랜잭션 없이) — 실행자를 DB에서 다시 읽고 시스템 · 원천 상태를 본다 */
+  async freshGate(actor: Actor, r: SourceRow, action: string): Promise<void> {
+    const fresh = await loadActorRow(this.db, actor.id);
+    const can = !!fresh && canUser(rulesCtx(), fresh, 'dbcat.collect', { system: r.systemCode });
+    throwGate(dbcatWriteGate({ action: 'collect', can, sys: await sysState(this.db, r.systemCode), sourceStatus: statusOf(r.status) }), action);
+  }
+}

@@ -1,0 +1,115 @@
+import { describe, expect, it } from 'vitest';
+import { dbcatParse, type DbcatCsvRow } from '@neodb/domain';
+import { checkSchemasInput, parseIfMatch, systemCodeOf } from '../../src/dbcat/dbcat-sources.service.js';
+import { judgeFiles, pageQuery, previewDto, PREVIEW_TTL_MS } from '../../src/dbcat/dbcat-collect.service.js';
+import { csvRowsOrNull, dbcatNumBlocks, INSERT_CHUNK } from '../../src/dbcat/dbcat-data.js';
+import { contentLengthTooLarge, dbcatUploadLimits, extOf } from '../../src/dbcat/dbcat-upload.js';
+import { throwGate } from '../../src/dbcat/dbcat-access.js';
+import { judgeFiles as workerJudge, numBlocks as workerNum } from '../../../worker/src/dbcat/judge.js';
+
+// T-P5-203 — dbcat 순수 함수: 정수 칸 검사(F-1555) · Content-Length 상한(F-1556) · 행 상한 주입 · 입력 검사 · 쓰기 판정 오류 모양 · api/worker 사본 같음.
+const SRC = { id: 'SRC-RQMS-OP', dbms: 'Oracle' as const, schemas: ['RQMS'] };
+const T = 'SCHEMA_NAME,TABLE_NAME,TABLE_TYPE,COMMENTS\nRQMS,RQRM_M,TABLE,요구사항\nRQMS,RQRM_D,TABLE,상세\n';
+const C = (id = '1') => `SCHEMA_NAME,TABLE_NAME,COLUMN_ID,COLUMN_NAME,DATA_TYPE,DATA_LENGTH,NULLABLE\nRQMS,RQRM_M,${id},RQ_ID,VARCHAR2,20,N\nRQMS,RQRM_D,1,RQ_ID,VARCHAR2,20,N\n`;
+const K = 'SCHEMA_NAME,TABLE_NAME,CONSTRAINT_NAME,CONSTRAINT_TYPE,COLUMN_NAME,POSITION\nRQMS,RQRM_M,PK_RQRM_M,P,RQ_ID,1\n';
+const files = (c = C()) => [{ name: 't.csv', size: T.length, text: T }, { name: 'c.csv', size: c.length, text: c }, { name: 'k.csv', size: K.length, text: K }];
+const errOf = (f: () => unknown) => { try { f(); } catch (e) { return e as { getStatus(): number; getResponse(): { code: string; field?: string; detail?: unknown } }; } throw new Error('던지지 않음'); };
+
+describe('정수 칸 검사(F-1555)', () => {
+  it('domain dbcatParse만으로는 COLUMN_ID=1.5가 통과한다(판 저장 때 정수 칸에서 거부되던 원인)', () => {
+    expect(dbcatParse(files(C('1.5')), SRC).ok).toBe(true);
+  });
+  it('미리보기 판정은 COLUMN_ID=1.5를 파일 · 행 번호 · 열과 함께 막는다', () => {
+    const j = judgeFiles(files(C('1.5')), SRC);
+    expect(j.result.ok).toBe(false);
+    expect(j.result.blocks).toEqual(['c.csv(컬럼): 정수가 아니거나 범위를 벗어난 값 1건 — 2행 COLUMN_ID=1.5']);
+  });
+  it('int4 범위 밖 · 앞 5건 + 외 n · 숫자가 아닌 글자는 domain처럼 빈 값(막지 않음)', () => {
+    const head = ['SCHEMA_NAME', 'TABLE_NAME', 'COLUMN_ID', 'COLUMN_NAME', 'DATA_TYPE', 'DATA_PRECISION'];
+    const rows: DbcatCsvRow[] = [{ n: 1, v: head, q: false }, ...Array.from({ length: 7 }, (_, i) => ({ n: i + 2, v: ['S', 'T', String(i + 1), `C${i}`, 'NUMBER', i === 6 ? 'abc' : '2147483648'], q: false }))];
+    const b = dbcatNumBlocks([{ name: 'c.csv', rows }]);
+    expect(b).toEqual(['c.csv(컬럼): 정수가 아니거나 범위를 벗어난 값 6건 — 2행 DATA_PRECISION=2147483648, 3행 DATA_PRECISION=2147483648, 4행 DATA_PRECISION=2147483648, 5행 DATA_PRECISION=2147483648, 6행 DATA_PRECISION=2147483648 외 1']);
+  });
+  it('정상 파일 · 음수 소수 자릿수(정수) · 큰 NUM_ROWS(bigint)는 막지 않는다', () => {
+    const t = 'SCHEMA_NAME,TABLE_NAME,NUM_ROWS\nRQMS,RQRM_M,9007199254740991\nRQMS,RQRM_D,3\n';
+    const c = 'SCHEMA_NAME,TABLE_NAME,COLUMN_ID,COLUMN_NAME,DATA_TYPE,DATA_SCALE\nRQMS,RQRM_M,1,RQ_ID,NUMBER,-2\nRQMS,RQRM_D,1,RQ_ID,NUMBER,\n';
+    const j = judgeFiles([{ name: 't.csv', size: 1, text: t }, { name: 'c.csv', size: 1, text: c }, { name: 'k.csv', size: 1, text: K }], SRC);
+    expect(j.result.blocks).toEqual([]);
+    expect(j.result.ok).toBe(true);
+    expect(j.data.columns.find((x) => x.t === 'RQRM_M')!.sc).toBe(-2);
+  });
+  it('worker 사본(judge.ts)이 같은 입력에 같은 결과를 낸다', () => {
+    for (const f of [files(), files(C('1.5')), files(C('x'))]) expect(workerJudge(f, SRC)).toEqual(judgeFiles(f, SRC));
+    const rows = csvRowsOrNull(C('2.5'))!;
+    expect(workerNum([{ name: 'c.csv', rows }])).toEqual(dbcatNumBlocks([{ name: 'c.csv', rows }]));
+  });
+});
+
+describe('상한(R-08 · F-1556) · 행 상한 주입', () => {
+  it('Content-Length는 파일 합계 상한 + 머리 여유까지 받는다 — 합계가 정확히 상한인 파일의 multipart 본문은 413이 아니다', () => {
+    const L = { ...dbcatUploadLimits, bytes: 1000, headroom: 300 };
+    expect(contentLengthTooLarge('1000', L)).toBe(false);
+    expect(contentLengthTooLarge('1250', L)).toBe(false);
+    expect(contentLengthTooLarge('1300', L)).toBe(false);
+    expect(contentLengthTooLarge('1301', L)).toBe(true);
+    expect(contentLengthTooLarge(undefined, L)).toBe(false);
+    expect(dbcatUploadLimits.bytes).toBe(100 * 1024 * 1024);
+  });
+  it('행 상한(주입)은 원본 데이터 행 수로 — 같으면 통과, 넘으면 그 파일을 막는다(빈 줄은 세지 않음)', () => {
+    const c3 = 'SCHEMA_NAME,TABLE_NAME,COLUMN_NAME,DATA_TYPE\nRQMS,RQRM_M,A,V\n\nRQMS,RQRM_M,B,V\nRQMS,RQRM_D,A,V\n';
+    const f = [{ name: 't.csv', size: 1, text: T }, { name: 'c.csv', size: 1, text: c3 }, { name: 'k.csv', size: 1, text: K }];
+    expect(judgeFiles(f, SRC, 3).result.blocks).toEqual([]);
+    expect(judgeFiles(f, SRC, 2).result.blocks).toEqual(['c.csv(컬럼): 데이터 행이 상한(2행)을 넘습니다 — 3행']);
+    expect(workerJudge(f, SRC, 2)).toEqual(judgeFiles(f, SRC, 2));
+  });
+  it('파일 종류는 이름 끝 .csv · .xlsx만(대소문자 무시)', () => {
+    expect([extOf('a.CSV'), extOf('b.xlsx'), extOf('c.xls'), extOf('d.zip'), extOf('csv')]).toEqual(['csv', 'xlsx', null, null, null]);
+  });
+  it('판 행은 매개변수 상한 안에서 묶어 넣는다', () => {
+    expect(INSERT_CHUNK * 13).toBeLessThan(65535);
+  });
+});
+
+describe('입력 검사 · 오류 모양', () => {
+  it('If-Match — 없으면 400 필수(field If-Match), 따옴표 · W/는 벗기고, 정수가 아니면 400 VALIDATION_MALFORMED', () => {
+    expect(parseIfMatch('W/"3"')).toBe(3);
+    expect(errOf(() => parseIfMatch(undefined)).getResponse()).toMatchObject({ code: 'VALIDATION_REQUIRED_INPUT', field: 'If-Match' });
+    expect(errOf(() => parseIfMatch('x')).getResponse()).toMatchObject({ code: 'VALIDATION_MALFORMED', field: 'If-Match' });
+  });
+  it('스키마 — Oracle은 대문자로 다듬고, 비면 400 필수, 시스템 스키마 · 규칙 위반은 400 형식(detail.why)', () => {
+    expect(checkSchemasInput('Oracle', [' rqms ', 'RQMS'])).toEqual(['RQMS']);
+    expect(checkSchemasInput('PostgreSQL', ['Sales'])).toEqual(['Sales']);
+    expect(errOf(() => checkSchemasInput('Oracle', ['  '])).getResponse()).toMatchObject({ code: 'VALIDATION_REQUIRED_INPUT', field: 'schemas' });
+    const sys = errOf(() => checkSchemasInput('Oracle', ['SYS'])).getResponse();
+    expect(sys).toMatchObject({ code: 'VALIDATION_FORMAT', field: 'schemas' });
+    expect((sys.detail as { why: string }).why).toContain('시스템 스키마');
+    expect(errOf(() => checkSchemasInput('MySQL', ['Sales', 'sales'])).getResponse()).toMatchObject({ code: 'VALIDATION_FORMAT', field: 'schemas' });
+    expect(errOf(() => checkSchemasInput('Oracle', 'RQMS')).getResponse()).toMatchObject({ code: 'VALIDATION_MALFORMED', field: 'schemas' });
+  });
+  it('시스템 코드 형식이 틀리면 404', () => {
+    expect(systemCodeOf('RQMS')).toBe('RQMS');
+    expect(errOf(() => systemCodeOf('rqms')).getStatus()).toBe(404);
+  });
+  it('쓰기 판정 — forbidden = 403 FORBIDDEN_STALE_PERMISSION, 잠금 = 409 DBCAT_WRITE_LOCKED(detail.reason · why)', () => {
+    expect(() => throwGate({ ok: true }, '저장')).not.toThrow();
+    expect(errOf(() => throwGate({ ok: false, reason: 'forbidden', why: 'x' }, '저장')).getResponse().code).toBe('FORBIDDEN_STALE_PERMISSION');
+    const e = errOf(() => throwGate({ ok: false, reason: 'sys_off', why: '사용 중지한 시스템입니다' }, '판을 저장'));
+    expect(e.getStatus()).toBe(409);
+    expect(e.getResponse()).toMatchObject({ code: 'DBCAT_WRITE_LOCKED', detail: { reason: 'sys_off', why: '사용 중지한 시스템입니다' } });
+  });
+  it('목록 질의 — limit 1 ~ 200(기본 50), 커서 형식이 틀리면 400 VALIDATION_MALFORMED', () => {
+    expect(pageQuery({}, /^\d+$/)).toEqual({ limit: 50, cursor: null });
+    expect(pageQuery({ limit: '200', cursor: '3' }, /^\d+$/)).toEqual({ limit: 200, cursor: '3' });
+    expect(errOf(() => pageQuery({ limit: '0' }, /^\d+$/)).getResponse().code).toBe('VALIDATION_MALFORMED');
+    expect(errOf(() => pageQuery({ cursor: 'x' }, /^\d+$/)).getResponse()).toMatchObject({ code: 'VALIDATION_MALFORMED', field: 'cursor' });
+  });
+  it('미리보기 응답 — reading이면 ok · counts · diff가 null, ready면 결과 그대로(파일 메타는 name · size · sha256만)', () => {
+    const at = new Date('2026-12-15T00:00:00Z');
+    const base = { id: '5c1e7a2b-9d40-4f6e-8a13-2b7c9e0d4f61', sourceId: 'SRC-RQMS-OP', fingerprint: 'SRC-RQMS-OP|RQMS', files: [{ name: 'a.xlsx', size: 1, sha256: 'a'.repeat(64), key: 'uploads/x' }], errorCode: null, createdAt: at, createdBy: 'u1', updatedAt: at, expiresAt: new Date(at.getTime() + PREVIEW_TTL_MS), data: null };
+    const r = previewDto({ ...base, status: 'reading', result: null });
+    expect(r).toMatchObject({ status: 'reading', ok: null, counts: null, diff: null, prevSnapshotId: null, blocks: [], warns: [], kinds: {}, expiresAt: '2026-12-15T01:00:00.000Z' });
+    expect(r.files).toEqual([{ name: 'a.xlsx', size: 1, sha256: 'a'.repeat(64) }]);
+    const ok = previewDto({ ...base, status: 'ready', result: { ok: true, blocks: [], warns: [], counts: { t: 1, c: 2, k: 1 }, kinds: { tables: 't.csv' }, prevSnapshotId: null, diff: null } });
+    expect(ok).toMatchObject({ ok: true, counts: { t: 1, c: 2, k: 1 }, kinds: { tables: 't.csv' } });
+  });
+});

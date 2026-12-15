@@ -29,6 +29,7 @@ import { ORG_SCHEMAS } from '../org/org-contract.js';
 import { IAM_ME_SCHEMAS } from '../iam/iam-me-contract.js';
 import { AUTH_SSO_SCHEMAS } from '../auth/auth-sso-contract.js';
 import { MAIL_SCHEMAS } from '../org/mail-contract.js';
+import { DBCAT_SCHEMAS } from '../dbcat/dbcat-contract.js';
 
 /**
  * OpenAPI components/schemas — 요청 · 응답 본문 모양(05 §1: PascalCase 이름 · camelCase 속성 · 없을 수 있는 값은 null 형식).
@@ -331,6 +332,8 @@ export const SCHEMAS = {
   ...AUTH_SSO_SCHEMAS,
   // ---- 메일 설정 · 시험 발송(T-P4-303 · D-143 ③) — 계약 조각 auth-sso.openapi.json의 /org/mail 3개 그대로
   ...MAIL_SCHEMAS,
+  // ---- DB 카탈로그(T-P5-203) — 계약 조각 dbcat.openapi.json 그대로(C2 칸 포함 — 라우트는 C1만, C2는 T-P5-204)
+  ...DBCAT_SCHEMAS,
 } as const;
 
 export type SchemaName = keyof typeof SCHEMAS;

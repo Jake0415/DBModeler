@@ -27,6 +27,7 @@ import { createCommonApplyJob, createCommonWatchJob } from './common-apply.js';
 import { createCommonReadJob, enqueueCommon } from './common-read.js';
 import { createDictRediagHandler, createDictRediagJob } from './dict-rediag.js';
 import { createRegistry, type JobDefinition, type JobSender } from './registry.js';
+import { createDbcatReadJob, enqueueDbcatPreview } from '../dbcat/read-preview.js';
 
 const dbUrl = (): string => {
   const url = process.env.DATABASE_URL?.trim();
@@ -52,6 +53,8 @@ const getSender = (): JobSender => {
 };
 
 const intakeRead = createIntakeReadJob(() => ({ db: appDb(), filesDir: filesDir() }));
+/** DB 카탈로그 미리보기 읽기(T-P5-203) — 엑셀(첫 시트) · CSV → domain dbcatParseRows. 엑셀 정의서 읽기와 같은 drizzle(앱 계정) */
+const dbcatRead = createDbcatReadJob(() => ({ db: appDb(), filesDir: filesDir() }));
 /** 테이블 정의서 만들기(T-P2-702) — 작업 줄 = outputs.exports 행. pg_notify 깨우기 + 1분 cron 안전망 */
 /** 산출물 작업 로그(TP2702-10) — 한 줄 JSON에 산출물 id · 실패 원인(buildOne · reclaimStale · 깨우기가 쓴다) */
 const outputsLog = createLogger();
@@ -113,7 +116,7 @@ const expiryJobs = createExpiryJobs({ getDb: mailDb, log: mailLog });
 
 /** 제품 outbox 처리기 — 토픽마다 하나(처리기가 없는 토픽은 전달 완료로만 끝나므로 빠뜨리지 않는다 — 시험이 토픽 목록과 같은지 본다) */
 export const productionOutboxHandlers: OutboxHandlers = {
-    'intake.read': createIntakeOutboxHandler({ getSender, getDb: appDb, job: intakeRead, dict: (id) => enqueueDictBatch(appDb(), getSender(), dictBatch, id), common: (p) => enqueueCommon(getSender(), { read: commonRead, apply: commonApply }, p) }),
+    'intake.read': createIntakeOutboxHandler({ getSender, getDb: appDb, job: intakeRead, dict: (id) => enqueueDictBatch(appDb(), getSender(), dictBatch, id), common: (p) => enqueueCommon(getSender(), { read: commonRead, apply: commonApply }, p), dbcat: (id) => enqueueDbcatPreview(appDb(), getSender(), dbcatRead, id) }),
     // T-P2-502 — 사전 반영 뒤 판정 훑기를 깨우고, T-P3-202b — 바뀐 항목의 연관 재진단 작업을 만든다(둘 다 멱등)
     'dict.applied': chainHandlers(createJudgeOutboxHandler(getSender), createDictRediagHandler(getSender)),
     // T-P2-502 수정 1(TP2502-01) — 사전 신청 전이(등록 · 승인 · 반려 · 항목 반려 · 회수) → 영향 머리 stale + 훑기.
@@ -144,6 +147,7 @@ export const productionJobs: readonly JobDefinition<never>[] = [
   commonWatch as JobDefinition<never>,
   mailSend as JobDefinition<never>,
   ...(expiryJobs as JobDefinition<never>[]),
+  dbcatRead as JobDefinition<never>,
 ];
 
 let wake: OutboxWake | undefined;
