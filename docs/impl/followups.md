@@ -1682,3 +1682,4 @@
 | F-1681 | [TP5303-03] apps/web/src/pages/dict-history/CompareDialog.tsx:115 — 내려받기 400 VALIDATION_FORMAT의 field a|b를 해당 시점 칸 오류로 연결(지금은 하단 메시지만). | 중간 | FE | P6 |
 | F-1682 | [TP5303-01 기각분] 사전 시점 비교 창에 임의 시각 직접 입력(마이크로초)이 필요한지 — 목업은 공표 시점 select만. 서버는 임의 시점을 받음. UX가 필요하다고 판단하면 목업 · 화면에 추가. | 낮음 | UX | P6 |
 | F-1683 | [TP5303-04] apps/web/src/pages/dict-history/CompareDialog.tsx:105 — 조회 중 내려받기를 누르면 결과가 나온 뒤에도 ‘비교하는 중입니다’ 안내가 남음. 조회가 끝나면 진행 중 안내를 지운다. | 중간 | FE | P6 |
+| F-1684 | [TP5216-06] apps/web/src/pages/db-catalog/queries.ts:18 — 이전 실패와 재진입이 같은 밀리초면 `>=` 비교가 이전 403을 이번 방문 실패로 분류. 방문 시작 시점의 오류 갱신 횟수로 새 실패를 구분. | 중간 | FE | P6 |
