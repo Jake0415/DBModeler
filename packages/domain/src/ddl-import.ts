@@ -24,14 +24,17 @@ export type DdlNoteLevel = 'warn' | 'err';
 export interface DdlNoteDef { lv: DdlNoteLevel; msg: string }
 
 /**
- * 알림 줄 코드. 모르는 문장 · 읽지 않는 구문은 오류가 아닌 경고(건너뜀). 문법 오류는 그 문장(테이블 안이면 그 테이블)만 빼고 계속 읽는다 —
- * 목업 preview(): 오류가 있어도 읽은 테이블이 있으면 ‘일부 경고’, 테이블이 하나도 없으면 ‘읽기 실패’(DDL_NO_TABLE).
+ * 알림 줄 코드. 모르는 문장 · 읽지 않는 구문은 오류가 아닌 경고(건너뜀). 문법 오류는 그 문장(테이블 안이면 그 항목 줄)만 버리고 계속 읽는다 —
+ * 목업 parse() · preview(): 테이블 안의 읽지 못한 줄만 버리고 테이블은 유지, 오류가 있어도 읽은 테이블이 있으면 ‘일부 경고’,
+ * 테이블이 하나도 없으면 ‘읽기 실패’(DDL_NO_TABLE). 스키마를 적은 대상은 그 스키마로만 찾는다(없으면 DDL_TARGET_MISSING, table = ‘스키마.이름’).
  */
 export const DDL_NOTE_CODES = {
   DDL_UNKNOWN_STATEMENT: { lv: 'warn', msg: '읽지 않는 문장이라 건너뜁니다 — {head}' },
   DDL_UNSUPPORTED: { lv: 'warn', msg: '{what}은(는) 읽지 않고 건너뜁니다 — {head}' },
   DDL_TARGET_MISSING: { lv: 'warn', msg: '{what} — 테이블 {table}이(가) 이 DDL에 없어 건너뜁니다' },
   DDL_COLUMN_MISSING: { lv: 'warn', msg: '{what} — 테이블 {table}에 컬럼 {column}이(가) 없어 건너뜁니다' },
+  /** 참조 컬럼을 적었는데 개수가 FK 컬럼과 다름 — 부모 PK로 채우지 않는다(목업 import.html 202줄 cand) */
+  DDL_FK_COLS_MISMATCH: { lv: 'warn', msg: 'FOREIGN KEY {table}({cols}) → {refTable}({refCols}) — 참조 컬럼 수가 FK 컬럼 수와 달라 관계 없이 컬럼만 가져옵니다' },
   DDL_DUP_TABLE: { lv: 'err', msg: '테이블 {table}은(는) {first}줄에서 이미 만들었습니다 — 이 문장은 건너뜁니다' },
   DDL_SYNTAX: { lv: 'err', msg: '문법 오류 — {expected} 자리에 ‘{got}’이(가) 있습니다' },
   DDL_UNCLOSED: { lv: 'err', msg: '{what}이(가) 닫히지 않은 채 끝났습니다' },
@@ -99,8 +102,11 @@ export interface DdlParsedTable {
   uniques: DdlParsedKey[];
   checks: DdlParsedCheck[];
   fks: DdlParsedFk[];
-  /** 그 테이블 안의 문법 오류 줄(있으면 가져오기에서 그 테이블을 뺀다 — IMPORT_ISSUE_CODES DDL_TABLE_SYNTAX) */
-  errLines: number[];
+  /**
+   * 그 테이블 안에서 읽지 못해 버린 줄 — line = 문법 오류 줄, text = 그 줄 원문(앞뒤 공백 뺌, DDL_LIMITS.headChars에서 자르고 ‘…’).
+   * 테이블은 그대로 가져오고 경고만 남긴다(IMPORT_ISSUE_CODES DDL_TABLE_SYNTAX — 목업 import.html parse() ‘읽을 수 없는 줄’).
+   */
+  dropped: Array<{ line: number; text: string }>;
   line: number;
 }
 
@@ -266,7 +272,11 @@ export function entityMoveGate(i: EntityMoveGateInput): EntityMoveGate {
 
 // ---- 참조 가져오기(같은 시스템 · 원본 최신 확정본 기준)
 
-export const REF_IMPORT_DENY_REASONS = ['same_area', 'other_system', 'no_confirmed', 'not_in_confirmed', 'already_ref', 'exists_here'] as const;
+/**
+ * 막는 이유. 중복 = ‘원본 영역 + 원본 ID’가 같은 참조가 이미 있음(already_ref). 로컬 엔터티 · 다른 참조 사본과 ID만 겹치면 막지 않고
+ * 참조 사본에 별도 ID(localId = 원본영역_원본ID, 그것도 겹치면 _2 …)를 준다(목업 model.html 3392 ~ 3395 addRef — TP5101-10).
+ */
+export const REF_IMPORT_DENY_REASONS = ['same_area', 'other_system', 'no_confirmed', 'not_in_confirmed', 'already_ref'] as const;
 export type RefImportDenyReason = (typeof REF_IMPORT_DENY_REASONS)[number];
 
 /** 문구(목업 refFrom · addRef · openLib 그대로). {area} = 원본 영역 이름, {ver} = 원본 확정본 판, {name} = 엔터티 이름 */
@@ -276,7 +286,6 @@ export const REF_IMPORT_MSG: Readonly<Record<RefImportDenyReason, string>> = {
   no_confirmed: '{area}에는 아직 확정본이 없어 참조할 수 없습니다 — 원본이 확정된 뒤 참조합니다',
   not_in_confirmed: '{area} v{ver} 확정본에 이 엔터티가 없습니다 — 작업 중에 새로 만든 엔터티는 확정된 뒤 참조할 수 있습니다',
   already_ref: '이미 참조하고 있습니다 — ‘{name}’',
-  exists_here: '이 업무 영역에 ‘{name}’이(가) 이미 있어 참조로 가져올 필요가 없습니다',
 };
 
 /** 원본 영역 — baseVer = 최신 확정본 판(없으면 null), entities = 그 확정본의 엔터티(참조 사본 제외는 판정이 한다) */
@@ -288,21 +297,33 @@ export interface RefSourceArea {
   entities: ReadonlyArray<{ id: string; name: string; phys: string; ref: boolean }>;
 }
 
-/** 가져올 영역(작업본) — refs = 이미 있는 참조 사본의 원본(EntityRef), own = 이 영역 실체 엔터티(id · 물리명) */
+/**
+ * 가져올 영역(작업본) — refs = 이미 있는 참조 사본(area · id = 원본 EntityRef, localId = 이 문서 안 엔터티 id — 생략하면 원본 id),
+ * own = 이 영역 실체 엔터티(id · 물리명)
+ */
 export interface RefHereArea {
   areaId: string;
   systemCode: string;
-  refs: ReadonlyArray<{ area: string; id: string }>;
+  refs: ReadonlyArray<{ area: string; id: string; localId?: string }>;
   own: ReadonlyArray<{ id: string; phys: string; name: string }>;
 }
 
+/** 되면 ref = EntityRef, localId = 이 문서에 넣을 참조 사본의 엔터티 id(겹치지 않으면 원본 id 그대로) */
 export type RefImportJudge =
-  | { ok: true; ref: { area: string; id: string; ver: number } }
+  | { ok: true; ref: { area: string; id: string; ver: number }; localId: string }
   | { ok: false; reason: RefImportDenyReason; msg: string };
 
-const lowKey = (s: string): string => s.normalize('NFC').trim().toLowerCase();
+/** 참조 사본의 로컬 id — 목업 addRef: ent(id) ? srcArea + '_' + id : id, 그것도 겹치면 _2 · _3 … */
+function refLocalId(here: RefHereArea, srcArea: string, entityId: string): string {
+  const used = new Set<string>([...here.own.map((e) => e.id), ...here.refs.map((r) => r.localId ?? r.id)]);
+  if (!used.has(entityId)) return entityId;
+  const base = `${srcArea}_${entityId}`;
+  let id = base;
+  for (let k = 2; used.has(id); k += 1) id = `${base}_${k}`;
+  return id;
+}
 
-/** 엔터티 하나를 참조로 가져올 수 있는지 — 되면 model-doc EntityRef { area, id, ver = 원본 최신 확정본 판 } */
+/** 엔터티 하나를 참조로 가져올 수 있는지 — 되면 model-doc EntityRef { area, id, ver = 원본 최신 확정본 판 } + 로컬 id */
 export function refImportJudge(here: RefHereArea, src: RefSourceArea, entityId: string): RefImportJudge {
   const no = (reason: RefImportDenyReason, p: { name?: string } = {}): RefImportJudge => ({
     ok: false,
@@ -315,12 +336,11 @@ export function refImportJudge(here: RefHereArea, src: RefSourceArea, entityId: 
   const o = src.entities.find((e) => e.id === entityId && !e.ref);
   if (!o) return no('not_in_confirmed');
   if (here.refs.some((r) => r.area === src.areaId && r.id === entityId)) return no('already_ref', { name: o.name });
-  const own = here.own.find((e) => e.id === entityId || (o.phys && lowKey(e.phys) === lowKey(o.phys)));
-  if (own) return no('exists_here', { name: own.name || o.name });
-  return { ok: true, ref: { area: src.areaId, id: entityId, ver: src.baseVer } };
+  return { ok: true, ref: { area: src.areaId, id: entityId, ver: src.baseVer }, localId: refLocalId(here, src.areaId, entityId) };
 }
 
-export interface RefCandidateRow { id: string; name: string; phys: string; ok: boolean; reason: RefImportDenyReason | null; msg: string | null }
+/** localId = 가져오면 쓸 참조 사본 id(막히면 null) */
+export interface RefCandidateRow { id: string; name: string; phys: string; ok: boolean; reason: RefImportDenyReason | null; msg: string | null; localId: string | null }
 export interface RefCandidateArea { areaId: string; name: string; baseVer: number | null; reason: RefImportDenyReason | null; msg: string | null; entities: RefCandidateRow[] }
 
 /** 같은 시스템 다른 영역들의 참조 후보 — 확정본이 없는 영역은 이유만(entities 빈 목록), 참조 사본은 후보에서 뺀다 */
@@ -334,7 +354,7 @@ export function refImportCandidates(here: RefHereArea, sources: readonly RefSour
       }
       const entities = s.entities.filter((e) => !e.ref).map((e) => {
         const j = refImportJudge(here, s, e.id);
-        return { id: e.id, name: e.name, phys: e.phys, ok: j.ok, reason: j.ok ? null : j.reason, msg: j.ok ? null : j.msg };
+        return { id: e.id, name: e.name, phys: e.phys, ok: j.ok, reason: j.ok ? null : j.reason, msg: j.ok ? null : j.msg, localId: j.ok ? j.localId : null };
       });
       return { areaId: s.areaId, name: s.name, baseVer: s.baseVer, reason: null, msg: null, entities };
     });

@@ -1,7 +1,8 @@
 import { describe, expect, it } from 'vitest';
 import {
   DBMS_LIST, DDL_DIALECTS, DDL_NOTE_CODES, DDL_NOTE_CODE_LIST, DDL_REVERSE_KINDS, ENTITY_MOVE_DENY, ENTITY_MOVE_DENY_REASONS, ERROR_CODES, REF_IMPORT_DENY_REASONS, REF_IMPORT_MSG,
-  ddlLogical, ddlNoteMsg, ddlReverseCheck, entityMoveGate, httpStatusOf, refImportCandidates, refImportJudge, stdAlignHref,
+  IMPORT_CHANGE_BATCH_KIND, IMPORT_ISSUE_CODES, INTAKE_BATCH_KINDS, MODEL_BATCH_KINDS, MODEL_CHECKPOINT_KINDS,
+  ddlLogical, ddlNoteMsg, ddlReverseCheck, entityMoveGate, httpStatusOf, importCheckpointLabel, refImportCandidates, refImportJudge, stdAlignHref,
   type DdlParsedColumn, type DdlParsedTable, type MoveAreaState, type RefHereArea, type RefSourceArea,
 } from '../src/index.js';
 
@@ -9,7 +10,7 @@ const col = (name: string, over: Partial<DdlParsedColumn> = {}): DdlParsedColumn
   name, type: 'VARCHAR2', typeText: 'VARCHAR2(10)', len: '10', scale: null, notNull: false, defaultValue: null, comment: null, note: null, pk: false, line: 2, ...over,
 });
 const table = (name: string, columns: DdlParsedColumn[], over: Partial<DdlParsedTable> = {}): DdlParsedTable => ({
-  schema: null, name, comment: null, note: null, columns, pk: null, uniques: [], checks: [], fks: [], errLines: [], line: 1, ...over,
+  schema: null, name, comment: null, note: null, columns, pk: null, uniques: [], checks: [], fks: [], dropped: [], line: 1, ...over,
 });
 
 describe('DDL 가져오기 계약 — 방언 · 알림 줄 코드', () => {
@@ -126,7 +127,7 @@ describe('참조 가져오기 — 같은 시스템 · 원본 최신 확정본 �
   });
 
   it('가져올 수 있으면 EntityRef { area, id, ver = 원본 최신 확정본 판 }', () => {
-    expect(refImportJudge(here, src(), 'code')).toEqual({ ok: true, ref: { area: 'c', id: 'code', ver: 3 } });
+    expect(refImportJudge(here, src(), 'code')).toEqual({ ok: true, ref: { area: 'c', id: 'code', ver: 3 }, localId: 'code' });
   });
 
   it('확정본 없음 · 확정본에 없음 — 목업 refFrom 문구', () => {
@@ -135,9 +136,10 @@ describe('참조 가져오기 — 같은 시스템 · 원본 최신 확정본 �
     expect(refImportJudge(here, src(), 'x')).toMatchObject({ reason: 'not_in_confirmed' });
   });
 
-  it('이미 참조 중 · 이 영역에 같은 엔터티(id 또는 물리명) · 다른 시스템 · 같은 영역', () => {
+  it('[TP5101-10] 이미 참조 중(원본 영역 + 원본 ID가 같은 참조) · 다른 시스템 · 같은 영역', () => {
     expect(refImportJudge(here, src(), 'dept')).toEqual({ ok: false, reason: 'already_ref', msg: '이미 참조하고 있습니다 — ‘부서기본’' });
-    expect(refImportJudge(here, src(), 'emp2')).toEqual({ ok: false, reason: 'exists_here', msg: '이 업무 영역에 ‘사원기본’이(가) 이미 있어 참조로 가져올 필요가 없습니다' });
+    // 물리명만 같은 로컬 엔터티는 막지 않는다(목업 addRef — 같은 시스템 물리명 유일 검사는 확정 · 가져오기 몫)
+    expect(refImportJudge(here, src(), 'emp2')).toEqual({ ok: true, ref: { area: 'c', id: 'emp2', ver: 3 }, localId: 'emp2' });
     expect(refImportJudge(here, src({ systemCode: 'S2' }), 'code')).toMatchObject({ reason: 'other_system', msg: REF_IMPORT_MSG.other_system });
     expect(refImportJudge(here, src({ areaId: 'h' }), 'code')).toMatchObject({ reason: 'same_area' });
     expect([...REF_IMPORT_DENY_REASONS].sort()).toEqual(Object.keys(REF_IMPORT_MSG).sort());
@@ -147,6 +149,44 @@ describe('참조 가져오기 — 같은 시스템 · 원본 최신 확정본 �
     const list = refImportCandidates(here, [src(), src({ areaId: 'n', name: '신규', baseVer: null }), src({ areaId: 'o', systemCode: 'S2' }), src({ areaId: 'h' })]);
     expect(list.map((a) => a.areaId)).toEqual(['c', 'n']);
     expect(list[1]).toEqual({ areaId: 'n', name: '신규', baseVer: null, reason: 'no_confirmed', msg: '신규에는 아직 확정본이 없어 참조할 수 없습니다 — 원본이 확정된 뒤 참조합니다', entities: [] });
-    expect(list[0]!.entities.map((e) => [e.id, e.ok, e.reason])).toEqual([['dept', false, 'already_ref'], ['code', true, null], ['emp2', false, 'exists_here']]);
+    expect(list[0]!.entities.map((e) => [e.id, e.ok, e.reason, e.localId])).toEqual([['dept', false, 'already_ref', null], ['code', true, null, 'code'], ['emp2', true, null, 'emp2']]);
+  });
+
+  it('[TP5101-10] 로컬 엔터티와 ID가 겹치면 거절하지 않고 참조 사본에 별도 ID(원본영역_원본ID — 목업 model.html 3392 ~ 3395), 그것도 겹치면 _2 …', () => {
+    const h: RefHereArea = { areaId: 'h', systemCode: 'S1', refs: [{ area: 'c', id: 'dept', localId: 'dept' }], own: [{ id: 'code', phys: 'MY_CODE', name: '내 코드' }, { id: 'c_x2', phys: 'Z', name: 'z' }] };
+    expect(refImportJudge(h, src(), 'code')).toEqual({ ok: true, ref: { area: 'c', id: 'code', ver: 3 }, localId: 'c_code' });
+    // 다른 원본 영역의 같은 ID는 ‘이미 참조’가 아니다 — 로컬 ID만 겹치므로 별도 ID
+    const d = src({ areaId: 'd', name: '인사', entities: [{ id: 'dept', name: '인사부서', phys: 'HR_DEPT', ref: false }] });
+    expect(refImportJudge(h, d, 'dept')).toEqual({ ok: true, ref: { area: 'd', id: 'dept', ver: 3 }, localId: 'd_dept' });
+    const x = src({ entities: [{ id: 'x2', name: 'x2', phys: 'X2', ref: false }] });
+    const h2: RefHereArea = { ...h, own: [...h.own, { id: 'x2', phys: 'Q', name: 'q' }] };
+    expect(refImportJudge(h2, x, 'x2')).toMatchObject({ ok: true, localId: 'c_x2_2' });
+    // 참조 사본의 로컬 ID(localId 생략 = 원본 ID)도 겹침으로 센다
+    const h3: RefHereArea = { areaId: 'h', systemCode: 'S1', refs: [{ area: 'z', id: 'code' }], own: [] };
+    expect(refImportJudge(h3, src(), 'code')).toMatchObject({ ok: true, localId: 'c_code' });
+    expect(REF_IMPORT_DENY_REASONS).not.toContain('exists_here');
+  });
+});
+
+describe('[TP5101-09] 가져오기 출처별 변경 묶음 종류 · before_import(W-1 · S-20)', () => {
+  it('엑셀(model_def) → import_excel · DDL(ddl) → import_ddl — 모든 출처가 있고 값은 MODEL_BATCH_KINDS 안', () => {
+    expect(IMPORT_CHANGE_BATCH_KIND).toEqual({ model_def: 'import_excel', ddl: 'import_ddl' });
+    expect(Object.keys(IMPORT_CHANGE_BATCH_KIND).sort()).toEqual([...INTAKE_BATCH_KINDS].sort());
+    for (const v of Object.values(IMPORT_CHANGE_BATCH_KIND)) expect(MODEL_BATCH_KINDS).toContain(v);
+  });
+
+  it('before_import 시점 이름표 — 출처별(엑셀 가져오기 전 · DDL 가져오기 전) + 파일 이름', () => {
+    expect(importCheckpointLabel('model_def', 'a.xlsx')).toBe('엑셀 가져오기 전 — a.xlsx');
+    expect(importCheckpointLabel('ddl', 'b.sql')).toBe('DDL 가져오기 전 — b.sql');
+    expect(MODEL_CHECKPOINT_KINDS).toContain('before_import');
+  });
+});
+
+describe('[TP5101-01] DDL 읽지 못한 줄 — 경고(테이블은 가져옴)', () => {
+  it('DDL_TABLE_SYNTAX는 경고 · 테이블 단위(whole 아님), FK 참조 컬럼 수 불일치는 알림 줄 경고', () => {
+    expect(IMPORT_ISSUE_CODES.DDL_TABLE_SYNTAX).toMatchObject({ lv: 'warn', whole: false });
+    expect(IMPORT_ISSUE_CODES.DDL_TABLE_SYNTAX.msg).toContain('{lines}');
+    expect(DDL_NOTE_CODES.DDL_FK_COLS_MISMATCH.lv).toBe('warn');
+    expect(ddlNoteMsg('DDL_FK_COLS_MISMATCH', { table: 'c', cols: 'a, b', refTable: 'p', refCols: 'a' })).toBe('FOREIGN KEY c(a, b) → p(a) — 참조 컬럼 수가 FK 컬럼 수와 달라 관계 없이 컬럼만 가져옵니다');
   });
 });

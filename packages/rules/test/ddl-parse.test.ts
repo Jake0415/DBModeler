@@ -74,7 +74,7 @@ describe('[RV-R03] DDL 파서 — Oracle', () => {
   it('오류 — 빈 항목(그 테이블에 오류 줄) · 같은 테이블 두 번 · 닫히지 않은 문자열(그 뒤는 읽지 않음)', () => {
     const e = parseDdl(fx('oracle-err.sql'), 'Oracle');
     expect(notes(e)).toEqual(['7:DDL_SYNTAX', '10:DDL_DUP_TABLE', '16:DDL_UNCLOSED']);
-    expect(e.tables.map((t) => [t.name, t.errLines])).toEqual([['TB_OK', []], ['TB_BAD', [7]]]);
+    expect(e.tables.map((t) => [t.name, t.dropped.map((d) => d.line)])).toEqual([['TB_OK', []], ['TB_BAD', [7]]]);
     expect(tbl(e, 'TB_BAD').columns.map((c) => c.name)).toEqual(['ID', 'NM']);
     expect(e.notes[0]!.msg).toBe('문법 오류 — 컬럼 이름 자리에 ‘,’이(가) 있습니다');
     expect(e.notes[1]!.params).toMatchObject({ table: 'TB_OK', first: 1 });
@@ -185,7 +185,7 @@ describe('[RV-R03] DDL 파서 — MySQL', () => {
   it('오류 — FK 컬럼 괄호 없음(그 테이블 오류 줄) · 닫히지 않은 역따옴표', () => {
     const e = parseDdl(fx('mysql-err.sql'), 'MySQL');
     expect(notes(e)).toEqual(['6:DDL_SYNTAX', '8:DDL_UNCLOSED']);
-    expect(e.tables.map((t) => [t.name, t.errLines])).toEqual([['tb_ok', []], ['tb_fk', [6]]]);
+    expect(e.tables.map((t) => [t.name, t.dropped.map((d) => d.line)])).toEqual([['tb_ok', []], ['tb_fk', [6]]]);
     expect(e.notes[0]!.params).toEqual({ expected: '‘(’', got: 'REFERENCES' });
   });
 });
@@ -226,6 +226,118 @@ describe('[RV-R03] DDL 파서 — 공통 규칙', () => {
   });
 });
 
+describe('[RV-R03] DDL 파서 — 리뷰 1 높음(TP5101-01 ~ 08)', () => {
+  it('[TP5101-01] 읽지 못한 줄만 버리고 테이블 · 나머지 컬럼은 남긴다 — 버린 줄(줄 번호 · 원문 앞 40자)을 테이블에 기록', () => {
+    const r = parseDdl(fx('mysql-err.sql'), 'MySQL');
+    expect(tbl(r, 'tb_fk').columns.map((c) => c.name)).toEqual(['id']);
+    expect(tbl(r, 'tb_fk').dropped).toEqual([{ line: 6, text: 'CONSTRAINT fk_x FOREIGN KEY id REFERENCES tb_ok (id)' }]);
+    expect(tbl(r, 'tb_ok').dropped).toEqual([]);
+    const d = checkDdl(r);
+    expect(d.draft.tables.map((t) => t.phys)).toEqual(['tb_ok', 'tb_fk']);
+    expect(d.issues.find((i) => i.code === 'DDL_TABLE_SYNTAX')).toMatchObject({ lv: 'warn', tables: ['tb_fk'], row: 6 });
+  });
+
+  it('[TP5101-02] 스키마를 적은 COMMENT · ALTER · INDEX · FK는 그 스키마로만 찾고, 없으면 경고(다른 스키마의 같은 이름에 붙이지 않음)', () => {
+    const r = parseDdl([
+      'create table a.t (id int primary key);',
+      'create table b.t (id int primary key, nm varchar(10));',
+      "comment on table c.t is 'X';",
+      "comment on column a.t.nm is 'Y';",
+      'create index ix on c.t (id);',
+      'alter table c.t add constraint u unique (id);',
+      'create table ch (pid int references c.t (id));',
+      "comment on table b.t is 'B';",
+    ].join('\n'), 'PostgreSQL');
+    expect(r.tables.map((t) => [t.schema, t.name, t.comment])).toEqual([['a', 't', null], ['b', 't', 'B'], [null, 'ch', null]]);
+    expect(notes(r)).toEqual(['3:DDL_TARGET_MISSING', '4:DDL_COLUMN_MISSING', '5:DDL_TARGET_MISSING', '6:DDL_TARGET_MISSING', '7:DDL_TARGET_MISSING']);
+    expect(r.notes[0]!.params).toMatchObject({ table: 'c.t' });
+    expect(r.notes[1]!.params).toMatchObject({ table: 'a.t', column: 'nm' });
+    expect(r.indexes).toEqual([]);
+    expect(tbl(r, 't').uniques).toEqual([]);
+    expect(tbl(r, 'ch').fks).toEqual([]);
+    expect(r.tables.find((t) => t.schema === 'b')!.uniques).toEqual([]);
+  });
+
+  it('[TP5101-02] FK 부모 PK 보충도 적은 스키마의 테이블로만(이름만 같은 다른 스키마의 PK를 쓰지 않음)', () => {
+    const r = parseDdl('create table a.p (id int primary key);\ncreate table b.p (k int primary key);\ncreate table c (x int references b.p);', 'PostgreSQL');
+    const { sheet } = ddlSheet(r);
+    expect(sheet.rows.find((x) => x.cells[2] === 'x')!.cells.slice(10)).toEqual(['p', 'k']);
+  });
+
+  it('[TP5101-03] 참조 컬럼 목록을 통째로 생략했을 때만 부모 PK로 채운다 — 적은 개수가 다르면 경고하고 채우지 않음', () => {
+    const r = parseDdl('create table p (a int, b int, primary key (a, b));\ncreate table c (a int, b int, foreign key (a, b) references p (a));', 'PostgreSQL');
+    expect(notes(r)).toEqual(['2:DDL_FK_COLS_MISMATCH']);
+    expect(r.notes[0]).toMatchObject({ lv: 'warn', params: { table: 'c', cols: 'a, b', refTable: 'p', refCols: 'a' } });
+    const { sheet } = ddlSheet(r);
+    const cRows = sheet.rows.filter((x) => x.cells[0] === 'c').map((x) => x.cells.slice(10));
+    expect(cRows).toEqual([['p', ''], ['p', '']]);
+    const ok = ddlSheet(parseDdl('create table p (a int, b int, primary key (a, b));\ncreate table c (a int, b int, foreign key (a, b) references p);', 'PostgreSQL'));
+    expect(ok.sheet.rows.filter((x) => x.cells[0] === 'c').map((x) => x.cells[11])).toEqual(['a', 'b']);
+  });
+
+  it('[TP5101-04] REFERENCES 뒤 NOT NULL은 컬럼 NOT NULL — FK 옵션은 완전한 구문(NOT DEFERRABLE · INITIALLY DEFERRED · MATCH FULL)만', () => {
+    const r = parseDdl('create table p (id int primary key);\ncreate table c (pid int references p not null, q int references p (id) match full not deferrable initially deferred not null, z int);', 'PostgreSQL');
+    expect(notes(r)).toEqual([]);
+    expect(tbl(r, 'c').columns.map((x) => [x.name, x.notNull])).toEqual([['pid', true], ['q', true], ['z', false]]);
+    expect(tbl(r, 'c').fks.map((f) => f.cols[0])).toEqual(['pid', 'q']);
+  });
+
+  it('[TP5101-05] 식 인덱스((lower(n)) · ((a + b)))는 컬럼 인덱스로 적지 않고 읽지 않는 구문 경고 — MySQL 앞부분 길이 n(5)는 컬럼', () => {
+    const r = parseDdl('create table t (n varchar(10), lower varchar(10), a int, b int);\ncreate index ix on t (lower(n));\ncreate index ix2 on t ((a + b));\ncreate index ix3 on t (lower);', 'PostgreSQL');
+    expect(notes(r)).toEqual(['2:DDL_UNSUPPORTED', '3:DDL_UNSUPPORTED']);
+    expect(r.notes[0]!.params.what).toBe('식 인덱스');
+    expect(r.indexes.map((i) => [i.name, i.cols])).toEqual([['ix3', ['lower']]]);
+    const my = parseDdl('create table t (n varchar(10), key ix (n(5)), key ix2 ((lower(n))));', 'MySQL');
+    expect(notes(my)).toEqual(['1:DDL_UNSUPPORTED']);
+    expect(my.indexes.map((i) => [i.name, i.cols])).toEqual([['ix', ['n']]]);
+  });
+
+  it('[TP5101-06] 쉼표 누락(id INT NOT NULL name VARCHAR2(20))은 오류 줄 — 모르는 낱말을 조용히 버리지 않는다', () => {
+    const r = parseDdl('create table t (\n k int,\n id int not null\n name varchar2(20)\n);', 'Oracle');
+    expect(notes(r)).toEqual(['4:DDL_SYNTAX']);
+    expect(r.notes[0]!.params).toEqual({ expected: '컬럼 옵션 또는 ‘,’', got: 'name' });
+    expect(tbl(r, 't').columns.map((c) => c.name)).toEqual(['k']);
+    expect(tbl(r, 't').dropped.map((x) => x.line)).toEqual([4]);
+  });
+
+  it('[TP5101-06] 아는 컬럼 옵션(IDENTITY · GENERATED · AS (식) · AUTO_INCREMENT · ENABLE · USING INDEX · ENCRYPT …)은 오류가 아니다', () => {
+    const pg = parseDdl('create table t (a int generated by default as identity (start with 1) primary key, b int generated always as (a * 2) stored, c int not null deferrable initially immediate);', 'PostgreSQL');
+    expect(notes(pg)).toEqual([]);
+    expect(tbl(pg, 't').columns.map((x) => x.name)).toEqual(['a', 'b', 'c']);
+    const ora = parseDdl("create table t (a number generated by default on null as identity, b varchar2(10) constraint nn_b not null enable, c number as (a + 1) virtual, d varchar2(10) encrypt using 'AES256' no salt, e number constraint pk_t primary key using index tablespace ts enable novalidate, f number invisible);", 'Oracle');
+    expect(notes(ora)).toEqual([]);
+    expect(tbl(ora, 't').columns.map((x) => x.name)).toEqual(['a', 'b', 'c', 'd', 'e', 'f']);
+    const my = parseDdl("create table t (a int unsigned not null auto_increment primary key, b int as (a + 1) virtual, c varchar(10) column_format fixed storage disk, d timestamp default current_timestamp on update current_timestamp, e varchar(5) character set utf8mb4 collate utf8mb4_bin comment 'x');", 'MySQL');
+    expect(notes(my)).toEqual([]);
+    expect(tbl(my, 't').columns.map((x) => x.name)).toEqual(['a', 'b', 'c', 'd', 'e']);
+  });
+
+  it('[TP5101-07] Oracle ALTER TABLE … ADD (…)는 문장 전체가 맞을 때만 제약을 등록(뒤쪽 오류면 앞 PK도 적용 안 함)', () => {
+    const r = parseDdl('create table t (a int, b int);\nalter table t add (constraint pk_t primary key (a), constraint fk_x foreign key b references p);', 'Oracle');
+    expect(notes(r)).toEqual(['2:DDL_SYNTAX']);
+    expect(tbl(r, 't').pk).toBeNull();
+    expect(tbl(r, 't').columns.some((c) => c.pk)).toBe(false);
+    const ok = parseDdl('create table t (a int, b int);\nalter table t add (constraint pk_t primary key (a), constraint uk_b unique (b));', 'Oracle');
+    expect(tbl(ok, 't').pk!.cols).toEqual(['a']);
+    expect(tbl(ok, 't').uniques.map((u) => u.cols)).toEqual([['b']]);
+  });
+
+  it('[TP5101-08] 방언별 문자열 경계 — PostgreSQL E\'…\'의 \\\' · Oracle q\'[…]\'(· nq\'{…}\') 안 따옴표 · 세미콜론 뒤 테이블이 남는다', () => {
+    const pg = parseDdl("create table a (x varchar(10) default E'it\\'s;\\\\');\ncreate table b (y int);", 'PostgreSQL');
+    expect(notes(pg)).toEqual([]);
+    expect(pg.tables.map((t) => t.name)).toEqual(['a', 'b']);
+    expect(colOf(pg, 'a', 'x').defaultValue).toBe("E'it\\'s;\\\\'");
+    const ora = parseDdl("create table a (x varchar2(10) default q'[it's;]', z varchar2(9) default nq'{a'b;}');\ncomment on column a.x is q'<it's>';\ncreate table b (y int);", 'Oracle');
+    expect(notes(ora)).toEqual([]);
+    expect(ora.tables.map((t) => t.name)).toEqual(['a', 'b']);
+    expect(colOf(ora, 'a', 'x').comment).toBe("it's");
+    expect(colOf(ora, 'a', 'z').defaultValue).toBe("nq'{a'b;}'");
+    // PostgreSQL 보통 문자열의 \\는 그냥 글자(이스케이프 아님)
+    const std = parseDdl("create table a (x varchar(3) default 'a\\');\ncreate table b (y int);", 'PostgreSQL');
+    expect(std.tables.map((t) => t.name)).toEqual(['a', 'b']);
+  });
+});
+
 describe('[RV-R03] DDL 파서 — 우리 DDL 생성기 출력(골든 *.create.sql) 왕복', () => {
   it.each<[DdlDialect, string]>([['Oracle', 'oracle'], ['Tibero', 'tibero'], ['PostgreSQL', 'postgresql'], ['MySQL', 'mysql']])('%s 생성본을 오류 · 경고 없이 읽고 테이블마다 PK · 논리명(COMMENT)이 있다', (dialect, base) => {
     const r = parseDdl(fx(`${base}.create.sql`), dialect);
@@ -263,10 +375,12 @@ describe('[RV-R03] DDL → 엑셀과 같은 검사(checkDdl) — 초안 · 문�
     expect(noPk.map((i) => [i.params.table, i.row, i.sheet])).toEqual([['c', 3, DDL_SHEET], ['c2', 6, DDL_SHEET]]);
   });
 
-  it('문법 오류가 있는 테이블은 DDL_TABLE_SYNTAX(오류 — 그 테이블만 뺌) · 테이블이 없으면 DDL_NO_TABLE(전체)', () => {
+  it('[TP5101-01] 읽지 못한 줄은 DDL_TABLE_SYNTAX(경고 — 그 줄만 버리고 테이블은 가져옴, 버린 줄 표시) · 테이블이 없으면 DDL_NO_TABLE(전체)', () => {
     const e = checkDdl(parseDdl(fx('oracle-err.sql'), 'Oracle'));
     const syn = e.issues.find((i) => i.code === 'DDL_TABLE_SYNTAX')!;
-    expect(syn).toMatchObject({ lv: 'err', whole: false, row: 7, tables: ['TB_BAD'], params: { table: 'TB_BAD', lines: '7줄' } });
+    expect(syn).toMatchObject({ lv: 'warn', whole: false, row: 7, tables: ['TB_BAD'], params: { table: 'TB_BAD', lines: '7줄 ‘, NM VARCHAR2(10)’' } });
+    expect(e.issues.filter((i) => i.lv === 'err' && i.tables.includes('TB_BAD'))).toEqual([]);
+    expect(e.draft.tables.find((t) => t.phys === 'TB_BAD')!.columns.map((c) => c.phys)).toEqual(['ID', 'NM']);
     const none = checkDdl(parseDdl('select 1;', 'MySQL'));
     expect(none.issues.map((i) => [i.code, i.whole, i.row])).toEqual([['DDL_NO_TABLE', true, 1]]);
     expect(none.draft.tables).toEqual([]);

@@ -4,7 +4,7 @@ import { resolve } from 'node:path';
 import { Ajv2020 } from 'ajv/dist/2020.js';
 import addFormatsMod from 'ajv-formats';
 import {
-  DDL_DIALECTS, DDL_LIMITS, DDL_NOTE_CODE_LIST, DDL_REVERSE_KINDS, ENTITY_MOVE_DENY, ENTITY_MOVE_DENY_REASONS, ERROR_CODES, INTAKE_BATCH_KINDS, REF_IMPORT_DENY_REASONS,
+  DDL_DIALECTS, DDL_LIMITS, DDL_NOTE_CODE_LIST, DDL_REVERSE_KINDS, ENTITY_MOVE_DENY, ENTITY_MOVE_DENY_REASONS, ERROR_CODES, IMPORT_CHANGE_BATCH_KIND, INTAKE_BATCH_KINDS, REF_IMPORT_DENY_REASONS,
   ddlNoteMsg, ddlReverseCheck, entityMoveGate, httpStatusOf, refImportCandidates, type DdlDialect, type MoveAreaState,
 } from '@neodb/domain';
 import { PERM_IDS, parseDdl } from '@neodb/rules';
@@ -126,6 +126,20 @@ describe('[RV-R03] model-imports 출처 ddl — modelImportsUploadDdl', () => {
     expect(valid('mi', 'DdlRead', { dialect: r.dialect, notes: r.notes, stats: r.stats, reverse })).toBe(true);
   });
 
+  it('[TP5101-01] 읽지 못한 줄은 그 줄만 버리고 테이블은 가져온다(경고 DDL_TABLE_SYNTAX — 목업 import.html) · 테이블을 빼는 옛 문구가 없다', () => {
+    expect(o.description).toContain('읽지 못한 줄만 버리고 테이블은 가져온다(경고 DDL_TABLE_SYNTAX — 버린 줄 번호 · 원문)');
+    expect(o.description).not.toContain('테이블 안이면 그 테이블 — DDL_TABLE_SYNTAX)만 뺀다');
+  });
+
+  it('[TP5101-09] 공유 적용(modelImportsCommit) — 출처별 변경 묶음 종류(IMPORT_CHANGE_BATCH_KIND)와 출처와 상관없는 before_import 기록(W-1 · S-20)', () => {
+    const c = opOf(mi, 'modelImportsCommit').description;
+    for (const [k, v] of Object.entries(IMPORT_CHANGE_BATCH_KIND)) expect(c, k).toContain(`kind ${k} → ${v}`);
+    for (const s of ['IMPORT_CHANGE_BATCH_KIND', 'before_import 시점 기록(출처와 상관없이 — 엑셀 · DDL 모두, domain importCheckpointLabel)', 'W-1 · S-20', '모델 DDL 가져오기'])
+      expect(c, s).toContain(s);
+    expect(c).not.toContain('model.change_batches(kind import_excel, ');
+    expect(o.description).toContain('change_batches kind import_ddl');
+  });
+
   it('조각이 계약 검사(api:check C1 ~ C13)를 통과한다', async () => {
     const r = await apiCheck(MI);
     expect(r.out).toContain('계약 검사 통과 — operation 10개');
@@ -212,5 +226,18 @@ describe('참조 가져오기 후보 — modelRefsListCandidates(같은 시스�
     );
     expect(valid('xa', 'RefCandidateList', { areaId: 'c1d2e3f4-a5b6-4c7d-8e9f-0a1b2c3d4e53', items })).toBe(true);
     expect(valid('xa', 'RefCandidateList', o.responses['200']!.content['application/json']!.example)).toBe(true);
+  });
+
+  it('[TP5101-10] 로컬 ID 충돌은 거절이 아니라 참조 사본의 별도 ID(localId) — 행에 localId, 이유에 exists_here 없음, 설명에 중복 판정 기준', () => {
+    expect(xa.components.schemas.RefImportDenyReason!.enum).not.toContain('exists_here');
+    expect(xa.components.schemas.RefCandidateRow!.required).toContain('localId');
+    const items = refImportCandidates(
+      { areaId: 'h', systemCode: 'S', refs: [], own: [{ id: 'dept', phys: 'MY_DEPT', name: '내 부서' }] },
+      [{ areaId: '3b9d2f4e-8c1a-4e7b-9f20-6d5c4b3a2e11', name: '공통', systemCode: 'S', baseVer: 2, entities: [{ id: 'dept', name: '부서', phys: 'DEPT_M', ref: false }] }],
+    );
+    expect(items[0]!.entities[0]).toMatchObject({ ok: true, localId: '3b9d2f4e-8c1a-4e7b-9f20-6d5c4b3a2e11_dept' });
+    expect(valid('xa', 'RefCandidateList', { areaId: 'c1d2e3f4-a5b6-4c7d-8e9f-0a1b2c3d4e53', items })).toBe(true);
+    for (const s of ['원본 영역 + 원본 ID', 'localId', '목업 model.html 3392'])
+      expect(o.description, s).toContain(s);
   });
 });

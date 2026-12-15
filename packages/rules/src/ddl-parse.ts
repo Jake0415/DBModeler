@@ -2,7 +2,7 @@
  * T-P5-101 DDL 파서(D-159 ③ — 의존성 없는 자체 파서). Oracle · Tibero(Oracle 호환) · PostgreSQL · MySQL.
  * 읽는 것: CREATE TABLE(컬럼 · 타입 · 길이 · NULL · DEFAULT · 인라인 제약) · 표 수준 제약(PK · FK · UNIQUE · CHECK) ·
  * ALTER TABLE … ADD [CONSTRAINT] 제약 · COMMENT ON TABLE/COLUMN(MySQL은 COMMENT 절) · CREATE INDEX(MySQL은 표 안 KEY/INDEX도).
- * 모르는 문장은 경고 줄(줄 번호 · 문장 앞부분), 문법 오류는 오류 줄 — 오류가 난 문장만 빼고 계속 읽는다(목업 import.html preview).
+ * 모르는 문장은 경고 줄(줄 번호 · 문장 앞부분), 문법 오류는 오류 줄 — 오류가 난 문장(테이블 안이면 그 항목 줄)만 버리고 계속 읽는다(목업 import.html parse · preview).
  * 프런트(104) · 서버(102) · C3(208)가 같은 함수를 쓴다. 순수 계산(DOM · DB 없음).
  *
  * checkDdl = 파서 결과를 엑셀 정의서와 같은 검사(checkModelDef)에 넣어 같은 초안 · 문제를 만든다(W-1 · S-20 ‘엑셀과 같은 규칙’) —
@@ -81,9 +81,27 @@ function lex(src: string, dialect: DdlDialect): { toks: Tok[]; err: LexError | n
       const end = src.indexOf('\n', i);
       if (src.slice(i + 1, end < 0 ? n : end).trim() === '') { push({ t: 'end', v: '/', s: i, e: i + 1, line, slash: true }); i += 1; continue; }
     }
-    // 문자열(N'…' · E'…' 앞 글자 포함)
-    if (c === "'" || ((c === 'N' || c === 'n' || c === 'E' || c === 'e') && src[i + 1] === "'" && !(toks.length && lastSig()!.e === i))) {
+    const glued = toks.length > 0 && lastSig()!.e === i;
+    // Oracle · Tibero 대체 인용 q'[…]' · q'{…}' · q'(…)' · q'<…>' · q'X…X'(N 접두 포함) — 안의 따옴표는 문자열 끝이 아니다
+    if (ora && !glued) {
+      const k = (c === 'N' || c === 'n') && (src[i + 1] === 'q' || src[i + 1] === 'Q') ? i + 1 : i;
+      if ((src[k] === 'q' || src[k] === 'Q') && src[k + 1] === "'" && k + 2 < n) {
+        const open = src[k + 2]!;
+        const close = ({ '[': ']', '{': '}', '(': ')', '<': '>' } as Record<string, string>)[open] ?? open;
+        const start = line, s = i;
+        const end = src.indexOf(`${close}'`, k + 3);
+        if (end < 0) return { toks, err: { line: start, what: '문자열' } };
+        for (let x = i; x < end; x += 1) if (src[x] === '\n') nl();
+        toks.push({ t: 'str', v: src.slice(k + 3, end), s, e: end + 2, line: start });
+        lineStart = false;
+        i = end + 2;
+        continue;
+      }
+    }
+    // 문자열(N'…' · E'…' 앞 글자 포함). 역슬래시 이스케이프 = MySQL 모든 문자열 · PostgreSQL E'…'만(보통 문자열의 \는 글자)
+    if (c === "'" || ((c === 'N' || c === 'n' || c === 'E' || c === 'e') && src[i + 1] === "'" && !glued)) {
       const start = line, s = i;
+      const bs = my || (pg && (c === 'E' || c === 'e'));
       i += c === "'" ? 1 : 2;
       let v = '';
       for (;;) {
@@ -91,7 +109,7 @@ function lex(src: string, dialect: DdlDialect): { toks: Tok[]; err: LexError | n
         const d = src[i]!;
         if (d === "'" && src[i + 1] === "'") { v += "'"; i += 2; continue; }
         if (d === "'") { i += 1; break; }
-        if (my && d === '\\' && i + 1 < n) { v += src[i + 1]; i += 2; continue; }
+        if (bs && d === '\\' && i + 1 < n) { if (src[i + 1] === '\n') nl(); v += src[i + 1]; i += 2; continue; }
         if (d === '\n') nl();
         v += d;
         i += 1;
@@ -276,6 +294,8 @@ interface Ctx {
   notes: DdlNote[];
   tables: DdlParsedTable[];
   pending: Pending[];
+  /** 원문 줄(버린 줄 표시용 — 처음 쓸 때 나눔) */
+  lines?: string[];
 }
 
 const headOf = (src: string, st: Stmt): string => {
@@ -283,26 +303,55 @@ const headOf = (src: string, st: Stmt): string => {
   return t.length > DDL_LIMITS.headChars ? `${t.slice(0, DDL_LIMITS.headChars)}…` : t;
 };
 
+/** 그 줄 원문(앞뒤 공백 뺌, headChars에서 자르고 ‘…’) */
+function lineText(ctx: Ctx, line: number): string {
+  ctx.lines ??= ctx.src.split('\n');
+  const t = (ctx.lines[line - 1] ?? '').trim();
+  return t.length > DDL_LIMITS.headChars ? `${t.slice(0, DDL_LIMITS.headChars)}…` : t;
+}
+
 function note(ctx: Ctx, line: number, code: DdlNoteCode, head: string, params: DdlNoteParams = {}): void {
   ctx.notes.push({ line, code, lv: DDL_NOTE_CODES[code].lv, head, params, msg: ddlNoteMsg(code, params) });
 }
 
 const tname = (parts: Tok[]): { schema: string | null; name: string } => ({ schema: parts.length > 1 ? parts[parts.length - 2]!.v : null, name: parts[parts.length - 1]!.v });
 
-/** (a, b DESC, c(10)) — 컬럼 이름만 */
-function colList(c: Cur): string[] {
+/**
+ * (a, b DESC, c(10)) — 컬럼 이름 + 식이 섞였는지. 이름 뒤 괄호가 숫자 하나면 MySQL 앞부분 길이(컬럼), 그 밖의 괄호 · 연산자는 식
+ * (lower(n) · (a + b) — TP5101-05: 식을 컬럼으로 적지 않는다). 이름 뒤 ASC · DESC · NULLS · COLLATE · 연산자 클래스 낱말은 건너뜀.
+ */
+function colList(c: Cur): { cols: string[]; expr: boolean } {
   c.expectP('(');
   const cols: string[] = [];
+  let expr = false;
   for (;;) {
     const t = c.peek();
-    if (t && (t.t === 'id' || t.t === 'qid')) cols.push(c.next()!.v);
-    else if (c.isP('(')) c.skipGroup(); // 식 인덱스 — 이름 없음
+    if (t && (t.t === 'id' || t.t === 'qid')) {
+      cols.push(c.next()!.v);
+      if (c.isP('(')) {
+        const prefixLen = c.peek(1)?.t === 'num' && c.isP(')', 2);
+        c.skipGroup();
+        if (!prefixLen) expr = true;
+      }
+    } else if (c.isP('(')) { c.skipGroup(); expr = true; }
     else c.fail('컬럼 이름');
-    c.skipItem();
+    while (!c.done() && !c.isP(',') && !c.isP(')')) {
+      if (c.isP('(')) { c.skipGroup(); expr = true; continue; }
+      const x = c.next()!;
+      if (x.t !== 'id' && x.t !== 'qid') expr = true;
+    }
     if (c.eatP(',')) continue;
     c.expectP(')');
-    return cols;
+    return { cols, expr };
   }
+}
+
+/** 컬럼 이름만 받는 목록(PK · FK · 참조 컬럼) — 식이면 문법 오류 */
+function nameList(c: Cur): string[] {
+  const line = c.peek()?.line ?? c.endLine;
+  const r = colList(c);
+  if (r.expr) throw new SyntaxErr(line, '컬럼 이름', '식');
+  return r.cols;
 }
 
 /** 원문 조각(시작 토큰 ~ 끝 토큰) */
@@ -312,15 +361,25 @@ const slice = (src: string, a: Tok, b: Tok): string => src.slice(a.s, b.e);
 function references(c: Cur, cols: string[], name: string | null, line: number): DdlParsedFk {
   c.expectKw('REFERENCES');
   const rt = tname(c.name('참조 테이블 이름'));
-  const refCols = c.isP('(') ? colList(c) : null;
+  const refCols = c.isP('(') ? nameList(c) : null;
   let onDelete: string | null = null;
+  // FK 옵션은 완전한 구문 단위로만 먹는다 — 뒤의 NOT NULL은 컬럼 옵션(TP5101-04)
   for (;;) {
     if (c.eatKw('ON', 'DELETE')) onDelete = refAction(c);
     else if (c.eatKw('ON', 'UPDATE')) refAction(c);
-    else if (c.isKw('MATCH', 'DEFERRABLE', 'NOT', 'INITIALLY', 'ENABLE', 'DISABLE', 'VALIDATE', 'NOVALIDATE', 'RELY', 'NORELY')) c.next();
+    else if (c.eatKw('MATCH')) { if (!c.eatKw('FULL') && !c.eatKw('PARTIAL') && !c.eatKw('SIMPLE')) c.fail('FULL · PARTIAL · SIMPLE'); }
+    else if (deferrable(c)) continue;
+    else if (c.isKw('ENABLE', 'DISABLE', 'VALIDATE', 'NOVALIDATE', 'RELY', 'NORELY')) c.next();
     else break;
   }
   return { name, cols, refSchema: rt.schema, refTable: rt.name, refCols, onDelete, line };
+}
+/** [NOT] DEFERRABLE · INITIALLY DEFERRED | IMMEDIATE — 먹었으면 true */
+function deferrable(c: Cur): boolean {
+  if (c.eatKw('NOT', 'DEFERRABLE') || c.eatKw('DEFERRABLE')) return true;
+  if (!c.eatKw('INITIALLY')) return false;
+  if (!c.eatKw('DEFERRED') && !c.eatKw('IMMEDIATE')) c.fail('DEFERRED · IMMEDIATE');
+  return true;
 }
 function refAction(c: Cur): string {
   const words: string[] = [];
@@ -333,7 +392,8 @@ function refAction(c: Cur): string {
   return words.join(' ');
 }
 
-interface Constraint { kind: 'pk' | 'unique' | 'fk' | 'check' | 'index'; key?: DdlParsedKey; fk?: DdlParsedFk; check?: { name: string | null; expr: string; line: number }; index?: { name: string | null; cols: string[]; line: number } }
+/** exprIndex = 식이 섞인 UNIQUE · KEY/INDEX — 읽지 않는 구문 경고(TP5101-05) */
+interface Constraint { kind: 'pk' | 'unique' | 'fk' | 'check' | 'index'; key?: DdlParsedKey; fk?: DdlParsedFk; check?: { name: string | null; expr: string; line: number }; index?: { name: string | null; cols: string[]; line: number }; exprIndex?: number }
 
 /** 표 수준 제약 하나(CONSTRAINT 이름 뒤 또는 PRIMARY/UNIQUE/FOREIGN/CHECK/KEY/INDEX에서) — 남은 옵션은 건너뛴다 */
 function tableConstraint(ctx: Ctx, c: Cur): Constraint {
@@ -347,16 +407,17 @@ function tableConstraint(ctx: Ctx, c: Cur): Constraint {
   if (c.eatKw('PRIMARY')) {
     c.expectKw('KEY');
     if (c.isKw('USING')) { c.next(); c.next(); }
-    out = { kind: 'pk', key: { name, cols: colList(c), line } };
+    out = { kind: 'pk', key: { name, cols: nameList(c), line } };
   } else if (c.eatKw('UNIQUE')) {
     if (c.isKw('KEY', 'INDEX')) c.next();
     if (!c.isP('(') && !c.isKw('USING')) { const n = c.ident('‘(’').v; name = name ?? n; }
     if (c.isKw('USING')) { c.next(); c.next(); }
-    out = { kind: 'unique', key: { name, cols: colList(c), line } };
+    const r = colList(c);
+    out = r.expr ? { kind: 'unique', exprIndex: line } : { kind: 'unique', key: { name, cols: r.cols, line } };
   } else if (c.eatKw('FOREIGN')) {
     c.expectKw('KEY');
     if (!c.isP('(')) { const n = c.ident('‘(’').v; name = name ?? n; }
-    const cols = colList(c);
+    const cols = nameList(c);
     out = { kind: 'fk', fk: references(c, cols, name, line) };
   } else if (c.eatKw('CHECK')) {
     const open = c.peek();
@@ -368,7 +429,8 @@ function tableConstraint(ctx: Ctx, c: Cur): Constraint {
     let iname: string | null = null;
     if (!c.isP('(') && !c.isKw('USING')) iname = c.ident('‘(’').v;
     if (c.isKw('USING')) { c.next(); c.next(); }
-    out = { kind: 'index', index: { name: iname, cols: colList(c), line } };
+    const r = colList(c);
+    out = r.expr ? { kind: 'index', exprIndex: line } : { kind: 'index', index: { name: iname, cols: r.cols, line } };
   } else c.fail('제약(PRIMARY KEY · UNIQUE · FOREIGN KEY · CHECK)');
   c.skipItem();
   return out;
@@ -443,7 +505,7 @@ function columnDef(ctx: Ctx, c: Cur, table: DdlParsedTable): void {
     if (!t || (t.t === 'p' && (t.v === ',' || t.v === ')'))) break;
     if (c.eatKw('NOT', 'NULL')) { col.notNull = true; continue; }
     if (c.eatKw('NULL')) continue;
-    if (c.eatKw('DEFAULT')) { col.defaultValue = defaultExpr(ctx, c); continue; }
+    if (c.eatKw('DEFAULT')) { c.eatKw('ON', 'NULL'); col.defaultValue = defaultExpr(ctx, c); continue; }
     if (c.eatKw('CONSTRAINT')) { cname = c.ident('제약 이름').v; continue; }
     if (c.eatKw('PRIMARY')) {
       c.expectKw('KEY');
@@ -464,11 +526,67 @@ function columnDef(ctx: Ctx, c: Cur, table: DdlParsedTable): void {
     if (c.eatKw('COMMENT')) { const s = c.peek(); if (s?.t !== 'str') c.fail('설명 문자열'); col.comment = c.next()!.v; continue; }
     if (c.eatKw('CHARACTER', 'SET') || c.eatKw('CHARSET') || c.eatKw('COLLATE')) { c.next(); continue; }
     if (c.eatKw('ON', 'UPDATE')) { defaultExpr(ctx, c); continue; }
-    // 그 밖의 옵션(AUTO_INCREMENT · GENERATED … AS IDENTITY · ENABLE · VISIBLE …)은 건너뛴다(괄호 포함)
-    if (c.isP('(')) c.skipGroup();
-    else c.next();
+    if (deferrable(c)) continue;
+    if (skipColumnOption(c)) continue;
+    // 모르는 낱말은 버리지 않고 오류 줄(쉼표 누락 — TP5101-06)
+    c.fail('컬럼 옵션 또는 ‘,’');
   }
   table.columns.push(col);
+}
+
+/** 한 낱말 컬럼 옵션 */
+const COL_FLAG = new Set(['AUTO_INCREMENT', 'AUTOINCREMENT', 'ENABLE', 'DISABLE', 'VISIBLE', 'INVISIBLE', 'VALIDATE', 'NOVALIDATE', 'RELY', 'NORELY', 'SORT', 'NOSORT', 'VIRTUAL', 'STORED', 'PERSISTENT', 'UNSIGNED', 'SIGNED', 'ZEROFILL']);
+/** GENERATED … 구문 안의 낱말 */
+const GEN_WORD = ['ALWAYS', 'BY', 'DEFAULT', 'ON', 'NULL', 'AS', 'IDENTITY', 'STORED', 'VIRTUAL'];
+
+/**
+ * 값만 건너뛰는 아는 컬럼 옵션 — AUTO_INCREMENT · ENABLE 등 한 낱말, GENERATED … AS IDENTITY [(…)] · GENERATED ALWAYS AS (식) STORED,
+ * AS (식) [VIRTUAL], IDENTITY [(…)], USING INDEX [(…) | TABLESPACE x | 이름], USING BTREE, STORAGE · COLUMN_FORMAT · SRID 값,
+ * ENCRYPT [USING '…'] [IDENTIFIED BY x] [NO SALT | SALT], SERIAL DEFAULT VALUE. 먹었으면 true
+ */
+function skipColumnOption(c: Cur): boolean {
+  const t = c.peek();
+  if (!t || t.t !== 'id') return false;
+  const u = t.v.toUpperCase();
+  if (COL_FLAG.has(u)) { c.next(); return true; }
+  if (c.eatKw('SERIAL', 'DEFAULT', 'VALUE')) return true;
+  if (u === 'GENERATED') {
+    c.next();
+    while (c.isKw(...GEN_WORD) || c.isP('(')) { if (c.isP('(')) c.skipGroup(); else c.next(); }
+    return true;
+  }
+  if (u === 'AS') {
+    c.next();
+    if (!c.isP('(')) c.fail('‘(’');
+    c.skipGroup();
+    return true;
+  }
+  if (u === 'IDENTITY') { c.next(); if (c.isP('(')) c.skipGroup(); return true; }
+  if (u === 'USING') {
+    c.next();
+    if (!c.eatKw('INDEX')) { c.ident('인덱스 방식'); return true; }
+    if (c.isP('(')) c.skipGroup();
+    else if (c.eatKw('TABLESPACE')) c.ident('테이블스페이스 이름');
+    else if (c.peek()?.t === 'qid' || (c.peek()?.t === 'id' && !COL_OPT.has(c.peek()!.v.toUpperCase()))) c.name('인덱스 이름');
+    return true;
+  }
+  if (u === 'STORAGE' || u === 'COLUMN_FORMAT' || u === 'SRID') {
+    c.next();
+    const v = c.next();
+    if (!v || (v.t !== 'id' && v.t !== 'num')) c.fail('옵션 값');
+    return true;
+  }
+  if (u === 'ENCRYPT') {
+    c.next();
+    for (;;) {
+      if (c.eatKw('USING')) { if (c.peek()?.t !== 'str') c.fail('암호화 방식 문자열'); c.next(); }
+      else if (c.eatKw('IDENTIFIED', 'BY')) c.next();
+      else if (c.eatKw('NO', 'SALT') || c.eatKw('SALT')) { /* 소금 */ }
+      else break;
+    }
+    return true;
+  }
+  return false;
 }
 
 /** 항목(컬럼 · 제약)의 같은 줄 뒤 주석 — 항목 토큰 또는 바로 뒤 ‘,’의 trail */
@@ -485,7 +603,7 @@ function createTable(ctx: Ctx, c: Cur, st: Stmt, head: string): void {
   if (c.isKw('AS') || c.isKw('PARTITION', 'OF') || c.isKw('OF')) { note(ctx, st.line, 'DDL_UNSUPPORTED', head, { what: c.isKw('AS') ? 'CREATE TABLE … AS SELECT' : 'CREATE TABLE … OF', head }); return; }
   const open = c.expectP('(');
   const table: DdlParsedTable = {
-    schema, name, comment: null, note: open.trail ?? nameTok.trail ?? null, columns: [], pk: null, uniques: [], checks: [], fks: [], errLines: [], line: st.line,
+    schema, name, comment: null, note: open.trail ?? nameTok.trail ?? null, columns: [], pk: null, uniques: [], checks: [], fks: [], dropped: [], line: st.line,
   };
   const indexes: Array<{ name: string | null; cols: string[]; line: number }> = [];
   let unsupported = false;
@@ -502,7 +620,8 @@ function createTable(ctx: Ctx, c: Cur, st: Stmt, head: string): void {
         if (kw(t, 'LIKE', 'EXCLUDE', 'PERIOD', 'SUPPLEMENTAL')) { unsupported = true; note(ctx, t.line, 'DDL_UNSUPPORTED', head, { what: `CREATE TABLE … ${t.v.toUpperCase()}`, head }); c.skipItem(); }
         else {
           const k = tableConstraint(ctx, c);
-          if (k.kind === 'pk') {
+          if (k.exprIndex !== undefined) note(ctx, k.exprIndex, 'DDL_UNSUPPORTED', head, { what: '식 인덱스', head });
+          else if (k.kind === 'pk') {
             table.pk = k.key!;
           } else if (k.kind === 'unique') table.uniques.push(k.key!);
           else if (k.kind === 'fk') table.fks.push(k.fk!);
@@ -517,7 +636,8 @@ function createTable(ctx: Ctx, c: Cur, st: Stmt, head: string): void {
     } catch (err) {
       if (!(err instanceof SyntaxErr)) throw err;
       note(ctx, err.line, 'DDL_SYNTAX', head, { expected: err.expected, got: err.got });
-      table.errLines.push(err.line);
+      // 그 항목 줄만 버리고 테이블은 유지(목업 parse() ‘읽을 수 없는 줄’ — TP5101-01)
+      if (!table.dropped.some((d) => d.line === err.line)) table.dropped.push({ line: err.line, text: lineText(ctx, err.line) });
       c.i = Math.max(c.i, itemStart);
       if (c.isP(',') && c.i === itemStart) { /* 빈 항목 */ } else c.skipItem();
       if (c.done()) throw new SyntaxErr(err.line, '‘)’', '문장 끝');
@@ -552,6 +672,13 @@ function alterTable(ctx: Ctx, c: Cur, st: Stmt, head: string): void {
   c.eatKw('IF', 'EXISTS');
   c.eatKw('ONLY');
   const { schema, name } = tname(c.name('테이블 이름'));
+  // 제약은 문장 전체를 읽은 뒤에만 등록한다 — 뒤쪽에 문법 오류가 나면(SyntaxErr) 앞 제약도 적용하지 않음(TP5101-07)
+  const staged: Pending[] = [];
+  alterItems(ctx, c, head, schema, name, staged);
+  ctx.pending.push(...staged);
+}
+
+function alterItems(ctx: Ctx, c: Cur, head: string, schema: string | null, name: string, staged: Pending[]): void {
   for (;;) {
     if (c.done()) return;
     const at = c.peek()!;
@@ -562,10 +689,11 @@ function alterTable(ctx: Ctx, c: Cur, st: Stmt, head: string): void {
         for (;;) {
           const k = tableConstraint(ctx, c);
           const base = { table: name, schema, line: at.line, head };
-          if (k.kind === 'pk') ctx.pending.push({ ...base, kind: 'pk', what: 'ALTER TABLE … ADD PRIMARY KEY', key: k.key! });
-          else if (k.kind === 'unique') ctx.pending.push({ ...base, kind: 'unique', what: 'ALTER TABLE … ADD UNIQUE', key: k.key! });
-          else if (k.kind === 'fk') ctx.pending.push({ ...base, kind: 'fk', what: 'ALTER TABLE … ADD FOREIGN KEY', fk: k.fk! });
-          else if (k.kind === 'check') ctx.pending.push({ ...base, kind: 'check', what: 'ALTER TABLE … ADD CHECK', check: k.check! });
+          if (k.exprIndex !== undefined) note(ctx, k.exprIndex, 'DDL_UNSUPPORTED', head, { what: '식 인덱스', head });
+          else if (k.kind === 'pk') staged.push({ ...base, kind: 'pk', what: 'ALTER TABLE … ADD PRIMARY KEY', key: k.key! });
+          else if (k.kind === 'unique') staged.push({ ...base, kind: 'unique', what: 'ALTER TABLE … ADD UNIQUE', key: k.key! });
+          else if (k.kind === 'fk') staged.push({ ...base, kind: 'fk', what: 'ALTER TABLE … ADD FOREIGN KEY', fk: k.fk! });
+          else if (k.kind === 'check') staged.push({ ...base, kind: 'check', what: 'ALTER TABLE … ADD CHECK', check: k.check! });
           if (paren && c.eatP(',')) continue;
           break;
         }
@@ -621,7 +749,9 @@ function createIndex(ctx: Ctx, c: Cur, st: Stmt, head: string, unique: boolean):
   c.eatKw('ONLY');
   const { schema, name } = tname(c.name('테이블 이름'));
   if (c.eatKw('USING')) c.next();
-  const cols = colList(c);
+  const { cols, expr } = colList(c);
+  // 식 인덱스는 컬럼 인덱스로 적지 않는다(TP5101-05)
+  if (expr) return note(ctx, st.line, 'DDL_UNSUPPORTED', head, { what: '식 인덱스', head });
   const ix = iname ? tname(iname) : null;
   ctx.pending.push({ kind: 'index', what: 'CREATE INDEX', table: name, schema, index: { name: ix ? ix.name : null, schema: ix ? ix.schema : schema, table: name, cols, unique, line: st.line }, line: st.line, head });
 }
@@ -650,17 +780,23 @@ function statement(ctx: Ctx, st: Stmt): void {
 
 // ---- 4. 뒤에 붙는 것(ALTER · COMMENT · INDEX) — 순서와 상관없이 테이블에 붙인다
 
-function findTable(ctx: Ctx, p: Pending): DdlParsedTable | undefined {
-  const hits = ctx.tables.filter((t) => lowName(t.name) === lowName(p.table));
-  return hits.find((t) => p.schema && t.schema && lowName(t.schema) === lowName(p.schema)) ?? hits[0];
+/**
+ * 이름으로 테이블 찾기 — 스키마를 적었으면 그 스키마의 테이블만(다른 스키마의 같은 이름에 붙이지 않음 — TP5101-02),
+ * 안 적었으면 스키마 없는 테이블 → 첫 번째 같은 이름.
+ */
+function findTable(tables: readonly DdlParsedTable[], schema: string | null, name: string): DdlParsedTable | undefined {
+  const hits = tables.filter((t) => lowName(t.name) === lowName(name));
+  if (schema) return hits.find((t) => t.schema !== null && lowName(t.schema) === lowName(schema));
+  return hits.find((t) => t.schema === null) ?? hits[0];
 }
+const qualified = (schema: string | null, name: string): string => (schema ? `${schema}.${name}` : name);
 
 function applyPending(ctx: Ctx, indexes: DdlParsedIndex[]): void {
   for (const p of ctx.pending) {
-    const t = findTable(ctx, p);
-    if (!t) { note(ctx, p.line, 'DDL_TARGET_MISSING', p.head, { what: p.what, table: p.table }); continue; }
+    const t = findTable(ctx.tables, p.schema, p.table);
+    if (!t) { note(ctx, p.line, 'DDL_TARGET_MISSING', p.head, { what: p.what, table: qualified(p.schema, p.table) }); continue; }
     const missing = (cols: string[]) => cols.find((k) => !t.columns.some((x) => lowName(x.name) === lowName(k)));
-    const colMiss = (k: string) => note(ctx, p.line, 'DDL_COLUMN_MISSING', p.head, { what: p.what, table: t.name, column: k });
+    const colMiss = (k: string) => note(ctx, p.line, 'DDL_COLUMN_MISSING', p.head, { what: p.what, table: qualified(p.schema, t.name), column: k });
     if (p.kind === 'comment_table') { t.comment = p.text ?? null; continue; }
     if (p.kind === 'comment_column') {
       const col = t.columns.find((x) => lowName(x.name) === lowName(p.column!));
@@ -678,6 +814,25 @@ function applyPending(ctx: Ctx, indexes: DdlParsedIndex[]): void {
   }
 }
 
+/**
+ * FK 뒤 검사 — ① 스키마를 적은 부모가 이 DDL에 그 스키마로는 없고 다른 스키마에만 같은 이름이 있으면 FK를 빼고 경고(TP5101-02,
+ * 이 DDL에 그 이름이 아예 없으면 대상 영역 부모일 수 있어 그대로 둔다) ② 참조 컬럼 수가 FK 컬럼 수와 다르면 경고(TP5101-03 — ddlSheet가 채우지 않음)
+ */
+function checkFks(ctx: Ctx): void {
+  for (const t of ctx.tables) {
+    t.fks = t.fks.filter((f) => {
+      if (f.refSchema && !findTable(ctx.tables, f.refSchema, f.refTable) && findTable(ctx.tables, null, f.refTable)) {
+        note(ctx, f.line, 'DDL_TARGET_MISSING', '', { what: 'FOREIGN KEY … REFERENCES', table: qualified(f.refSchema, f.refTable) });
+        return false;
+      }
+      if (f.refCols && f.refCols.length !== f.cols.length) {
+        note(ctx, f.line, 'DDL_FK_COLS_MISMATCH', '', { table: t.name, cols: f.cols.join(', '), refTable: f.refTable, refCols: f.refCols.join(', ') });
+      }
+      return true;
+    });
+  }
+}
+
 /** DDL 읽기 — 같은 입력 = 같은 결과(알림 줄은 줄 번호 순, 같은 줄은 나온 순) */
 export function parseDdl(src: string, dialect: DdlDialect): DdlParseResult {
   const ctx: Ctx = { src, dialect, notes: [], tables: [], pending: [] };
@@ -688,6 +843,7 @@ export function parseDdl(src: string, dialect: DdlDialect): DdlParseResult {
   for (const st of done) statement(ctx, st);
   const indexes: DdlParsedIndex[] = [];
   applyPending(ctx, indexes);
+  checkFks(ctx);
   if (err) note(ctx, err.line, 'DDL_UNCLOSED', '', { what: err.what });
   if (!ctx.tables.length) note(ctx, 1, 'DDL_NO_TABLE', '');
   const notes = ctx.notes.map((x, k) => ({ x, k })).sort((a, b) => a.x.line - b.x.line || a.k - b.k).map((y) => y.x);
@@ -729,8 +885,8 @@ export function ddlSheet(r: DdlParseResult): { sheet: SheetRows; lineOfRow: Reco
       if (fk) {
         rt = fk.refTable;
         const idx = fk.cols.findIndex((k) => lowName(k) === lowName(c.name));
-        const parent = r.tables.find((x) => lowName(x.name) === lowName(fk.refTable));
-        rc = fk.refCols?.[idx] ?? parent?.pk?.cols[idx] ?? '';
+        if (fk.refCols) rc = fk.refCols.length === fk.cols.length ? (fk.refCols[idx] ?? '') : ''; // 개수가 다르면 채우지 않음(TP5101-03)
+        else rc = findTable(r.tables, fk.refSchema, fk.refTable)?.pk?.cols[idx] ?? ''; // 목록 전체 생략 = 적은 스키마의 부모 PK(TP5101-02)
       }
       rows.push({
         n,
@@ -746,7 +902,7 @@ export interface DdlCheckResult { draft: ModelDefDraft; issues: ModelDefIssue[] 
 
 /**
  * DDL → 엑셀과 같은 초안 · 파일 문제(checkModelDef). 문제의 row · 초안의 at.row = DDL 줄 번호, rows 문구는 ‘n줄’.
- * 더하는 것: 문법 오류가 난 테이블 = DDL_TABLE_SYNTAX(그 테이블만 막음) · 테이블 없음 = DDL_NO_TABLE(전체 막음 — 엑셀 NO_DATA 대신).
+ * 더하는 것: 읽지 못해 버린 줄이 있는 테이블 = DDL_TABLE_SYNTAX(경고 — 그 줄만 버리고 테이블은 가져옴) · 테이블 없음 = DDL_NO_TABLE(전체 막음 — 엑셀 NO_DATA 대신).
  */
 export function checkDdl(r: DdlParseResult): DdlCheckResult {
   const { sheet, lineOfRow } = ddlSheet(r);
@@ -759,8 +915,8 @@ export function checkDdl(r: DdlParseResult): DdlCheckResult {
     params: Object.fromEntries(Object.entries(x.params).map(([k, v]) => [k, k === 'rows' && typeof v === 'string' ? v.replace(/(\d+)행/g, (_m, d: string) => `${lineOf(Number(d))}줄`) : k === 'firstRow' && typeof v === 'number' ? lineOf(v) : v])),
   }));
   for (const t of r.tables) {
-    if (!t.errLines.length) continue;
-    issues.push(makeIssue('DDL_TABLE_SYNTAX', { sheet: DDL_SHEET, row: t.errLines[0]! }, '', { table: t.name, lines: t.errLines.map((l) => `${l}줄`).join(' · ') }, [t.name]));
+    if (!t.dropped.length) continue;
+    issues.push(makeIssue('DDL_TABLE_SYNTAX', { sheet: DDL_SHEET, row: t.dropped[0]!.line }, '', { table: t.name, lines: t.dropped.map((d) => `${d.line}줄 ‘${d.text}’`).join(' · ') }, [t.name]));
   }
   const draft: ModelDefDraft = {
     ...res.draft,

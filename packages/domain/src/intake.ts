@@ -3,10 +3,24 @@
  * DB 검사 목록(packages/db schema-intake.ts의 *_DB)과 같아야 한다 — packages/db/test/intake.test.ts가 비교한다.
  * 머리글 명세(HeaderSpec)는 공용 헤더 매핑(@neodb/rules mapHeaders)이 읽는다 — 사전 엑셀 일괄(P3 SC-13)도 같은 모양으로 명세를 둔다.
  */
+import type { ModelBatchKind } from './model-store.js';
 
 /** 묶음 종류 — 엑셀 정의서(model_def) · DDL(ddl — T-P5-101, W2). 사전 일괄(P3)은 별도 표 */
 export const INTAKE_BATCH_KINDS = ['model_def', 'ddl'] as const;
 export type IntakeBatchKind = (typeof INTAKE_BATCH_KINDS)[number];
+
+/**
+ * 공유 적용(modelImportsCommit)이 남기는 변경 묶음 종류 — 출처별(W-1 · S-20 ‘엑셀과 같은 규칙’, T-P5-101 TP5101-09).
+ * 출처와 상관없이 적용 직전 before_import 시점을 남긴다(이름표 = importCheckpointLabel).
+ */
+export const IMPORT_CHANGE_BATCH_KIND = { model_def: 'import_excel', ddl: 'import_ddl' } as const satisfies Record<IntakeBatchKind, ModelBatchKind>;
+
+const IMPORT_SOURCE_LABEL: Readonly<Record<IntakeBatchKind, string>> = { model_def: '엑셀', ddl: 'DDL' };
+
+/** before_import 시점 이름표 — ‘엑셀 가져오기 전 — 파일’ · ‘DDL 가져오기 전 — 파일’ */
+export function importCheckpointLabel(kind: IntakeBatchKind, fileName: string): string {
+  return `${IMPORT_SOURCE_LABEL[kind]} 가져오기 전 — ${fileName}`;
+}
 
 /**
  * 묶음 상태. reading(읽는 중 — progress) → ready(미리보기 가능) | failed(파일 자체 오류 · 한도 초과 — error_code) →
@@ -97,7 +111,7 @@ export const IMPORT_ISSUE_CODES = {
   FILE_TOO_MANY_ROWS: { lv: 'err', whole: true, msg: '올릴 수 없습니다 — {rows}행 · 상한 10만 행을 넘었습니다(파일 {size}). 시트를 나누거나 필터로 범위를 줄여 다시 내려받은 편집용 파일을 쓰세요.', basis: 'mockups/excel-import.html 576줄 · F-418(데이터 행 — 머리글 제외)' },
   // DDL 가져오기(T-P5-101) — 파서 결과를 엑셀과 같은 검사(@neodb/rules checkDdl)에 넣을 때. row = DDL 줄 번호
   DDL_NO_TABLE: { lv: 'err', whole: true, msg: 'CREATE TABLE 문을 찾지 못했습니다', basis: '목업 import.html parse() — 테이블이 없으면 ‘읽기 실패’' },
-  DDL_TABLE_SYNTAX: { lv: 'err', whole: false, msg: '테이블 {table}에 읽을 수 없는 줄이 있습니다({lines}) — DDL을 고치거나 이 테이블을 빼고 가져오세요', basis: '목업 import.html parse() ‘읽을 수 없는 줄’ — 일부만 읽은 테이블은 가져오지 않는다(T-P5-101)' },
+  DDL_TABLE_SYNTAX: { lv: 'warn', whole: false, msg: '테이블 {table}에서 읽을 수 없는 줄을 버리고 나머지를 가져옵니다 — {lines}', basis: '목업 import.html parse() 131 ~ 137줄 ‘읽을 수 없는 줄’ — 그 줄만 버리고 테이블은 유지, preview() 210 ~ 226줄 ‘일부 경고’(T-P5-101 TP5101-01). lines = ‘n줄 ‘원문 앞부분’’ · 로 이음' },
   CSV_ENCODING_BROKEN: { lv: 'err', whole: true, msg: '글자가 깨졌습니다 — CSV를 UTF-8로 저장해 다시 올리세요', basis: 'ux/07 E2 왕복 계약(인코딩 — UTF-8 · CP949 자동 판별, 깨진 글자 감지 시 차단)' },
 } as const satisfies Record<string, ImportIssueDef>;
 export type ImportIssueCode = keyof typeof IMPORT_ISSUE_CODES;

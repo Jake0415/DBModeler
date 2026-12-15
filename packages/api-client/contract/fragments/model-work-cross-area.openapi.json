@@ -621,7 +621,7 @@
           "model-work"
         ],
         "summary": "참조 가져오기 후보 — 같은 시스템 다른 영역의 최신 확정본 엔터티",
-        "description": "권한: model.view + 그 영역 열람 범위(범위 밖 403 FORBIDDEN_SCOPE). 가져오기 자체는 공동 편집 문서 편집(참조 사본 추가 — model.edit, T-P5-103)이고 이 operation은 후보 · 이유만 준다. items = 같은 시스템의 다른 업무 영역(열람 범위 안)마다 원본 최신 확정본(baseVer)의 엔터티 — 참조 사본은 빼고, 행마다 domain refImportJudge(ok · reason · msg). 확정본이 없는 영역은 reason no_confirmed와 빈 entities(목업 ‘원본 영역에 확정본이 없어 아직 참조할 수 없습니다’). 가져올 때 문서에 넣는 원본 표시 = model-doc EntityRef { area: 원본 영역 id, id: 원본 엔터티 id, ver: baseVer }. 원본 내용은 modelVersionsGetSnapshot(원본 영역 · baseVer)로 읽는다. 다른 시스템 영역은 후보에 없다(other_system).",
+        "description": "권한: model.view + 그 영역 열람 범위(범위 밖 403 FORBIDDEN_SCOPE). 가져오기 자체는 공동 편집 문서 편집(참조 사본 추가 — model.edit, T-P5-103)이고 이 operation은 후보 · 이유만 준다. items = 같은 시스템의 다른 업무 영역(열람 범위 안)마다 원본 최신 확정본(baseVer)의 엔터티 — 참조 사본은 빼고, 행마다 domain refImportJudge(ok · reason · msg). 확정본이 없는 영역은 reason no_confirmed와 빈 entities(목업 ‘원본 영역에 확정본이 없어 아직 참조할 수 없습니다’). 가져올 때 문서에 넣는 원본 표시 = model-doc EntityRef { area: 원본 영역 id, id: 원본 엔터티 id, ver: baseVer }. 원본 내용은 modelVersionsGetSnapshot(원본 영역 · baseVer)로 읽는다. 다른 시스템 영역은 후보에 없다(other_system). 중복 판정은 원본 영역 + 원본 ID가 같은 참조(already_ref)만 — 로컬 엔터티 · 다른 참조 사본과 ID만 겹치면 막지 않고 행의 localId(원본영역_원본ID, 목업 model.html 3392 ~ 3395 addRef)로 참조 사본에 별도 id를 준다.",
         "x-perm": "model.view",
         "x-errors": [
           "AUTH_REQUIRED",
@@ -664,7 +664,8 @@
                           "phys": "DEPT_M",
                           "ok": false,
                           "reason": "already_ref",
-                          "msg": "이미 참조하고 있습니다 — ‘부서기본’"
+                          "msg": "이미 참조하고 있습니다 — ‘부서기본’",
+                          "localId": null
                         },
                         {
                           "id": "code",
@@ -672,7 +673,8 @@
                           "phys": "CMMN_CD_M",
                           "ok": true,
                           "reason": null,
-                          "msg": null
+                          "msg": null,
+                          "localId": "c1d2e3f4-a5b6-4c7d-8e9f-0a1b2c3d4e53_code"
                         }
                       ]
                     },
@@ -1281,10 +1283,9 @@
           "other_system",
           "no_confirmed",
           "not_in_confirmed",
-          "already_ref",
-          "exists_here"
+          "already_ref"
         ],
-        "description": "@neodb/domain REF_IMPORT_DENY_REASONS — 문구는 REF_IMPORT_MSG"
+        "description": "@neodb/domain REF_IMPORT_DENY_REASONS — 문구는 REF_IMPORT_MSG. 중복(already_ref) = 원본 영역 + 원본 ID가 같은 참조가 이미 있음. 로컬 ID 충돌은 이유가 아니다(RefCandidateRow.localId)"
       },
       "RefCandidateRow": {
         "type": "object",
@@ -1294,7 +1295,8 @@
           "phys",
           "ok",
           "reason",
-          "msg"
+          "msg",
+          "localId"
         ],
         "additionalProperties": false,
         "properties": {
@@ -1325,6 +1327,13 @@
               "string",
               "null"
             ]
+          },
+          "localId": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "가져오면 문서에 넣을 참조 사본의 엔터티 id(domain refImportJudge localId) — 로컬 엔터티 · 다른 참조 사본과 겹치지 않으면 원본 id, 겹치면 원본영역_원본ID(그것도 겹치면 _2 …, 목업 model.html 3392 ~ 3395 addRef). 막히면 null"
           }
         }
       },
