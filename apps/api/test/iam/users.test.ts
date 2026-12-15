@@ -467,6 +467,7 @@ describe('감사 act → 종류(목업 audit.html 62줄 F2 규칙 그대로)', (
     expect(USER_ACTS).toEqual([
       '사용자 등록', '첫 기관 담당자 지정', '역할 변경', '담당 시스템 변경', '소속 · 기한 · 조회 범위 변경', '사용자 정보 수정',
       '비밀번호 초기화', '계정 잠금 해제', '계정 사용 중지', '계정 다시 사용',
+      '사용자 삭제', '인증 방식 변경', // T-P5-002
     ]);
     for (const act of USER_ACTS) expect(kindOfAct(act), act).toBe(F2(act));
     expect(kindOfAct('담당 시스템 변경')).toBe('set');

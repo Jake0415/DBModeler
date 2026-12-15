@@ -47,6 +47,10 @@ export const ACT_KIND: Readonly<Record<string, AuditListKind>> = Object.freeze({
   '계정 잠금 해제': 'role',
   '계정 사용 중지': 'role',
   '계정 다시 사용': 'role',
+  // T-P5-002 — 계정 삭제(domain USER_DELETE_AUDIT_ACT) · 인증 방식 변경(USER_AUTH_AUDIT_ACT) · 역할 변경 요청 거절(ROLE_CHANGE_REJECT_AUDIT_ACT) — 목업 F2: 사용자 · 역할 = role, 인증은 계정 사건
+  '사용자 삭제': 'role',
+  '인증 방식 변경': 'role',
+  '역할 요청 거절': 'role',
   // T-P2-302 엑셀 정의서 가져오기(apps/api model-imports) — 모델 칩(F-416, T-P2-303 수정 1 조정자 예외)
   '모델 엑셀 올리기': 'model',
   '모델 엑셀 가져오기': 'model',

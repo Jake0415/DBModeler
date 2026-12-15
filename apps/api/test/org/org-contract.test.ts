@@ -55,7 +55,9 @@ describe('[T-P4-102] org 계약 조각 ↔ 앱 OpenAPI 문서', () => {
   });
 
   it('매개변수(If-Match · Idempotency-Key · requestId · 행위자 헤더 포함)가 같다', () => {
-    for (const o of OPS) expect(params(doc, got(o)!), String(o.op.operationId)).toEqual(params(fragment, o.op));
+    // T-P5-002 — iam-users 조각이 목록에 더한 kind · target(x-adds-to AdminRequestKind · AdminRequestTarget)은 그 조각 시험(test/iam/iam-users-contract.test.ts)이 본다
+    const addedBy5 = (id: unknown, ps: Array<{ name: unknown }>) => (id === 'orgListAdminRequests' ? ps.filter((p) => p.name !== 'kind' && p.name !== 'target') : ps);
+    for (const o of OPS) expect(addedBy5(o.op.operationId, params(doc, got(o)!)), String(o.op.operationId)).toEqual(params(fragment, o.op));
   });
 
   it('성공 상태(201 · 200) · 요청 본문 · 성공 응답 스키마와 닿는 스키마 전부가 같다', () => {
@@ -63,7 +65,9 @@ describe('[T-P4-102] org 계약 조각 ↔ 앱 OpenAPI 문서', () => {
       const g = got(o)!;
       expect(okStatus(g), String(o.op.operationId)).toBe(okStatus(o.op));
       expect(okSchema(g), String(o.op.operationId)).toEqual(okSchema(o.op));
-      expect(body(g), String(o.op.operationId)).toEqual(body(o.op));
+      // T-P5-002 — 거절 본문은 iam-users 조각 AdminRequestRejectByKind가 이 조각 스키마와 RoleChangeRejectBody의 anyOf로 넓혔다(첫 갈래 = 이 조각 그대로)
+      const b = o.op.operationId === 'orgRejectAdminRequest' ? ((body(g) as Json).anyOf as Json[])[0] : body(g);
+      expect(b, String(o.op.operationId)).toEqual(body(o.op));
       for (const n of reachable(fragment, [okSchema(o.op), body(o.op)])) expect(comps(doc).schemas[n], n).toEqual(comps(fragment).schemas[n]);
     }
     // 내 이름 · 부서 요청 읽기는 없으면 204

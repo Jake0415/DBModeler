@@ -237,7 +237,11 @@ export interface PolicyUpdateInput { finalDict: boolean; selfAppr: boolean; why:
 export function parsePolicyUpdate(v: unknown): PolicyUpdateInput {
   const o = body(v, ['finalDict', 'selfAppr', 'why', ...OPS_GOAL_FIELDS]);
   const g = parseOpsGoal(o);
-  if (!g.ok) throw new AppError(400, g.code, g.message, g.field);
+  if (!g.ok) {
+    // BH-settings-029 · iam-users 조각 OpsGoalFields — 틀린 운영 목표 칸 전부(칸마다 같은 판정 parseOpsGoal), field = 첫 칸
+    const fields = OPS_GOAL_FIELDS.filter((f) => o[f] !== undefined && !parseOpsGoal({ [f]: o[f] }).ok);
+    throw new AppError(400, g.code, g.message, g.field, { fields });
+  }
   return { finalDict: bool(o, 'finalDict'), selfAppr: bool(o, 'selfAppr'), why: reasonOf(o), goal: g.value };
 }
 

@@ -60,6 +60,7 @@ describe('OpenAPI 문서 — 모양 · 이름', () => {
       'DELETE /api/v1/system-codes/reserved/{code} systemLifeReleaseCode',
       'GET /api/v1/admin-requests orgListAdminRequests',
       'GET /api/v1/admin-requests/{id} orgGetAdminRequest',
+      'GET /api/v1/approval-gaps iamGetApprovalGaps',
       'GET /api/v1/approval-policy approvalsGetPolicy',
       'GET /api/v1/approval-stats approvalsGetStats',
       'GET /api/v1/approvals approvalsList',
@@ -129,6 +130,7 @@ describe('OpenAPI 문서 — 모양 · 이름', () => {
       'GET /api/v1/exports/{id} exportsGet',
       'GET /api/v1/exports/{id}/file exportsDownloadFile',
       'GET /api/v1/exports/{id}/render-input exportsRenderInput',
+      'GET /api/v1/home/summary homeGetSummary',
       'GET /api/v1/me/account iamGetMyAccount',
       'GET /api/v1/me/admin-requests orgListMyAdminRequests',
       'GET /api/v1/me/delegation iamGetMyDelegation',
@@ -170,8 +172,10 @@ describe('OpenAPI 문서 — 모양 · 이름', () => {
       'GET /api/v1/type-requests typeRequestsList',
       'GET /api/v1/types typesList',
       'GET /api/v1/types/{ab} typesGet',
+      'GET /api/v1/user-system-options iamListUserSystemOptions',
       'GET /api/v1/users iamListUsers',
       'GET /api/v1/users/{id} iamGetUser',
+      'GET /api/v1/users/{id}/delete-check iamGetUserDeleteCheck',
       'PATCH /api/v1/areas/{areaId} areasUpdateInfo',
       'PATCH /api/v1/dbcat/sources/{sourceId} dbcatUpdateSource',
       'PATCH /api/v1/domain-groups/{id} domainGroupsUpdate',
@@ -270,6 +274,8 @@ describe('OpenAPI 문서 — 모양 · 이름', () => {
       'POST /api/v1/types/{ab}/promote typesPromote',
       'POST /api/v1/types/{ab}/status typesSetStatus',
       'POST /api/v1/users iamCreateUser',
+      'POST /api/v1/users/{id}/auth iamChangeUserAuth',
+      'POST /api/v1/users/{id}/delete iamDeleteUser',
       'POST /api/v1/users/{id}/password-reset iamResetUserPassword',
       'POST /api/v1/users/{id}/resume iamResumeUser',
       'POST /api/v1/users/{id}/stop iamStopUser',
@@ -381,7 +387,7 @@ describe('OpenAPI 문서 — 모양 · 이름', () => {
 describe('x-perm 대조 — 가드 메타데이터 ↔ 내보낸 문서(F-113)', () => {
   it('커밋된 apps/api/openapi/openapi.json의 모든 operation x-perm = 가드 메타데이터(값 다름 0 · 문서에 없음 0 · 라우트 없음 0 · 표시 빠짐 0)', () => {
     const file = JSON.parse(readFileSync(OPENAPI_FILE, 'utf8')) as Doc;
-    expect(routes.filter((r) => !r.excluded).length).toBe(236); // T-P5-203 dbcat C1 14개 · T-P4-203b 마이페이지 프로필 · 보안 6개 · T-P4-105b 시스템 정리 11개 · T-P4-102 org 17개 · T-P4-002b dict-readiness 1개 · T-P4-302 인증 7개 · T-P4-303 메일 설정 3개 · T-P4-202 iam-me 5개 · org 4개 · 감사 내보내기 1개 더함
+    expect(routes.filter((r) => !r.excluded).length).toBe(242); // T-P5-002 iam-users 5 · home 1 · T-P5-203 dbcat C1 14개 · T-P4-203b 마이페이지 프로필 · 보안 6개 · T-P4-105b 시스템 정리 11개 · T-P4-102 org 17개 · T-P4-002b dict-readiness 1개 · T-P4-302 인증 7개 · T-P4-303 메일 설정 3개 · T-P4-202 iam-me 5개 · org 4개 · 감사 내보내기 1개 더함
     expect(comparePerms(routes, file)).toEqual([]);
   });
 
@@ -560,6 +566,13 @@ describe('x-perm 대조 — 가드 메타데이터 ↔ 내보낸 문서(F-113)',
       'POST /api/v1/users/{id}/unlock': 'users',
       'POST /api/v1/users/{id}/stop': 'users',
       'POST /api/v1/users/{id}/resume': 'users',
+      // T-P5-002 — iam-users · home 조각
+      'GET /api/v1/users/{id}/delete-check': 'users',
+      'POST /api/v1/users/{id}/delete': 'users',
+      'POST /api/v1/users/{id}/auth': 'users',
+      'GET /api/v1/user-system-options': 'users',
+      'GET /api/v1/approval-gaps': ['users', 'settings'],
+      'GET /api/v1/home/summary': '@session',
       'GET /api/v1/areas/{areaId}/versions/{ver}/std-align': 'model.view',
       'POST /api/v1/areas/{areaId}/versions/{ver}/std-align/apply': 'model.edit',
       'POST /api/v1/areas/{areaId}/versions/{ver}/std-align/judge': 'model.edit',
@@ -728,7 +741,7 @@ describe('내보내기 · 계약 검사', () => {
     const dir = mkdtempSync(join(tmpdir(), 'neodb-openapi-'));
     try {
       const file = join(dir, 'sub', 'openapi.json');
-      expect(await writeOpenApiDocument(file)).toBe(236); // T-P5-203 dbcat C1 14개 · T-P4-203b 마이페이지 프로필 · 보안 6개 · T-P4-105b 시스템 정리 11개 · T-P4-102 org 17개 · T-P4-002b dict-readiness 1개 · T-P4-302 인증 7개 · T-P4-303 메일 설정 3개 · T-P4-202 iam-me 5개 · org 4개 · 감사 내보내기 1개 더함
+      expect(await writeOpenApiDocument(file)).toBe(242); // T-P5-002 iam-users 5 · home 1 · T-P5-203 dbcat C1 14개 · T-P4-203b 마이페이지 프로필 · 보안 6개 · T-P4-105b 시스템 정리 11개 · T-P4-102 org 17개 · T-P4-002b dict-readiness 1개 · T-P4-302 인증 7개 · T-P4-303 메일 설정 3개 · T-P4-202 iam-me 5개 · org 4개 · 감사 내보내기 1개 더함
       expect(readFileSync(file, 'utf8')).toBe(serializeDocument(built));
     } finally {
       rmSync(dir, { recursive: true, force: true });

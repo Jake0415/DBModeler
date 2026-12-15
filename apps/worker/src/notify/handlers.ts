@@ -2,11 +2,11 @@
 // 멱등(F-338): (받는 사람, 업무 키 + 종류) 고유 색인이 막는다 — 다시 전달 · 겹친 처리에서도 한 번. 처리기 하나 = 트랜잭션 하나(행 + 신호가 함께 커밋).
 // 본문 모양이 틀리면 던진다 → 재시도 뒤 실패 목록.
 import { writeNotifications, type Db, type DbTx } from '@neodb/db';
-import { candReviewText, parseNotifyPayload, type ApprovalDoc, type NotifyPayloads, type NotifyTopic } from '@neodb/domain';
+import { candReviewBlindText, candReviewText, parseNotifyPayload, type ApprovalDoc, type NotifyPayloads, type NotifyTopic } from '@neodb/domain';
 import { apprNotices, canSeeNotifyTarget, canUser, canUserSeeDoc, finishNotices, jobNotices, restoreAllNotices, workDoneNotices, type NotifyDraft, type NotifyTarget, type RulesCtx } from '@neodb/rules';
 import type { OutboxEvent, OutboxHandler } from '../jobs/outbox.js';
 import { apprEventOf } from './appr-event.js';
-import { candReviewBlindText, loadApprDoc, loadArea, loadCandReview, loadNotifyCtx, loadPrefs, type CandReviewArea } from './context.js';
+import { loadApprDoc, loadArea, loadCandReview, loadNotifyCtx, loadPrefs, type CandReviewArea } from './context.js';
 import { signalChanged } from './signal.js';
 
 /** 같은 토픽의 처리기를 모두 부른다 — 하나가 실패해도 나머지를 부르고 첫 오류를 던진다(모두 멱등이라 재시도 때 다시 불려도 된다) */

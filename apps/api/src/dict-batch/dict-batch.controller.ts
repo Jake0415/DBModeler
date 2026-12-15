@@ -141,6 +141,8 @@ export class DictBatchesController {
   @ApiHeader(OPS.dictBatchesSubmit.params['Idempotency-Key'])
   @ApiBody({ schema: { $ref: '#/components/schemas/DictBatchSubmit' } })
   @ok(OPS.dictBatchesSubmit)
+  // 409 DICT_BATCH_CHANGED detail(겹친 신청 overlap — iam-users 조각 DictBatchOverlap x-adds-to, TP5002-06)
+  @ApiResponse({ status: 409, description: '충돌', schema: { $ref: '#/components/schemas/DictBatchSubmitConflict' } })
   @HttpCode(201)
   @Post('dict-batches/:id/submit')
   submit(@CurrentActor() me: Actor, @Param('id') id: string, @Headers('if-match') ifMatch: string | undefined, @Body() body: unknown, @Req() req: FastifyRequest, @Res({ passthrough: true }) reply: FastifyReply) {

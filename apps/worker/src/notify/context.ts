@@ -2,7 +2,7 @@
 // apps/api approvals.sql.ts loadRulesCtx · toApprovalDoc과 같은 내용(앱끼리 가져올 수 없음 — intake/plan-context.ts와 같은 사정).
 import { asc, eq, inArray, isNull, sql } from 'drizzle-orm';
 import { latestApprovalPolicy, schema, type Db, type DbTx } from '@neodb/db';
-import { apprActLabel, isApprPartAct, kstDate, NOTIFY_LIMITS, type Actor, type ApprHistAct, type LineStep, type NotifyPrefs, type NotifyText, type Role, type Step } from '@neodb/domain';
+import { apprActLabel, isApprPartAct, kstDate, type Actor, type ApprHistAct, type LineStep, type NotifyPrefs, type Role, type Step } from '@neodb/domain';
 import { apprLiveHist, orgPolicyOf, type NotifyApprDoc, type NotifyLiveArea, type RulesCtx } from '@neodb/rules';
 import type { NotifyHistRow, NotifyItemRow } from './appr-event.js';
 
@@ -64,34 +64,37 @@ export async function loadPrefs(db: Q, ids: readonly string[]): Promise<Map<stri
 /** 후보 재검토(MD-43) 한 영역 — 그 영역에서 나온 후보 가운데 이 문서로 반영된 이름(가나다 순) */
 export interface CandReviewArea { areaId: string; areaName: string; live: NotifyLiveArea; names: string[] }
 
-const clipTo = (s: string, n: number): string => (s.length <= n ? s : `${s.slice(0, n - 1)}…`);
+// 열람권 없는 받는 사람 문구(candReviewBlindText)는 @neodb/domain notify.ts로 옮겼다(F-1530 · T-P5-001) — handlers.ts가 domain 것을 쓴다
+
+/** loadCandReview 질의 한 줄 — 후보 하나의 발생 위치 영역(같은 후보 · 영역은 여러 줄일 수 있다) */
+export type CandReviewRow = { area_id: string; area_name: string; system_code: string; cand_id: string; name: string };
 
 /**
- * 재검토 알림 문구 — 그 결재 문서를 열람할 수 없는 받는 사람용(설계 §13.2 · TP4G6S9-01, 목업 model.html 2783줄 토스트 표현).
- * 문서 번호 · 결재 상태 없이 후보 건수 · 이름 · 영역, 링크는 그 영역 표준 맞추기(문서 id 없음). 문서를 볼 수 있는 사람은 @neodb/domain candReviewText.
+ * 영역별로 묶는다(F-1528) — 후보 ID 기준으로 한 번씩: 같은 영역에 같은 이름의 단어 후보 · 용어 후보가 함께 반영되면 두 건(이름도 두 번), 같은 후보의
+ * 여러 발생 위치는 한 건. 이름은 가나다 순, 영역은 id 순.
  */
-export const candReviewBlindText = (o: { areaId: string; areaName: string; names: readonly string[] }): NotifyText => ({
-  title: clipTo(`후보였던 ${o.names.length}건이 표준이 됐습니다. ${o.areaName} 재검토 가능`, NOTIFY_LIMITS.title),
-  body: clipTo(`${clipTo(o.names.join(', '), 800)} · [표준 맞추기]에서 다시 판정하세요`, NOTIFY_LIMITS.body),
-  href: `/standardize?area=${encodeURIComponent(o.areaId)}`,
-});
+export function groupCandReview(rows: readonly CandReviewRow[]): CandReviewArea[] {
+  const by = new Map<string, CandReviewArea & { cands: Map<string, string> }>();
+  for (const r of rows) {
+    const g = by.get(r.area_id) ?? by.set(r.area_id, { areaId: r.area_id, areaName: r.area_name, live: { systemCode: r.system_code }, names: [], cands: new Map() }).get(r.area_id)!;
+    g.cands.set(r.cand_id, r.name);
+  }
+  return [...by.values()]
+    .map(({ cands, ...g }) => ({ ...g, names: [...cands.values()].sort((x, y) => x.localeCompare(y, 'ko')) }))
+    .sort((x, y) => x.areaId.localeCompare(y.areaId));
+}
 
 /**
  * 이 문서로 반영된 후보(연결 항목 applied · DA가 닫지 않음)의 발생 위치를 지금 살아 있는 영역별로 묶는다(MD-43 · T-P4-G6S9).
- * 지운 영역 · 사용 중지(off — 읽기 전용) 영역 · 영역 없는 위치(영역이 지워져 null)는 뺀다. 같은 후보가 한 영역에 여러 위치여도 이름은 한 번.
+ * 지운 영역 · 사용 중지(off — 읽기 전용) 영역 · 영역 없는 위치(영역이 지워져 null)는 뺀다. 같은 후보가 한 영역에 여러 위치여도 한 건 — 후보 ID 기준(F-1528, groupCandReview).
  */
 export async function loadCandReview(db: Q, docId: string): Promise<CandReviewArea[]> {
-  const rows = (await db.execute<{ area_id: string; area_name: string; system_code: string; name: string }>(sql`
-    select distinct a.id::text as area_id, a.name as area_name, a.system_code, c.name
+  const rows = (await db.execute<CandReviewRow>(sql`
+    select distinct a.id::text as area_id, a.name as area_name, a.system_code, c.id::text as cand_id, c.name
       from dict.candidates c
       join appr.doc_items i on i.doc_id = c.doc_id and i.key = c.doc_item_key
       join dict.candidate_places p on p.cand_id = c.id
       join catalog.areas a on a.id = p.area_id
      where c.doc_id = ${docId} and c.closed is null and i.status = 'applied' and a.deleted_at is null and not a.off`)).rows;
-  const by = new Map<string, CandReviewArea>();
-  for (const r of rows) {
-    const g = by.get(r.area_id) ?? by.set(r.area_id, { areaId: r.area_id, areaName: r.area_name, live: { systemCode: r.system_code }, names: [] }).get(r.area_id)!;
-    g.names.push(r.name);
-  }
-  return [...by.values()].map((g) => ({ ...g, names: [...new Set(g.names)].sort((x, y) => x.localeCompare(y, 'ko')) })).sort((x, y) => x.areaId.localeCompare(y.areaId));
+  return groupCandReview(rows);
 }

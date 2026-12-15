@@ -1,5 +1,5 @@
 import { createHash } from 'node:crypto';
-import { ALL_SYSTEMS, ROLES, type AccountKind, type Role, type ViewScope } from '@neodb/domain';
+import { ALL_SYSTEMS, RISKY_WHY_MAX, ROLES, USER_STOP_WHY_MAX, type AccountKind, type Role, type ViewScope } from '@neodb/domain';
 import { AppError, fail } from '../common/errors.js';
 
 /**
@@ -59,9 +59,9 @@ export interface UserState {
 }
 /** 계정 사업(TP4102-01 · 목업 settings.html 620 · 682줄) — PJ-nn 또는 null(연결 풂). 상태(UserState)와 따로 — 있는 · 진행 중 사업 검사는 서비스(DB) */
 export const PROJECT_ID_RE = /^PJ-\d{2,}$/;
-export interface CreateUserInput extends UserState { id: string; projectId?: string | null }
-/** 수정 — 보낸 칸만. viewOnly는 roles: []를 보낼 때 [조회만] 표시 */
-export type UserPatch = Partial<UserState> & { viewOnly?: boolean; projectId?: string | null };
+export interface CreateUserInput extends UserState { id: string; projectId?: string | null; riskyWhy?: string }
+/** 수정 — 보낸 칸만. viewOnly는 roles: []를 보낼 때 [조회만] 표시 · riskyWhy = 위험 조합 사유(F-1496) */
+export type UserPatch = Partial<UserState> & { viewOnly?: boolean; projectId?: string | null; riskyWhy?: string };
 
 const malformed = (field?: string) => fail('VALIDATION_MALFORMED', undefined, field ? { field } : {});
 const required = (field: string) => fail('VALIDATION_REQUIRED_INPUT', { label: FIELD_LABEL[field]! }, { field });
@@ -76,6 +76,18 @@ function text(v: unknown, field: string): string {
   return v.trim();
 }
 const textOrNull = (v: unknown, field: string): string | null => (v === null ? null : text(v, field) || null);
+
+/** 위험 조합 사유가 필요한데 없음(F-1496 · iam-users 조각 RiskyWhy) — 서비스가 판정(domain riskyWhyNeeded) 뒤 던진다 */
+export const riskyWhyRequired = () => new AppError(400, 'VALIDATION_REQUIRED_INPUT', '위험한 겸임 사유를 입력하세요', 'riskyWhy');
+
+/** 위험 조합 사유 칸(F-1496) — 앞뒤 공백 정리, 빈 글 · null은 보내지 않은 것과 같다(undefined), RISKY_WHY_MAX(200)자 넘으면 400 */
+function riskyWhyOf(v: unknown): string | undefined {
+  if (v === null || v === undefined) return undefined;
+  const t = text(v, 'riskyWhy');
+  if (!t) return undefined;
+  if (t.length > RISKY_WHY_MAX) throw new AppError(400, 'VALIDATION_FORMAT', `위험한 겸임 사유는 ${RISKY_WHY_MAX}자 이내로 입력하세요`, 'riskyWhy');
+  return t;
+}
 
 function strList(v: unknown, field: string): string[] {
   if (!Array.isArray(v) || v.length > 50) throw malformed(field);
@@ -122,8 +134,8 @@ function oneOf<T extends string>(v: unknown, list: readonly T[], field: string, 
 export const defaultViewScope = (kind: AccountKind): ViewScope => (kind === 'out' || kind === 'aud' ? 'sys' : 'org');
 
 const STATE_KEYS = ['company', 'org', 'name', 'phone', 'mail', 'roles', 'systems', 'areas', 'kind', 'until', 'viewScope', 'viewWhy'] as const;
-const CREATE_KEYS: readonly string[] = ['id', ...STATE_KEYS, 'viewOnly', 'projectId'];
-const PATCH_KEYS: readonly string[] = [...STATE_KEYS, 'viewOnly', 'projectId'];
+const CREATE_KEYS: readonly string[] = ['id', ...STATE_KEYS, 'viewOnly', 'projectId', 'riskyWhy'];
+const PATCH_KEYS: readonly string[] = [...STATE_KEYS, 'viewOnly', 'projectId', 'riskyWhy'];
 
 /** 칸 하나씩 모양 확인 · 정규화(검사는 checkState에서) */
 function readFields(body: Record<string, unknown>, allowed: readonly string[]): UserPatch & { id?: string } {
@@ -143,6 +155,10 @@ function readFields(body: Record<string, unknown>, allowed: readonly string[]): 
     const v = body.projectId;
     if (v !== null && (typeof v !== 'string' || !PROJECT_ID_RE.test(v))) throw malformed('projectId');
     out.projectId = v;
+  }
+  if ('riskyWhy' in body) {
+    const r = riskyWhyOf(body.riskyWhy);
+    if (r !== undefined) out.riskyWhy = r;
   }
   if ('viewOnly' in body) {
     if (typeof body.viewOnly !== 'boolean') throw malformed('viewOnly');
@@ -188,7 +204,7 @@ export function parseCreateUser(body: unknown): CreateUserInput {
   for (const k of ['company', 'org', 'name', 'phone', 'mail'] as const) if (!state[k]) throw required(k);
   if (!ID_RE.test(f.id)) throw badFormat('id');
   if (!state.roles.length && f.viewOnly !== true) throw requiredSelect('roles');
-  return { id: f.id, ...checkState(state), ...(f.projectId !== undefined ? { projectId: f.projectId } : {}) };
+  return { id: f.id, ...checkState(state), ...(f.projectId !== undefined ? { projectId: f.projectId } : {}), ...(f.riskyWhy !== undefined ? { riskyWhy: f.riskyWhy } : {}) };
 }
 
 /** 수정 본문 — 보낸 칸만(ID는 바꿀 수 없다 — 14:33) */
@@ -216,13 +232,13 @@ export function applyUserPatch(cur: UserState, p: UserPatch): UserState {
   return checkState(mergeUserPatch(cur, p));
 }
 
-/** 사용 중지 사유 — 필수(14:49 · 목업 724줄) */
+/** 사용 중지 사유 — 필수(14:49 · 목업 724줄) · 앞뒤 공백 정리 · 1 ~ USER_STOP_WHY_MAX(200)자(F-1507 — iam.users.stop_why에 저장) */
 export function parseStopWhy(body: unknown): string {
   const v = isObject(body) ? body.why : undefined;
   if (v === undefined || v === null) throw required('why');
   const why = text(v, 'why');
   if (!why) throw required('why');
-  if (why.length > WHY_MAX) throw badFormat('why');
+  if (why.length > USER_STOP_WHY_MAX) throw badFormat('why');
   return why;
 }
 
