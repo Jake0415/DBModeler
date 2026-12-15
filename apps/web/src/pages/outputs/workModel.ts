@@ -7,9 +7,19 @@
 import type { ApiClient, Area } from '@neodb/api-client';
 import { judgedOf, readWorkItems } from '../../shell/treeSource';
 import { withJudged } from '../../shell/objTreeRows';
-import type { PreviewModel } from './previewRows';
+import type { JudgeDict, PreviewModel } from './previewRows';
 
-export async function readWorkModel(api: ApiClient, area: Area, signal: AbortSignal): Promise<PreviewModel> {
-  const [it, judged] = await Promise.all([readWorkItems(area, signal), judgedOf(api, area, signal)]);
-  return { entities: it.entities, relations: it.relations, termEntities: withJudged(it.entities, judged) };
+export async function readWorkModel(api: ApiClient, area: Area, signal: AbortSignal, withDict = false): Promise<PreviewModel> {
+  const [it, judged, dict] = await Promise.all([readWorkItems(area, signal), judgedOf(api, area, signal), withDict ? dictOf(api, area, signal) : undefined]);
+  return { entities: it.entities, relations: it.relations, termEntities: withJudged(it.entities, judged), ...(dict ? { dict } : {}) };
+}
+
+/**
+ * 지금 사전의 연결 상태(modelVersionsGetDictLinks — 모델 화면과 같은 조회) — 준수 판정의 삭제된 용어 · 엔터티 용어 물리명(TP5302-02).
+ * 준수율 조회(apps/api complianceAt)가 편집 중 작업본에 견주는 사전과 같은 값. 읽지 못하면 오류(미리보기가 [다시 시도] — 다른 수를 보이지 않게)
+ */
+async function dictOf(api: ApiClient, area: Area, signal: AbortSignal): Promise<JudgeDict> {
+  const r = await api.call('modelVersionsGetDictLinks', { path: { areaId: area.id, ver: area.version.ver }, signal });
+  if (!r.ok) throw new Error(r.error.message);
+  return { gone: r.data.goneTerms, entityTerms: r.data.entityTerms };
 }
