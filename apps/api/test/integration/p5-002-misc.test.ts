@@ -174,6 +174,25 @@ describe('[T-P5-002] 통합: 관리 요청 · 운영 목표 · 감사 필터 · 
       expect(v.body.myLive).toEqual([]);
     });
 
+    it('[BH-home-004] 업무 영역 — 담당 시스템 영역만(모델러) · 리더는 전체, 빈 작업본은 시작', async () => {
+      const sys = (code: string, name: string) => pg.owner.db.insert(schema.systems).values({ code, name, dbms: 'PostgreSQL', schemaName: code.toLowerCase() });
+      await sys('HMA', '홈 가 시스템');
+      await sys('HMB', '홈 나 시스템');
+      const [ea] = await pg.owner.db.insert(schema.areas).values({ systemCode: 'HMA', name: '홈 빈영역' }).returning({ id: schema.areas.id });
+      const [oa] = await pg.owner.db.insert(schema.areas).values({ systemCode: 'HMB', name: '홈 남의영역' }).returning({ id: schema.areas.id });
+      await mk('modh', ['modeler'], { systems: ['HMA'] });
+      const r = await call('modh', 'GET', '/home/summary');
+      expect(r.status, JSON.stringify(r.body)).toBe(200);
+      const rows = r.body.areas as Array<{ id: string; name: string; system: string; next: { kind: string; docId: string | null } }>;
+      expect(rows.map((a) => a.id)).not.toContain(oa!.id);
+      const byId = new Map(rows.map((a) => [a.id, a]));
+      expect(byId.get(ea!.id)).toMatchObject({ name: '홈 빈영역', system: '홈 가 시스템', next: { kind: 'start', docId: null } });
+      expect(r.body.linkPending).toEqual({ n: 0, first: null });
+      const d = await call('da1', 'GET', '/home/summary');
+      expect((d.body.areas as Array<{ id: string }>).map((a) => a.id)).toEqual(expect.arrayContaining([ea!.id, oa!.id]));
+      expect(d.body.linkPending).toBeNull();
+    });
+
     it('로그인 없이 401 · 다른 사람 신청은 세지 않는다(볼 수 없는 문서)', async () => {
       expect((await api.call('GET', '/api/v1/home/summary')).status).toBe(401);
       const r = await call('own1', 'GET', '/home/summary');
