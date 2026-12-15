@@ -24,7 +24,7 @@ export interface Perm {
 
 export const PERM_IDS = [
   'model.view', 'model.edit', 'area.create', 'area.info', 'area.manage', 'model.submit', 'out.export',
-  'dbcat.view', 'dbcat.collect', 'dbcat.source',
+  'dbcat.view', 'dbcat.collect', 'dbcat.source', 'dbcat.import', 'dbcat.archive',
   'dict.view', 'dict.request', 'cand.decide', 'dict.publish', 'dict.purge', 'dict.group', 'dict.common', 'excel.viewall',
   'type.std', 'type.add', 'type.map', 'type.request',
   'appr.da', 'appr.biz', 'appr.final', 'appr.viewall', 'admin.confirm',
@@ -43,6 +43,8 @@ export const PERMS: readonly Perm[] = [
   { id: 'dbcat.view', g: 'DB 카탈로그', n: 'DB 카탈로그 보기', roles: ['modeler', 'biz', 'da', 'owner', 'admin', 'auditor'], scope: 'view', note: '계정의 조회 범위대로 · 구조 정보만' },
   { id: 'dbcat.collect', g: 'DB 카탈로그', n: '추출 SQL 내려받기 · 카탈로그 파일 올리기 · 판 저장', roles: ['modeler', 'da', 'admin'], scope: 'sys', adminAll: true },
   { id: 'dbcat.source', g: 'DB 카탈로그', n: 'DB 카탈로그 수집 원천 관리', roles: ['admin'], scope: 'org' },
+  { id: 'dbcat.import', g: 'DB 카탈로그', n: 'DB에만 있는 테이블을 업무 영역으로 가져오기', roles: ['modeler', 'biz'], scope: 'sys', note: '대상 업무 영역의 모델 편집 권한도 함께 — model.edit와 같은 역할(D-164)' },
+  { id: 'dbcat.archive', g: 'DB 카탈로그', n: '삭제한 시스템의 카탈로그 보관 보기', roles: ['admin', 'auditor'], scope: 'org', note: '보기만 — 영구 삭제한 시스템의 원천 · 판(C3-1 · D-164)' },
   { id: 'dict.view', g: '표준 사전', n: '표준 사전 · 변경 내역 보기', roles: ['*'], scope: 'org' },
   { id: 'dict.request', g: '표준 사전', n: '사전 신청 · 사전 엑셀 일괄 · 후보 등록', roles: ['modeler', 'biz', 'da'], scope: 'org' },
   { id: 'cand.decide', g: '표준 사전', n: '후보 큐 판단', roles: ['da'], scope: 'org' },
@@ -82,6 +84,8 @@ export const PERM_UI_NOTES: Readonly<Partial<Record<PermId, string>>> = Object.f
   'dbcat.view': '계정의 조회 범위대로 · 구조 정보만 (사용자 승인 2026-12-01, 고객 피드백 FB-8)',
   'dbcat.collect': 'DA · Admin · 그 시스템 담당 모델러 (CAT-4)',
   'dbcat.source': '접속 정보(C4)도 Admin만',
+  'dbcat.import': '담당 시스템의 업무 영역에만 · 대상 업무 영역 편집 권한도 함께 — 결재 중 영역은 흐리게 (C3)',
+  'dbcat.archive': '영구 삭제한 시스템의 원천 · 판 · 테이블 · 컬럼만 — 고치기 · 지우기 없음 (CAT-9 · C3-1)',
   'dict.purge': 'Admin은 표준 내용을 바꾸지 않는다 (R-04)',
   'dict.group': '결재 없이 기록 · 감사 로그. 분류는 신청',
   'dict.common': '반영은 일반 품의(DA → 최종 승인)',

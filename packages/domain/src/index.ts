@@ -141,5 +141,6 @@ export * from './me.js';
 export * from './sha256.js';
 export * from './dbcat.js';
 export * from './dbcat-match.js';
+export * from './dbcat-c3.js';
 export * from './iam-admin.js';
 export * from './home.js';

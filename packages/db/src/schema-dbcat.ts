@@ -52,9 +52,16 @@ export const dbcatSources = dbcat.table(
     createdBy: text('created_by'),
     updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
     updatedBy: text('updated_by'),
+    /**
+     * 보관 사본(T-P5-208 C3-6 · F-036 · 0044) — 시스템을 영구 삭제하면(catalog.reserved_system_codes에 행이 생김) 트리거 dbcat.source_archive가
+     * 그 시스템 이름 · 영구 삭제일을 적는다. 시스템 행이 사라져도 보관 화면에 이름을 보이기 위해. 한 번 적으면 바꾸지 않는다(sources_fixed). 둘 다 있거나 둘 다 없다.
+     */
+    sysNameSnapshot: text('sys_name_snapshot'),
+    archivedAt: timestamp('archived_at', { withTimezone: true }),
   },
   (t) => [
     uniqueIndex('sources_sys_env_uq').on(t.systemCode, t.env),
+    check('sources_arch_ck', sql`(${t.sysNameSnapshot} is null) = (${t.archivedAt} is null) and (${t.sysNameSnapshot} is null or btrim(${t.sysNameSnapshot}) <> '')`),
     check('sources_code_ck', sql`${t.systemCode} ~ '^[A-Z][A-Z0-9]{1,9}$'`),
     check('sources_id_ck', sql`${t.id} = 'SRC-' || ${t.systemCode} || '-' || ${t.env}`),
     check('sources_env_ck', sql`${t.env} in ${list(DBCAT_ENV_CODES_DB)}`),

@@ -1710,7 +1710,7 @@
           "model-imports"
         ],
         "summary": "적용 — 작업본에 변경 묶음 하나로(§5.4 · §13.1)",
-        "description": "권한: model.edit(담당 시스템). 새 영역 대상이면 추가로 area.create — 적용 직전 다시 본다(목업 629줄, 없으면 403 FORBIDDEN). If-Match = 묶음 rev, 본문 planSeq = 받은 계획의 planSeq. 적용 직전 다시 판정(26 §8-1 · R2-07): 계획이 같으면 seq가 움직였어도 적용하고, 다르면 409 IMPORT_PLAN_CHANGED(detail.changes = 바뀐 목록, detail.basis = 바뀐 근거 칸 — 명명 템플릿 id · 버전 · 타입 매핑 rev 등, domain basisChanges)로 멈춘다 — 묶음은 ready로 남고 새 근거 · 새 계획이 저장된다. 비교는 domain planSignature(일치 대상 전체 · 되살리기 출처 포함)로 한다. 전체 막음(파일 자체 오류 · 시스템 테이블명 유일 — 저장 직전 재검사 포함, 26 §8-3)이 남으면 409 IMPORT_BLOCKED. 가져올 테이블이 하나도 없어도 409 IMPORT_BLOCKED. **새 영역**에 막힌 테이블이 있는데 skipBlocked가 아니면 409 IMPORT_BLOCKED(detail.need = skipBlocked). **기존 영역은 막힌 테이블을 자동으로 빼고 정상 테이블만 적용한다**(26 §8-3 · R2-06, 목업 360 · 432줄 — domain importCommitGate). 대상 버전이 작업 중이 아니면 409 CONFLICT_STATE, 결재 중이면 409 LOCK_HELD. 새 영역 이름이 그사이 겹치면 409 CONFLICT_DUPLICATE. 적용 = 새 영역이면 영역을 만들고(ver 1 작업본 — 0004 트리거) · before_import 시점 기록(출처와 상관없이 — 엑셀 · DDL 모두, domain importCheckpointLabel) · 한 Y 트랜잭션 · model.change_batches(kind = 묶음 출처별 domain IMPORT_CHANGE_BATCH_KIND — 묶음 kind model_def → import_excel · 묶음 kind ddl → import_ddl, file_hash = 입력 해시 — 엑셀 파일 · DDL sql UTF-8 바이트의 sha256)에 만든 항목 id · 순번 구간(W-1 · S-20 ‘엑셀과 같은 규칙’). 쓰기는 collab 쓰기 주인(§13.1)을 거친다 — 경로는 T-P2-302 · 403(기존 영역 collab 경로도 change_batches kind는 같은 출처별 값 — 묶음 요청 종류에 import_ddl을 더하는 것은 공동 편집 model-doc BATCH_KINDS 몫, T-P5-102와 함께). 감사 ‘모델 엑셀 가져오기’ · ‘모델 DDL 가져오기’(출처별). 응답 created = 새 영역을 만들었는지 + 만든 수. 같은 Idempotency-Key 재시도는 같은 결과. IMPORT_BLOCKED detail(F-386 — 서버 model-imports.service와 같음): gate = blocked(파일 전체를 막는 오류 — whole 수) · needChoice(새 영역에 막힌 **테이블**이 있음 — need: skipBlocked, tables: 막힌 테이블 물리명). message는 공통 문구라 화면은 gate · tables로 테이블 단위 안내(‘막힌 테이블 n개 — 빼고 가져오기를 고르세요’)를 보인다.",
+        "description": "권한: model.edit(담당 시스템). 새 영역 대상이면 추가로 area.create — 적용 직전 다시 본다(목업 629줄, 없으면 403 FORBIDDEN). If-Match = 묶음 rev, 본문 planSeq = 받은 계획의 planSeq. 적용 직전 다시 판정(26 §8-1 · R2-07): 계획이 같으면 seq가 움직였어도 적용하고, 다르면 409 IMPORT_PLAN_CHANGED(detail.changes = 바뀐 목록, detail.basis = 바뀐 근거 칸 — 명명 템플릿 id · 버전 · 타입 매핑 rev 등, domain basisChanges)로 멈춘다 — 묶음은 ready로 남고 새 근거 · 새 계획이 저장된다. 비교는 domain planSignature(일치 대상 전체 · 되살리기 출처 포함)로 한다. 전체 막음(파일 자체 오류 · 시스템 테이블명 유일 — 저장 직전 재검사 포함, 26 §8-3)이 남으면 409 IMPORT_BLOCKED. 가져올 테이블이 하나도 없어도 409 IMPORT_BLOCKED. **새 영역**에 막힌 테이블이 있는데 skipBlocked가 아니면 409 IMPORT_BLOCKED(detail.need = skipBlocked). **기존 영역은 막힌 테이블을 자동으로 빼고 정상 테이블만 적용한다**(26 §8-3 · R2-06, 목업 360 · 432줄 — domain importCommitGate). 대상 버전이 작업 중이 아니면 409 CONFLICT_STATE, 결재 중이면 409 LOCK_HELD. 새 영역 이름이 그사이 겹치면 409 CONFLICT_DUPLICATE. 적용 = 새 영역이면 영역을 만들고(ver 1 작업본 — 0004 트리거) · before_import 시점 기록(출처와 상관없이 — 엑셀 · DDL 모두, domain importCheckpointLabel) · 한 Y 트랜잭션 · model.change_batches(kind = 묶음 출처별 domain IMPORT_CHANGE_BATCH_KIND — 묶음 kind model_def → import_excel · 묶음 kind ddl → import_ddl · 묶음 kind dbcat → import_dbcat(T-P5-208 — DB 카탈로그 가져오기는 dbcatImport가 같은 적용 규칙으로 한 번에 쓴다, 이 operation으로 적용하지 않는다), file_hash = 입력 해시 — 엑셀 파일 · DDL sql UTF-8 바이트의 sha256)에 만든 항목 id · 순번 구간(W-1 · S-20 ‘엑셀과 같은 규칙’). 쓰기는 collab 쓰기 주인(§13.1)을 거친다 — 경로는 T-P2-302 · 403(기존 영역 collab 경로도 change_batches kind는 같은 출처별 값 — 묶음 요청 종류에 import_ddl을 더하는 것은 공동 편집 model-doc BATCH_KINDS 몫, T-P5-102와 함께). 감사 ‘모델 엑셀 가져오기’ · ‘모델 DDL 가져오기’(출처별). 응답 created = 새 영역을 만들었는지 + 만든 수. 같은 Idempotency-Key 재시도는 같은 결과. IMPORT_BLOCKED detail(F-386 — 서버 model-imports.service와 같음): gate = blocked(파일 전체를 막는 오류 — whole 수) · needChoice(새 영역에 막힌 **테이블**이 있음 — need: skipBlocked, tables: 막힌 테이블 물리명). message는 공통 문구라 화면은 gate · tables로 테이블 단위 안내(‘막힌 테이블 n개 — 빼고 가져오기를 고르세요’)를 보인다.",
         "x-perm": "model.edit",
         "x-errors": [
           "AUTH_REQUIRED",
@@ -3443,9 +3443,10 @@
             "type": "string",
             "enum": [
               "model_def",
-              "ddl"
+              "ddl",
+              "dbcat"
             ],
-            "description": "domain INTAKE_BATCH_KINDS — model_def = 엑셀 정의서(.xlsx 올리기), ddl = DDL(T-P5-101 — 붙여넣기 · .sql 파일 본문)"
+            "description": "domain INTAKE_BATCH_KINDS — model_def = 엑셀 정의서(.xlsx 올리기), ddl = DDL(T-P5-101 — 붙여넣기 · .sql 파일 본문) · dbcat = DB 카탈로그 판의 DB에만 있는 테이블 가져오기(T-P5-208 C3-5 — dbcat 조각 dbcatImport가 만든다, file_name ‘DB 카탈로그 <판>’)"
           },
           "systemCode": {
             "type": "string"
@@ -4566,9 +4567,10 @@
             "type": "string",
             "enum": [
               "model_def",
-              "ddl"
+              "ddl",
+              "dbcat"
             ],
-            "description": "가져오기 종류(목업 import.html 이력 ‘종류’ 열 — 엑셀 정의서 · DDL)"
+            "description": "가져오기 종류(목업 import.html 이력 ‘종류’ 열 — 엑셀 정의서 · DDL) · dbcat = DB 카탈로그 판의 DB에만 있는 테이블 가져오기(T-P5-208 C3-5 — dbcat 조각 dbcatImport가 만든다, file_name ‘DB 카탈로그 <판>’)"
           },
           "fileName": {
             "type": "string"

@@ -76,6 +76,8 @@ export interface DdlParsedColumn {
   note: string | null;
   pk: boolean;
   line: number;
+  /** 이름을 따옴표(`"…"` · `` `…` ``)로 적음 — 있을 때만 true(T-P5-208: DB 카탈로그 판은 따옴표 없는 이름을 DBMS가 접는 대로 바꾼다) */
+  nameQuoted?: true;
 }
 
 export interface DdlParsedKey { name: string | null; cols: string[]; line: number }
@@ -108,6 +110,11 @@ export interface DdlParsedTable {
    */
   dropped: Array<{ line: number; text: string }>;
   line: number;
+  /** 테이블 · 스키마 이름을 따옴표로 적음 — 있을 때만 true(T-P5-208 C3 §2-3 이름 규칙) */
+  nameQuoted?: true;
+  schemaQuoted?: true;
+  /** 표 옵션에 PARTITION BY — 있을 때만 true(T-P5-208: 판의 분할 칸 Y) */
+  partitioned?: true;
 }
 
 export interface DdlParseStats { statements: number; tables: number; columns: number; indexes: number; warnings: number; errors: number }

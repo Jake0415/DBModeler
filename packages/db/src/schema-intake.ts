@@ -14,7 +14,8 @@ import { changeBatches } from './schema-model-store.js';
  */
 export { intake };
 
-export const INTAKE_BATCH_KINDS_DB = ['model_def', 'ddl'] as const;
+/** dbcat — DB 카탈로그 판의 DB에만 있는 테이블 가져오기(T-P5-208 C3-5 · 0044): file_name ‘DB 카탈로그 <판>’ · file_key ‘dbcat-snapshot/<판 id>’ · file_sha256 = 계획 서명 */
+export const INTAKE_BATCH_KINDS_DB = ['model_def', 'ddl', 'dbcat'] as const;
 /** DDL 묶음의 방언(T-P5-101) — domain DDL_DIALECTS(= catalog DBMS 4종) */
 export const DDL_DIALECTS_DB = ['Oracle', 'Tibero', 'PostgreSQL', 'MySQL'] as const;
 export const INTAKE_STATUSES_DB = ['reading', 'ready', 'failed', 'applying', 'applied', 'discarded', 'undone'] as const;

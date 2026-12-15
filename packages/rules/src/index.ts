@@ -24,6 +24,7 @@ export * from './model-def-check.js';
 export * from './model-def-plan.js';
 export * from './ddl.js';
 export * from './ddl-parse.js';
+export * from './dbcat-ddl.js';
 export * from './gate-b.js';
 export * from './compliance.js';
 export * from './snapshot-hash.js';

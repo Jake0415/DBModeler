@@ -501,7 +501,7 @@ function defaultExpr(ctx: Ctx, c: Cur): string {
 
 function columnDef(ctx: Ctx, c: Cur, table: DdlParsedTable): void {
   const nameTok = c.ident('컬럼 이름');
-  const col: DdlParsedColumn = { name: nameTok.v, ...columnType(ctx, c), notNull: false, defaultValue: null, comment: null, note: null, pk: false, line: nameTok.line };
+  const col: DdlParsedColumn = { name: nameTok.v, ...columnType(ctx, c), notNull: false, defaultValue: null, comment: null, note: null, pk: false, line: nameTok.line, ...(nameTok.t === 'qid' ? { nameQuoted: true as const } : {}) };
   let cname: string | null = null;
   for (;;) {
     const t = c.peek();
@@ -607,6 +607,8 @@ function createTable(ctx: Ctx, c: Cur, st: Stmt, head: string): void {
   const open = c.expectP('(');
   const table: DdlParsedTable = {
     schema, name, comment: null, note: open.trail ?? nameTok.trail ?? null, columns: [], pk: null, uniques: [], checks: [], fks: [], dropped: [], line: st.line,
+    ...(nameTok.t === 'qid' ? { nameQuoted: true as const } : {}),
+    ...(parts.length > 1 && parts[parts.length - 2]!.t === 'qid' ? { schemaQuoted: true as const } : {}),
   };
   const indexes: Array<{ name: string | null; cols: string[]; line: number }> = [];
   let unsupported = false;
@@ -683,6 +685,7 @@ function createTable(ctx: Ctx, c: Cur, st: Stmt, head: string): void {
   // 표 옵션 — MySQL COMMENT [=] '…'만 읽고 나머지(TABLESPACE · ENGINE · PARTITION …)는 건너뜀
   while (!c.done()) {
     if (c.eatKw('COMMENT')) { c.eatP('='); const s = c.peek(); if (s?.t === 'str') { table.comment = s.v; c.next(); } continue; }
+    if (kw(c.peek(), 'PARTITION') && kw(c.peek(1), 'BY')) table.partitioned = true; // T-P5-208 — 판의 분할 칸(값은 건너뜀)
     if (c.isP('(')) c.skipGroup();
     else c.next();
   }
@@ -878,6 +881,32 @@ function checkFks(ctx: Ctx): void {
       return true;
     });
   }
+}
+
+/** 문장 하나의 괄호 짝 문제 — line = 닫는 괄호가 더 많은 줄 · 닫히지 않으면 문장 첫 줄, from · to = 문장 줄 범위, head = 문장 앞부분(40자) */
+export interface DdlParenIssue { line: number; from: number; to: number; why: string; head: string }
+
+/**
+ * 문장마다 괄호 짝 검사(T-P5-208 · 12-c3-contract §2-4 — DB 카탈로그 DDL 수집은 CREATE TABLE 밖 문장의 괄호 짝도 막는다).
+ * parseDdl과 같은 낱말 나누기 · 문장 나누기를 쓴다 — 따옴표 · 주석 안 괄호는 세지 않고, 닫히지 않은 따옴표 · 주석 뒤의 끝나지 않은 문장은 보지 않는다(그건 DDL_UNCLOSED).
+ */
+export function ddlParenIssues(src: string, dialect: DdlDialect): DdlParenIssue[] {
+  const { toks, err } = lex(src, dialect);
+  const out: DdlParenIssue[] = [];
+  for (const st of splitStatements(toks, dialect)) {
+    if (err && !st.endTok) continue;
+    const last = st.toks[st.toks.length - 1]!;
+    const base = { from: st.line, to: last.line, head: src.slice(st.s, st.e).replace(/\s+/g, ' ').trim().slice(0, 40) };
+    let depth = 0, extra: Tok | null = null;
+    for (const tk of st.toks) {
+      if (tk.t !== 'p') continue;
+      if (tk.v === '(') depth += 1;
+      else if (tk.v === ')') { depth -= 1; if (depth < 0) { extra = tk; break; } }
+    }
+    if (extra) out.push({ ...base, line: extra.line, why: '닫는 괄호 )가 더 많습니다' });
+    else if (depth > 0) out.push({ ...base, line: st.line, why: `여는 괄호 (가 ${depth}개 닫히지 않았습니다` });
+  }
+  return out;
 }
 
 /** DDL 읽기 — 같은 입력 = 같은 결과(알림 줄은 줄 번호 순, 같은 줄은 나온 순) */

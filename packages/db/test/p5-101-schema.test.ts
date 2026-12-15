@@ -29,7 +29,7 @@ describe('0043 DDL 가져오기 · 영역 이동', () => {
   });
 
   it('번호 0043 · 저널 다음 차례 · 지우는 문장이 없다 · 되돌리기를 머리에 적는다', () => {
-    expect(journal.entries.at(-1)).toMatchObject({ idx: 43, tag: '0043_p5_101_ddl_move' });
+    expect(journal.entries.find((e: { idx: number }) => e.idx === 43)).toMatchObject({ idx: 43, tag: '0043_p5_101_ddl_move' }); // 다음 번호는 0044(T-P5-208)
     expect(sql.split('\n').filter((l) => !l.startsWith('--')).join('\n')).not.toMatch(/\b(DELETE FROM|TRUNCATE|DROP TABLE|DROP COLUMN|INSERT INTO|UPDATE)\b/i);
     expect(sql).toMatch(/^-- 되돌리기/m);
   });
