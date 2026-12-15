@@ -15,3 +15,9 @@
 | TP5102-08 | 중간 | apps/api/src/model-imports/ddl-upload.service.ts:72 | 멱등 지문이 알 수 없는 필드 · 잘못된 필드를 다루는 방식 | F-1613 |
 
 - 조정자 판단(followups): 리버스 점검 결과를 저장하지 않음 → F-1614(화면 104가 필요하면 계약 보강).
+
+## 재리뷰 1 (2026-12-15, gpt-6.2-sol medium) — 커밋 082d2af7
+치명 0 · 높음 1 · 중간 0 · 낮음 0 → **막는 실패 1 → 수정 2**
+
+- TP5102-01 · 03 · 04 · 05 고쳐짐. 103 연동(collab stale request_key_reused → 409 CONFLICT_STATE) 확인.
+- **TP5102-02 높음(안 고쳐짐)** cross-area.service.ts:243 — 커밋 뒤 응답 유실 + 판 변경이면 같은 Idempotency-Key 재시도가 지금 판으로 키를 다시 만들어 기존 결과를 못 찾음 → 수정 2.
