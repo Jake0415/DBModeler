@@ -3,10 +3,10 @@
 // 본문 모양이 틀리면 던진다 → 재시도 뒤 실패 목록.
 import { writeNotifications, type Db, type DbTx } from '@neodb/db';
 import { candReviewBlindText, candReviewText, parseNotifyPayload, type ApprovalDoc, type NotifyPayloads, type NotifyTopic } from '@neodb/domain';
-import { apprNotices, canSeeNotifyTarget, canUser, canUserSeeDoc, finishNotices, jobNotices, restoreAllNotices, workDoneNotices, type NotifyDraft, type NotifyTarget, type RulesCtx } from '@neodb/rules';
+import { apprNotices, canSeeNotifyTarget, canUser, canUserSeeDoc, finishNotices, jobNotices, libChangedNotices, restoreAllNotices, workDoneNotices, type NotifyDraft, type NotifyTarget, type RulesCtx } from '@neodb/rules';
 import type { OutboxEvent, OutboxHandler } from '../jobs/outbox.js';
 import { apprEventOf } from './appr-event.js';
-import { loadApprDoc, loadArea, loadCandReview, loadNotifyCtx, loadPrefs, type CandReviewArea } from './context.js';
+import { loadApprDoc, loadArea, loadAreaModelers, loadCandReview, loadConfirmedEntityNames, loadNotifyCtx, loadPrefs, type CandReviewArea } from './context.js';
 import { signalChanged } from './signal.js';
 
 /** 같은 토픽의 처리기를 모두 부른다 — 하나가 실패해도 나머지를 부르고 첫 오류를 던진다(모두 멱등이라 재시도 때 다시 불려도 된다) */
@@ -75,6 +75,24 @@ const MAKE: { [T in NotifyTopic]: (tx: DbTx, p: NotifyPayloads[T], bizKey: strin
     const ctx = await loadNotifyCtx(tx);
     await store(tx, ctx, jobNotices(ctx, p), bizKey);
   },
+  /*
+   * T-P5-404 · RP-R03 — 공통 엔터티 원본 새 확정본 → 사용처 영역(targets)마다 담당 모델러에게 rev 알림 한 줄(D-169 ④ · rules libChangedNotices —
+   * 지금 model.edit · 영역을 볼 수 있는 사람 − 확정한 본인). 업무 키를 영역별로(`<키>:<영역>`) — 같은 사람이 여러 사용처 영역이어도 영역마다 한 건.
+   * 지운 사용처 영역은 건너뛴다. 원본 영역이 지워졌으면 알릴 원본이 없어 아무것도 쓰지 않는다.
+   */
+  'model.lib_changed': async (tx, p, bizKey) => {
+    const src = await loadArea(tx, p.srcAreaId);
+    if (!src) return;
+    const names = await loadConfirmedEntityNames(tx, p.srcAreaId, p.ver);
+    const ctx = await loadNotifyCtx(tx);
+    for (const t of p.targets) {
+      const area = await loadArea(tx, t.areaId);
+      if (!area) continue;
+      const modelers = await loadAreaModelers(tx, t.areaId);
+      const entityNames = t.entityIds.map((id) => names.get(id) ?? id);
+      await store(tx, ctx, libChangedNotices(ctx, { ...area, by: p.by, byName: nameOf(ctx, p.by), ver: p.ver, srcAreaId: p.srcAreaId, srcAreaName: src.areaName, entityNames, modelers }), `${bizKey}:${t.areaId}`);
+    }
+  },
 };
 
 export function createNotifyHandlers(o: { getDb: () => Db }): Record<NotifyTopic, OutboxHandler> {
@@ -83,5 +101,5 @@ export function createNotifyHandlers(o: { getDb: () => Db }): Record<NotifyTopic
     if (!p) throw new Error(`${topic} 본문 모양이 틀립니다(${e.bizKey})`);
     await o.getDb().transaction((tx) => MAKE[topic](tx, p, e.bizKey));
   };
-  return { 'appr.notify': on('appr.notify'), 'model.work': on('model.work'), 'model.restore_all': on('model.restore_all'), 'job.done': on('job.done') };
+  return { 'appr.notify': on('appr.notify'), 'model.work': on('model.work'), 'model.restore_all': on('model.restore_all'), 'job.done': on('job.done'), 'model.lib_changed': on('model.lib_changed') };
 }
