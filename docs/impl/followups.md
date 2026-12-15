@@ -1575,3 +1575,6 @@
 | F-1574 | [TP5001-06] packages/domain/src/dict-batch.ts:488 — 재판정 전 대기 상태가 아니면 오류 · 제외 행도 겹침으로 셈. 기존 신청 대상 판정(rules dict-batch.ts:853)을 다시 쓰고 오류 · 제외 행 전이 시험 | 중간 | 계약 | P5 G6 |
 | F-1575 | [TP5001-04 조정자 판단] F-1273(BH-excel-import-124) 겹침 409 — 시드 대신 두 계정 API 순서로 재현. detail.overlap 통합 시험 + 124 토스트 E2E를 BE 붙임 작업이 맡음 | 높음 | BE · QA | T-P5-002 |
 | F-1576 | [P5 401 병합 G4] apps/web/test/dict-grid-fix5.test.ts [F-715][BH-dict-grid-021] ‘Cannot read properties of null (reading rows)’ 1회 실패 · 재실행 통과 — 불안정 | 중간 | FE | P5 G6 |
+| F-1577 | [TP5009-03] docs/ux/mockups/assets/app.js:1454 — 옛 업무 영역별 finalModel 키 · 대기 요청이 남아 저장된 끄기가 켜기로 읽히고 옛 요청 승인이 시스템 정책에 반영되지 않음. 전환 기준 · 옛 요청 재요청 처리 | 중간 | UX | P5 G6 |
+| F-1578 | [TP5009-04] docs/ux/mockups/settings.html:274 — 시스템 체크를 처음 한 번만 만들어 새 시스템 · 이름 바뀐 시스템이 다시 열기 전까지 반영 안 됨 | 중간 | UX | P5 G6 |
+| F-1579 | [TP5009-05] apps/web/test/mypage-profile.test.ts:51 — BH-mypage-013 단위 시험이 목업에서 뺀 임시 비밀번호 배지를 요구. ProfileTab:134 닿지 않는 배지 정리와 함께(F-1446 FE 후속) · 결재 정책 설명 칸 ‘업무 영역별’ 문구(F-1430 FE 후속) · 메일 링크 줄(F-1432 BE 후속 apps/worker notify mail-send) | 낮음 | FE · BE | P5 G6 |
