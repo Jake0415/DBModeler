@@ -10,6 +10,25 @@ import { BatchError, type ExtraDocRef } from './types.js';
 type Area = { areaId: string; name: string };
 type Candidate = Area & { ver: number; baseSeq: number };
 
+/** 적재가 늦어 참조를 미룬 뒤에 연결되면 그 연결도 놓는다. */
+async function openRef(deps: BatchDeps, target: DocCtl, { areaId, ver }: Candidate, ms: number) {
+  let expired = false;
+  let timer: NodeJS.Timeout | undefined;
+  const load = async () => {
+    const t = await deps.store.readTarget(areaId, ver);
+    if (expired || t?.state !== 'edit' || t.systemCode !== target.systemCode) return;
+    const conn = await deps.openDoc(docName(areaId, ver), { areaId, ver, ...t } as Ctx);
+    const close = () => { void conn.disconnect().catch(() => undefined); };
+    if (expired) close();
+    else return close;
+  };
+  try {
+    return await Promise.race([load(), new Promise<never>((_, reject) => {
+      timer = setTimeout(() => { expired = true; reject(new Error('참조 적재 기한을 넘김')); }, ms);
+    })]);
+  } finally { clearTimeout(timer); }
+}
+
 export interface MoveRefs {
   versions: ExtraDocRef[];
   end(): void;
@@ -29,20 +48,35 @@ export async function beginMoveIn(deps: BatchDeps, target: DocCtl, req: BatchReq
   const docs = new Map<string, DocCtl>([[target.name, target]]);
   const release: Array<() => void> = [];
   const end = () => { for (const close of release.reverse()) close(); };
+  const now = deps.now ?? Date.now;
   try {
     // DB 잠금을 잡기 전에 적재하고, 서로의 대상이 참조 영역인 두 이동도 같은 순서로 쓰기 문을 닫는다.
-    for (const { areaId, ver } of plan.candidates) {
+    for (const [i, ref] of plan.candidates.entries()) {
+      const { areaId, ver } = ref;
       const name = docName(areaId, ver);
       if (docs.has(name) || areaId === source.areaId || areaId === target.areaId) continue;
-      const t = await deps.store.readTarget(areaId, ver);
-      if (t?.state !== 'edit' || t.systemCode !== target.systemCode) continue;
-      const conn = await deps.openDoc(name, { areaId, ver, ...t } as Ctx);
-      release.push(() => { void conn.disconnect().catch(() => undefined); });
-      const ctl = deps.ctls.get(name);
-      if (ctl && !ctl.dead) docs.set(name, ctl);
+      try {
+        // 한 참조가 뒤의 문서와 대상 커밋에 필요한 기한까지 쓰지 않게 한다.
+        const close = await openRef(deps, target, ref, (deadline - now()) / (plan.candidates.length - i + 1));
+        if (!close) continue;
+        release.push(close);
+        const ctl = deps.ctls.get(name);
+        if (ctl && !ctl.dead) docs.set(name, ctl);
+      } catch (e) {
+        deps.log(`[collab] 이동 ${moveKey} 참조 ${areaId} 적재 실패: ${String(e)}`);
+      }
     }
+    // 참조의 쓰기 차례 대기는 남은 시간의 절반까지만 허용한다. 대상은 원래 기한을 지킨다.
+    const refDeadline = Math.floor((now() + deadline) / 2);
     for (const name of [...docs.keys()].sort()) {
-      release.push(await docs.get(name)!.batchBegin(deadline, deps.signal));
+      const ctl = docs.get(name)!;
+      try {
+        release.push(await ctl.batchBegin(ctl === target ? deadline : refDeadline, deps.signal));
+      } catch (e) {
+        if (ctl === target || deps.signal?.aborted) throw e;
+        docs.delete(name);
+        deps.log(`[collab] 이동 ${moveKey} 참조 ${ctl.areaId} 쓰기 차례 확보 실패: ${String(e)}`);
+      }
     }
   } catch (e) {
     end();
