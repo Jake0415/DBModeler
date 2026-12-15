@@ -5,17 +5,24 @@
  */
 import { isDocStdStatus, type AttrSnap, type EntitySnap } from '@neodb/model-doc';
 import type { Area, Me } from '@neodb/api-client';
+import { SUBTYPE_KIND_NAME } from '@neodb/domain';
 import { canUser } from '@neodb/rules';
 import { accessFor, meToActor, rulesCtxFor } from '../session/access';
 import { areaInfoAccess, josa } from '../pages/system/areaRules';
 import type { TreeData, TreeRel } from './treeCmdBus';
 
-export type FolderId = 'vgrp' | 'egrp' | 'fgrp' | 'rgrp' | 'prgrp' | 'cgrp' | 'igrp' | 'xgrp' | 'sgrp' | 'tgrp' | 'dgrp';
+export type FolderId = 'vgrp' | 'egrp' | 'fgrp' | 'rgrp' | 'bgrp' | 'prgrp' | 'cgrp' | 'igrp' | 'xgrp' | 'sgrp' | 'tgrp' | 'dgrp';
+/** 서브타입 묶음 행(BH-_shell-089 — 목업 app.js 3125: 슈퍼타입 이름 + ‘<종류> · <하위 수>’, 툴팁 = 하위 이름) */
+export interface SubRowInfo {
+  kind: string;
+  n: number;
+  kids: string;
+}
 export type Row =
   | { key: FolderId; kind: 'folder'; label: string; count: string | null; lv: number; warn?: boolean }
   | { key: string; kind: 'area'; area: Area; lv: number }
   | { key: string; kind: 'view'; view: string; label: string; count: number; lv: number }
-  | { key: string; kind: 'entity'; e: EntitySnap; lv: number; open: boolean; grp?: { label: string; n: number; title: string } }
+  | { key: string; kind: 'entity'; e: EntitySnap; lv: number; open: boolean; grp?: { label: string; n: number; title: string }; sub?: SubRowInfo }
   | { key: string; kind: 'attr'; e: EntitySnap; aid: string; label: string; phys: string; lv: number }
   | { key: string; kind: 'rel' | 'prel'; rel: TreeRel; label: string; meta: string; lv: number }
   | { key: string; kind: 'cons' | 'ix'; ck: 'PK' | 'FK' | 'UK' | 'IX'; label: string; ent: string; lv: number }
@@ -231,6 +238,15 @@ export function treeRows(d: TreeData, open: ReadonlySet<string>, o: RowOpts = {}
   } else if (!P) {
     if (live.length || !q) rows.push({ key: 'rgrp', kind: 'folder', label: '관계', count: String(live.length), lv: 1 });
     for (const r of live) rows.push({ key: `r:${r.id}`, kind: 'rel', rel: r, label: `${nameOf(d, r.from)} → ${nameOf(d, r.to)}`, meta: `${r.name ?? ''}${r.id && d.hiddenRels?.has(r.id) ? ' · 선 숨김' : ''}`, lv: 2 });
+    // 서브타입 묶음(BH-_shell-089 · F-1232 · F-1245 — 목업 3124 ~ 3125): 논리 · 통합만, 슈퍼타입(참조 아님)마다 한 행. 하위는 살아 있는 것만(스냅샷)
+    const subs = ents.filter((e) => e.sub && !e.ref && (all || entHit(q, e)));
+    if (subs.length) {
+      rows.push({ key: 'bgrp', kind: 'folder', label: '서브타입', count: String(subs.length), lv: 1 });
+      for (const e of subs) {
+        const kids = e.sub!.kids.map((k) => nameOf(d, k));
+        rows.push({ key: `s:${e.id}`, kind: 'entity', e, lv: 2, open: false, sub: { kind: SUBTYPE_KIND_NAME[e.sub!.kind], n: kids.length, kids: kids.join(', ') } });
+      }
+    }
   } else {
     const pr = live.filter((r) => r.kind !== 'mn');
     const miss = pr.some((r) => r.miss && !r.noFk);
@@ -335,7 +351,7 @@ export function buildTree(areas: readonly TreeArea[], o: TreeOpts): TreeNode[] {
       while (up[up.length - 1]!.lv >= lv) up.pop();
       const hasKids = (rows[i + 1]?.lv ?? 0) > r.lv;
       const open =
-        r.kind === 'folder' ? (hasKids ? (q ? true : o.isOpen(a.area.id, r.key, folderDef(r, a, o))) : null) : r.kind === 'entity' ? (r.e.ref || !r.e.attrs.length ? null : r.open) : null;
+        r.kind === 'folder' ? (hasKids ? (q ? true : o.isOpen(a.area.id, r.key, folderDef(r, a, o))) : null) : r.kind === 'entity' ? (r.e.ref || r.sub || !r.e.attrs.length ? null : r.open) : null;
       const vis = up.every((p) => p.open);
       if (vis) out.push({ id: idOf(r.key), nid: r.key, area: a.area, data: a.data, row: r, lv, open, parent: up[up.length - 1]!.id, pos: 0, size: 0 });
       up.push({ lv, id: idOf(r.key), open: open === true });
@@ -371,6 +387,8 @@ export function findCount(areas: readonly TreeArea[], q: string, flt: Flt): numb
     if (!data) continue;
     for (const r of treeRows(data, new Set(), { q, flt, areaHit })) {
       // 참조 엔터티는 속성 행이 없다 — 속성 때문에 보인 것은 그 엔터티 하나로 센다
+      // 서브타입 묶음 행은 같은 엔터티를 한 번 더 보인 것 — 세지 않는다
+      if (r.kind === 'entity' && r.sub) continue;
       if (r.kind === 'entity') n += entHit(q, r.e) || (r.e.ref && r.e.attrs.some((x) => attrHit(q, x))) ? 1 : 0;
       else if (r.kind === 'attr') n += hit(q, r.label) || hit(q, r.phys) ? 1 : 0;
       else if (r.kind === 'rel' || r.kind === 'prel') n += !areaHit || relHit(q, r.rel, data) ? 1 : 0;
@@ -534,6 +552,7 @@ export function areaMenu(a: Area, c: AreaCtx): Item[] {
 /** 접근 이름(목업 aria — 묶음은 ‘<이름> <개수>’) */
 export function ariaOf(r: Row): string | undefined {
   if (r.kind === 'area') return `${r.area.name}, ${r.area.version.state === 'review' ? '검토' : r.area.version.state === 'confirmed' ? '확정' : `v${r.area.version.ver}`}`;
+  if (r.kind === 'entity' && r.sub) return `${r.e.name} 서브타입 ${r.sub.kind}`;
   if (r.kind === 'entity') return `${r.e.name}${noPhys(r.e.phys) ? '' : ` ${r.e.phys}`}, ${entStateText(r.e)}`;
   if (r.kind === 'attr') {
     const a = r.e.attrs.find((x) => x.id === r.aid);

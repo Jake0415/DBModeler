@@ -331,10 +331,7 @@ test('[BH-_shell-089] 트리 구성 — 영역 배지 · 다이어그램 · 엔�
   await expandRow(folder(m, '제약조건'));
   await expect(row(m, 'cons', /PK/).first()).toBeVisible();
 });
-test.fixme('[BH-_shell-089] 서브타입 묶음 — 모델 문서(@neodb/model-doc)에 서브타입 칸이 없음(계약 필요)', async ({ browser }) => {
-  const p = await home(browser);
-  await expect(folder(p, '서브타입')).toBeVisible();
-});
+// BH-_shell-089 서브타입 묶음은 T-P5-405(model-doc sub 칸 — T-P5-403)에서 e2e/behaviors/p5-405-model-w2.spec.ts가 덮는다(F-1232 · F-1245 · F-1283 몫).
 test('[BH-_shell-090] 영역 · 묶음 행 클릭 = 펼침 · 접힘, 다시 열어도 기억', async ({ browser }) => {
   const p = await home(browser);
   await folder(p, '관계').click();

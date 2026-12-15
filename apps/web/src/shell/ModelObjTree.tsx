@@ -29,7 +29,7 @@ function firstHint(): boolean {
   }
 }
 
-const FICON: Record<string, IconName> = { vgrp: 'flow', egrp: 'table', fgrp: 'ext', rgrp: 'link', prgrp: 'link', cgrp: 'shield', igrp: 'list', xgrp: 'history', sgrp: 'term', tgrp: 'term', dgrp: 'tag' };
+const FICON: Record<string, IconName> = { vgrp: 'flow', egrp: 'table', fgrp: 'ext', rgrp: 'link', bgrp: 'layers', prgrp: 'link', cgrp: 'shield', igrp: 'list', xgrp: 'history', sgrp: 'term', tgrp: 'term', dgrp: 'tag' };
 const KICON: Partial<Record<Row['kind'], IconName>> = { area: 'area', view: 'flow', entity: 'table', rel: 'link', prel: 'link', cons: 'shield', ix: 'list', trash: 'history', term: 'term', dom: 'tag' };
 /** 묶음 설명(목업 FHELP) */
 const FHELP: Record<string, string> = {
@@ -37,6 +37,7 @@ const FHELP: Record<string, string> = {
   egrp: '데이터를 담는 표(테이블). 펼치면 컬럼(칸)이 보입니다',
   fgrp: '다른 업무 영역의 테이블을 조회 전용으로 가져와 관계만 맺은 것',
   rgrp: '두 테이블이 어떻게 이어지는지(예: 부서 → 사원 소속된다)',
+  bgrp: '하나의 테이블을 종류별로 나눈 구조(예: 정규직 · 계약직)',
   prgrp: '관계마다 FK(다른 테이블을 가리키는 키)가 만들어졌는지',
   cgrp: 'PK(기본키) · FK(참조키) · UK(중복 금지) 규칙',
   igrp: '검색을 빠르게 하는 색인',
@@ -580,6 +581,22 @@ function body(n: TreeNode, P: boolean, mark: (s: string) => ReactNode): { icon: 
         ),
       };
     case 'entity': {
+      // 서브타입 묶음 행(BH-_shell-089 — 목업 app.js 3125): 이름 + ‘<종류> · <하위 수>’, 툴팁 = 하위 이름
+      if (r.sub)
+        return {
+          icon,
+          tone: entStat(r.e),
+          name,
+          title: r.sub.kids,
+          body: (
+            <>
+              <span className="tn1">{mark(r.e.name)}</span>
+              <span className="tmeta">
+                {r.sub.kind} · {r.sub.n}
+              </span>
+            </>
+          ),
+        };
       const e = r.e, bad = entBad(e), ph = noPhys(e.phys) ? '물리명 없음' : e.phys;
       return {
         icon,
