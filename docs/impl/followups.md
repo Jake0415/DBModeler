@@ -1646,3 +1646,5 @@
 | F-1645 | [TP5207-06] e2e/behaviors/p5-207-catalog-links.spec.ts:208 — 운영 원천 우선(C2X-12) · 원천 전환 E2E 없음 | 중간 | FE · QA | P5 G6 전 |
 | F-1646 | [속도] [TP5207-02] BH-settings-154 — 보관 원천이 걸린 시스템 코드 [예약 풀기] 409를 실제 서버 E2E로(지금 모의 409 · verify unit). 원래 심각도 높음(D-167) | 높음 | FE · QA | 209 병합 뒤 · P5 G6 전 |
 | F-1647 | [TP5006-08] e2e/behaviors/p4-g6s5-home.spec.ts:965 — 기존 대기 문서로 단계 평균이 이미 5일 이상이면 흐름에 고정 3일을 넘겨도 통과. 4일 시점 단계 평균을 3 ~ 5일로 맞추고 병목 없음 단언 | 낮음 | FE · QA | P5 G6 전 |
+| F-1648 | [TP5104-10] apps/web/src/pages/import/ImportPage.tsx:276 — 같은 멱등 키 처리 중 409(idempotency_in_progress)를 새 영역 이름 중복으로 표시. 구분해 재시도 안내 + 같은 키 단일 반영 시험 | 중간 | FE | P5 G6 전 |
+| F-1649 | [TP5104-11] e2e/behaviors/p5-104-import-ddl.spec.ts:225 — 서버 403 사유 화면 표시 경로를 실제 서버 E2E로(권한 바뀐 뒤 쓰기 거부) | 중간 | FE · QA | P5 G6 전 |
