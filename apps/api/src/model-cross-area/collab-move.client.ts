@@ -33,7 +33,7 @@ export function collabMovePortFromEnv(db: Db, env: NodeJS.ProcessEnv = process.e
     if (signal.aborted) return { kind: 'unknown', why: 'timeout' };
     if (res.status !== 200) {
       const failure = parseBatchFailure(body);
-      if (res.status >= 500 && failure?.code !== 'audit_failed') return { kind: 'unknown', why: 'unavailable' };
+      if (res.status === 503 || (res.status >= 500 && failure?.code !== 'audit_failed')) return { kind: 'unknown', why: 'unavailable' };
       return { kind: 'failed', status: res.status, failure };
     }
     if (!body || typeof body !== 'object' || !('out' in body) || !('in' in body) || !('entityId' in body)) return { kind: 'unknown', why: 'malformed' };

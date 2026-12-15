@@ -12,7 +12,7 @@ import {
   ALL_VIEW, SCHEMA_VER, addEntity, addRelation, applyAutoLayout, createDoc, docName, entitiesMap, importRefCopies, isLive, movePath, relationsMap, setPositions,
   type RefSource,
 } from '@neodb/model-doc';
-import { moveInKind, moveRevertKind } from '../../src/batch/kinds/move.js';
+import { moveFollowKind, moveInKind, moveRevertKind } from '../../src/batch/kinds/move.js';
 import { BatchError, type BatchKindHandler } from '../../src/batch/types.js';
 import { startCollab, type CollabServer } from '../../src/server.js';
 import { TestClient, waitFor } from './client.js';
@@ -124,8 +124,8 @@ describe('통합: 엔터티 영역 이동 · 참조 가져오기 · 자동 배�
       } finally { vi.unstubAllEnvs(); }
     });
     afterAll(async () => { await api?.close(); });
-    const submit = (src: string, tgt: string, key: string) => api.call('POST', `/api/v1/areas/${src}/entities/e-cust/move`, {
-      cookie: w.tok.mod, body: { to: tgt, baseSeq: 0 }, headers: { 'idempotency-key': key },
+    const submit = (src: string, tgt: string, key: string, baseSeq = 0) => api.call('POST', `/api/v1/areas/${src}/entities/e-cust/move`, {
+      cookie: w.tok.mod, body: { to: tgt, baseSeq }, headers: { 'idempotency-key': key },
     });
     const batches = (src: string, tgt: string) => w.sql<{ id: string; request_key: string }>(
       "select id, request_key from model.change_batches where kind = 'move' and area_id = any($1::uuid[]) order by request_key", [[src, tgt]]);
@@ -162,24 +162,104 @@ describe('통합: 엔터티 영역 이동 · 참조 가져오기 · 자동 배�
       expect(await batches(src, tgt)).toEqual(stored);
     });
 
+    async function reference(src: string, name: string, id = 'copy') {
+      const areaId = await w.newArea('HR', name);
+      const doc = createDoc({ systemCode: 'HR', area: areaId, ver: 1 });
+      addEntity(doc, { id, name: '고객', phys: 'TB_CUST', ref: { area: src, id: 'e-cust', ver: 1 } });
+      await seed(areaId, doc);
+      doc.destroy();
+      return { areaId, name };
+    }
+
+    it('[ERD-06][TP5103-12] A→B 참조 반영 중 B→C를 요청하면 제3영역이 C까지 따라간다', async () => {
+      const { src, tgt } = await pair();
+      const final = await w.newArea('HR', '연쇄 이동 대상');
+      const ref = await reference(src, '연쇄 이동 참조');
+      const client = await open(ref.areaId);
+      let release!: () => void;
+      const hold = new Promise<void>((resolve) => { release = resolve; });
+      const follow = vi.spyOn(moveFollowKind, 'businessTx').mockImplementationOnce(() => hold);
+      const first = submit(src, tgt, `chain1-${src}`);
+      let second;
+      try {
+        await waitFor(() => follow.mock.calls.length === 1, 5000, '첫 이동 참조 저장 중');
+        second = submit(tgt, final, `chain2-${src}`, 1);
+        // 독립 시험 DB에서 두 번째 요청이 첫 트랜잭션의 잠금을 기다릴 때까지 겹친다.
+        await vi.waitFor(async () => expect(await count('pg_locks', 'not granted', [])).toBeGreaterThan(0), { timeout: 5000 });
+      } finally { release(); follow.mockRestore(); }
+      const [ab, bc] = await Promise.all([first, second]);
+      for (const result of [ab, bc]) {
+        expect(result.status, JSON.stringify(result.body)).toBe(200);
+        expect(result.body).toMatchObject({ refsFollowed: [ref], refsLater: [] });
+      }
+      await waitFor(() => (entitiesMap(client.doc).get('copy')?.get('ref') as { area?: string })?.area === final, 3000, 'C를 가리킴');
+      expect(entitiesMap(client.doc).get('copy')!.get('ref')).toMatchObject({ area: final, id: bc.body.newEntityId });
+    });
+
+    it('[ERD-06][TP5103-12] C도 A의 참조이고 C를 먼저 잠그는 B→C가 겹쳐도 참조를 미루지 않고 C에서 실체로 바꾼다', async () => {
+      const { src, tgt } = await pair();
+      const other = await reference(src, '연쇄 이동 승격', 'e-cust');
+      const [c, b] = [tgt, other.areaId].sort() as [string, string];
+      const client = await open(c);
+      const gate = Promise.withResolvers<void>();
+      const insert = vi.spyOn(latchedIn, 'businessTx').mockImplementationOnce(() => gate.promise);
+      const first = submit(src, b, `promote1-${src}`);
+      let second;
+      try {
+        await waitFor(() => insert.mock.calls.length === 1, 5000, 'B에 저장 중');
+        second = submit(b, c, `promote2-${src}`, 1);
+        await vi.waitFor(async () => expect(await count('pg_locks', 'not granted', [])).toBeGreaterThan(0), { timeout: 5000 });
+      } finally { gate.resolve(); insert.mockRestore(); }
+      const [ab, bc] = await Promise.all([first, second]);
+      expect([ab.status, bc.status]).toEqual([200, 200]);
+      expect(ab.body).toMatchObject({ refsFollowed: [{ areaId: c }], refsLater: [] });
+      expect(bc.body).toMatchObject({ newEntityId: 'e-cust', refsFollowed: [], refsLater: [] });
+      await waitFor(() => entitiesMap(client.doc).get('e-cust')?.get('ref') === undefined, 3000, 'C에서 실체로 승격');
+      expect(isLive(entitiesMap(client.doc).get('e-cust'))).toBe(true);
+    });
+
+    it('[ERD-06][TP5103-13] 참조 결과 감사 실패는 세 문서를 복원하고 같은 키 재시도도 500 SERVER_AUDIT_FAILED', async () => {
+      const { src, tgt } = await pair();
+      const ref = await reference(src, '감사 실패 참조');
+      const a = await open(src), b = await open(tgt), c = await open(ref.areaId);
+      const key = `audit-${src}`;
+      await w.sql(`create function audit.fail_move_refs() returns trigger language plpgsql as $$
+        begin if new.after->>'move' = 'refs' then raise exception '참조 결과 감사 실패'; end if; return new; end $$;
+        create trigger fail_move_refs before insert on audit.events for each row execute function audit.fail_move_refs()`);
+      try {
+        const first = await submit(src, tgt, key);
+        expect([first.status, first.body.code]).toEqual([500, 'SERVER_AUDIT_FAILED']);
+      } finally { await w.sql('drop trigger fail_move_refs on audit.events; drop function audit.fail_move_refs()'); }
+      const stored = await batches(src, tgt);
+      expect(stored.map((r) => r.request_key.split(':').at(-1))).toEqual(['out', 'revert']);
+      const retry = await submit(src, tgt, key);
+      expect([retry.status, retry.body.code]).toEqual([500, 'SERVER_AUDIT_FAILED']);
+      expect(await batches(src, tgt)).toEqual(stored);
+      expect(await batches(tgt, ref.areaId)).toEqual([]);
+      expect([await lastSeq(tgt), await lastSeq(ref.areaId)]).toEqual([0, 0]);
+      await waitFor(() => a.of('batch').length === 2, 3000, '원본 되돌림');
+      expect(isLive(entitiesMap(a.doc).get('e-cust'))).toBe(true);
+      expect(isLive(relationsMap(a.doc).get('r-co'))).toBe(true);
+      expect(entitiesMap(b.doc).get('e-cust')!.get('ref')).toMatchObject({ area: src, id: 'e-cust' });
+      expect(entitiesMap(c.doc).get('copy')!.get('ref')).toMatchObject({ area: src, id: 'e-cust' });
+    });
+
     it('[ERD-06][D-163] 제3영역의 참조는 즉시 따라가고 반영 실패는 다음으로 남는다. 응답 유실 뒤에도 같은 결과와 묶음을 유지한다', async () => {
       const { src, tgt } = await pair();
-      async function reference(name: string) {
-        const areaId = await w.newArea('HR', name);
-        const doc = createDoc({ systemCode: 'HR', area: areaId, ver: 1 });
-        addEntity(doc, { id: 'copy', name: '고객', phys: 'TB_CUST', ref: { area: src, id: 'e-cust', ver: 1 } });
-        await seed(areaId, doc);
-        doc.destroy();
-        return { areaId, name };
-      }
-      const followed = await reference('따라갈 참조'), deferred = await reference('반영 도중 고정할 참조');
-      const completed = await reference('반영 도중 작업 완료할 참조');
+      const followed = await reference(src, '따라갈 참조'), deferred = await reference(src, '반영 도중 고정할 참조');
+      const completed = await reference(src, '반영 도중 작업 완료할 참조');
+      const unavailable = await reference(src, '적재 실패할 참조');
       const a = await open(followed.areaId), b = await open(deferred.areaId);
       const key = `follow-${src}`;
       beforeIn = async () => {
         await freeze(deferred.areaId, `hold-${src}`);
         await w.sql("update model.model_versions set work_st = 'done', work_rev = work_rev + 1, work_start_at = now(), work_done_at = now(), work_done_by = 'mod' where area_id = $1", [completed.areaId]);
       };
+      const connect = srv.hocuspocus.openDirectConnection.bind(srv.hocuspocus);
+      const load = vi.spyOn(srv.hocuspocus, 'openDirectConnection').mockImplementation(async (name, ctx) => {
+        if (name === docName(unavailable.areaId, 1)) throw new Error('참조 문서 적재 실패');
+        return connect(name, ctx);
+      });
       const send = fetch;
       const lost = vi.spyOn(globalThis, 'fetch').mockImplementationOnce(async (...args) => {
         const committed = await send(...args);
@@ -190,7 +270,7 @@ describe('통합: 엔터티 영역 이동 · 참조 가져오기 · 자동 배�
       try {
         const first = await submit(src, tgt, key);
         expect([first.status, first.body.detail]).toEqual([409, { reason: 'collab_unavailable' }]);
-      } finally { lost.mockRestore(); beforeIn = null; }
+      } finally { lost.mockRestore(); load.mockRestore(); beforeIn = null; }
       const main = await batches(src, tgt), refs = await batches(followed.areaId, deferred.areaId);
       expect(main).toHaveLength(2);
       expect(main.map((r) => r.request_key.split(':').at(-1))).toEqual(['in', 'out']);
@@ -207,12 +287,28 @@ describe('통합: 엔터티 영역 이동 · 참조 가져오기 · 자동 배�
       expect(retry.status, JSON.stringify(retry.body)).toBe(200);
       expect(retry.body).toMatchObject({ newEntityId: 'e-cust', refsFollowed: [followed],
         batches: { source: main[1]!.id, target: main[0]!.id } });
-      expect(retry.body.refsLater).toHaveLength(2);
-      expect(retry.body.refsLater).toEqual(expect.arrayContaining([deferred, completed]));
+      expect(retry.body.refsLater).toHaveLength(3);
+      expect(retry.body.refsLater).toEqual(expect.arrayContaining([deferred, completed, unavailable]));
+      expect(await lastSeq(unavailable.areaId)).toBe(0);
       expect(await batches(completed.areaId, deferred.areaId)).toEqual([]);
       expect(await batches(src, tgt)).toEqual(main);
       expect(await batches(followed.areaId, deferred.areaId)).toEqual(refs);
       expect(entitiesMap(b.doc).get('copy')!.get('ref')).toMatchObject({ area: src });
+    });
+
+    it('[ERD-06][TP5103-15] 두 참조 중 쓰기 차례를 얻지 못한 영역만 미루고 이동과 나머지 참조를 커밋한다', async () => {
+      const { src, tgt } = await pair();
+      const followed = await reference(src, '반영할 참조'), deferred = await reference(src, '쓰기 대기 참조');
+      const a = await open(followed.areaId), b = await open(deferred.areaId);
+      const release = await srv.ctls.get(docName(deferred.areaId, 1))!.batchBegin(Date.now() + 8000);
+      try {
+        const result = await submit(src, tgt, `busy-${src}`);
+        expect(result.status, JSON.stringify(result.body)).toBe(200);
+        expect(result.body).toMatchObject({ refsFollowed: [followed], refsLater: [deferred] });
+        expect([await lastSeq(src), await lastSeq(tgt), await lastSeq(followed.areaId), await lastSeq(deferred.areaId)]).toEqual([1, 1, 1, 0]);
+        await waitFor(() => (entitiesMap(a.doc).get('copy')?.get('ref') as { area?: string })?.area === tgt, 3000, '참조 반영');
+        expect(entitiesMap(b.doc).get('copy')!.get('ref')).toMatchObject({ area: src, id: 'e-cust' });
+      } finally { release(); }
     });
 
     it('[ERD-06][D-163] 대상 423 뒤 고정을 풀어도 같은 키는 처음 실패를 돌려주고 묶음을 추가하지 않는다', async () => {
