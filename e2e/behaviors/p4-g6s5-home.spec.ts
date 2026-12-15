@@ -15,6 +15,10 @@ import { apiLogin, ok, pageAs, requestDict } from '../fixtures/p3cov-data';
 import { testPassword } from '../fixtures/dict-data';
 import { resetScenarioBeforeAll } from '../fixtures/scenario-db';
 import { offRules } from '../../packages/rules/src/policy';
+import { addEntity, transactAtomic } from '../../packages/model-doc/src/index';
+import { approveAll } from '../fixtures/dict-batch-data';
+import { CollabClient, sidOf, stopCollab, waitUntil, type CollabHandle } from '../scenarios/collab-server';
+import { collabEnvProblem, startFixedCollab } from '../scenarios/support';
 import type { PolicyBody } from '../../packages/domain/src/policy';
 
 test.use({ trace: 'off', screenshot: 'off', video: 'off', viewport: { width: 1920, height: 1080 } });
@@ -684,13 +688,176 @@ test.describe('홈 섹션(T-P4-G6S8)', () => {
   });
 });
 
-// ---- 기존 API로 만들 수 없는 행: 단언을 약하게 남기지 않고 fixme(사유) — P5에서 API가 생기면 기대(목업 줄)대로 채운다 ----
-const FIXME: ReadonlyArray<[string, string]> = [
-  ['[BH-home-012] DA — 재검사 실패 이력이 있는 진행 중 문서 → ‘재검사 실패 · 신청자 보완’ N건 · ‘실패’ · 첫 문서 링크', 'approvalsList(요약)에 결재 이력 · 재검사 실패 표시가 없다(문서마다 approvalsGet을 부를 수 없음) — 목업 home.html 107줄'],
-  ['[BH-home-021] 모델러 — 작업 중 영역의 끝나지 않은 연결 신청 → ‘확정 전 완료할 연결 신청’ N건 · 첫 신청 번호 링크', '작업 중 영역의 끝나지 않은 연결 신청(엔터티 · 속성의 reqDoc) 목록을 주는 API가 없다 — 목업 home.html 122 ~ 123줄'],
-  ['[BH-home-026] 업무 영역 다음 행동 — 검토 중 문서 링크 · [다음 버전 시작] · [모델 엑셀 가져오기] · [모델 시작] · [표준 맞추기] · ‘{번호} 완료 후 확정’ · [확정 신청]', '‘{번호} 완료 후 확정’에 쓸 영역의 끝나지 않은 연결 신청 API가 없다(나머지 분기는 구현 · 023 · 052 시험) — 목업 home.html 138 ~ 142줄'],
-  ['[BH-home-040] 막힘 사유 — 유형별 상위 5개 · 실제 문구와 문서 번호 링크(최대 3) · 하위 목록 · ‘외 N건 — 결재함에서 보기’', 'approvalsGetStats reasons가 묶음 문구 · 건수만 준다(실제 문구 · 문서 번호 목록 없음) — 목업 home.html 182 ~ 186줄'],
-];
-test.describe('홈 — API 없는 행(fixme)', () => {
-  for (const [title, why] of FIXME) test.fixme(`${title} — API 없음 — P5: ${why}`, () => {});
+// ---- 홈 집계(homeGetSummary — T-P5-002)로 채운 행(T-P5-006): 예전 fixme 012 · 021 · 026 · 040 ----
+type Summary = {
+  recheckFail: { n: number; first: string | null } | null;
+  linkPending: { n: number; first: string | null } | null;
+  blocks: Array<{ kind: string; n: number; texts: Array<{ text: string; docs: string[]; more: number }> }> | null;
+  areas: Array<{ id: string; name: string; next: { kind: string; docId: string | null; docIds?: string[] } }>;
+};
+const summaryOf = async (c: APIRequestContext) => ok<Summary>(await c.get('/api/v1/home/summary'), '홈 집계');
+
+test.describe('홈 집계 행(T-P5-006)', () => {
+  test('[BH-home-012] DA — 재검사 실패 이력이 있는 진행 중 문서 → ‘재검사 실패 · 신청자 보완’ N건 · ‘실패’ · 첫 문서 링크(목업 home.html 102줄)', async ({ browser, baseURL }) => {
+    // 같은 영문약어를 쓰는 두 신청 — 먼저 것이 반영된 뒤 뒤 것을 DA가 승인하면 반영 직전 재검사에서 막혀 ‘재검사 실패’ 이력이 남고 문서는 DA 단계 그대로(approvals-g6b11 failingDoc과 같은 방법)
+    const abbr = `RF${RUN}`;
+    const first = await requestDict(baseURL!, `홈재검사 먼저 ${RUN}`, [{ key: 'k1', kind: 'word', op: 'add', name: `홈재검사가${RUN}`, abbr, after: { eng: `${abbr} One` } }], 'none', 'tmodin');
+    const late = await requestDict(baseURL!, `홈재검사 뒤 ${RUN}`, [{ key: 'k1', kind: 'word', op: 'add', name: `홈재검사나${RUN}`, abbr, after: { eng: `${abbr} Two` } }], 'none');
+    await approveAll(baseURL!, first.id);
+    const da = await api(baseURL!, 'tda');
+    const cur = await ok<{ rev: number }>(await da.get(`/api/v1/approvals/${late.id}`), '뒤 문서');
+    await da.post(`/api/v1/approvals/${late.id}/approve`, { headers: { 'if-match': String(cur.rev) }, data: { why: 'G6S5 재검사' }, timeout: 120_000 });
+    const after = await ok<{ step: string }>(await da.get(`/api/v1/approvals/${late.id}`), '뒤 문서 다시');
+    expect(after.step, '재검사 실패 — 반영하지 않고 DA 단계 그대로').toBe('da');
+    const s = await summaryOf(da);
+    expect(s.recheckFail, '전제 — DA 집계에 재검사 실패').not.toBeNull();
+    expect(s.recheckFail!.n).toBeGreaterThanOrEqual(1);
+    expect(s.recheckFail!.first).not.toBeNull();
+
+    const p = await page(browser, baseURL!, 'tda');
+    await openHome(p);
+    expect(await cells(p, '재검사 실패 · 신청자 보완')).toEqual(['재검사 실패 · 신청자 보완', String(s.recheckFail!.n), '—', '실패', s.recheckFail!.first!]);
+    await expect(todo(p, '재검사 실패 · 신청자 보완').locator('.badge.b-danger')).toHaveText('실패');
+    await expect(todo(p, '재검사 실패 · 신청자 보완').getByRole('link', { name: s.recheckFail!.first! })).toHaveAttribute('href', `/approvals?doc=${encodeURIComponent(s.recheckFail!.first!)}`);
+    // 모델러는 이 줄이 없다(DA만 — 서버도 null)
+    const mod = await api(baseURL!, 'tmod');
+    expect((await summaryOf(mod)).recheckFail).toBeNull();
+  });
+
+  test('[BH-home-040] 막힘 사유 — 유형별 문서 수 순 상위 5 · 글이 하나면 실제 문구 · N건 · 문서 번호 링크, 여럿이면 하위 목록(글 · 문서, 최대 3) · ‘외 N건 — 결재함에서 보기’(목업 home.html 188 ~ 196줄)', async ({ browser, baseURL }) => {
+    // 고유한 반려 사유 하나(실제 문구 · 그 문서) — 012의 재검사 실패 이력도 함께 집계된다
+    const why = `홈막힘사유${RUN} 영문약어가 표준과 다름`;
+    const rej = await requestDict(baseURL!, `홈막힘 ${RUN}`, [{ key: 'k1', kind: 'word', op: 'add', name: `홈막힘${RUN}`, abbr: `BK${RUN}` }], 'none');
+    const da = await api(baseURL!, 'tda');
+    const cur = await ok<{ rev: number }>(await da.get(`/api/v1/approvals/${rej.id}`), '반려할 문서');
+    await ok(await da.post(`/api/v1/approvals/${rej.id}/reject`, { headers: { 'if-match': String(cur.rev), ...key() }, data: { why } }), '반려');
+    const s = await summaryOf(da);
+    const top = [...s.blocks!].sort((a, b) => b.n - a.n).slice(0, 5);
+    expect(top.some((b) => b.texts.some((t) => t.text === why)), '전제 — 상위 5 안에 이 반려 사유').toBe(true);
+
+    const p = await page(browser, baseURL!, 'tda');
+    await openHome(p);
+    const block = sec(p, '막힘 사유');
+    const li = block.locator('ol.reasons > li');
+    await expect(li).toHaveCount(top.length);
+    // 줄마다 — 글 하나면 실제 문구, 여럿이면 유형 · 문서 수
+    for (const [i, b] of top.entries()) {
+      const head = b.texts.length === 1 ? b.texts[0]!.text : b.kind;
+      await expect(li.nth(i)).toContainText(`${head} ${b.n}건`);
+      if (b.texts.length === 1) {
+        await expect(li.nth(i).locator('a.mono')).toHaveText(b.texts[0]!.docs.slice(0, 3));
+      } else {
+        const inst = b.texts.flatMap((t) => t.docs.map((d) => `${t.text} ${d}`));
+        const total = b.texts.reduce((n, t) => n + t.docs.length + t.more, 0);
+        const sub = li.nth(i).locator('ul.rx > li');
+        await expect(sub).toHaveText([...inst.slice(0, 3), ...(total > 3 ? [`외 ${total - 3}건 — 결재함에서 보기`] : [])]);
+        if (total > 3) await expect(sub.last().getByRole('link')).toHaveAttribute('href', '/approvals?box=all');
+      }
+    }
+    const mine = li.filter({ hasText: why });
+    await expect(mine).toHaveText(`${why} 1건 ${rej.id}`);
+    await expect(mine.getByRole('link', { name: rej.id })).toHaveAttribute('href', `/approvals?doc=${encodeURIComponent(rej.id)}`);
+    await expect(block.locator('.sec-h').getByRole('link', { name: '검수 기준' })).toHaveAttribute('href', '/rules');
+  });
+
+  test.describe('연결 신청(공동 편집으로 속성에 신청 문서를 잇는다)', () => {
+    let collab: CollabHandle | null = null;
+    let judge: ChildProcess | null = null;
+    test.beforeAll('collab · 표준 판정 worker', async () => {
+      test.setTimeout(240_000);
+      const problem = collabEnvProblem();
+      expect(problem, problem ?? '').toBeNull();
+      collab = await startFixedCollab();
+      // 표준 판정(judge · 투영)은 worker가 만든다 — webServer에는 worker가 없어 띄운다(model-g6b05와 같은 방식). 정리는 파일 끝 beforeRestore(stopAllWorkers)
+      // BH-home-020이 끝에서 stopAllWorkers로 자기 worker를 끄며 closing을 켜 둔다 — 파일 정리(beforeRestore)가 아직 시작되지 않았으니 다시 연다
+      closing = false;
+      judge = await startImportWorker(undefined, track, isClosing);
+    });
+    test.afterAll(async () => {
+      const h = collab;
+      collab = null;
+      await stopCollab(h);
+      if (judge) await stopImportWorkerAndWait(judge).catch(() => undefined);
+      if (judge) spawned.delete(judge);
+      judge = null;
+    });
+
+    test('[BH-home-021][BH-home-026] 모델러 — 작업 중 영역의 끝나지 않은 연결 신청 → 할 일 ‘확정 전 완료할 연결 신청’ N건 · 첫 신청 번호 링크 · 업무 영역 다음 행동 ‘{번호} 완료 후 확정’(목업 home.html 119 · 146줄)', async ({ browser, baseURL }) => {
+      const adm = await api(baseURL!, 'tadm');
+      const mod = await api(baseURL!, 'tmod');
+      const name = `홈연결영역${RUN}`;
+      const a = (await ok<{ id: string }>(await adm.post(`/api/v1/systems/${SYS}/areas`, { headers: key(), data: { name } }), '영역')).id;
+      // tmod 단어 · 용어 · 엔터티 용어 신청(진행 중) — 테이블 · 속성이 이 문서에 연결된다(model-g6b05 연결 시험과 같은 모양 · 연결 판정은 문서에 같은 이름 항목이 있어야 한다)
+      const w = `홈연${RUN.slice(0, 3)}`;
+      const ent = `${w}정보`;
+      const send = (entAbbr: string) =>
+        mod.post('/api/v1/approvals', {
+          headers: key(),
+          data: {
+            type: 'dict', basket: `G6S5-${randomUUID()}`, title: `홈연결 신청 ${RUN}`, why: 'T-P5-006 연결 신청 시험',
+            items: [
+              { key: 'k1', kind: 'word', op: 'add', name: w, abbr: `LK${RUN}`, after: { eng: `link ${RUN}` } },
+              { key: 'k2', kind: 'term', op: 'add', name: `고객${w}`, abbr: `CUST_LK${RUN}`, dom: '명V100', parts: ['고객', w] },
+              { key: 'k3', kind: 'entity-term', op: 'add', name: ent, abbr: entAbbr, parts: [w, '정보'], after: { description: `${ent} 시험용 엔터티 용어` } },
+            ],
+          },
+        });
+      let mk = await send(`LK${RUN}_INFO`);
+      // 엔터티 접미 단어 약어 규칙은 서버 신청 검사가 알려 준다 — ‘단어 약어 조합 <약어>여야 함’이면 그 약어로 한 번 더(model-g6b02 requestEntityTerm과 같은 준비)
+      let entAbbr = `LK${RUN}_INFO`;
+      if (mk.status() === 400) {
+        const m = /단어 약어 조합 ([A-Z0-9_]+)여야 함/.exec(await mk.text());
+        if (m) mk = await send((entAbbr = m[1]!));
+      }
+      expect(mk.status(), `연결 신청 — ${await mk.text()}`).toBe(201);
+      const doc = (await mk.json()) as { id: string };
+      const p = await page(browser, baseURL!, 'tmod');
+      const vers = await ok<{ items: Array<{ ver: number; state: string }> }>(await mod.get(`/api/v1/areas/${a}/versions`), '버전');
+      const ver = vers.items.find((x) => x.state === 'edit')!.ver;
+      const ws = await CollabClient.open({ url: collab!.url, name: `model:${a}:${ver}`, sid: await sidOf(p.context()) });
+      try {
+        const before = ws.acked;
+        transactAtomic(ws.doc, (d) => {
+          // 엔터티 용어 신청 중인 테이블(물리명 없음 + reqDoc — model-g6b05 E.req) · 공통표준 용어에 연결한 속성(시드 사전 — 부서번호 T-C04594 · 부서명 T-C04592,
+          // approvals-g6b11-b STD와 같은 모양) + 신청 중 용어로 연결된 속성 — 미준수 0이고 연결 신청만 남는다
+          addEntity(d, {
+            name: ent, phys: entAbbr, desc: '홈 연결 신청 시험 테이블', reqDoc: doc.id,
+            attrs: [
+              { name: '부서번호', phys: 'DEPT_NO', type: 'VARCHAR2', len: 10, pk: true, nn: true, desc: '부서번호 설명', term: 'T-C04594', dom: '번호V10', s: 'ok' },
+              { name: '부서명', phys: 'DEPT_NM', type: 'VARCHAR2', len: 200, desc: '부서명 설명', term: 'T-C04592', dom: '명V200', s: 'ok' },
+              { name: `고객${w}`, phys: `CUST_LK${RUN}`, type: 'VARCHAR2', len: 100, desc: '신청 중 용어로 연결된 속성', dom: '명V100', s: 'req', reqDoc: doc.id },
+            ],
+          });
+        });
+        await waitUntil(() => ws.acked > before || ws.of('reject').length > 0, 20_000, '공동 편집 저장 ACK');
+        expect(ws.of('reject').map((x) => x.reason), '공동 편집 쓰기 거부 없음').toEqual([]);
+      } finally {
+        ws.destroy();
+      }
+      // 전제 — 서버 집계: 이 영역은 연결 신청 대기(미준수 0 · 엔터티 있음), 모델러 연결 신청 수
+      let s = await summaryOf(mod);
+      const why = async () => {
+        const al = (await (await mod.get(`/api/v1/areas/${a}/versions/${ver}/std-align`)).json()) as { items?: Array<{ kind: string; name: string; st: string; actions?: string[]; rule?: string }> };
+        return `준수(작업본): ${(await (await mod.get(`/api/v1/areas/${a}/compliance?basis=work&entities=true`)).text()).slice(0, 300)}\n표준 맞추기: ${JSON.stringify((al.items ?? []).map((x) => [x.kind, x.name, x.st, x.rule, x.actions]))}`;
+      };
+      await expect.poll(async () => (s = await summaryOf(mod)).areas.find((x) => x.id === a)?.next.kind, { timeout: 60_000, message: '전제 — 연결 신청 대기(미준수 0)' }).toBe('linkWait').catch(async (e: Error) => {
+        throw new Error(`${e.message}\n${await why()}`);
+      });
+      expect(s.areas.find((x) => x.id === a)!.next.docIds).toEqual([doc.id]);
+      expect(s.linkPending!.n).toBeGreaterThanOrEqual(1);
+
+      await openHome(p);
+      // 021 — 할 일 줄(가장 오래 없음 ‘—’ · 상태 없음 ‘—’ · 첫 신청 번호 링크)
+      expect(await cells(p, '확정 전 완료할 연결 신청')).toEqual(['확정 전 완료할 연결 신청', String(s.linkPending!.n), '—', '—', s.linkPending!.first!]);
+      await expect(todo(p, '확정 전 완료할 연결 신청').getByRole('link', { name: s.linkPending!.first! })).toHaveAttribute('href', `/approvals?doc=${encodeURIComponent(s.linkPending!.first!)}`);
+      // 026 — 업무 영역 다음 행동: 링크 없는 흐린 ‘{번호} 완료 후 확정’(확정 신청 대신)
+      const row = p.locator('#areas tbody tr').filter({ has: p.locator('td:first-child', { hasText: name }) });
+      const last = row.locator('td').last();
+      await expect(last).toHaveText(`${doc.id} 완료 후 확정`);
+      await expect(last.locator('.muted')).toHaveText(`${doc.id} 완료 후 확정`);
+      await expect(last.getByRole('link')).toHaveCount(0);
+      // DA에게는 할 일 줄이 없다(모델러만 — 서버도 null)
+      expect((await summaryOf(await api(baseURL!, 'tda'))).linkPending).toBeNull();
+    });
+  });
 });

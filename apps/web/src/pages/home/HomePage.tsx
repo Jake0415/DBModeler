@@ -8,8 +8,9 @@
  * - 값을 읽지 못한 행은 그리지 않고, 그때는 ‘처리할 일이 없습니다’로 접지 않는다(거짓 ‘없음’ 금지). 사람이 친 이름 · 제목은 글자로만(R-01).
  * 권한 영향: 부를 값은 canNow로 정한다 — 관리 변경 요청은 admin.confirm · users, 사용자 · 결재 공백은 users, 집계는 appr.da · appr.final · settings.
  */
-import { useState, type ReactNode } from 'react';
-import { Link } from 'react-router';
+import { useEffect, useState, type ReactNode } from 'react';
+import { Link, useLocation, useNavigate } from 'react-router';
+import { readTree } from '../../shell/treeStore';
 import { useApprToday, useMeData, useToday } from '../../context';
 import { canNow } from '../../session/access';
 import { Icon } from '../../shell/icons';
@@ -25,7 +26,7 @@ import { headBadge } from '../std-common/edition';
 import { SLA_DAYS } from '../approvals/apprRules';
 import { homeDate, homeLayout, leadOf, type SectionId } from './layout';
 import { apprRows, flowBars, mineSplit, splitTodo, todoRows, urgentOf, type OrgLateDoc, type TodoInput, type TodoRow } from './todo';
-import { areaRow, lastChangeDays, ledgerRows, monthCount, myCands, weekBars, weeksFrom, type AreaComp, type AreaRow, type LedgerRow } from './sections';
+import { areaRow, blockItems, lastChangeDays, recentStartPath, ledgerRows, monthCount, myCands, weekBars, weeksFrom, type AreaComp, type AreaRow, type LedgerRow } from './sections';
 import {
   gapSystems,
   useAllCands,
@@ -36,6 +37,7 @@ import {
   useDictCount,
   useGoal,
   useHeadEditions,
+  useHomeSummary,
   useMyAdminRequests,
   useRulesVer,
   useSystemsAreas,
@@ -43,6 +45,8 @@ import {
 } from './useHome';
 
 export const NOT_YET = '아직 연결되지 않았습니다';
+/** 사전 변경 이력이 상한(1만 건)을 넘어 일부만 셈(F-1526) */
+export const PARTIAL_CHANGES = '변경 이력이 많아 최근 1만 건까지만 셌습니다 — 막대 · 이번 달 건수는 일부입니다.';
 /** 값을 읽지 못한 할 일이 있을 때 — 접지 않고 한 줄로 알린다 */
 export const TODO_FAIL = '할 일 일부를 불러오지 못했습니다. 화면을 새로 고치세요';
 const guideKey = (id: string) => `dbm-home-buildguide-${id}`;
@@ -203,7 +207,7 @@ function BuildGuide({ onClose }: { onClose: () => void }) {
 
 const areaQ = (id: string) => `area=${encodeURIComponent(id)}`;
 
-/** 업무 영역 다음 행동(목업 home.html 138 ~ 142줄) — ‘{번호} 완료 후 확정’은 연결 신청 API가 없어 그리지 않는다(BH-home-026 · P5) */
+/** 업무 영역 다음 행동(목업 home.html 138 ~ 146줄) — ‘{번호} 완료 후 확정’은 홈 집계 linkWait(BH-home-026 · T-P5-006) */
 function NextCell({ a }: { a: AreaRow }) {
   const n = a.next;
   switch (n.k) {
@@ -227,6 +231,8 @@ function NextCell({ a }: { a: AreaRow }) {
       );
     case 'std':
       return <Link to={`/standardize?${areaQ(a.id)}&f=todo`}>표준 맞추기</Link>;
+    case 'wait':
+      return <span className="muted">{n.text}</span>;
     case 'confirm':
       return <Link to={`/model?${areaQ(a.id)}`}>확정 신청</Link>;
   }
@@ -356,6 +362,13 @@ const val = <T,>(q: { data?: T; isError: boolean }): T | undefined => (q.isError
 export function HomePage() {
   const me = useMeData();
   const today = useToday();
+  // F-1471 — SSO 시작 화면 ‘최근 업무 영역’: 사람을 안 지금 그 사람의 마지막 영역으로
+  const loc = useLocation();
+  const nav = useNavigate();
+  const recentGo = recentStartPath(loc.search, readTree(me.id).area);
+  useEffect(() => {
+    if (recentGo) void nav(recentGo, { replace: true });
+  }, [recentGo, nav]);
   // 결재 머문 일 · 기한 · 흐름 평균만 KST 날짜(기관 집계와 같은 경계) — 권한 · 사용 기한은 공용 오늘(TP4107-R05)
   const apprDay = useApprToday();
   const toast = useToast();
@@ -394,6 +407,9 @@ export function HomePage() {
   })();
   const changes = useDictChanges(chFrom, showStats && can('dict.view'));
   const cands = useAllCands(has('modeler') && can('dict.view'));
+  // 홈 집계 — 재검사 실패(DA) · 연결 신청 대기 · 영역 linkWait(모델러 · 업무 영역) · 막힘 사유(결재 흐름 배치)에 쓴다(T-P5-006)
+  const summary = useHomeSummary(has('da') || has('modeler') || (showStats && me.roles.length > 0) || can('model.view'));
+  const sum = val(summary);
 
   const st = val(stats);
   const allList = val(allDocs)?.items;
@@ -407,8 +423,9 @@ export function HomePage() {
   const rctx = rulesCtxFor(actor, today);
   const allAreas = saData?.flatMap((x) => x.areas.filter((a) => !a.off).map((area) => ({ area, system: x.system })));
   const shownAreas = allAreas && (lead === 'modeler' ? allAreas.filter((x) => inScope(me, x.system.code)) : allAreas);
+  // 준수율은 화면에 보이는 영역만(F-1525 — 모델러 배치는 담당 시스템 영역만 보이고 현황 합계도 없다)
   const comps = useAreaComps(
-    allAreas?.map((x) => x.area),
+    shownAreas?.map((x) => x.area),
     can('model.view'),
   );
   const compMap = val(comps);
@@ -418,15 +435,18 @@ export function HomePage() {
     const v = compMap?.get(id);
     return v === 'fail' ? { comp: null, compFail: true } : { comp: v ?? null, compFail: false };
   };
+  // 집계 업무 영역 중 연결 신청 대기(linkWait) — 영역 id → 볼 수 있는 신청 번호(BH-home-026)
+  const linkWaitOf = new Map((sum?.areas ?? []).filter((a) => a.next.kind === 'linkWait').map((a) => [a.id, a.next.docIds ?? []] as const));
   const areaRows =
     shownAreas && compMap
       ? shownAreas.map((x) =>
-          areaRow({ area: x.area, sys: { name: x.system.name, dbms: x.system.dbms }, ...compOf(x.area.id), canEdit: canUser(rctx, actor, 'model.edit', { system: x.system.code }) }, goal, apprDay),
+          areaRow({ area: x.area, sys: { name: x.system.name, dbms: x.system.dbms }, ...compOf(x.area.id), canEdit: canUser(rctx, actor, 'model.edit', { system: x.system.code }), linkWait: linkWaitOf.get(x.area.id) }, goal, apprDay),
         )
       : undefined;
   const ed = val(editions);
-  const chDays = val(changes) ? lastChangeDays(val(changes)!) : undefined;
-  const myC = val(cands) ? myCands(val(cands)!.list, me.id, val(cands)!.placedBy) : undefined;
+  const chDays = val(changes) ? lastChangeDays(val(changes)!.items) : undefined;
+  const chPartial = !!val(changes)?.partial;
+  const myC = val(cands) ? myCands(val(cands)!.list, me.id) : undefined;
 
   const input: TodoInput = { today, apprToday: apprDay, roles: me.roles, until: me.until };
   const q = val(queue)?.items;
@@ -451,8 +471,12 @@ export function HomePage() {
   const dc = val(dict);
   if (dc !== undefined) input.dictCount = dc;
   if (myBad) input.modelerBad = { n: myBad.reduce((n, a) => n + (a.bad ?? 0), 0), area: myBad[0]?.id ?? null };
+  if (sum) {
+    input.recheckFail = sum.recheckFail;
+    input.linkPending = sum.linkPending;
+  }
 
-  const used = [queue, mine, waitAR, myAR, stats, users, sa, cand, dict, allDocs].filter((x) => x.fetchStatus !== 'idle' || x.status !== 'pending');
+  const used = [queue, mine, waitAR, myAR, stats, users, sa, cand, dict, allDocs, summary].filter((x) => x.fetchStatus !== 'idle' || x.status !== 'pending');
   const todoLoading = used.some((x) => x.isPending);
   const todoFailed = used.some((x) => x.isError) && !(usersFail?.kind === 'session');
   const rows = todoRows(input);
@@ -489,6 +513,7 @@ export function HomePage() {
       liveHref: has('da') || has('owner') ? '/approvals?box=all' : '/approvals?box=mine',
       dict: dc ?? null,
       month: chDays ? monthCount(chDays, today) : null,
+      monthPartial: chPartial,
       cand: c ?? null,
     });
     const bad = qs.some((x) => x.isError) || allAreas?.some((x) => compOf(x.area.id).compFail);
@@ -507,15 +532,22 @@ export function HomePage() {
     if (!chDays) return <Fail text={LOAD_FAIL} />;
     const bars = weekBars(chDays, today, ed?.pub.at ?? null);
     return (
-      <div className="cols6">
-        {bars.map((w, i) => (
-          <div className={w.pub ? 'c pub' : 'c'} key={i}>
-            <b>{w.n || ''}</b>
-            <i style={{ height: `${w.h}px` }} />
-            <span>{w.label}</span>
+      <>
+        <div className="cols6">
+          {bars.map((w, i) => (
+            <div className={w.pub ? 'c pub' : 'c'} key={i}>
+              <b>{w.n || ''}</b>
+              <i style={{ height: `${w.h}px` }} />
+              <span>{w.label}</span>
+            </div>
+          ))}
+        </div>
+        {chPartial ? (
+          <div className="caption muted" role="note">
+            {PARTIAL_CHANGES}
           </div>
-        ))}
-      </div>
+        ) : null}
+      </>
     );
   };
 
@@ -669,17 +701,37 @@ export function HomePage() {
   const flowWorst = allList ? flowBars(allList, apprDay, st?.slaDays ?? 3).worst : null;
 
   const blockBody = (): ReactNode => {
-    if (stats.isPending && stats.fetchStatus !== 'idle') return <Busy />;
-    if (!st) return stats.isError ? <Fail text={LOAD_FAIL} /> : undefined;
-    const top = st.reasons
-      .slice()
-      .sort((a, b) => b.n - a.n)
-      .slice(0, 5);
+    // 홈 집계 blocks — 실제 문구 · 문서 번호(목업 home.html 188 ~ 196줄 reasonLi, BH-home-040)
+    if (summary.isPending && summary.fetchStatus !== 'idle') return <Busy />;
+    if (!sum?.blocks) return summary.isError ? <Fail text={LOAD_FAIL} /> : undefined;
+    const top = blockItems(sum.blocks);
+    const docA = (id: string) => (
+      <Link key={id} className="mono" to={docHref(id)} title={`${id} 결재 문서 열기`}>
+        {id}
+      </Link>
+    );
     return top.length ? (
       <ol className="reasons">
-        {top.map((r) => (
-          <li key={r.text}>
-            {r.text} <span className="num muted">{r.n}건</span>
+        {top.map((r, i) => (
+          <li key={`${i}-${r.head}`}>
+            {r.head} <span className="num muted">{r.n}건</span>
+            {r.docs.map((d) => (
+              <span key={d}> {docA(d)}</span>
+            ))}
+            {r.sub.length ? (
+              <ul className="rx">
+                {r.sub.map((x, j) => (
+                  <li key={`${j}-${x.doc}`}>
+                    {x.text} {docA(x.doc)}
+                  </li>
+                ))}
+                {r.more ? (
+                  <li>
+                    <Link to="/approvals?box=all">{`외 ${r.more}건 — 결재함에서 보기`}</Link>
+                  </li>
+                ) : null}
+              </ul>
+            ) : null}
           </li>
         ))}
       </ol>

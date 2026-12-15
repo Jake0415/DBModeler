@@ -57,6 +57,10 @@ export interface TodoInput {
   dictCount?: number;
   /** 모델러 — 내 업무 영역 미준수 수 · 첫 미준수 영역 */
   modelerBad?: { n: number; area: string | null };
+  /** DA — 재검사 실패 이력이 있는 진행 중 문서 수 · 볼 수 있는 첫 번호(homeGetSummary recheckFail, BH-home-012) */
+  recheckFail?: { n: number; first: string | null } | null;
+  /** 모델러 — 작업 중 영역의 끝나지 않은 연결 신청 수 · 볼 수 있는 첫 번호(homeGetSummary linkPending, BH-home-021) */
+  linkPending?: { n: number; first: string | null } | null;
 }
 
 const has = (i: TodoInput, r: string) => i.roles.includes(r);
@@ -83,6 +87,9 @@ export function todoRows(i: TodoInput): TodoRow[] {
     T.push(row);
   }
   if (has(i, 'da') && i.candWait !== undefined) T.push({ w: 90, t: '후보 큐 · 판단 대기', n: i.candWait, old: null, go: ['후보 큐', '/candidates'] });
+  // 목업 home.html 102줄 — 0건이면 줄 없음. 가장 오래는 집계에 없어 ‘—’
+  const rf = i.recheckFail;
+  if (has(i, 'da') && rf?.n) T.push({ w: 95, t: '재검사 실패 · 신청자 보완', n: rf.n, old: null, st: { tone: 'err', text: '실패' }, go: rf.first ? [rf.first, docHref(rf.first)] : ['결재함', '/approvals?box=all'] });
   if (has(i, 'admin')) {
     const pq = i.profileReqs ?? [];
     if (pq.length) T.push({ w: 92, t: '이름 · 부서 수정 요청', n: pq.length, old: null, go: [pq[0]!.name, `/settings?user=${encodeURIComponent(pq[0]!.id)}`] });
@@ -120,6 +127,9 @@ export function todoRows(i: TodoInput): TodoRow[] {
     const a = i.modelerBad.area;
     T.push({ w: 60 + i.modelerBad.n, t: '미준수 · 내 업무 영역', n: i.modelerBad.n, old: null, go: a ? ['표준 맞추기', `/standardize?area=${encodeURIComponent(a)}&f=todo`] : ['업무 영역', '#areas'] });
   }
+  // 목업 119줄 — 0건이면 줄 없음
+  const lp = i.linkPending;
+  if (has(i, 'modeler') && lp?.n) T.push({ w: 70, t: '확정 전 완료할 연결 신청', n: lp.n, old: null, go: lp.first ? [lp.first, docHref(lp.first)] : ['업무 영역', '#areas'] });
   if (i.mine) {
     const fix = i.mine.filter((d) => isFix(d.step));
     const row: TodoRow = { w: 85, t: '보완 필요 · 내 신청', n: fix.length, old: null, go: fix.length ? [fix[0]!.id, docHref(fix[0]!.id)] : ['내 신청', '/approvals?box=mine'] };

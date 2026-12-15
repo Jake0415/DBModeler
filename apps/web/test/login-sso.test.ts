@@ -119,7 +119,8 @@ describe('로그인 — SSO 시작', () => {
   // TP4204-01 — 목업 login.html 70줄: SSO 성공도 비밀번호 로그인과 같은 go()(시작 화면 판정). 서버는 돌아갈 화면(returnTo)으로 보내므로 시작할 때 정한다
   it.each([
     ['approvals', '/approvals'],
-    ['recent', '/model'],
+    // F-1471 — IdP 전이라 사람을 모른다: 홈이 사람을 안 뒤 그 사람의 마지막 영역으로 보낸다(/?start=recent)
+    ['recent', '/?start=recent'],
     ['home', null],
   ] as const)('[TP4204-01][BH-login-038][BH-login-041] from 없이 SSO — 시작 화면 %s → 돌아갈 화면 %s', async (start, want) => {
     localStorage.setItem('neodb-start', start);

@@ -6,8 +6,8 @@
  * - 결재 공백: 시스템(catalogListSystems) · 그 시스템 첫 영역(areasList) · 사용자(iamListUsers)로 rules lineGaps(목업 lineGaps({ type: 'model', area, req: '_none' }))
  * - 기관 전체 기한 넘김 · 오래 머무는 결재 · 막힘 사유: approvalsGetStats(기관 전체 집계 — Admin은 진행 중 문서를 다 볼 수 없어 목록으로 셀 수 없다)
  */
-import { useQuery } from '@tanstack/react-query';
-import type { Area, ApprovalStats, Candidate, CommonEdition, DictChange, PublicationState, System, UserItem } from '@neodb/api-client';
+import { useQuery, useQueryClient } from '@tanstack/react-query';
+import type { Area, ApprovalStats, Candidate, CommonEdition, DictChange, HomeSummary, PublicationState, System, UserItem } from '@neodb/api-client';
 import { kstDay, type AreaComp } from './sections';
 import type { AdminRequest } from '../settings/org/orgApi';
 import type { Actor } from '@neodb/domain';
@@ -72,6 +72,25 @@ export function useApprStats(enabled: boolean) {
     enabled,
     queryFn: async ({ signal }) => {
       const r = await api.call('approvalsGetStats', { query: { period: 'all' }, signal });
+      if (!r.ok) throw new Error('home load');
+      return r.data;
+    },
+  });
+}
+
+/**
+ * 홈 집계(homeGetSummary — @session, 서버가 부른 사람의 열람 범위로 셈): 재검사 실패(BH-home-012) · 연결 신청 대기(021) ·
+ * 업무 영역 다음 행동 linkWait(026) · 막힘 사유(040)에 쓴다(T-P5-006)
+ */
+export function useHomeSummary(enabled: boolean) {
+  const api = useApi();
+  const me = useMeData();
+  return useQuery<HomeSummary>({
+    ...opts,
+    queryKey: ['home', 'summary', me.id],
+    enabled,
+    queryFn: async ({ signal }) => {
+      const r = await api.call('homeGetSummary', { signal });
       if (!r.ok) throw new Error('home load');
       return r.data;
     },
@@ -147,10 +166,40 @@ export function compQueries(v: Area['version']): CompQuery[] {
 /** 영역 하나의 준수 — 못 읽으면 'fail'(그 행만 ‘—’, TP4G6S8-02 · BH-home-023 · 024). 세션이 끝난 401만 전체 실패 */
 export type CompVal = AreaComp | 'fail';
 
-/** 영역마다 준수(outputsGetCompliance — 모델 화면과 같은 수). 영역 id → 준수 */
+/**
+ * 응답 판이 물은 판인가(F-1532) — 작업본 = work, 확정본 = 그 판의 confirmed, 제출 사본 = review, 기본값(결재 중 영역의 둘째 조회) = 마지막 확정본(confirmed).
+ * 목록을 읽은 뒤 첫 결재가 회수되면 기본값이 작업본을 돌려준다 — 그 값을 이전 ‘검토’ 행에 붙이지 않는다
+ */
+export function compMatches(q: CompQuery, basis: { kind: string; ver: number }): boolean {
+  if (q.basis === 'work') return basis.kind === 'work';
+  if (q.basis === 'confirmed') return basis.kind === 'confirmed' && basis.ver === q.ver;
+  if (q.basis === 'review') return basis.kind === 'review';
+  return basis.kind === 'confirmed';
+}
+
+/** 준수율 동시 요청 수(F-1525) */
+export const COMP_PAR = 4;
+
+/** 항목마다 fn을 부르되 동시에 limit개까지만(F-1525 — 영역이 많아도 요청이 한꺼번에 몰리지 않게) */
+export async function mapLimit<T>(items: readonly T[], limit: number, fn: (x: T) => Promise<void>): Promise<void> {
+  let next = 0;
+  const run = async (): Promise<void> => {
+    while (next < items.length) {
+      const x = items[next++]!;
+      await fn(x);
+    }
+  };
+  await Promise.all(Array.from({ length: Math.min(limit, items.length) }, run));
+}
+
+/**
+ * 영역마다 준수(outputsGetCompliance — 모델 화면과 같은 수). 영역 id → 준수.
+ * 부르는 쪽이 화면에 보이는 영역만 넘긴다(F-1525). 응답 판이 영역 목록의 상태와 다르면 그 행은 ‘—’로 두고 영역 목록을 다시 읽는다(F-1532)
+ */
 export function useAreaComps(areas: readonly Area[] | undefined, enabled: boolean) {
   const api = useApi();
   const me = useMeData();
+  const qc = useQueryClient();
   const keys = (areas ?? []).map((a) => [a.id, a.version.state, a.version.ver] as const);
   return useQuery<Map<string, CompVal>>({
     ...opts,
@@ -158,23 +207,28 @@ export function useAreaComps(areas: readonly Area[] | undefined, enabled: boolea
     enabled: enabled && !!areas,
     queryFn: async ({ signal }) => {
       const out = new Map<string, CompVal>();
-      await Promise.all(
-        (areas ?? []).map(async (a) => {
-          let v: CompVal = 'fail';
-          for (const q of compQueries(a.version)) {
-            const r = await api.call('outputsGetCompliance', { path: { areaId: a.id }, ...(q.basis ? { query: q } : {}), signal });
-            if (r.ok) {
-              const { tot, bad } = r.data;
-              v = { tot, bad, rate: tot ? Math.floor(((tot - bad) / tot) * 100) : null };
+      let stale = false;
+      await mapLimit(areas ?? [], COMP_PAR, async (a) => {
+        let v: CompVal = 'fail';
+        for (const q of compQueries(a.version)) {
+          const r = await api.call('outputsGetCompliance', { path: { areaId: a.id }, ...(q.basis ? { query: q } : {}), signal });
+          if (r.ok) {
+            if (r.data.basis && !compMatches(q, r.data.basis)) {
+              stale = true;
               break;
             }
-            if (r.status === 401) throw new Error('home load');
-            // 제출 사본을 볼 수 없거나 그사이 바뀐 버전(403 · 404)만 다음 기준으로 — 그 밖의 실패는 이 행만 ‘—’
-            if (r.status !== 403 && r.status !== 404) break;
+            const { tot, bad } = r.data;
+            v = { tot, bad, rate: tot ? Math.floor(((tot - bad) / tot) * 100) : null };
+            break;
           }
-          out.set(a.id, v);
-        }),
-      );
+          if (r.status === 401) throw new Error('home load');
+          // 제출 사본을 볼 수 없거나 그사이 바뀐 버전(403 · 404)만 다음 기준으로 — 그 밖의 실패는 이 행만 ‘—’
+          if (r.status !== 403 && r.status !== 404) break;
+        }
+        out.set(a.id, v);
+      });
+      // 판이 어긋난 영역이 있으면 영역 목록(상태 · 판)을 다시 읽는다 — 새 상태로 키가 바뀌면 준수도 다시 조회
+      if (stale) void qc.invalidateQueries({ queryKey: ['home', 'systems-areas', me.id] });
       return out;
     },
   });
@@ -228,58 +282,50 @@ export function useHeadEditions(enabled: boolean) {
   });
 }
 
-/** 사전 변경(최신부터) — from(YYYY-MM-DD, 한국 날짜)보다 오래된 쪽은 더 읽지 않는다 */
+/** 사전 변경을 몇 쪽까지 읽나(× PAGE = 1만 건) */
+export const CHANGE_PAGES = 50;
+
+/** 사전 변경(최신부터) — from(YYYY-MM-DD, 한국 날짜)보다 오래된 쪽은 더 읽지 않는다. 상한에 닿으면 partial(F-1526) */
 export function useDictChanges(from: string, enabled: boolean) {
   const api = useApi();
   const me = useMeData();
-  return useQuery<DictChange[]>({
+  return useQuery<{ items: DictChange[]; partial: boolean }>({
     ...opts,
     queryKey: ['home', 'dict-changes', me.id, from],
     enabled,
     queryFn: async ({ signal }) => {
       const out: DictChange[] = [];
-      for (let page = 1; page <= 50; page++) {
+      // 상한(CHANGE_PAGES쪽 × PAGE건 = 1만 건)에 닿을 때까지 기간 시작(from)에 못 닿으면 일부만 읽은 것(F-1526)
+      let partial = true;
+      for (let page = 1; page <= CHANGE_PAGES; page++) {
         const r = await api.call('dictionaryListChanges', { query: { per: 'all', act: 'all', limit: PAGE, page }, signal });
         if (!r.ok) throw new Error('home load');
         out.push(...r.data.items);
         const last = r.data.items[r.data.items.length - 1];
-        if (!last || out.length >= r.data.total || kstDay(last.at) < from) break;
+        if (!last || out.length >= r.data.total || kstDay(last.at) < from) {
+          partial = false;
+          break;
+        }
       }
-      return out.filter((c) => kstDay(c.at) >= from);
+      return { items: out.filter((c) => kstDay(c.at) >= from), partial };
     },
   });
 }
 
-/** 상세를 동시에 몇 건까지 부르나 */
-const DETAIL_PAR = 4;
-
 /**
- * 후보 전체 + 발생 위치를 더한 사람(내 후보 — 목업 home.html 179줄 c.loc.some(l => l.by === ME.id), TP4G6S8-03 · BH-home-037).
- * 목록에는 최초 요청자만 있어, 내가 만들지 않은 후보는 상세(candidatesGet places[].by.id)로 확인한다. 볼 수 없거나 상세를 읽지 못한 후보는 건너뛴다(401만 전체 실패)
+ * 내 후보(목업 home.html 179줄 c.loc.some(l => l.by === ME.id), BH-home-037) — 목록의 mine(본인이 등록했거나 발생 위치를 더함, 서버 판정)으로 고른다.
+ * 후보마다 상세를 부르지 않는다(F-1531 — 후보가 많으면 상세 조회가 끝날 때까지 늦게 떴다)
  */
 export function useAllCands(enabled: boolean) {
   const api = useApi();
   const me = useMeData();
-  return useQuery<{ list: Candidate[]; placedBy: Map<string, string[]> }>({
+  return useQuery<{ list: Candidate[] }>({
     ...opts,
     queryKey: ['home', 'cands', me.id],
     enabled,
-    queryFn: async ({ signal }) => {
-      const list = await all<Candidate>((cursor) => api.call('candidatesList', { query: { state: 'all', limit: PAGE, ...(cursor ? { cursor } : {}) }, signal }));
-      const todo = list.filter((c) => c.createdBy.id !== me.id);
-      const placedBy = new Map<string, string[]>();
-      for (let i = 0; i < todo.length; i += DETAIL_PAR) {
-        await Promise.all(
-          todo.slice(i, i + DETAIL_PAR).map(async (c) => {
-            const r = await api.call('candidatesGet', { path: { id: c.id }, signal });
-            // 상세 오류는 그 후보 판정에만 — 판정 못한 후보는 넣지 않고 나머지(목록에서 확인된 내 후보 포함)는 그대로(TP4G6S8-R02). 세션이 끝난 401만 전체 실패
-            if (r.ok) placedBy.set(c.id, r.data.places.map((p) => p.by.id));
-            else if (r.status === 401) throw new Error('home load');
-          }),
-        );
-      }
-      return { list, placedBy };
-    },
+    queryFn: async ({ signal }) => ({
+      list: await all<Candidate>((cursor) => api.call('candidatesList', { query: { state: 'all', limit: PAGE, ...(cursor ? { cursor } : {}) }, signal })),
+    }),
   });
 }
 

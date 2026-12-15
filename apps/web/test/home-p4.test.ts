@@ -3,7 +3,8 @@
 // 할 일 없는 역할(조회만 · 감리) 안내 · 긴급 배너 · 내 결재 · 내 신청 · 결재 흐름 · 막힘 사유 · 오래 머무는 결재 + F-1364 상단 바 기관명.
 import { afterEach, describe, expect, it } from 'vitest';
 import { cleanup, screen, waitFor, within } from '@testing-library/react';
-import type { ApprovalStats, ApprovalSummary, Area, Me, System, UserItem } from '@neodb/api-client';
+import type { ApprovalStats, ApprovalSummary, Area, HomeSummary, Me, System, UserItem } from '@neodb/api-client';
+import { HOME_SUMMARY_PATH, homeSummary } from './home-summary-fixture';
 import type { AdminRequest } from '../src/pages/settings/org/orgApi';
 import { INFO_KEY } from '../src/pages/settings/org/OrgTab';
 import { ORG_INFO_KEY } from '../src/shell/TopBar';
@@ -95,6 +96,8 @@ interface World {
   orgName?: string;
   /** 결재 머문 일 · 기한 계산의 오늘(KST) — 공용 오늘과 다를 때만(TP4107-R05) */
   apprToday?: string;
+  /** 홈 집계(homeGetSummary) — 막힘 사유 · 재검사 실패 · 연결 신청(T-P5-006) */
+  summary?: Partial<HomeSummary>;
 }
 
 function open(me: Me, users: UserItem[], w: World = {}) {
@@ -108,6 +111,7 @@ function open(me: Me, users: UserItem[], w: World = {}) {
     if (p === '/api/v1/approvals') return ok({ items: w.boxes?.[u.searchParams.get('box') as 'queue'] ?? [], nextCursor: null });
     if (p === '/api/v1/admin-requests') return ok({ items: w.adminReqs ?? [], nextCursor: null, waitMine: (w.adminReqs ?? []).filter((x) => x.canConfirm).length });
     if (p === '/api/v1/me/admin-requests') return ok({ items: w.myAdminReqs ?? [] });
+    if (p === HOME_SUMMARY_PATH) return ok(homeSummary(w.summary));
     if (p === '/api/v1/approval-stats') return w.statsFail ? { status: 500, body: { code: 'SERVER_ERROR', message: 'x' } } : ok(w.stats ?? stats());
     if (p === '/api/v1/systems') return ok({ items: (w.systems ?? []).map((x) => x.s), nextCursor: null });
     const m = /^\/api\/v1\/systems\/([^/]+)\/areas$/.exec(p);
@@ -345,6 +349,19 @@ describe('결재 흐름 · 막힘 사유 · 오래 머무는 결재 — BH-home-
     ];
     open(meOf('tda'), [], {
       boxes: { all },
+      summary: {
+        blocks: [
+          { kind: '반려 사유', n: 1, texts: [{ text: '중복 용어', docs: ['A3'], more: 0 }] },
+          {
+            kind: '사전 신청 검사 문제',
+            n: 3,
+            texts: [
+              { text: '금칙어 용어 ‘가’', docs: ['A1'], more: 0 },
+              { text: '금칙어 용어 ‘나’', docs: ['A2', 'A4', 'A5'], more: 1 },
+            ],
+          },
+        ],
+      },
       stats: stats({ reasons: [{ text: '도메인 ‘금액’이 사전에 없습니다', n: 3, kinds: ['item'] }, { text: '중복 용어', n: 1, kinds: ['doc'] }], oldest: [{ id: 'A1', title: '오래된 것', days: 6, late: true }, { id: 'A3', title: '새 것', days: 1, late: false }] }),
     });
     const flow = await screen.findByRole('heading', { name: '결재 흐름' }).then((h) => h.closest('section')!);
@@ -357,8 +374,15 @@ describe('결재 흐름 · 막힘 사유 · 오래 머무는 결재 — BH-home-
     ]);
     expect(flow.querySelector('.sec-h')!.textContent).toContain('병목 DA 승인 5.0일');
     expect(flow.querySelector('.hbar i.hi')).toBeTruthy();
+    // 막힘 사유는 홈 집계 blocks(실제 문구 · 문서 번호 — 목업 home.html 188 ~ 196줄, T-P5-006)
     const block = screen.getByRole('heading', { name: '막힘 사유' }).closest('section')!;
-    expect([...block.querySelectorAll('ol.reasons > li')].map((l) => l.textContent)).toEqual(['도메인 ‘금액’이 사전에 없습니다 3건', '중복 용어 1건']);
+    await waitFor(() => expect(block.querySelectorAll('ol.reasons > li').length).toBe(2));
+    expect([...block.querySelectorAll('ol.reasons > li')].map((l) => l.textContent)).toEqual([
+      '사전 신청 검사 문제 3건금칙어 용어 ‘가’ A1금칙어 용어 ‘나’ A2금칙어 용어 ‘나’ A4외 2건 — 결재함에서 보기',
+      '중복 용어 1건 A3',
+    ]);
+    expect(block.querySelector('ol.reasons > li:nth-child(2) a.mono')!.getAttribute('href')).toBe('/approvals?doc=A3');
+    expect(block.querySelector('ul.rx li:last-child a')!.getAttribute('href')).toBe('/approvals?box=all');
     const stale = $('#stale')!;
     expect([...stale.querySelectorAll('tbody tr')].map((r) => [...r.querySelectorAll('td')].map((c) => c.textContent))).toEqual([
       ['A1', 'DA 승인', '6일'],
