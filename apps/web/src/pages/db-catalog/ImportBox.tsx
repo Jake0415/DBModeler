@@ -1,14 +1,14 @@
 /**
  * C3 §3 · §1 — 모델 비교 탭의 ‘DB에만 있는 테이블’ 상자(DbOnlyBox)와 오른쪽 창 ‘모델로 가져오기’(ImportPanel).
  * 목업 db-catalog.html dbOnlyBox · impPanel · impDoneHtml(12-c3-contract §3 · §5).
- * - 후보: 판 테이블 목록(dbcatListTables 전부) + 모델 비교 두 기준(확정본 · 작업본)의 모델 쪽 물리명 → c3 importCands(판 전체로 — 기준 모델 선택과 상관없이).
+ * - 후보: 서버 dbcatListImportCandidates 응답 그대로(판 전체 · 같은 시스템 모든 영역 기준 — 기준 모델 선택과 상관없이, F-1665 · T-P5-216).
  * - 표시(§1 3단): perms.import.role=false(dbcat.import 역할 없음)면 고르기 칸 · [모델로 가져오기] 숨김 + 안내,
  *   역할은 있으나 지금 못 하면(담당 밖 · 시스템 상태 · 최신 판 아님 · 영역 없음) 흐리게 + 이유. 서버는 403 · 409로 다시 막는다.
  * - 창: 대상 영역(작업 중 버전, 편집할 수 없으면 흐린 선택지 + 이유) → 서버 미리보기(dbcatImportPreview)의 판정 · 건수 그대로 →
  *   [가져오기] 확인 → dbcatImportSnapshot(sig · rev — 같은 키 재시도: 응답을 못 받으면 같은 Idempotency-Key로 다시 보내 두 번 쓰지 않는다).
  * - 보기 ‘가져온 테이블’ 생성은 T-P5-214 몫(D-168 §4) — 완료 안내에 보기를 말하지 않는다.
  */
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import type { Area } from '@neodb/api-client';
 import { canUser } from '@neodb/rules';
@@ -33,74 +33,51 @@ import {
   VERDICT,
   areaOption,
   areaWhy,
+  candsFail,
   doneHead,
-  importCands,
   importConfirm,
   importFailText,
   importToast,
-  physOf,
   type ImportCand,
 } from './c3';
-import { dbcatPort, type DbcatImportGate, type DbcatImportPlan, type DbcatImportResult, type DbcatMatch, type DbcatSource, type DbcatTableRow } from './port';
-import { DBCAT_KEY, DbcatError, snapsKey, sourcesKey } from './queries';
+import { dbcatPort, type DbcatImportGate, type DbcatImportPlan, type DbcatImportResult, type DbcatSource } from './port';
+import { DBCAT_KEY, DbcatError, candsKey, snapsKey, sourcesKey } from './queries';
 import type { OnFail } from './parts';
 
-/** 모델 비교 한 기준 — MatchTab과 같은 키(같은 캐시) */
-function useMatchOf(snapId: string, basis: 'conf' | 'work', on: boolean) {
+/**
+ * DB에만 있는 테이블 후보(§3-1) = 서버 dbcatListImportCandidates 응답 그대로(F-1665 · T-P5-216).
+ * 같은 시스템 모든 업무 영역(사용 중지 영역 · 결재 중 작업본 · 열람 밖 영역 포함)의 작업본 · 확정본 기준은 서버가 정하고, 영역 이름은 응답에 없다 —
+ * 화면은 판 테이블 목록 · 모델 비교로 다시 계산하지 않는다. 받기 전에는 cands null, 조회 실패면 error(403은 MatchTab이 페이지 접근 거부로) + retry(TP5210-04)
+ */
+export function useImportCands(snapId: string): { cands: ImportCand[] | null; error: DbcatError | null; retry: () => void } {
   const api = useApi();
-  return useQuery({
-    queryKey: [...DBCAT_KEY, 'match', snapId, basis],
-    enabled: on && !!snapId,
-    retry: false,
-    queryFn: async ({ signal }): Promise<DbcatMatch> => {
-      const r = await dbcatPort.dbcatGetMatch(api, snapId, basis, signal);
-      if (!r.ok) throw new DbcatError(r.status, r.error);
-      return r.data;
-    },
-  });
-}
-
-/** DB에만 있는 테이블 후보(§3-1) — 판 테이블 전부 + 두 기준의 모델 물리명. 다 받기 전에는 cands null, 조회 실패면 error + retry(TP5210-04) */
-export function useImportCands(src: DbcatSource, snapId: string): { cands: ImportCand[] | null; error: Error | null; retry: () => void } {
-  const api = useApi();
-  const conf = useMatchOf(snapId, 'conf', true);
-  const work = useMatchOf(snapId, 'work', true);
-  const rows = useQuery({
-    queryKey: [...DBCAT_KEY, 'impRows', snapId],
+  const q = useQuery({
+    queryKey: candsKey(snapId),
     enabled: !!snapId,
     retry: false,
-    queryFn: async ({ signal }): Promise<DbcatTableRow[]> => {
-      const out: DbcatTableRow[] = [];
-      let cursor: string | null = null;
-      do {
-        const r = await dbcatPort.dbcatListTables(api, snapId, { q: '', f: 'all', cursor }, signal);
-        if (!r.ok) throw new DbcatError(r.status, r.error);
-        out.push(...r.data.items);
-        cursor = r.data.nextCursor;
-      } while (cursor);
-      return out;
+    queryFn: async ({ signal }): Promise<ImportCand[]> => {
+      const r = await dbcatPort.dbcatListImportCandidates(api, snapId, signal);
+      if (!r.ok) throw new DbcatError(r.status, r.error);
+      return r.data.items;
     },
   });
-  const cands = useMemo(
-    () => (conf.data && work.data && rows.data ? importCands(rows.data, src, physOf([conf.data, work.data])) : null),
-    [conf.data, work.data, rows.data, src],
-  );
-  const error = conf.error ?? work.error ?? rows.error ?? null;
-  const retry = () => {
-    for (const x of [conf, work, rows]) if (x.error) void x.refetch();
-  };
-  return { cands, error, retry };
+  // queryFn은 DbcatError만 던진다(응답 유실도 status 0 결과) — 그 밖 예외는 서버 실패와 같게(다시 시도)
+  const error = q.error instanceof DbcatError ? q.error : q.error ? new DbcatError(0, { code: 'SERVER_INTERNAL', message: q.error.message }) : null;
+  return { cands: q.data ?? null, error, retry: () => void q.refetch() };
 }
 
-/** 후보 조회 실패 — 상자를 조용히 숨기지 않고 안내 + [다시 시도](TP5210-04) */
-export function DbOnlyFail({ error, onRetry }: { error: Error; onRetry: () => void }) {
+/** 후보 조회 실패 — 상자를 조용히 숨기지 않고 안내. 404(판 없음)는 다시 시도 없이, 그 밖은 [다시 시도](TP5210-04) */
+export function DbOnlyFail({ error, onRetry }: { error: DbcatError; onRetry: () => void }) {
+  const f = candsFail(error.status, error.message);
   return (
     <div className="dc-box" id="dc-dbonly-fail" role="alert">
       <h3>{CANDS_FAIL}</h3>
-      <div className="caption muted">{error.message}</div>
-      <button type="button" className="btn sm u-mt-8" id="dc-dbonly-retry" onClick={onRetry}>
-        다시 시도
-      </button>
+      <div className="caption muted">{f.text}</div>
+      {f.retry && (
+        <button type="button" className="btn sm u-mt-8" id="dc-dbonly-retry" onClick={onRetry}>
+          다시 시도
+        </button>
+      )}
     </div>
   );
 }
@@ -273,6 +250,7 @@ export function ImportPanel(p: { src: DbcatSource; snapId: string; sel: readonly
     });
     toast(importToast(r.data.counts.add, P.areaName), 'success');
     p.onDone();
+    void qc.invalidateQueries({ queryKey: candsKey() });
     void qc.invalidateQueries({ queryKey: [...DBCAT_KEY, 'match'] });
     void qc.invalidateQueries({ queryKey: [...DBCAT_KEY, 'conform'] });
     void qc.invalidateQueries({ queryKey: areasKey(code) });

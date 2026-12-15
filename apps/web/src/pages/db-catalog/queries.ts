@@ -20,6 +20,8 @@ export class DbcatError extends Error {
 export const DBCAT_KEY = ['dbcat'] as const;
 export const sourcesKey = (code: string) => [...DBCAT_KEY, 'sources', code] as const;
 export const snapsKey = (srcId: string) => [...DBCAT_KEY, 'snaps', srcId] as const;
+/** 가져오기 후보 키(C3 §3-1) — 가져오기 · 제외 규칙 저장 뒤 다시 받는다. 인자 없으면 모든 판 */
+export const candsKey = (snapId?: string) => (snapId === undefined ? ([...DBCAT_KEY, 'impCands'] as const) : ([...DBCAT_KEY, 'impCands', snapId] as const));
 /** 보관 화면 키(C3 §4) — 원래 조회와 섞이지 않게 'arch'를 앞에 둔다 */
 export const archKey = (...k: readonly unknown[]) => [...DBCAT_KEY, 'arch', ...k] as const;
 

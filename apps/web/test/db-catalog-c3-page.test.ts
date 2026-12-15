@@ -202,7 +202,7 @@ describe('④ DB에만 있는 테이블(C3 §3)', () => {
 
   it('[BH-db-catalog-066][BH-db-catalog-063] 미리보기 · 후보 조회 실패 → 안내 + [다시 시도](TP5210-04)', async () => {
     const s = erp('tmod');
-    s.queue['GET /api/v1/dbcat/snapshots/CAT-RQMS-OP-2/tables'] = [{ status: 503, body: { code: 'SERVER_UNAVAILABLE', message: 'x' } }];
+    s.queue['GET /api/v1/dbcat/snapshots/CAT-RQMS-OP-2/import-candidates'] = [{ status: 503, body: { code: 'SERVER_UNAVAILABLE', message: 'x' } }];
     renderApp('/db-catalog?system=ERP&tab=match', s.responder);
     await waitFor(() => expect(text('#dc-dbonly-fail')).toContain('DB에만 있는 테이블을 불러오지 못했습니다'));
     fireEvent.click($('#dc-dbonly-retry')!);
@@ -217,6 +217,64 @@ describe('④ DB에만 있는 테이블(C3 §3)', () => {
     fireEvent.click($('#im-retry')!);
     await waitFor(() => expect(text('#im-counts')).toContain('1추가'));
     expect($('#im-go')!.getAttribute('aria-disabled')).toBeNull();
+  });
+
+  describe('후보 = 서버 dbcatListImportCandidates 그대로(F-1665 · T-P5-216)', () => {
+    const CAND = 'GET /api/v1/dbcat/snapshots/CAT-RQMS-OP-2/import-candidates';
+    const cand = (t: string, o: Partial<{ s: string; cm: string; total: number; dup: string }> = {}) => ({ key: `${o.s ?? 'RQMS'}.${t}`, s: o.s ?? 'RQMS', t, cm: o.cm ?? '', total: o.total ?? 3, dup: o.dup ?? '' });
+
+    it('[BH-db-catalog-063] 서버가 뺀 테이블(사용 중지 영역 · 결재 중 작업본에 있음)은 판에 있어도 상자에 없고, 같은 이름 뒤 스키마는 서버 이유로 흐린 줄 — 화면이 판 목록 · 비교로 다시 계산하지 않음', async () => {
+      const dup = '같은 이름이 앞 스키마 RQMS에 있어 그 테이블만 가져옵니다';
+      const s = erp('tmod', { cands: [cand('PRJ_M', { cm: '프로젝트', total: 6 }), cand('PRJ_M', { s: 'HIST', total: 4, dup }), cand('TMP_LOG')] });
+      renderApp('/db-catalog?system=ERP&tab=match', s.responder);
+      await boxReady();
+      // 판 TABLE PRJ_MBR_D는 서버 후보에 없다(같은 시스템 다른 영역 — 열람 밖 · 사용 중지 · 결재 중 포함) → 상자에 없음
+      expect(rows('#dc-dbonly').map((r) => r.slice(1))).toEqual([
+        ['RQMS.PRJ_M', '프로젝트', '6'],
+        [`HIST.PRJ_M ${dup}`, '없음', '4'],
+        ['RQMS.TMP_LOG', '없음', '3'],
+      ]);
+      expect(text('#dc-dbonly h3')).toContain('DB에만 있는 테이블 2개');
+      const boxes = $$('#dc-dbonly input[type=checkbox]') as HTMLInputElement[];
+      expect(boxes.map((b) => [b.dataset.imk, b.disabled, b.title])).toEqual([
+        ['RQMS.PRJ_M', false, ''],
+        ['HIST.PRJ_M', true, dup],
+        ['RQMS.TMP_LOG', false, ''],
+      ]);
+      // 업무 영역 이름은 응답에 없다 — 상자에도 없음(열람 밖 영역 이름 숨김)
+      expect(text('#dc-dbonly')).not.toMatch(/인사|결재중/);
+      // 후보는 서버 operation 한 번 — 판 테이블 전부 · 작업본 기준 비교를 받아 계산하지 않는다
+      await waitFor(() => expect(s.sent.filter((x) => x.path.endsWith('/import-candidates'))).toHaveLength(1));
+      expect(s.sent.some((x) => x.path.endsWith('/tables'))).toBe(false);
+      expect(s.sent.some((x) => x.path.endsWith('/match') && x.query.get('basis') === 'work')).toBe(false);
+    });
+
+    it('[BH-db-catalog-063] 서버 후보가 비면 상자를 그리지 않는다(목업 dbOnlyBox — T.length 0이면 빈 글) · 오류 안내도 없음', async () => {
+      const s = erp('tmod', { cands: [] });
+      renderApp('/db-catalog?system=ERP&tab=match', s.responder);
+      await waitFor(() => expect(s.sent.some((x) => x.path.endsWith('/import-candidates'))).toBe(true));
+      await waitFor(() => expect($('#dc-basis')).toBeTruthy());
+      expect($('#dc-dbonly')).toBeNull();
+      expect($('#dc-dbonly-fail')).toBeNull();
+    });
+
+    it('[BH-db-catalog-064] 후보 조회 403(볼 권한 회수 · 범위 밖) → 상자 숨김 + 페이지 접근 거부 화면', async () => {
+      const s = erp('tmod');
+      s.queue[CAND] = [{ status: 403, body: { code: 'FORBIDDEN_SCOPE', message: '이 시스템을 볼 권한이 없습니다' } }];
+      renderApp('/db-catalog?system=ERP&tab=match', s.responder);
+      await waitFor(() => expect($('#dc-gate')).toBeTruthy());
+      expect($('#dc-dbonly')).toBeNull();
+      expect($('#dc-dbonly-fail')).toBeNull();
+    });
+
+    it('[BH-db-catalog-063] 후보 조회 404(판 없음) → 다시 시도 없이 안내', async () => {
+      const s = erp('tmod');
+      s.queue[CAND] = [{ status: 404, body: { code: 'NOT_FOUND', message: '없음' } }];
+      renderApp('/db-catalog?system=ERP&tab=match', s.responder);
+      await waitFor(() => expect(text('#dc-dbonly-fail h3')).toBe('DB에만 있는 테이블을 불러오지 못했습니다'));
+      expect(text('#dc-dbonly-fail')).toContain('이 판을 찾을 수 없습니다 — 판 목록을 새로 고치세요');
+      expect($('#dc-dbonly-retry')).toBeNull();
+    });
   });
 
   it('[BH-db-catalog-064][BH-db-catalog-065] 역할 없음 → 숨김 + 안내 · 최신 판이 아님 → 흐림 + 이유', async () => {
@@ -272,6 +330,22 @@ describe('삭제한 시스템 보관(C3 §4)', () => {
       expect($('#dc-tabs')).toBeNull();
       cleanup();
     }
+  });
+
+  it('[BH-db-catalog-072] 이전 방문의 보관 조회 403이 캐시에 남아도 다시 열면 접근 거부로 고정하지 않는다 — 이번에 새로 난 403에만(F-1667)', async () => {
+    const s = erp('tadm', { archived: [ARCH] });
+    s.queue['GET /api/v1/dbcat/archive/snapshots/CAT-OLDS-OP-1/tables'] = [{ status: 403, body: { code: 'DBCAT_ARCHIVE_FORBIDDEN', message: 'x' } }];
+    renderApp('/db-catalog?archive=1&tab=tables&src=SRC-OLDS-OP', s.responder);
+    await waitFor(() => expect(text('#dc-gate .et')).toBe('삭제한 시스템의 카탈로그 보관은 Admin · 감리만 봅니다'));
+    // 권한이 돌아온 뒤(다음 조회는 200) 같은 앱에서 다시 연다 — 캐시에는 앞 403이 남아 있다
+    fireEvent.click($('#dc-gate-back')!);
+    await waitFor(() => expect($('#dc-arch')).toBeTruthy());
+    fireEvent.click($('#dc-arch')!);
+    await waitFor(() => expect($$('#dc-tabs [role=tab]')).toHaveLength(2));
+    fireEvent.click($$('#dc-tabs [role=tab]')[1]!);
+    await waitFor(() => expect($('tr[data-t]')).toBeTruthy());
+    expect($('#dc-gate')).toBeNull();
+    expect($('#dc-tabs')).toBeTruthy();
   });
 
   it('[BH-db-catalog-071] 보관 원천이 없으면 ‘보관된 카탈로그가 없습니다’', async () => {

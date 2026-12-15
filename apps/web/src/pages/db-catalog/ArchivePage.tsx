@@ -24,7 +24,8 @@ const ARCH_TABS: readonly Tab[] = ['hist', 'tables'];
 
 /**
  * 보관 화면을 연 뒤 권한이 회수되면 하위 조회(이력 · 판 비교 · 테이블 · 컬럼)도 403 DBCAT_ARCHIVE_FORBIDDEN — 원천 목록 403과 같은 안내 화면으로(C3 §1 · §5, TP5210-05).
- * 보관 조회는 모두 archKey 아래에 있다. 이 화면이 열린 뒤 생긴 실패만 본다(이전 방문의 캐시 실패로 막지 않음).
+ * 보관 조회는 모두 archKey 아래에 있다. 이 화면이 열린 뒤 **새로 난** 실패만 본다 — 조회가 끝나 오류가 된 순간(updated · action error)만.
+ * 관찰자 추가 · 다시 받기 시작 같은 다른 이벤트에도 state.error에는 이전 방문의 403이 남아 있어, 그것으로 막으면 탭을 다시 열 때 거부 화면이 고정된다(F-1667).
  */
 function useArchLost(): boolean {
   const qc = useQueryClient();
@@ -32,7 +33,8 @@ function useArchLost(): boolean {
   useEffect(() => {
     const head = JSON.stringify(archKey()).slice(0, -1);
     return qc.getQueryCache().subscribe((ev) => {
-      const e = ev.query.state.error;
+      if (ev.type !== 'updated' || ev.action.type !== 'error') return;
+      const e = ev.action.error;
       if (e instanceof DbcatError && e.status === 403 && JSON.stringify(ev.query.queryKey).startsWith(head)) setLost(true);
     });
   }, [qc]);
