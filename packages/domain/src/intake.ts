@@ -4,8 +4,8 @@
  * 머리글 명세(HeaderSpec)는 공용 헤더 매핑(@neodb/rules mapHeaders)이 읽는다 — 사전 엑셀 일괄(P3 SC-13)도 같은 모양으로 명세를 둔다.
  */
 
-/** 묶음 종류 — W1은 엑셀 정의서(model_def)만. 사전 일괄(P3) · DDL(W2)은 그때 넓힌다 */
-export const INTAKE_BATCH_KINDS = ['model_def'] as const;
+/** 묶음 종류 — 엑셀 정의서(model_def) · DDL(ddl — T-P5-101, W2). 사전 일괄(P3)은 별도 표 */
+export const INTAKE_BATCH_KINDS = ['model_def', 'ddl'] as const;
 export type IntakeBatchKind = (typeof INTAKE_BATCH_KINDS)[number];
 
 /**
@@ -95,6 +95,9 @@ export const IMPORT_ISSUE_CODES = {
   REF_OTHER_NOT_TAKEN: { lv: 'warn', whole: false, msg: `{area} › {parent}을(를) 참조로 가져오지 않습니다 — ${NOREL}`, basis: `${MX} 391줄` },
   // 사전 엑셀 일괄(T-P3-101 · SC-13) — 파일 자체 오류(전체 막음). 행 단위 문제는 규칙 ID(DICT_BATCH_RULES)로 dict_batch_rows에
   FILE_TOO_MANY_ROWS: { lv: 'err', whole: true, msg: '올릴 수 없습니다 — {rows}행 · 상한 10만 행을 넘었습니다(파일 {size}). 시트를 나누거나 필터로 범위를 줄여 다시 내려받은 편집용 파일을 쓰세요.', basis: 'mockups/excel-import.html 576줄 · F-418(데이터 행 — 머리글 제외)' },
+  // DDL 가져오기(T-P5-101) — 파서 결과를 엑셀과 같은 검사(@neodb/rules checkDdl)에 넣을 때. row = DDL 줄 번호
+  DDL_NO_TABLE: { lv: 'err', whole: true, msg: 'CREATE TABLE 문을 찾지 못했습니다', basis: '목업 import.html parse() — 테이블이 없으면 ‘읽기 실패’' },
+  DDL_TABLE_SYNTAX: { lv: 'err', whole: false, msg: '테이블 {table}에 읽을 수 없는 줄이 있습니다({lines}) — DDL을 고치거나 이 테이블을 빼고 가져오세요', basis: '목업 import.html parse() ‘읽을 수 없는 줄’ — 일부만 읽은 테이블은 가져오지 않는다(T-P5-101)' },
   CSV_ENCODING_BROKEN: { lv: 'err', whole: true, msg: '글자가 깨졌습니다 — CSV를 UTF-8로 저장해 다시 올리세요', basis: 'ux/07 E2 왕복 계약(인코딩 — UTF-8 · CP949 자동 판별, 깨진 글자 감지 시 차단)' },
 } as const satisfies Record<string, ImportIssueDef>;
 export type ImportIssueCode = keyof typeof IMPORT_ISSUE_CODES;

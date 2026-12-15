@@ -1,9 +1,9 @@
 {
   "openapi": "3.1.0",
   "info": {
-    "title": "NeoDB API — model-imports 계약 조각(T-P2-301)",
+    "title": "NeoDB API — model-imports 계약 조각(T-P2-301 · DDL T-P5-101)",
     "version": "0.0.0",
-    "description": "엑셀 정의서 가져오기(26-erd-excel-import · 목업 import-excel.html · 설계 §5.4 · §13.7 · §13.1). BE(T-P2-302)가 이대로 구현해 apps/api 문서로 내보내고, FE(T-P2-303 SC-36a)가 쓴다. 양식 내려받기 · 검사 결과 파일은 서버 끝점 없이 화면이 domain 명세(MODEL_DEF_HEADER_SPEC · IMPORT_ISSUE_CODES)로 만든다(조정자 판단). 머리글 매핑 고치기 끝점은 P3(정의서 목업에 매핑 화면 없음). 묶음 rev = If-Match."
+    "description": "엑셀 정의서 가져오기(26-erd-excel-import · 목업 import-excel.html · 설계 §5.4 · §13.7 · §13.1). BE(T-P2-302)가 이대로 구현해 apps/api 문서로 내보내고, FE(T-P2-303 SC-36a)가 쓴다. 양식 내려받기 · 검사 결과 파일은 서버 끝점 없이 화면이 domain 명세(MODEL_DEF_HEADER_SPEC · IMPORT_ISSUE_CODES)로 만든다(조정자 판단). 머리글 매핑 고치기 끝점은 P3(정의서 목업에 매핑 화면 없음). 묶음 rev = If-Match. DDL 가져오기(T-P5-101 · 목업 import.html): 출처 kind = ddl — POST /api/v1/systems/{code}/model-imports/ddl(JSON 본문 · 동기 읽기)로 묶음을 만들고, 미리보기(plan) · 대상 바꾸기(choices) · 가져오기(commit) · 버리기 · 이력 · 직전 시점(before_import) · 되돌리기(undo)는 엑셀과 같은 operation · 같은 규칙(W-1 · S-20)을 쓴다. 파서는 @neodb/rules parseDdl, 엑셀과 같은 검사는 checkDdl(문제 sheet = ‘DDL’, row = DDL 줄 번호)."
   },
   "paths": {
     "/api/v1/systems/{code}/model-imports": {
@@ -2651,6 +2651,7 @@
                   "items": [
                     {
                       "id": "7d1c9a52-3f0e-4b8a-9a61-2c5e8f0d4b13",
+                      "kind": "model_def",
                       "fileName": "인사_테이블정의서.xlsx",
                       "by": "tmod",
                       "byName": "김모델",
@@ -2759,6 +2760,378 @@
                     "value": {
                       "code": "NOT_FOUND",
                       "message": "요청을 처리하지 않았습니다. 찾는 대상이 없습니다 — 삭제됐거나 다른 곳으로 옮겨졌을 수 있습니다. 목록을 새로고침하거나 홈에서 다시 시작하세요"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "서버 오류",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                },
+                "examples": {
+                  "SERVER_INTERNAL": {
+                    "value": {
+                      "code": "SERVER_INTERNAL",
+                      "message": "요청을 처리하지 못했습니다. 일시적인 오류입니다. 잠시 후 다시 시도하세요"
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/systems/{code}/model-imports/ddl": {
+      "post": {
+        "operationId": "modelImportsUploadDdl",
+        "tags": [
+          "model-imports"
+        ],
+        "summary": "DDL 가져오기 묶음 만들기(붙여넣기 · .sql 파일 본문)",
+        "description": "권한: model.edit(담당 시스템 — 서비스가 다시 본다, 없으면 403 FORBIDDEN). 대상이 새 업무 영역(target = new_area, 기본)이면 추가로 area.create — 없으면 403 FORBIDDEN(엑셀과 같다). 대상 시스템 상태(W-6): 시스템이 사용 중지 · 삭제됐으면 409 CONFLICT_STATE(목업 import.html SYS_OFF 배너), 범위 밖 시스템 · 영역은 403 FORBIDDEN_SCOPE. 기존 영역(existing_area + areaId): 대상 버전이 작업 중(edit)이 아니면 409 CONFLICT_STATE(확정본 — 새 작업 버전을 먼저 시작), 결재 중이면 409 LOCK_HELD. 새 영역 이름 규칙 · 중복(409 CONFLICT_DUPLICATE)은 엑셀과 같다. 본문: JSON(sql · fileName · dialect · target · areaId · areaName). dialect를 비우면 시스템 DBMS. sql이 비면 400 VALIDATION_REQUIRED_INPUT, UTF-8 5242880바이트(domain DDL_LIMITS.maxBytes)를 넘으면 413 VALIDATION_FILE_TOO_LARGE. 읽기는 동기: 서버가 @neodb/rules parseDdl(sql, dialect) → checkDdl(같은 초안 · 파일 문제, 문제 sheet = ‘DDL’ · row = 줄 번호) → 리버스 점검(domain ddlReverseCheck)을 돌려 묶음을 ready(테이블 있음) 또는 failed(errorCode DDL_NO_TABLE — 테이블 없음)로 만든다. 모르는 문장은 경고 줄, 문법 오류는 그 문장(테이블 안이면 그 테이블 — DDL_TABLE_SYNTAX)만 뺀다. 입력 근거 고정(§13.7): sql UTF-8 바이트의 sha256으로 uploads/<yyyy>/<mm>/<sha256>.sql(불변 키)에 저장하고 dialect는 묶음에 남긴다(intake.batches.dbms — 마이그레이션 0043). 응답 201 = 묶음 + 읽기 결과(ModelImportDdlCreated). 그 뒤는 엑셀과 같은 operation: 미리보기 modelImportsGetPlan · 문제 modelImportsListIssues · 대상 바꾸기 modelImportsUpdateChoices · 가져오기 modelImportsCommit(적용 직전 다시 판정 · before_import 시점 · change_batches kind import_ddl) · 버리기 · 가져오기 취소 modelImportsUndo · 이력 modelImportsListByArea(kind = ddl). 멱등(0006): 요청 지문 = 서버가 계산한 sql SHA-256 + dialect + 정규화한 target · areaId · areaName(엑셀 modelImportFingerprintBody와 같은 정규화). 같은 키 + 같은 지문 재시도는 같은 묶음(201 재생), 같은 키 + 다른 본문은 409 CONFLICT_DUPLICATE(detail.reason idempotency_key_reused).",
+        "x-perm": "model.edit",
+        "x-errors": [
+          "AUTH_REQUIRED",
+          "SESSION_EXPIRED",
+          "SESSION_REVOKED",
+          "SESSION_PASSWORD_CHANGE_REQUIRED",
+          "SESSION_PASSWORD_EXPIRED",
+          "FORBIDDEN",
+          "FORBIDDEN_SCOPE",
+          "NOT_FOUND",
+          "VALIDATION_MALFORMED",
+          "SERVER_INTERNAL",
+          "SESSION_ORIGIN_MISMATCH",
+          "FORBIDDEN_STALE_PERMISSION",
+          "VALIDATION_FILE_TOO_LARGE",
+          "VALIDATION_REQUIRED_INPUT",
+          "VALIDATION_FORMAT",
+          "CONFLICT_DUPLICATE",
+          "CONFLICT_STATE",
+          "LOCK_HELD",
+          "SESSION_ACTOR_MISMATCH"
+        ],
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/SystemCode"
+          },
+          {
+            "$ref": "#/components/parameters/IdempotencyKey"
+          },
+          {
+            "$ref": "#/components/parameters/ActorId"
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ModelImportDdlUpload"
+              },
+              "example": {
+                "sql": "CREATE TABLE TB_EMP (\n  EMP_NO NUMBER(10) PRIMARY KEY, -- 사원번호\n  EMP_NM VARCHAR2(50) NOT NULL   -- 사원명\n);",
+                "fileName": "hr.sql",
+                "dialect": "Oracle",
+                "target": "new_area",
+                "areaName": "인사관리"
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": "묶음을 만들고 읽었다(ready — 미리보기 가능, failed — 테이블 없음)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ModelImportDdlCreated"
+                },
+                "example": {
+                  "batch": {
+                    "id": "7d1c9a52-3f0e-4b8a-9a61-2c5e8f0d4b13",
+                    "kind": "ddl",
+                    "systemCode": "ERP",
+                    "target": "new_area",
+                    "areaId": null,
+                    "areaName": "인사관리",
+                    "status": "ready",
+                    "progress": 100,
+                    "errorCode": null,
+                    "rev": 1,
+                    "by": "tmod",
+                    "byName": "김모델",
+                    "createdAt": "2026-12-08T01:20:00Z",
+                    "updatedAt": "2026-12-08T01:20:00Z",
+                    "appliedAt": null,
+                    "changeBatchId": null,
+                    "fileName": "hr.sql",
+                    "fileSha256": "9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08",
+                    "fileBytes": 118,
+                    "baseVer": null,
+                    "baseSeq": null,
+                    "basis": {
+                      "namingTemplateId": "default",
+                      "namingTemplateVer": 3,
+                      "typeMapRev": 7,
+                      "editionVer": null,
+                      "rulesVer": null,
+                      "dictRev": null
+                    },
+                    "choices": {
+                      "skipBlocked": false,
+                      "asReference": [],
+                      "revive": {}
+                    }
+                  },
+                  "ddl": {
+                    "dialect": "Oracle",
+                    "notes": [
+                      {
+                        "line": 5,
+                        "code": "DDL_UNKNOWN_STATEMENT",
+                        "lv": "warn",
+                        "head": "CREATE SEQUENCE SQ_EMP",
+                        "params": {
+                          "head": "CREATE SEQUENCE SQ_EMP"
+                        },
+                        "msg": "읽지 않는 문장이라 건너뜁니다 — CREATE SEQUENCE SQ_EMP"
+                      }
+                    ],
+                    "stats": {
+                      "statements": 2,
+                      "tables": 1,
+                      "columns": 2,
+                      "indexes": 0,
+                      "warnings": 1,
+                      "errors": 0
+                    },
+                    "reverse": {
+                      "items": [
+                        {
+                          "kind": "std_unmapped",
+                          "table": "TB_EMP",
+                          "column": "EMP_NM",
+                          "logical": "사원명",
+                          "type": "VARCHAR2",
+                          "std": "comb",
+                          "line": 3
+                        }
+                      ],
+                      "counts": {
+                        "no_pk": 0,
+                        "no_type": 0,
+                        "type_unmapped": 0,
+                        "std_unmapped": 1
+                      },
+                      "stdAlign": {
+                        "columns": 1,
+                        "tables": [
+                          "TB_EMP"
+                        ]
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "입력 오류",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                },
+                "examples": {
+                  "VALIDATION_MALFORMED": {
+                    "value": {
+                      "code": "VALIDATION_MALFORMED",
+                      "message": "요청을 처리하지 않았습니다. 요청 내용이 올바르지 않습니다. 새로고침한 뒤 다시 시도하세요"
+                    }
+                  },
+                  "VALIDATION_REQUIRED_INPUT": {
+                    "value": {
+                      "code": "VALIDATION_REQUIRED_INPUT",
+                      "message": "업무 영역 이름을 입력하세요",
+                      "field": "areaName"
+                    }
+                  },
+                  "VALIDATION_FORMAT": {
+                    "value": {
+                      "code": "VALIDATION_FORMAT",
+                      "message": "저장하지 않았습니다. 업무 영역 이름 형식이 맞지 않습니다. 고친 뒤 다시 저장하세요"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "로그인 필요 · 세션 끝남",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                },
+                "examples": {
+                  "AUTH_REQUIRED": {
+                    "value": {
+                      "code": "AUTH_REQUIRED",
+                      "message": "요청을 처리하지 않았습니다. 로그인이 필요합니다. 로그인한 뒤 다시 시도하세요"
+                    }
+                  },
+                  "SESSION_EXPIRED": {
+                    "value": {
+                      "code": "SESSION_EXPIRED",
+                      "message": "요청을 처리하지 않았습니다. 세션이 만료됐습니다. 다시 로그인하세요"
+                    }
+                  },
+                  "SESSION_REVOKED": {
+                    "value": {
+                      "code": "SESSION_REVOKED",
+                      "message": "요청을 처리하지 않았습니다. 이 기기의 세션이 로그아웃됐습니다. 다시 로그인하세요"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "권한 없음 · 범위 밖 — FORBIDDEN_SCOPE의 detail.systemCode = 요청에 넣은 시스템 코드 그대로(ScopeDeniedDetail — 있는 시스템 · 없는 시스템 같은 모양, D-123 ⑤)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                },
+                "examples": {
+                  "SESSION_PASSWORD_CHANGE_REQUIRED": {
+                    "value": {
+                      "code": "SESSION_PASSWORD_CHANGE_REQUIRED",
+                      "message": "요청을 처리하지 않았습니다. 임시 비밀번호로 로그인했습니다. 새 비밀번호를 먼저 정하세요"
+                    }
+                  },
+                  "FORBIDDEN": {
+                    "value": {
+                      "code": "FORBIDDEN",
+                      "message": "모델러만 업무 영역을 생성할 수 있습니다"
+                    }
+                  },
+                  "FORBIDDEN_SCOPE": {
+                    "value": {
+                      "code": "FORBIDDEN_SCOPE",
+                      "message": "가져오기하지 않았습니다. 담당 범위 밖의 대상입니다. 담당 시스템을 확인하거나 관리자에게 권한을 요청하세요",
+                      "detail": {
+                        "systemCode": "RQMS"
+                      }
+                    }
+                  },
+                  "SESSION_ORIGIN_MISMATCH": {
+                    "value": {
+                      "code": "SESSION_ORIGIN_MISMATCH",
+                      "message": "요청을 처리하지 않았습니다. 다른 출처에서 온 요청입니다. NeoDB 화면에서 다시 시도하세요"
+                    }
+                  },
+                  "FORBIDDEN_STALE_PERMISSION": {
+                    "value": {
+                      "code": "FORBIDDEN_STALE_PERMISSION",
+                      "message": "권한이 바뀌었습니다 — 새로고침한 뒤 다시 하세요"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "없음",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                },
+                "examples": {
+                  "NOT_FOUND": {
+                    "value": {
+                      "code": "NOT_FOUND",
+                      "message": "요청을 처리하지 않았습니다. 찾는 대상이 없습니다 — 삭제됐거나 다른 곳으로 옮겨졌을 수 있습니다. 목록을 새로고침하거나 홈에서 다시 시작하세요"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "충돌",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                },
+                "examples": {
+                  "CONFLICT_DUPLICATE": {
+                    "value": {
+                      "code": "CONFLICT_DUPLICATE",
+                      "message": "등록하지 않았습니다. 같은 업무 영역 이름이 이미 있습니다. 다른 값을 입력하세요",
+                      "field": "areaName"
+                    }
+                  },
+                  "CONFLICT_STATE": {
+                    "value": {
+                      "code": "CONFLICT_STATE",
+                      "message": "가져오기하지 않았습니다. 그사이 상태가 바뀌었습니다. 최신 상태로 다시 불러온 뒤 다시 하세요"
+                    }
+                  },
+                  "LOCK_HELD": {
+                    "value": {
+                      "code": "LOCK_HELD",
+                      "message": "결재 중이라 편집할 수 없습니다 — 회수하거나 결재가 끝난 뒤 편집하세요"
+                    }
+                  },
+                  "CONFLICT_DUPLICATE_idempotency": {
+                    "value": {
+                      "code": "CONFLICT_DUPLICATE",
+                      "message": "등록하지 않았습니다. 같은 요청이 이미 있습니다. 다른 값을 입력하세요",
+                      "field": "Idempotency-Key",
+                      "detail": {
+                        "reason": "idempotency_key_reused"
+                      }
+                    }
+                  },
+                  "SESSION_ACTOR_MISMATCH": {
+                    "value": {
+                      "code": "SESSION_ACTOR_MISMATCH",
+                      "message": "요청을 처리하지 않았습니다. 이 화면을 연 뒤 로그인한 계정이 바뀌었습니다. 화면을 새로 고친 뒤 다시 하세요",
+                      "detail": {
+                        "reason": "mismatch"
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "413": {
+            "description": "파일이 너무 큼",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                },
+                "examples": {
+                  "VALIDATION_FILE_TOO_LARGE": {
+                    "value": {
+                      "code": "VALIDATION_FILE_TOO_LARGE",
+                      "message": "‘인사_전체.xlsx’ — 10MB를 넘습니다. 불필요한 시트를 지워 주세요",
+                      "field": "file",
+                      "detail": {
+                        "limit": 10485760
+                      }
                     }
                   }
                 }
@@ -3069,8 +3442,10 @@
           "kind": {
             "type": "string",
             "enum": [
-              "model_def"
-            ]
+              "model_def",
+              "ddl"
+            ],
+            "description": "domain INTAKE_BATCH_KINDS — model_def = 엑셀 정의서(.xlsx 올리기), ddl = DDL(T-P5-101 — 붙여넣기 · .sql 파일 본문)"
           },
           "systemCode": {
             "type": "string"
@@ -3138,7 +3513,8 @@
             "format": "uuid"
           },
           "fileName": {
-            "type": "string"
+            "type": "string",
+            "description": "model_def = 올린 파일 이름, ddl = 화면이 고른 .sql 파일 이름(붙여넣기는 화면 기본값)"
           },
           "fileSha256": {
             "type": "string",
@@ -3336,6 +3712,17 @@
                 "type": "null"
               }
             ]
+          },
+          "ddl": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/DdlRead"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "kind = ddl 묶음만(model_def는 없음 또는 null) — 올릴 때 만든 읽기 결과"
           }
         }
       },
@@ -4156,6 +4543,7 @@
         "type": "object",
         "required": [
           "id",
+          "kind",
           "fileName",
           "by",
           "byName",
@@ -4173,6 +4561,14 @@
           "id": {
             "type": "string",
             "format": "uuid"
+          },
+          "kind": {
+            "type": "string",
+            "enum": [
+              "model_def",
+              "ddl"
+            ],
+            "description": "가져오기 종류(목업 import.html 이력 ‘종류’ 열 — 엑셀 정의서 · DDL)"
           },
           "fileName": {
             "type": "string"
@@ -4413,6 +4809,318 @@
             "type": "string",
             "pattern": "^[A-Z][A-Z0-9]{1,9}$",
             "description": "요청에 넣은 시스템 코드 그대로"
+          }
+        }
+      },
+      "DdlDialect": {
+        "type": "string",
+        "enum": [
+          "Oracle",
+          "Tibero",
+          "PostgreSQL",
+          "MySQL"
+        ],
+        "description": "domain DDL_DIALECTS(= DBMS_LIST). Tibero는 Oracle 호환 문법으로 읽는다"
+      },
+      "DdlNote": {
+        "type": "object",
+        "required": [
+          "line",
+          "code",
+          "lv",
+          "head",
+          "params",
+          "msg"
+        ],
+        "additionalProperties": false,
+        "description": "알림 줄(domain DdlNote) — 모르는 문장 · 읽지 않는 구문 = warn(건너뜀), 문법 오류 · 닫히지 않음 · 테이블 없음 = err. line = 1부터",
+        "properties": {
+          "line": {
+            "type": "integer",
+            "minimum": 1
+          },
+          "code": {
+            "type": "string",
+            "enum": [
+              "DDL_UNKNOWN_STATEMENT",
+              "DDL_UNSUPPORTED",
+              "DDL_TARGET_MISSING",
+              "DDL_COLUMN_MISSING",
+              "DDL_DUP_TABLE",
+              "DDL_SYNTAX",
+              "DDL_UNCLOSED",
+              "DDL_NO_TABLE"
+            ],
+            "description": "domain DDL_NOTE_CODES"
+          },
+          "lv": {
+            "type": "string",
+            "enum": [
+              "warn",
+              "err"
+            ]
+          },
+          "head": {
+            "type": "string",
+            "maxLength": 61,
+            "description": "문장 앞부분(공백 한 칸으로 접음, 60자 넘으면 ‘…’) — 닫히지 않음 · 테이블 없음은 빈 문자열"
+          },
+          "params": {
+            "type": "object",
+            "additionalProperties": {
+              "type": [
+                "string",
+                "integer"
+              ]
+            }
+          },
+          "msg": {
+            "type": "string",
+            "description": "domain ddlNoteMsg(code, params)"
+          }
+        }
+      },
+      "DdlParseStats": {
+        "type": "object",
+        "required": [
+          "statements",
+          "tables",
+          "columns",
+          "indexes",
+          "warnings",
+          "errors"
+        ],
+        "additionalProperties": false,
+        "properties": {
+          "statements": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "tables": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "columns": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "indexes": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "warnings": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "errors": {
+            "type": "integer",
+            "minimum": 0
+          }
+        }
+      },
+      "DdlReverseItem": {
+        "type": "object",
+        "required": [
+          "kind",
+          "table",
+          "column",
+          "logical",
+          "type",
+          "std",
+          "line"
+        ],
+        "additionalProperties": false,
+        "properties": {
+          "kind": {
+            "type": "string",
+            "enum": [
+              "no_pk",
+              "no_type",
+              "type_unmapped",
+              "std_unmapped"
+            ],
+            "description": "domain DDL_REVERSE_KINDS — PK 없음 · 타입 없음 · 시스템 타입 매핑에 없음 · 표준용어 미매핑"
+          },
+          "table": {
+            "type": "string"
+          },
+          "column": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "logical": {
+            "type": "string"
+          },
+          "type": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "std": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "enum": [
+              "comb",
+              "unreg",
+              null
+            ],
+            "description": "std_unmapped만 — comb = 표준 단어 조합 가능 · unreg = 미등록"
+          },
+          "line": {
+            "type": "integer",
+            "minimum": 1
+          }
+        }
+      },
+      "DdlReverseCheck": {
+        "type": "object",
+        "required": [
+          "items",
+          "counts",
+          "stdAlign"
+        ],
+        "additionalProperties": false,
+        "description": "RV-R03 리버스 결과 점검(domain ddlReverseCheck — 서버가 시스템 타입 매핑 · 사전 판정으로 계산). 가져온 뒤 표준 맞추기는 domain stdAlignHref(영역 id) — /standardize?area=…&f=todo",
+        "properties": {
+          "items": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/DdlReverseItem"
+            }
+          },
+          "counts": {
+            "type": "object",
+            "required": [
+              "no_pk",
+              "no_type",
+              "type_unmapped",
+              "std_unmapped"
+            ],
+            "additionalProperties": false,
+            "properties": {
+              "no_pk": {
+                "type": "integer",
+                "minimum": 0
+              },
+              "no_type": {
+                "type": "integer",
+                "minimum": 0
+              },
+              "type_unmapped": {
+                "type": "integer",
+                "minimum": 0
+              },
+              "std_unmapped": {
+                "type": "integer",
+                "minimum": 0
+              }
+            }
+          },
+          "stdAlign": {
+            "type": "object",
+            "required": [
+              "columns",
+              "tables"
+            ],
+            "additionalProperties": false,
+            "properties": {
+              "columns": {
+                "type": "integer",
+                "minimum": 0
+              },
+              "tables": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                }
+              }
+            }
+          }
+        }
+      },
+      "DdlRead": {
+        "type": "object",
+        "required": [
+          "dialect",
+          "notes",
+          "stats",
+          "reverse"
+        ],
+        "additionalProperties": false,
+        "description": "DDL 읽기 결과 — 알림 줄(경고 · 오류 줄 번호) · 수 · 리버스 점검. 테이블별 미리보기(추가 · 건너뜀 · 되살림 · 제외)는 엑셀과 같은 modelImportsGetPlan",
+        "properties": {
+          "dialect": {
+            "$ref": "#/components/schemas/DdlDialect"
+          },
+          "notes": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/DdlNote"
+            }
+          },
+          "stats": {
+            "$ref": "#/components/schemas/DdlParseStats"
+          },
+          "reverse": {
+            "$ref": "#/components/schemas/DdlReverseCheck"
+          }
+        }
+      },
+      "ModelImportDdlUpload": {
+        "type": "object",
+        "required": [
+          "sql"
+        ],
+        "additionalProperties": false,
+        "properties": {
+          "sql": {
+            "type": "string",
+            "minLength": 1,
+            "description": "DDL 본문(붙여넣기 또는 화면이 읽은 .sql 파일 내용, UTF-8). 5242880바이트(domain DDL_LIMITS.maxBytes)를 넘으면 413"
+          },
+          "fileName": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 255,
+            "description": ".sql 파일 이름(붙여넣기면 생략 — 서버 기본값 ‘DDL 붙여넣기.sql’)"
+          },
+          "dialect": {
+            "$ref": "#/components/schemas/DdlDialect"
+          },
+          "target": {
+            "$ref": "#/components/schemas/ImportTarget"
+          },
+          "areaId": {
+            "type": "string",
+            "format": "uuid",
+            "description": "target = existing_area일 때 필수"
+          },
+          "areaName": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 100,
+            "description": "target = new_area(기본)일 때 필수 — 새 업무 영역 이름"
+          }
+        }
+      },
+      "ModelImportDdlCreated": {
+        "type": "object",
+        "required": [
+          "batch",
+          "ddl"
+        ],
+        "additionalProperties": false,
+        "properties": {
+          "batch": {
+            "$ref": "#/components/schemas/ModelImport"
+          },
+          "ddl": {
+            "$ref": "#/components/schemas/DdlRead"
           }
         }
       }

@@ -85,6 +85,7 @@ describe('model-imports 계약 조각 — operation · x-perm · x-errors', () =
       'POST /api/v1/model-imports/{id}/discard modelImportsDiscard "model.edit"',
       'POST /api/v1/model-imports/{id}/undo modelImportsUndo "model.edit"',
       'POST /api/v1/systems/{code}/model-imports modelImportsUpload "model.edit"',
+      'POST /api/v1/systems/{code}/model-imports/ddl modelImportsUploadDdl "model.edit"', // T-P5-101
       'PUT /api/v1/model-imports/{id}/choices modelImportsUpdateChoices "model.edit"',
     ]);
   });
@@ -284,7 +285,7 @@ describe('model-imports 계약 조각 — operation · x-perm · x-errors', () =
     const code = await checkMain([FRAGMENT], { openOperationsFile: EMPTY_OPEN });
     l.mockRestore();
     e.mockRestore();
-    expect(out.join('\n')).toContain('계약 검사 통과 — operation 9개');
+    expect(out.join('\n')).toContain('계약 검사 통과 — operation 10개'); // T-P5-101 modelImportsUploadDdl
     expect(code).toBe(0);
   });
 });

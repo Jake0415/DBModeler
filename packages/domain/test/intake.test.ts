@@ -9,7 +9,7 @@ import {
 // T-P2-301 엑셀 정의서 가져오기 계약 — domain 상수 · 명세 · 오류 코드(목업 import-excel.html 156 ~ 160 · 776 ~ 777줄, 26 §1 · §3-1 · §8)
 describe('가져오기 값 목록', () => {
   it('[ARCH-13.7] 묶음 종류 · 상태 · 대상 · 문제 단계 값이 계약과 같다', () => {
-    expect(INTAKE_BATCH_KINDS).toEqual(['model_def']);
+    expect(INTAKE_BATCH_KINDS).toEqual(['model_def', 'ddl']); // ddl — T-P5-101
     expect(INTAKE_STATUSES).toEqual(['reading', 'ready', 'failed', 'applying', 'applied', 'discarded', 'undone']);
     expect(IMPORT_TARGETS).toEqual(['new_area', 'existing_area']);
     // 목업 문제 탭 구분: 오류(막음) · 오류 · 제외 · 건너뜀(이미 있음, 355줄) · 경고

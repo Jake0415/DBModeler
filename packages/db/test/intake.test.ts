@@ -38,7 +38,7 @@ describe('intake 표 정의', () => {
     expect(col(intakeBatches, 'basis')?.getSQLType()).toBe('jsonb');
     expect(col(intakeBatches, 'change_batch_id')?.isUnique).toBe(true);
     expect(checks(intakeBatches)).toEqual([
-      'batches_area_name_ck', 'batches_bytes_ck', 'batches_kind_ck', 'batches_progress_ck', 'batches_sha256_ck', 'batches_status_ck', 'batches_target_ck',
+      'batches_area_name_ck', 'batches_bytes_ck', 'batches_dbms_ck', 'batches_kind_ck', 'batches_progress_ck', 'batches_sha256_ck', 'batches_status_ck', 'batches_target_ck',
     ]);
   });
 
