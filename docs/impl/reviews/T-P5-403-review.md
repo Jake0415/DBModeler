@@ -32,3 +32,16 @@
 기존 시험 중 `w2-403`, `BH-model-550`, `attr-sec-code-802`는 변경된 규칙에 맞춰 단언을 유지하거나 강화했습니다. 관련 단위 시험 85건이 통과했고, DB 통합 시험은 재실행하지 않았습니다.
 ### 조정자 판정
 - 01 · 06 고쳐짐. 남은 높음 4(02 · 03 · 04 · 07) → 수정 2([specs/T-P5-403-fix2.md](../specs/T-P5-403-fix2.md), opus-5-5 medium). 03 호출부 apps/web 두 파일은 이번 회차에 한해 공동 편집 작업자에게 허용(병합 뒤 웹 참조 갱신 회귀 방지).
+
+## 재리뷰 2 (gpt-6.2-sol · medium) — 수정 2 df639aa4
+
+치명 0 · 높음 1 · 중간 0 · 낮음 0
+
+- [TP5403-02] 고쳐짐. 사전 조회와 저장 트랜잭션 모두 요청의 영역·버전을 전달합니다. 첫 요청이 사전 조회 뒤 커밋된 상황을 가정한 통합 시험에서 다른 영역의 같은 키를 `request_key_reused`로 거부하는 단언을 확인했습니다. [tx.ts:134](apps/collab/src/batch/tx.ts:134) · [w2-403.test.ts:153](apps/collab/test/integration/w2-403.test.ts:153)
+- [TP5403-03] 고쳐짐. `refs.tsx`와 `refImport.ts`의 갱신·가져오기가 서버와 같은 `refSourceFromSnapshot` 변환 결과를 사용합니다. [refs.tsx:74](apps/web/src/pages/model/refs/refs.tsx:74) · [refImport.ts:115](apps/web/src/pages/model/refs/refImport.ts:115)
+- [TP5403-04] 고쳐짐. D-170에 따라 일반 편집의 판 하향을 거부하고 `checkpoint_restore`에서 이전 상태를 근거로 복원합니다. `p3-041`의 원래 단언이 복구됐으며, `BH-model-559`는 실행 취소 거부와 한 묶음으로 두 사본 복원 저장을 확인합니다. [validate.ts:494](packages/model-doc/src/validate.ts:494) · [p3-041.test.ts:106](apps/collab/test/integration/p3-041.test.ts:106)
+- [TP5403-07] 높음 · 안 고쳐짐. 이름 기반 추정은 제거됐지만, 대상 문서의 쓰기 차례를 얻기 전에 이동 결과를 읽습니다. 상위 엔터티 요청이 매핑을 읽은 뒤 쓰기 차례를 기다리는 동안 하위 엔터티 이동이 먼저 커밋되면, 상위 요청은 이전 매핑으로 저장해 이미 도착한 하위를 `sub.kids`에서 누락합니다. 수정 2 지시서 4항에 맞게 쓰기 차례를 얻은 뒤 매핑을 조회하고, 두 이동이 겹치는 경우를 회귀 시험에 추가하세요. [run.ts:224](apps/collab/src/batch/run.ts:224) · [T-P5-403-fix2.md:21](docs/impl/specs/T-P5-403-fix2.md:21)
+
+`05b6a69e..df639aa4`를 정적으로 검토했고 `git diff --check`를 통과했습니다. 시험은 재실행하지 않았습니다.
+### 조정자 판정
+- 02 · 03 · 04(D-170) 고쳐짐. 남은 높음 1(TP5403-07 이동 매핑을 쓰기 차례 전에 읽는 경합) → 수정 3([specs/T-P5-403-fix3.md](../specs/T-P5-403-fix3.md), Codex gpt-6.3-astra · high).
