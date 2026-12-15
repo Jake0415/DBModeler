@@ -17,6 +17,8 @@ import { BatchError, type BatchKindHandler } from '../../src/batch/types.js';
 import { startCollab, type CollabServer } from '../../src/server.js';
 import { TestClient, waitFor } from './client.js';
 import { startWorld, type World } from './setup.js';
+import { rememberActor, startApi, type TestApi } from '../../../api/test/integration/api.js';
+import { insertSnapshot } from '../../../../packages/db/test/integration/snapshot-fixture.js';
 
 const SECRET = 'move-5103-secret';
 
@@ -109,6 +111,69 @@ describe('통합: 엔터티 영역 이동 · 참조 가져오기 · 자동 배�
     expect(again.status).toBe(200);
     expect(again.body).toMatchObject({ replayed: true, entityId: 'e-cust' });
     expect(await count('model.change_batches', `kind = 'move' and area_id = any($1::uuid[])`, [[src, tgt]])).toBe(2);
+  });
+
+  describe('[D-163] API에서 실제 collab으로 이동', () => {
+    let api: TestApi;
+    beforeAll(async () => {
+      vi.stubEnv('COLLAB_RPC_URL', srv.rpcUrl!);
+      vi.stubEnv('COLLAB_RPC_SECRET_FILE', secretFile);
+      try {
+        api = await startApi(w.appUrl);
+        rememberActor(w.tok.mod!, 'mod');
+      } finally { vi.unstubAllEnvs(); }
+    });
+    afterAll(async () => { await api?.close(); });
+    const submit = (src: string, tgt: string, key: string) => api.call('POST', `/api/v1/areas/${src}/entities/e-cust/move`, {
+      cookie: w.tok.mod, body: { to: tgt, baseSeq: 0 }, headers: { 'idempotency-key': key },
+    });
+    const batches = (src: string, tgt: string) => w.sql<{ id: string; request_key: string }>(
+      "select id, request_key from model.change_batches where kind = 'move' and area_id = any($1::uuid[]) order by request_key", [[src, tgt]]);
+
+    it('[ERD-06][D-163] 커밋 뒤 응답 유실과 두 영역 판 변경 뒤 같은 키는 처음 두 묶음과 같은 이동 결과를 돌려준다', async () => {
+      const { src, tgt } = await pair();
+      const key = `retry-${src}`;
+      const send = fetch;
+      const lost = vi.spyOn(globalThis, 'fetch').mockImplementationOnce(async (...args) => {
+        const committed = await send(...args);
+        if (!committed.ok) return committed;
+        await committed.arrayBuffer();
+        throw new Error('이동 커밋 직후 연결 종료');
+      });
+      try {
+        const first = await submit(src, tgt, key);
+        expect([first.status, first.body.detail]).toEqual([409, { reason: 'collab_unavailable' }]);
+      } finally { lost.mockRestore(); }
+      const stored = await batches(src, tgt);
+      const scope = createHash('sha256').update(`mod:${key}`).digest('hex').slice(0, 32);
+      const prefix = `move:i${scope}:${src}:e-cust:${tgt}:0`;
+      expect(stored.map((r) => r.request_key)).toEqual([`${prefix}:in`, `${prefix}:out`]);
+      for (const area of [src, tgt]) {
+        const snapshot = await insertSnapshot(w.pg.owner.pool, { areaId: area, ver: 1, by: 'mod', checkVer: defaultCheckPolicy().ver });
+        await w.sql("update model.model_versions set state = 'review', snapshot_id = $2 where area_id = $1 and ver = 1", [area, snapshot.id]);
+        await w.sql("update model.model_versions set state = 'confirmed' where area_id = $1 and ver = 1", [area]);
+        await w.sql("insert into model.model_versions (area_id, ver, state, base_ver) values ($1, 2, 'edit', 1)", [area]);
+      }
+      const retry = await submit(src, tgt, key);
+      expect(retry.status, JSON.stringify(retry.body)).toBe(200);
+      expect(retry.body).toMatchObject({ fromAreaId: src, toAreaId: tgt, newEntityId: 'e-cust', cut: 1, fkToPlain: 1,
+        batches: { source: stored[1]!.id, target: stored[0]!.id } });
+      expect(await batches(src, tgt)).toEqual(stored);
+    });
+
+    it('[ERD-06][D-163] 대상 423 뒤 고정을 풀어도 같은 키는 처음 실패를 돌려주고 묶음을 추가하지 않는다', async () => {
+      const { src, tgt } = await pair();
+      beforeIn = () => freeze(tgt, `freeze-${n}`).then(() => undefined);
+      const key = `locked-${src}`;
+      const first = await submit(src, tgt, key);
+      expect([first.status, first.body.code]).toEqual([423, 'LOCK_HELD']);
+      const stored = await batches(src, tgt);
+      expect(stored).toHaveLength(2);
+      await w.sql('update model.model_versions set frozen_seq = null, frozen_hash = null, frozen_at = null, frozen_by = null, freeze_key = null, freeze_expires_at = null where area_id = $1', [tgt]);
+      const retry = await submit(src, tgt, key);
+      expect([retry.status, retry.body.code, retry.body.detail]).toEqual([first.status, first.body.code, first.body.detail]);
+      expect(await batches(src, tgt)).toEqual(stored);
+    });
   });
 
   it('[ERD-06] 원본 저장 확인 — baseSeq가 지금 원본 순번과 다르면 409 stale(step out) · 두 문서 그대로', async () => {

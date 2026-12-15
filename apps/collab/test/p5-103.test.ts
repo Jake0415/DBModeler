@@ -387,6 +387,16 @@ describe('[ERD-06] runMove — D-161 이동 요청 → move_out · move_in(실�
     expect(calls[0]!.after).toMatchObject({ side: 'source', step: 'out', requestKey: 'api-key-1' });
   });
 
+  it('[ERD-06][D-163] API 요청 키 그대로 :out · :in을 붙이고 두 단계가 묶음 검증을 통과한다', async () => {
+    const { calls, run } = fake({ move_out: [reply(OUT)], move_in: [reply(OUT, ['e-cust'])] });
+    const requestKey = `move:i${'a'.repeat(32)}:${SRC}:e-cust:${TGT}:7`;
+    expect((await runMove(deps, { ...body, requestKey }, null, run)).status).toBe(200);
+    expect(calls.map((c) => c.key)).toEqual([`${requestKey}:out`, `${requestKey}:in`]);
+    for (const c of calls) {
+      expect(parseBatchRequest(req(c.kind as BatchRequest['kind'], c.payload, c.key))?.kind).toBe(c.kind);
+    }
+  });
+
   it('[ERD-06] 원본 실패(저장 확인 stale 등)는 그대로 — 대상에 쓰지 않는다', async () => {
     const { calls, run } = fake({ move_out: [{ status: 409, body: { code: 'stale', message: 'source_unsaved' } }] });
     const r = await runMove(deps, body, null, run);

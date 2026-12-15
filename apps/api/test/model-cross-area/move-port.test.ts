@@ -11,14 +11,16 @@ describe('이동 요청 키(TP5102-02 — 처음 요청의 Idempotency-Key로 �
     expect(moveIdemScope('tmod', 'k-2')).not.toBe(moveIdemScope('tmod', 'k-1'));
   });
 
-  it('키 = 접두(move:범위:) + 원본 · 엔터티 · 대상 · 원본 순번 — 본문이 다르면 키가 달라도 접두는 같다. 대상 행은 :to, 300자 안', () => {
+  it('[ERD-06][D-163] 키는 본문마다 다르고 같은 사용자 요청 접두를 유지한다. 긴 엔터티 ID도 단계 키 300자 안', () => {
     const sc = moveIdemScope('tmod', 'k-1');
     const k = moveRequestKey(sc, S, 'E1', T, 3);
     expect(k).toBe(`move:${sc}:${S}:E1:${T}:3`);
     expect(k.startsWith(moveKeyPrefix(sc))).toBe(true);
     expect(moveRequestKey(sc, S, 'E1', T, 4)).not.toBe(k);
     expect(moveRequestKey(sc, S, 'E1', T, 4).startsWith(moveKeyPrefix(sc))).toBe(true);
-    expect(moveTargetRequestKey(k)).toBe(`${k}:to`);
-    expect(moveTargetRequestKey(moveRequestKey(sc, S, 'E'.repeat(128), T, 2 ** 31)).length).toBeLessThanOrEqual(300);
+    expect(moveTargetRequestKey(k)).toBe(`${k}:in`);
+    const longKey = moveRequestKey(sc, S, 'E'.repeat(200), T, 2 ** 31);
+    expect(longKey.startsWith(moveKeyPrefix(sc))).toBe(true);
+    expect(`${longKey}:follow:${T}`.length).toBeLessThanOrEqual(300);
   });
 });
