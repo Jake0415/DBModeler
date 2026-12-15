@@ -1,0 +1,19 @@
+/* DB 카탈로그(SC-50) — 목업 docs/ux/mockups/db-catalog.html <style> 그대로 */
+.dc-steps { display:grid; grid-template-columns:repeat(3,1fr); gap:12px; margin:0 0 16px; }
+.dc-step { border:1px solid var(--border); border-radius:8px; padding:12px 14px; background:var(--surface); }
+.dc-step b { display:block; margin-bottom:4px; }
+.dc-step .n { display:inline-flex; width:20px; height:20px; border-radius:50%; align-items:center; justify-content:center; font-size:12px; background:var(--ds-gray-200); margin-right:6px; }
+.dc-box { border:1px solid var(--border); border-radius:8px; padding:14px 16px; background:var(--surface); margin-bottom:12px; }
+.dc-box h3 { font-size:14px; margin:0 0 8px; }
+.dc-list { margin:6px 0 0; padding-left:18px; }
+.dc-list li { margin:2px 0; }
+.dc-kv { display:flex; gap:20px; flex-wrap:wrap; margin:6px 0; }
+.dc-kv span b { font-variant-numeric:tabular-nums; margin-right:4px; }
+.dc-tabbody { padding:0 16px 16px; overflow:auto; }
+.dc-next { margin-top:16px; }
+#dc-tabs { margin:0; padding:0 16px; }
+select.input.dc-sel { width:auto; min-width:180px; flex:none; }
+#dc-pane .toolbar { border-bottom:0; background:none; }
+.page-header .actions label { white-space:nowrap; }
+.dc-sysw { margin:8px 16px 0; }
+#dc-pane .dc-search { flex-basis:280px; }

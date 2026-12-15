@@ -2083,6 +2083,503 @@ export type DataType = {
 };
 
 /**
+ * ddl.html ‘DBMS 비교’ 패널(05-c2 §7) — 이 업무 영역을 고른 원천(없으면 dbcatPickSource)의 최신 판과 고른 기준(확정본 · 작업본)으로 비교(이 영역 테이블만). rows = 다른 행 앞 6개. 판이 없으면 snapshotId null(‘수집한 판이 없습니다’)
+ */
+export type DbcatAreaSummary = {
+    /**
+     * 요청 기준(없으면 확정본이 있으면 conf, 없으면 work)
+     */
+    basis: 'conf' | 'work';
+    counts: {
+        db: number;
+        diff: number;
+        model: number;
+    } | null;
+    rate: number | null;
+    rows: Array<DbcatMatchRow>;
+    snapshotId: string | null;
+    sourceId: string | null;
+    /**
+     * 이 영역의 실제 비교본 — 판이 없거나 확정본 기준에서 확정본이 없어 빠지면 null
+     */
+    used: DbcatRunRef | null;
+};
+
+export type DbcatColumn = {
+    c: string;
+    cm: string;
+    cu: string;
+    df: string;
+    dt: string;
+    i: number | null;
+    len: number | null;
+    nl: 'Y' | 'N';
+    p: number | null;
+    pk: boolean;
+    s: string;
+    sc: number | null;
+    t: string;
+    typeText: string;
+};
+
+/**
+ * domain dbcatConform 결과 — rate.org = 전체 사전 기준(공통 + 기관), rate.common = 그중 공통표준. 분모는 둘 다 judged(제외 뺌). 도메인 물리 타입을 못 구하면 dom + nomap(표준 아님)
+ */
+export type DbcatConform = {
+    counts: {
+        dom: number;
+        ex: number;
+        ok: number;
+        term: number;
+        word: number;
+    };
+    dictGen: string | null;
+    judged: number;
+    okCommon: number;
+    rate: {
+        common: number | null;
+        org: number | null;
+    };
+    rows: Array<DbcatConformRow>;
+    rules: DbcatExRules;
+    runId: string;
+    snapshotId: string;
+    sourceId: string;
+    tables: Array<{
+        n: number;
+        ok: number;
+        rate: number | null;
+        s: string;
+        t: string;
+    }>;
+};
+
+export type DbcatConformRow = {
+    c: string;
+    cm: string;
+    cmHit?: boolean;
+    miss?: Array<string>;
+    nomap?: boolean;
+    s: string;
+    st: 'ok' | 'dom' | 'term' | 'word' | 'ex';
+    t: string;
+    term?: {
+        abbr: string;
+        dom: string;
+        name: string;
+        src: 'common' | 'org';
+    };
+    termType?: string;
+    type: string;
+    why?: string;
+};
+
+export type DbcatCons = {
+    c: string;
+    dr: string;
+    k: string;
+    pos: number;
+    rc: string;
+    rs: string;
+    rt: string;
+    s: string;
+    t: string;
+    ty: 'P' | 'U' | 'R' | 'C';
+};
+
+export type DbcatCounts = {
+    c: number;
+    k: number;
+    t: number;
+};
+
+export type DbcatDbms = 'Oracle' | 'Tibero' | 'PostgreSQL' | 'MySQL';
+
+/**
+ * domain dbcatDiff — 비교 키 = 스키마 · 테이블 · 컬럼 원래 철자, 변경은 필드별
+ */
+export type DbcatDiff = {
+    cAdd: Array<string>;
+    cChg: Array<{
+        fields: Array<'타입' | '길이' | '단위' | '정밀도' | '소수점' | 'NULL'>;
+        from: string;
+        key: string;
+        to: string;
+    }>;
+    cDel: Array<string>;
+    tAdd: Array<string>;
+    tDel: Array<string>;
+    total: number;
+};
+
+/**
+ * 환경(화면 글) — 원천 id 꼬리 OP · QA · DV(domain DBCAT_ENV_CODES)
+ */
+export type DbcatEnv = '운영' | '검증' | '개발';
+
+/**
+ * 비교 제외 규칙(05-c2 §4) — 테이블 패턴(* = 아무 글자, YYYYMMDD = 숫자 8자리, 대소문자 무시) · 시스템 컬럼 · 뷰 · 구체화 뷰 제외. domain dbcatExCheck로 다듬은 값
+ */
+export type DbcatExRules = {
+    cols: Array<string>;
+    tables: Array<string>;
+    views: boolean;
+};
+
+/**
+ * 다듬기 전 입력 — 서버가 domain dbcatExCheck로 공백 · 대문자 · 중복을 다듬고 글자 규칙을 본다(어긋나면 400 VALIDATION_FORMAT field tables|cols)
+ */
+export type DbcatExRulesInput = {
+    cols: Array<string>;
+    tables: Array<string>;
+    views: boolean;
+};
+
+export type DbcatFileMeta = {
+    name: string;
+    sha256: string;
+    size: number;
+};
+
+/**
+ * 쓰기 판정(domain dbcatWriteGate 결과) — 화면은 ok=false면 버튼 흐리게 + why, 서버는 forbidden = 403 FORBIDDEN, 그 밖 = 409 DBCAT_WRITE_LOCKED(detail.reason)
+ */
+export type DbcatGate = {
+    ok: boolean;
+    reason: 'forbidden' | 'sys_missing' | 'sys_deleted' | 'sys_off' | 'redirect' | 'src_stopped' | null;
+    why: string | null;
+};
+
+/**
+ * 종류 → 파일 이름(판별된 것만)
+ */
+export type DbcatKinds = {
+    columns?: string;
+    cons?: string;
+    tables?: string;
+};
+
+/**
+ * domain dbcatMatch 결과 — 일치율 = 일치 ÷ (모델 ∪ DB 컬럼, 제외 뺌), DB에만 테이블 = ‘영역 미배정’(시스템 단위만). used[].label = 실제 기준 글(작업본이 열람 제한이면 확정본 — C2X-01)
+ */
+export type DbcatMatch = {
+    areas: Array<DbcatMatchArea>;
+    basis: 'conf' | 'work';
+    counts: {
+        db: number;
+        diff: number;
+        ex: number;
+        model: number;
+        same: number;
+    };
+    dbDup: Array<string>;
+    dbms: DbcatDbms;
+    dup: Array<{
+        keep: string;
+        skip: string;
+        t: string;
+    }>;
+    ex: {
+        cols: number;
+        isDefault: boolean;
+        rules: DbcatExRules;
+        tables: Array<string>;
+        views: Array<string>;
+    };
+    noConf: Array<string>;
+    rows: Array<DbcatMatchRow>;
+    runId: string;
+    snapshotId: string;
+    sourceId: string;
+    sys: {
+        rate: number | null;
+        same: number;
+        total: number;
+    };
+    tables: Array<DbcatMatchTable>;
+    used: Array<DbcatRunRef>;
+};
+
+export type DbcatMatchArea = {
+    area: string | null;
+    label?: string;
+    name: string;
+    rate: number | null;
+    same: number;
+    tables: number;
+    total: number;
+    ver?: number | null;
+};
+
+export type DbcatMatchRow = {
+    area: string | null;
+    areaName: string;
+    c: string;
+    dt: string;
+    items: Array<'타입' | '길이' | '정밀도' | '소수점' | 'NULL' | 'PK' | 'FK'>;
+    kind: 'same' | 'diff' | 'model' | 'db' | 'ex';
+    mt: string;
+    s: string;
+    t: string;
+    why?: string;
+};
+
+export type DbcatMatchTable = {
+    area: string | null;
+    areaName: string;
+    dbt: string;
+    ex: string;
+    rate: number | null;
+    s: string;
+    same: number;
+    side: 'both' | 'model' | 'db';
+    t: string;
+    total: number;
+};
+
+export type DbcatOutputCard = {
+    kind: 'dbcat-match' | 'dbcat-conform';
+    rate: number | null;
+    snapshotId: string | null;
+    sourceId: string | null;
+    summary: string;
+    title: string;
+};
+
+/**
+ * 산출물 2종(05-c2 §7) — ‘모델-DB 일치 검증 결과’ · ‘DB 표준 준수 진단’. 미리보기 · 내려받기는 카탈로그 화면(match/conform export)으로
+ */
+export type DbcatOutputList = {
+    items: Array<DbcatOutputCard>;
+};
+
+/**
+ * 이 계정 · 이 시스템의 표시 판정. view 없음은 403(화면 대신 ‘볼 권한 없음’ 안내). collect 없음 = 수집 버튼 흐리게 + 이유(숨김 아님). source 없음(false) = [원천 관리] 숨김
+ */
+export type DbcatPerms = {
+    collect: DbcatGate;
+    source: boolean;
+};
+
+/**
+ * 미리보기(저장하지 않은 읽기 결과). CSV만이면 올리기 응답에서 바로 ready, 엑셀(.xlsx)이 있으면 reading → worker가 시트를 행 배열로 바꿔 domain dbcatParseRows(CSV와 같은 막음/경고)로 판정 → ready · failed. ok · counts · diff는 ready 전에는 null. fingerprint = 만든 때의 원천 id · 스키마 지문(domain dbcatFingerprint) — 판 저장 요청에 그대로 보낸다
+ */
+export type DbcatPreview = {
+    blocks: Array<string>;
+    counts: DbcatCounts | null;
+    createdAt: string;
+    createdBy: string;
+    diff: DbcatDiff | null;
+    expiresAt: string;
+    files: Array<DbcatFileMeta>;
+    fingerprint: string;
+    id: string;
+    kinds: DbcatKinds;
+    ok: boolean | null;
+    prevSnapshotId: string | null;
+    sourceId: string;
+    status: 'reading' | 'ready' | 'failed';
+    warns: Array<DbcatWarn>;
+};
+
+export type DbcatPreviewUpload = {
+    /**
+     * CSV(UTF-8 · CP949, 첫 줄 = 열 이름) · 엑셀(.xlsx — 첫 시트 첫 행 = 열 이름). 종류(테이블 · 컬럼 · 제약)는 열 구성으로 판별(파일 이름 무관)
+     */
+    files: Array<Blob | File>;
+};
+
+/**
+ * 비교에 실제로 쓴 영역 하나(domain DbcatRunRef) — 재사용 키 dbcatMatchRunKey의 입력. label = 실제 기준 글
+ */
+export type DbcatRunRef = {
+    area: string;
+    /**
+     * 실제 비교본 — areaView 판정 결과(요청이 작업본이어도 결재 중 열람 제한이면 conf, C2X-01)
+     */
+    basis: 'conf' | 'work';
+    label: string;
+    name: string;
+    /**
+     * 작업본 변경 시퀀스(model 작업본 (ver, seq)의 seq) — basis = work면 값, conf면 null
+     */
+    seq: number | null;
+    ver: number | null;
+};
+
+export type DbcatSnapRef = {
+    collectedAt: string;
+    id: string;
+    seq: number;
+};
+
+/**
+ * 판(불변 — 고치기 · 지우기 없음). warns = 저장 때 경고 글(domain dbcatWarnText)
+ */
+export type DbcatSnapshot = {
+    collectedAt: string;
+    collectedBy: string | null;
+    collectedByName: string | null;
+    counts: DbcatCounts;
+    files: Array<DbcatFileMeta>;
+    fmt: 'v1';
+    id: string;
+    method: 'file' | 'ddl' | 'conn';
+    seq: number;
+    sourceId: string;
+    warns: Array<string>;
+};
+
+export type DbcatSnapshotPage = {
+    items: Array<DbcatSnapshot>;
+    nextCursor: string | null;
+};
+
+export type DbcatSnapshotSave = {
+    fingerprint: string;
+    previewId: string;
+};
+
+export type DbcatSnapshotSaved = {
+    diff: DbcatDiff | null;
+    snapshot: DbcatSnapshot;
+};
+
+export type DbcatSource = {
+    createdAt: string;
+    createdBy: string | null;
+    dbms: DbcatDbms;
+    env: DbcatEnv;
+    ex: DbcatExRules;
+    exIsDefault: boolean;
+    id: string;
+    lastSnap: DbcatSnapRef | null;
+    method: 'file';
+    rev: number;
+    schemas: Array<string>;
+    snapCount: number;
+    status: DbcatSourceStatus;
+    systemCode: string;
+    updatedAt: string;
+    updatedBy: string | null;
+};
+
+/**
+ * DBMS는 시스템 DBMS로 정해진다(요청에 없음). 스키마는 domain dbcatCheckSchemas로 다듬고 검사(앞뒤 공백 · Oracle/Tibero 대문자 · 시스템 스키마 막음)
+ */
+export type DbcatSourceCreate = {
+    env: DbcatEnv;
+    schemas: Array<string>;
+};
+
+/**
+ * picked = 원천 고르기 공용 규칙(domain dbcatPickSource — 판이 있는 운영 사용 → … → 첫 원천)
+ */
+export type DbcatSourceList = {
+    items: Array<DbcatSource>;
+    perms: DbcatPerms;
+    picked: string | null;
+    sys: DbcatSysRef;
+};
+
+/**
+ * 중지 = 수집(판 저장 · 추출 SQL · 파일 올리기) 막음. 저장한 판은 그대로 보임
+ */
+export type DbcatSourceStatus = '사용' | '중지';
+
+export type DbcatSourceUpdate = {
+    schemas: Array<string>;
+};
+
+export type DbcatSysRef = {
+    code: string;
+    dbms: DbcatDbms;
+    deleted: boolean;
+    name: string;
+    off: boolean;
+};
+
+/**
+ * 시스템 홈 ‘DB 카탈로그’ 칸(05-c2 §7) — dbcatPickSource 원천의 최신 판. 판 없음 = snapshot null(‘수집 없음’), stale = 14일 넘음(‘수집 n일 지남’). match = 확정본 기준 일치율, conform = 전체 사전 기준. dbcat.view가 없으면 화면은 칸을 숨긴다(이 요청은 403)
+ */
+export type DbcatSystemSummary = {
+    conform: {
+        judged: number;
+        ok: number;
+        rate: number | null;
+    } | null;
+    days: number | null;
+    match: {
+        rate: number | null;
+        same: number;
+        total: number;
+    } | null;
+    snapshot: DbcatSnapRef | null;
+    source: {
+        env: DbcatEnv;
+        id: string;
+        status: DbcatSourceStatus;
+    } | null;
+    stale: boolean;
+};
+
+export type DbcatTable = {
+    an: string;
+    cm: string;
+    pt: 'Y' | 'N';
+    rows: number | null;
+    s: string;
+    t: string;
+    ty: 'TABLE' | 'VIEW' | 'MVIEW';
+};
+
+/**
+ * 테이블 상세(BH-db-catalog-026) — 키 표는 다른 스키마 참조면 ‘스키마.테이블(컬럼)’(V1-10), 제약 이름이 무엇이든(__proto__ 등) 그대로
+ */
+export type DbcatTableDetail = {
+    columns: Array<DbcatColumn>;
+    cons: Array<DbcatCons>;
+    snapshotId: string;
+    table: DbcatTable;
+};
+
+export type DbcatTablePage = {
+    chips: {
+        all: number;
+        noCm: number;
+        noPk: number;
+        views: number;
+    };
+    items: Array<DbcatTableRow>;
+    nextCursor: string | null;
+    total: number;
+};
+
+/**
+ * 목록 행 — 테이블 칸 + 컬럼 수 · PK 유무
+ */
+export type DbcatTableRow = {
+    an: string;
+    cm: string;
+    cols: number;
+    pk: boolean;
+    pt: 'Y' | 'N';
+    rows: number | null;
+    s: string;
+    t: string;
+    ty: 'TABLE' | 'VIEW' | 'MVIEW';
+};
+
+/**
+ * 경고 한 종류(domain DbcatWarn) — n = 실제 건수(null = 건수 없는 경고), sample = 앞 5건 + ‘외 n’
+ */
+export type DbcatWarn = {
+    k: string;
+    n: number | null;
+    sample: string;
+};
+
+/**
  * 등록 뒤 변경 불가(‘MySQL / MariaDB’는 MySQL)
  */
 export type Dbms = 'Oracle' | 'Tibero' | 'PostgreSQL' | 'MySQL';
@@ -13737,6 +14234,714 @@ export type CommonEditionsListItemsResponses = {
 
 export type CommonEditionsListItemsResponse = CommonEditionsListItemsResponses[keyof CommonEditionsListItemsResponses];
 
+export type DbcatDiscardPreviewData = {
+    body?: never;
+    headers: {
+        /**
+         * 행위자 확인(F-721 · D-077 · @neodb/domain ACTOR_HEADER) — 화면이 알고 있는 계정 id(/auth/me의 id). 공용 클라이언트가 쓰기 요청에 붙인다. 세션 계정과 다르거나 없으면 쓰기 전에 409 SESSION_ACTOR_MISMATCH(detail.reason = mismatch · missing). 설정으로 끄지 않는다
+         */
+        'X-NeoDB-Actor': string;
+    };
+    path: {
+        previewId: string;
+    };
+    query?: never;
+    url: '/api/v1/dbcat/previews/{previewId}';
+};
+
+export type DbcatDiscardPreviewErrors = {
+    /**
+     * 오류 — VALIDATION_MALFORMED
+     */
+    400: ApiError;
+    /**
+     * 오류 — AUTH_REQUIRED · SESSION_EXPIRED · SESSION_REVOKED
+     */
+    401: ApiError;
+    /**
+     * 오류 — SESSION_PASSWORD_CHANGE_REQUIRED · SESSION_PASSWORD_EXPIRED · SESSION_ORIGIN_MISMATCH · FORBIDDEN · FORBIDDEN_SCOPE
+     */
+    403: ApiError;
+    /**
+     * 오류 — NOT_FOUND
+     */
+    404: ApiError;
+    /**
+     * 오류 — SESSION_ACTOR_MISMATCH
+     */
+    409: ApiError;
+    /**
+     * 오류 — VALIDATION_MALFORMED
+     */
+    413: ApiError;
+    /**
+     * 오류 — VALIDATION_MALFORMED
+     */
+    415: ApiError;
+    /**
+     * 오류 — SERVER_INTERNAL
+     */
+    500: ApiError;
+};
+
+export type DbcatDiscardPreviewError = DbcatDiscardPreviewErrors[keyof DbcatDiscardPreviewErrors];
+
+export type DbcatDiscardPreviewResponses = {
+    /**
+     * 버림
+     */
+    204: void;
+};
+
+export type DbcatDiscardPreviewResponse = DbcatDiscardPreviewResponses[keyof DbcatDiscardPreviewResponses];
+
+export type DbcatGetPreviewData = {
+    body?: never;
+    path: {
+        previewId: string;
+    };
+    query?: never;
+    url: '/api/v1/dbcat/previews/{previewId}';
+};
+
+export type DbcatGetPreviewErrors = {
+    /**
+     * 오류 — VALIDATION_MALFORMED
+     */
+    400: ApiError;
+    /**
+     * 오류 — AUTH_REQUIRED · SESSION_EXPIRED · SESSION_REVOKED
+     */
+    401: ApiError;
+    /**
+     * 오류 — SESSION_PASSWORD_CHANGE_REQUIRED · SESSION_PASSWORD_EXPIRED · FORBIDDEN · FORBIDDEN_SCOPE · FORBIDDEN_STALE_PERMISSION
+     */
+    403: ApiError;
+    /**
+     * 오류 — NOT_FOUND
+     */
+    404: ApiError;
+    /**
+     * 오류 — SERVER_INTERNAL
+     */
+    500: ApiError;
+};
+
+export type DbcatGetPreviewError = DbcatGetPreviewErrors[keyof DbcatGetPreviewErrors];
+
+export type DbcatGetPreviewResponses = {
+    /**
+     * 미리보기
+     */
+    200: DbcatPreview;
+};
+
+export type DbcatGetPreviewResponse = DbcatGetPreviewResponses[keyof DbcatGetPreviewResponses];
+
+export type DbcatDiffSnapshotsData = {
+    body?: never;
+    path: {
+        /**
+         * 판 id(domain dbcatSnapshotId)
+         */
+        snapshotId: string;
+    };
+    query: {
+        /**
+         * 비교할 이전 판 id
+         */
+        from: string;
+    };
+    url: '/api/v1/dbcat/snapshots/{snapshotId}/diff';
+};
+
+export type DbcatDiffSnapshotsErrors = {
+    /**
+     * 오류 — VALIDATION_REQUIRED_INPUT · VALIDATION_FORMAT · VALIDATION_MALFORMED
+     */
+    400: ApiError;
+    /**
+     * 오류 — AUTH_REQUIRED · SESSION_EXPIRED · SESSION_REVOKED
+     */
+    401: ApiError;
+    /**
+     * 오류 — SESSION_PASSWORD_CHANGE_REQUIRED · SESSION_PASSWORD_EXPIRED · FORBIDDEN · FORBIDDEN_SCOPE
+     */
+    403: ApiError;
+    /**
+     * 오류 — NOT_FOUND
+     */
+    404: ApiError;
+    /**
+     * 오류 — SERVER_INTERNAL
+     */
+    500: ApiError;
+};
+
+export type DbcatDiffSnapshotsError = DbcatDiffSnapshotsErrors[keyof DbcatDiffSnapshotsErrors];
+
+export type DbcatDiffSnapshotsResponses = {
+    /**
+     * 판 비교(from → 이 판)
+     */
+    200: DbcatDiff;
+};
+
+export type DbcatDiffSnapshotsResponse = DbcatDiffSnapshotsResponses[keyof DbcatDiffSnapshotsResponses];
+
+export type DbcatGetTableData = {
+    body?: never;
+    path: {
+        /**
+         * 판 id(domain dbcatSnapshotId)
+         */
+        snapshotId: string;
+    };
+    query: {
+        name: string;
+        schema: string;
+    };
+    url: '/api/v1/dbcat/snapshots/{snapshotId}/table';
+};
+
+export type DbcatGetTableErrors = {
+    /**
+     * 오류 — VALIDATION_REQUIRED_INPUT · VALIDATION_MALFORMED
+     */
+    400: ApiError;
+    /**
+     * 오류 — AUTH_REQUIRED · SESSION_EXPIRED · SESSION_REVOKED
+     */
+    401: ApiError;
+    /**
+     * 오류 — SESSION_PASSWORD_CHANGE_REQUIRED · SESSION_PASSWORD_EXPIRED · FORBIDDEN · FORBIDDEN_SCOPE
+     */
+    403: ApiError;
+    /**
+     * 오류 — NOT_FOUND
+     */
+    404: ApiError;
+    /**
+     * 오류 — SERVER_INTERNAL
+     */
+    500: ApiError;
+};
+
+export type DbcatGetTableError = DbcatGetTableErrors[keyof DbcatGetTableErrors];
+
+export type DbcatGetTableResponses = {
+    /**
+     * 테이블 상세
+     */
+    200: DbcatTableDetail;
+};
+
+export type DbcatGetTableResponse = DbcatGetTableResponses[keyof DbcatGetTableResponses];
+
+export type DbcatListTablesData = {
+    body?: never;
+    path: {
+        /**
+         * 판 id(domain dbcatSnapshotId)
+         */
+        snapshotId: string;
+    };
+    query?: {
+        limit?: number;
+        /**
+         * 앞 페이지 응답의 nextCursor. 첫 페이지는 비운다
+         */
+        cursor?: string;
+        f?: 'all' | 'noPk' | 'noCm' | 'views';
+        q?: string;
+    };
+    url: '/api/v1/dbcat/snapshots/{snapshotId}/tables';
+};
+
+export type DbcatListTablesErrors = {
+    /**
+     * 오류 — VALIDATION_FORMAT · VALIDATION_MALFORMED
+     */
+    400: ApiError;
+    /**
+     * 오류 — AUTH_REQUIRED · SESSION_EXPIRED · SESSION_REVOKED
+     */
+    401: ApiError;
+    /**
+     * 오류 — SESSION_PASSWORD_CHANGE_REQUIRED · SESSION_PASSWORD_EXPIRED · FORBIDDEN · FORBIDDEN_SCOPE
+     */
+    403: ApiError;
+    /**
+     * 오류 — NOT_FOUND
+     */
+    404: ApiError;
+    /**
+     * 오류 — SERVER_INTERNAL
+     */
+    500: ApiError;
+};
+
+export type DbcatListTablesError = DbcatListTablesErrors[keyof DbcatListTablesErrors];
+
+export type DbcatListTablesResponses = {
+    /**
+     * 테이블 한 페이지 · 필터 칩 수
+     */
+    200: DbcatTablePage;
+};
+
+export type DbcatListTablesResponse = DbcatListTablesResponses[keyof DbcatListTablesResponses];
+
+export type DbcatUpdateSourceData = {
+    body: DbcatSourceUpdate;
+    headers: {
+        /**
+         * 읽을 때 받은 원천 rev(ETag). 다르면 409 CONFLICT_STALE_REVISION, 빠지면 400 VALIDATION_REQUIRED_INPUT(field If-Match)
+         */
+        'If-Match': string;
+        /**
+         * 행위자 확인(F-721 · D-077 · @neodb/domain ACTOR_HEADER) — 화면이 알고 있는 계정 id(/auth/me의 id). 공용 클라이언트가 쓰기 요청에 붙인다. 세션 계정과 다르거나 없으면 쓰기 전에 409 SESSION_ACTOR_MISMATCH(detail.reason = mismatch · missing). 설정으로 끄지 않는다
+         */
+        'X-NeoDB-Actor': string;
+    };
+    path: {
+        /**
+         * 원천 id(domain dbcatSourceId)
+         */
+        sourceId: string;
+    };
+    query?: never;
+    url: '/api/v1/dbcat/sources/{sourceId}';
+};
+
+export type DbcatUpdateSourceErrors = {
+    /**
+     * 오류 — VALIDATION_REQUIRED_INPUT · VALIDATION_FORMAT · VALIDATION_MALFORMED
+     */
+    400: ApiError;
+    /**
+     * 오류 — AUTH_REQUIRED · SESSION_EXPIRED · SESSION_REVOKED
+     */
+    401: ApiError;
+    /**
+     * 오류 — SESSION_PASSWORD_CHANGE_REQUIRED · SESSION_PASSWORD_EXPIRED · SESSION_ORIGIN_MISMATCH · FORBIDDEN · FORBIDDEN_SCOPE · FORBIDDEN_STALE_PERMISSION
+     */
+    403: ApiError;
+    /**
+     * 오류 — NOT_FOUND
+     */
+    404: ApiError;
+    /**
+     * 오류 — SESSION_ACTOR_MISMATCH · CONFLICT_STALE_REVISION · DBCAT_WRITE_LOCKED
+     */
+    409: ApiError;
+    /**
+     * 오류 — VALIDATION_MALFORMED
+     */
+    413: ApiError;
+    /**
+     * 오류 — VALIDATION_MALFORMED
+     */
+    415: ApiError;
+    /**
+     * 오류 — SERVER_INTERNAL · SERVER_AUDIT_FAILED
+     */
+    500: ApiError;
+};
+
+export type DbcatUpdateSourceError = DbcatUpdateSourceErrors[keyof DbcatUpdateSourceErrors];
+
+export type DbcatUpdateSourceResponses = {
+    /**
+     * 저장함(바뀐 것이 없으면 저장 · 감사 없이 지금 값)
+     */
+    200: DbcatSource;
+};
+
+export type DbcatUpdateSourceResponse = DbcatUpdateSourceResponses[keyof DbcatUpdateSourceResponses];
+
+export type DbcatGetExtractSqlData = {
+    body?: never;
+    path: {
+        /**
+         * 원천 id(domain dbcatSourceId)
+         */
+        sourceId: string;
+    };
+    query?: never;
+    url: '/api/v1/dbcat/sources/{sourceId}/extract-sql';
+};
+
+export type DbcatGetExtractSqlErrors = {
+    /**
+     * 오류 — VALIDATION_MALFORMED
+     */
+    400: ApiError;
+    /**
+     * 오류 — AUTH_REQUIRED · SESSION_EXPIRED · SESSION_REVOKED
+     */
+    401: ApiError;
+    /**
+     * 오류 — SESSION_PASSWORD_CHANGE_REQUIRED · SESSION_PASSWORD_EXPIRED · FORBIDDEN · FORBIDDEN_SCOPE · FORBIDDEN_STALE_PERMISSION
+     */
+    403: ApiError;
+    /**
+     * 오류 — NOT_FOUND
+     */
+    404: ApiError;
+    /**
+     * 오류 — DBCAT_WRITE_LOCKED
+     */
+    409: ApiError;
+    /**
+     * 오류 — SERVER_INTERNAL
+     */
+    500: ApiError;
+};
+
+export type DbcatGetExtractSqlError = DbcatGetExtractSqlErrors[keyof DbcatGetExtractSqlErrors];
+
+export type DbcatGetExtractSqlResponses = {
+    /**
+     * 추출 SQL 글(UTF-8, BOM 없음)
+     */
+    200: string;
+};
+
+export type DbcatGetExtractSqlResponse = DbcatGetExtractSqlResponses[keyof DbcatGetExtractSqlResponses];
+
+export type DbcatCreatePreviewData = {
+    body: DbcatPreviewUpload;
+    headers: {
+        /**
+         * 같은 제출 재시도를 한 번만 처리하는 키(0006). 같은 키에 다른 본문 = 409 CONFLICT_DUPLICATE
+         */
+        'Idempotency-Key': string;
+        /**
+         * 행위자 확인(F-721 · D-077 · @neodb/domain ACTOR_HEADER) — 화면이 알고 있는 계정 id(/auth/me의 id). 공용 클라이언트가 쓰기 요청에 붙인다. 세션 계정과 다르거나 없으면 쓰기 전에 409 SESSION_ACTOR_MISMATCH(detail.reason = mismatch · missing). 설정으로 끄지 않는다
+         */
+        'X-NeoDB-Actor': string;
+    };
+    path: {
+        /**
+         * 원천 id(domain dbcatSourceId)
+         */
+        sourceId: string;
+    };
+    query?: never;
+    url: '/api/v1/dbcat/sources/{sourceId}/previews';
+};
+
+export type DbcatCreatePreviewErrors = {
+    /**
+     * 오류 — VALIDATION_REQUIRED_INPUT · VALIDATION_MALFORMED · DBCAT_FILE_TYPE
+     */
+    400: ApiError;
+    /**
+     * 오류 — AUTH_REQUIRED · SESSION_EXPIRED · SESSION_REVOKED
+     */
+    401: ApiError;
+    /**
+     * 오류 — SESSION_PASSWORD_CHANGE_REQUIRED · SESSION_PASSWORD_EXPIRED · SESSION_ORIGIN_MISMATCH · FORBIDDEN · FORBIDDEN_SCOPE · FORBIDDEN_STALE_PERMISSION
+     */
+    403: ApiError;
+    /**
+     * 오류 — NOT_FOUND
+     */
+    404: ApiError;
+    /**
+     * 오류 — SESSION_ACTOR_MISMATCH · CONFLICT_DUPLICATE · DBCAT_WRITE_LOCKED
+     */
+    409: ApiError;
+    /**
+     * 오류 — VALIDATION_MALFORMED · DBCAT_FILE_TOO_LARGE
+     */
+    413: ApiError;
+    /**
+     * 오류 — VALIDATION_MALFORMED
+     */
+    415: ApiError;
+    /**
+     * 오류 — SERVER_INTERNAL · SERVER_AUDIT_FAILED
+     */
+    500: ApiError;
+};
+
+export type DbcatCreatePreviewError = DbcatCreatePreviewErrors[keyof DbcatCreatePreviewErrors];
+
+export type DbcatCreatePreviewResponses = {
+    /**
+     * CSV — 읽고 판정함(ready)
+     */
+    201: DbcatPreview;
+    /**
+     * 엑셀 — worker가 읽는 중(reading)
+     */
+    202: DbcatPreview;
+};
+
+export type DbcatCreatePreviewResponse = DbcatCreatePreviewResponses[keyof DbcatCreatePreviewResponses];
+
+export type DbcatResumeSourceData = {
+    body?: never;
+    headers: {
+        /**
+         * 읽을 때 받은 원천 rev(ETag). 다르면 409 CONFLICT_STALE_REVISION, 빠지면 400 VALIDATION_REQUIRED_INPUT(field If-Match)
+         */
+        'If-Match': string;
+        /**
+         * 행위자 확인(F-721 · D-077 · @neodb/domain ACTOR_HEADER) — 화면이 알고 있는 계정 id(/auth/me의 id). 공용 클라이언트가 쓰기 요청에 붙인다. 세션 계정과 다르거나 없으면 쓰기 전에 409 SESSION_ACTOR_MISMATCH(detail.reason = mismatch · missing). 설정으로 끄지 않는다
+         */
+        'X-NeoDB-Actor': string;
+    };
+    path: {
+        /**
+         * 원천 id(domain dbcatSourceId)
+         */
+        sourceId: string;
+    };
+    query?: never;
+    url: '/api/v1/dbcat/sources/{sourceId}/resume';
+};
+
+export type DbcatResumeSourceErrors = {
+    /**
+     * 오류 — VALIDATION_REQUIRED_INPUT · VALIDATION_MALFORMED
+     */
+    400: ApiError;
+    /**
+     * 오류 — AUTH_REQUIRED · SESSION_EXPIRED · SESSION_REVOKED
+     */
+    401: ApiError;
+    /**
+     * 오류 — SESSION_PASSWORD_CHANGE_REQUIRED · SESSION_PASSWORD_EXPIRED · SESSION_ORIGIN_MISMATCH · FORBIDDEN · FORBIDDEN_SCOPE · FORBIDDEN_STALE_PERMISSION
+     */
+    403: ApiError;
+    /**
+     * 오류 — NOT_FOUND
+     */
+    404: ApiError;
+    /**
+     * 오류 — SESSION_ACTOR_MISMATCH · CONFLICT_STALE_REVISION · CONFLICT_STATE · DBCAT_WRITE_LOCKED
+     */
+    409: ApiError;
+    /**
+     * 오류 — VALIDATION_MALFORMED
+     */
+    413: ApiError;
+    /**
+     * 오류 — VALIDATION_MALFORMED
+     */
+    415: ApiError;
+    /**
+     * 오류 — SERVER_INTERNAL · SERVER_AUDIT_FAILED
+     */
+    500: ApiError;
+};
+
+export type DbcatResumeSourceError = DbcatResumeSourceErrors[keyof DbcatResumeSourceErrors];
+
+export type DbcatResumeSourceResponses = {
+    /**
+     * 다시 사용함
+     */
+    200: DbcatSource;
+};
+
+export type DbcatResumeSourceResponse = DbcatResumeSourceResponses[keyof DbcatResumeSourceResponses];
+
+export type DbcatListSnapshotsData = {
+    body?: never;
+    path: {
+        /**
+         * 원천 id(domain dbcatSourceId)
+         */
+        sourceId: string;
+    };
+    query?: {
+        limit?: number;
+        /**
+         * 앞 페이지 응답의 nextCursor. 첫 페이지는 비운다
+         */
+        cursor?: string;
+    };
+    url: '/api/v1/dbcat/sources/{sourceId}/snapshots';
+};
+
+export type DbcatListSnapshotsErrors = {
+    /**
+     * 오류 — VALIDATION_MALFORMED
+     */
+    400: ApiError;
+    /**
+     * 오류 — AUTH_REQUIRED · SESSION_EXPIRED · SESSION_REVOKED
+     */
+    401: ApiError;
+    /**
+     * 오류 — SESSION_PASSWORD_CHANGE_REQUIRED · SESSION_PASSWORD_EXPIRED · FORBIDDEN · FORBIDDEN_SCOPE
+     */
+    403: ApiError;
+    /**
+     * 오류 — NOT_FOUND
+     */
+    404: ApiError;
+    /**
+     * 오류 — SERVER_INTERNAL
+     */
+    500: ApiError;
+};
+
+export type DbcatListSnapshotsError = DbcatListSnapshotsErrors[keyof DbcatListSnapshotsErrors];
+
+export type DbcatListSnapshotsResponses = {
+    /**
+     * 판 목록(최신 먼저)
+     */
+    200: DbcatSnapshotPage;
+};
+
+export type DbcatListSnapshotsResponse = DbcatListSnapshotsResponses[keyof DbcatListSnapshotsResponses];
+
+export type DbcatSaveSnapshotData = {
+    body: DbcatSnapshotSave;
+    headers: {
+        /**
+         * 같은 제출 재시도를 한 번만 처리하는 키(0006). 같은 키에 다른 본문 = 409 CONFLICT_DUPLICATE
+         */
+        'Idempotency-Key': string;
+        /**
+         * 행위자 확인(F-721 · D-077 · @neodb/domain ACTOR_HEADER) — 화면이 알고 있는 계정 id(/auth/me의 id). 공용 클라이언트가 쓰기 요청에 붙인다. 세션 계정과 다르거나 없으면 쓰기 전에 409 SESSION_ACTOR_MISMATCH(detail.reason = mismatch · missing). 설정으로 끄지 않는다
+         */
+        'X-NeoDB-Actor': string;
+    };
+    path: {
+        /**
+         * 원천 id(domain dbcatSourceId)
+         */
+        sourceId: string;
+    };
+    query?: never;
+    url: '/api/v1/dbcat/sources/{sourceId}/snapshots';
+};
+
+export type DbcatSaveSnapshotErrors = {
+    /**
+     * 오류 — VALIDATION_REQUIRED_INPUT · VALIDATION_MALFORMED
+     */
+    400: ApiError;
+    /**
+     * 오류 — AUTH_REQUIRED · SESSION_EXPIRED · SESSION_REVOKED
+     */
+    401: ApiError;
+    /**
+     * 오류 — SESSION_PASSWORD_CHANGE_REQUIRED · SESSION_PASSWORD_EXPIRED · SESSION_ORIGIN_MISMATCH · FORBIDDEN · FORBIDDEN_SCOPE · FORBIDDEN_STALE_PERMISSION
+     */
+    403: ApiError;
+    /**
+     * 오류 — NOT_FOUND
+     */
+    404: ApiError;
+    /**
+     * 오류 — SESSION_ACTOR_MISMATCH · CONFLICT_DUPLICATE · DBCAT_PREVIEW_CHANGED · DBCAT_PREVIEW_NOT_READY · DBCAT_WRITE_LOCKED
+     */
+    409: ApiError;
+    /**
+     * 오류 — VALIDATION_MALFORMED
+     */
+    413: ApiError;
+    /**
+     * 오류 — VALIDATION_MALFORMED
+     */
+    415: ApiError;
+    /**
+     * 오류 — DBCAT_BLOCKED
+     */
+    422: ApiError;
+    /**
+     * 오류 — SERVER_INTERNAL · SERVER_AUDIT_FAILED
+     */
+    500: ApiError;
+};
+
+export type DbcatSaveSnapshotError = DbcatSaveSnapshotErrors[keyof DbcatSaveSnapshotErrors];
+
+export type DbcatSaveSnapshotResponses = {
+    /**
+     * 판을 저장함(불변)
+     */
+    201: DbcatSnapshotSaved;
+};
+
+export type DbcatSaveSnapshotResponse = DbcatSaveSnapshotResponses[keyof DbcatSaveSnapshotResponses];
+
+export type DbcatStopSourceData = {
+    body?: never;
+    headers: {
+        /**
+         * 읽을 때 받은 원천 rev(ETag). 다르면 409 CONFLICT_STALE_REVISION, 빠지면 400 VALIDATION_REQUIRED_INPUT(field If-Match)
+         */
+        'If-Match': string;
+        /**
+         * 행위자 확인(F-721 · D-077 · @neodb/domain ACTOR_HEADER) — 화면이 알고 있는 계정 id(/auth/me의 id). 공용 클라이언트가 쓰기 요청에 붙인다. 세션 계정과 다르거나 없으면 쓰기 전에 409 SESSION_ACTOR_MISMATCH(detail.reason = mismatch · missing). 설정으로 끄지 않는다
+         */
+        'X-NeoDB-Actor': string;
+    };
+    path: {
+        /**
+         * 원천 id(domain dbcatSourceId)
+         */
+        sourceId: string;
+    };
+    query?: never;
+    url: '/api/v1/dbcat/sources/{sourceId}/stop';
+};
+
+export type DbcatStopSourceErrors = {
+    /**
+     * 오류 — VALIDATION_REQUIRED_INPUT · VALIDATION_MALFORMED
+     */
+    400: ApiError;
+    /**
+     * 오류 — AUTH_REQUIRED · SESSION_EXPIRED · SESSION_REVOKED
+     */
+    401: ApiError;
+    /**
+     * 오류 — SESSION_PASSWORD_CHANGE_REQUIRED · SESSION_PASSWORD_EXPIRED · SESSION_ORIGIN_MISMATCH · FORBIDDEN · FORBIDDEN_SCOPE · FORBIDDEN_STALE_PERMISSION
+     */
+    403: ApiError;
+    /**
+     * 오류 — NOT_FOUND
+     */
+    404: ApiError;
+    /**
+     * 오류 — SESSION_ACTOR_MISMATCH · CONFLICT_STALE_REVISION · CONFLICT_STATE · DBCAT_WRITE_LOCKED
+     */
+    409: ApiError;
+    /**
+     * 오류 — VALIDATION_MALFORMED
+     */
+    413: ApiError;
+    /**
+     * 오류 — VALIDATION_MALFORMED
+     */
+    415: ApiError;
+    /**
+     * 오류 — SERVER_INTERNAL · SERVER_AUDIT_FAILED
+     */
+    500: ApiError;
+};
+
+export type DbcatStopSourceError = DbcatStopSourceErrors[keyof DbcatStopSourceErrors];
+
+export type DbcatStopSourceResponses = {
+    /**
+     * 수집 중지함
+     */
+    200: DbcatSource;
+};
+
+export type DbcatStopSourceResponse = DbcatStopSourceResponses[keyof DbcatStopSourceResponses];
+
 export type DictBaselinesGetLatestData = {
     body?: never;
     path?: never;
@@ -18862,7 +20067,7 @@ export type SystemLifeReleaseCodeErrors = {
      */
     404: ApiError;
     /**
-     * 오류 — SESSION_ACTOR_MISMATCH · CONFLICT_STATE
+     * 오류 — SESSION_ACTOR_MISMATCH · CONFLICT_STATE · DBCAT_CODE_HELD
      */
     409: ApiError;
     /**
@@ -19382,6 +20587,120 @@ export type AreasCreateResponses = {
 };
 
 export type AreasCreateResponse = AreasCreateResponses[keyof AreasCreateResponses];
+
+export type DbcatListSourcesData = {
+    body?: never;
+    path: {
+        /**
+         * 시스템 코드(도메인 SYSTEM_CODE_RE)
+         */
+        code: string;
+    };
+    query?: never;
+    url: '/api/v1/systems/{code}/dbcat/sources';
+};
+
+export type DbcatListSourcesErrors = {
+    /**
+     * 오류 — VALIDATION_MALFORMED
+     */
+    400: ApiError;
+    /**
+     * 오류 — AUTH_REQUIRED · SESSION_EXPIRED · SESSION_REVOKED
+     */
+    401: ApiError;
+    /**
+     * 오류 — SESSION_PASSWORD_CHANGE_REQUIRED · SESSION_PASSWORD_EXPIRED · FORBIDDEN · FORBIDDEN_SCOPE
+     */
+    403: ApiError;
+    /**
+     * 오류 — NOT_FOUND
+     */
+    404: ApiError;
+    /**
+     * 오류 — SERVER_INTERNAL
+     */
+    500: ApiError;
+};
+
+export type DbcatListSourcesError = DbcatListSourcesErrors[keyof DbcatListSourcesErrors];
+
+export type DbcatListSourcesResponses = {
+    /**
+     * 원천 목록 · 시스템 상태 · 표시 판정
+     */
+    200: DbcatSourceList;
+};
+
+export type DbcatListSourcesResponse = DbcatListSourcesResponses[keyof DbcatListSourcesResponses];
+
+export type DbcatCreateSourceData = {
+    body: DbcatSourceCreate;
+    headers: {
+        /**
+         * 같은 제출 재시도를 한 번만 처리하는 키(0006). 같은 키에 다른 본문 = 409 CONFLICT_DUPLICATE
+         */
+        'Idempotency-Key': string;
+        /**
+         * 행위자 확인(F-721 · D-077 · @neodb/domain ACTOR_HEADER) — 화면이 알고 있는 계정 id(/auth/me의 id). 공용 클라이언트가 쓰기 요청에 붙인다. 세션 계정과 다르거나 없으면 쓰기 전에 409 SESSION_ACTOR_MISMATCH(detail.reason = mismatch · missing). 설정으로 끄지 않는다
+         */
+        'X-NeoDB-Actor': string;
+    };
+    path: {
+        /**
+         * 시스템 코드(도메인 SYSTEM_CODE_RE)
+         */
+        code: string;
+    };
+    query?: never;
+    url: '/api/v1/systems/{code}/dbcat/sources';
+};
+
+export type DbcatCreateSourceErrors = {
+    /**
+     * 오류 — VALIDATION_REQUIRED_INPUT · VALIDATION_REQUIRED_SELECT · VALIDATION_FORMAT · VALIDATION_MALFORMED
+     */
+    400: ApiError;
+    /**
+     * 오류 — AUTH_REQUIRED · SESSION_EXPIRED · SESSION_REVOKED
+     */
+    401: ApiError;
+    /**
+     * 오류 — SESSION_PASSWORD_CHANGE_REQUIRED · SESSION_PASSWORD_EXPIRED · SESSION_ORIGIN_MISMATCH · FORBIDDEN · FORBIDDEN_SCOPE · FORBIDDEN_STALE_PERMISSION
+     */
+    403: ApiError;
+    /**
+     * 오류 — NOT_FOUND
+     */
+    404: ApiError;
+    /**
+     * 오류 — SESSION_ACTOR_MISMATCH · CONFLICT_DUPLICATE · DBCAT_WRITE_LOCKED
+     */
+    409: ApiError;
+    /**
+     * 오류 — VALIDATION_MALFORMED
+     */
+    413: ApiError;
+    /**
+     * 오류 — VALIDATION_MALFORMED
+     */
+    415: ApiError;
+    /**
+     * 오류 — SERVER_INTERNAL · SERVER_AUDIT_FAILED
+     */
+    500: ApiError;
+};
+
+export type DbcatCreateSourceError = DbcatCreateSourceErrors[keyof DbcatCreateSourceErrors];
+
+export type DbcatCreateSourceResponses = {
+    /**
+     * 등록함
+     */
+    201: DbcatSource;
+};
+
+export type DbcatCreateSourceResponse = DbcatCreateSourceResponses[keyof DbcatCreateSourceResponses];
 
 export type SystemLifeRemoveData = {
     body?: never;

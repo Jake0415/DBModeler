@@ -1,0 +1,101 @@
+/**
+ * DB 카탈로그(SC-50) 서버 부르기 — 계약 조각 packages/api-client/contract/fragments/dbcat.openapi.json.
+ * 타입은 '@neodb/api-client' 생성 타입(types.gen), 부르기는 api.call('<operationId>')(메서드 · 경로는 계약 OPERATIONS).
+ * 예외 두 곳: 파일 올리기(multipart — 본문이 FormData)와 추출 SQL 내려받기(blob 응답)는 call이 JSON 본문 · JSON 응답만 다루므로
+ * request에 계약의 메서드 · 경로(OPERATIONS)를 그대로 넘긴다.
+ */
+import {
+  OPERATIONS,
+  type ApiClient,
+  type ApiResult,
+  type DbcatDiff,
+  type DbcatGate,
+  type DbcatPreview,
+  type DbcatSnapshot,
+  type DbcatSnapshotPage,
+  type DbcatSnapshotSaved,
+  type DbcatSource,
+  type DbcatSourceList,
+  type DbcatTable,
+  type DbcatTableDetail,
+  type DbcatTablePage,
+  type DbcatEnv,
+} from '@neodb/api-client';
+
+export type {
+  DbcatColumn,
+  DbcatCons,
+  DbcatCounts,
+  DbcatDbms,
+  DbcatDiff,
+  DbcatEnv,
+  DbcatExRules,
+  DbcatFileMeta,
+  DbcatGate,
+  DbcatPerms,
+  DbcatPreview,
+  DbcatSnapRef,
+  DbcatSnapshot,
+  DbcatSnapshotPage,
+  DbcatSnapshotSaved,
+  DbcatSource,
+  DbcatSourceList,
+  DbcatSourceStatus,
+  DbcatSysRef,
+  DbcatTable,
+  DbcatTableDetail,
+  DbcatTablePage,
+  DbcatTableRow,
+  DbcatWarn,
+} from '@neodb/api-client';
+
+/* ---------- 생성 타입에서 뽑은 이름(계약에 이름 없는 칸 유니언) ---------- */
+export type DbcatGateReason = NonNullable<DbcatGate['reason']>;
+export type DbcatMethod = DbcatSnapshot['method'];
+export type DbcatTableType = DbcatTable['ty'];
+export type DbcatTableFilter = 'all' | 'noPk' | 'noCm' | 'views';
+export type DbcatDiffField = DbcatDiff['cChg'][number]['fields'][number];
+
+/* ---------- 부르기(operationId 이름 그대로) ---------- */
+type R<T> = Promise<ApiResult<T>>;
+const sig = (signal?: AbortSignal) => (signal ? { signal } : {});
+
+export const dbcatPort = {
+  dbcatListSources: (api: ApiClient, code: string, signal?: AbortSignal): R<DbcatSourceList> =>
+    api.call('dbcatListSources', { path: { code }, ...sig(signal) }),
+  dbcatCreateSource: (api: ApiClient, code: string, body: { env: DbcatEnv; schemas: string[] }, idempotencyKey: string): R<DbcatSource> =>
+    api.call('dbcatCreateSource', { path: { code }, body, headers: { 'Idempotency-Key': idempotencyKey } }),
+  dbcatUpdateSource: (api: ApiClient, sourceId: string, body: { schemas: string[] }, rev: number): R<DbcatSource> =>
+    api.call('dbcatUpdateSource', { path: { sourceId }, body, headers: { 'If-Match': String(rev) } }),
+  dbcatStopSource: (api: ApiClient, sourceId: string, rev: number): R<DbcatSource> =>
+    api.call('dbcatStopSource', { path: { sourceId }, headers: { 'If-Match': String(rev) } }),
+  dbcatResumeSource: (api: ApiClient, sourceId: string, rev: number): R<DbcatSource> =>
+    api.call('dbcatResumeSource', { path: { sourceId }, headers: { 'If-Match': String(rev) } }),
+  dbcatGetExtractSql: (api: ApiClient, sourceId: string): R<Blob> => {
+    const op = OPERATIONS.dbcatGetExtractSql;
+    return api.request<Blob>(op.method, op.url, { path: { sourceId }, responseType: 'blob' });
+  },
+  dbcatCreatePreview: (api: ApiClient, sourceId: string, files: readonly File[], idempotencyKey: string): R<DbcatPreview> => {
+    const op = OPERATIONS.dbcatCreatePreview;
+    const body = new FormData();
+    for (const f of files) body.append('files', f, f.name);
+    return api.request<DbcatPreview>(op.method, op.url, { path: { sourceId }, body, idempotencyKey });
+  },
+  dbcatGetPreview: (api: ApiClient, previewId: string, signal?: AbortSignal): R<DbcatPreview> =>
+    api.call('dbcatGetPreview', { path: { previewId }, ...sig(signal) }),
+  dbcatDiscardPreview: (api: ApiClient, previewId: string): R<unknown> => api.call('dbcatDiscardPreview', { path: { previewId } }),
+  dbcatSaveSnapshot: (api: ApiClient, sourceId: string, body: { previewId: string; fingerprint: string }, idempotencyKey: string): R<DbcatSnapshotSaved> =>
+    api.call('dbcatSaveSnapshot', { path: { sourceId }, body, headers: { 'Idempotency-Key': idempotencyKey } }),
+  dbcatListSnapshots: (api: ApiClient, sourceId: string, signal?: AbortSignal): R<DbcatSnapshotPage> =>
+    api.call('dbcatListSnapshots', { path: { sourceId }, query: { limit: 200 }, ...sig(signal) }),
+  dbcatDiffSnapshots: (api: ApiClient, snapshotId: string, from: string, signal?: AbortSignal): R<DbcatDiff> =>
+    api.call('dbcatDiffSnapshots', { path: { snapshotId }, query: { from }, ...sig(signal) }),
+  dbcatListTables: (api: ApiClient, snapshotId: string, q: { q: string; f: DbcatTableFilter; cursor: string | null }, signal?: AbortSignal): R<DbcatTablePage> =>
+    api.call('dbcatListTables', {
+      path: { snapshotId },
+      query: { ...(q.q ? { q: q.q } : {}), f: q.f, limit: 200, ...(q.cursor ? { cursor: q.cursor } : {}) },
+      ...sig(signal),
+    }),
+  dbcatGetTable: (api: ApiClient, snapshotId: string, schema: string, name: string, signal?: AbortSignal): R<DbcatTableDetail> =>
+    api.call('dbcatGetTable', { path: { snapshotId }, query: { schema, name }, ...sig(signal) }),
+};

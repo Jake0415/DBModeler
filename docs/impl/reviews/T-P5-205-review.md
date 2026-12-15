@@ -54,3 +54,14 @@ E2E 직접 DB insert는 없었습니다. 실행 5건·fixme 14건은 소스에�
   단위 시험 51건 통과를 재실행으로 확인했습니다. RED 6건은 작업자 보고 기준이며, 203 병합 대기 E2E는 실행하지 않았습니다.
 
 - 판정: TP5205-06 일부(높음 — 이전 지적 미완) → 수정 2(opus-5-5 medium, t-p3-108). TP5205-12 중간 → F-1591.
+
+## 재리뷰 2 — db0b84fb (gpt-6.2-sol · medium, 2026-12-15)
+
+• 치명 0 · 높음 0 · 중간 1 · 낮음 0
+  • [TP5205-06] 고침 · e2e/behaviors/p5-205-db-catalog.spec.ts:295 — BH-034가 경고 2건과 표본 두 개를 단언합니다. 같은
+    CSV를 실제 dbcatParse에 넣어 기존 기대값 1건은 실패하고 2건은 통과함을 확인했습니다. Vitest 2건 통과.
+  • [TP5205-13] 중간(후속) · apps/web/test/db-catalog-parse.test.ts:16 — [BH-db-catalog-034]가 개별 it 제목에 없어 추적
+    규칙을 충족하지 못합니다. docs/impl/00-orchestration-plan.md:292에 따라 it 제목에 태그를 붙이세요.
+  • 환경 · worktree DB 0041에서 beforeAll 로그인 500이 보고됐습니다. E2E는 이번 리뷰에서 재실행하지 않았습니다.
+
+- 판정: 통과(높음 0). TP5205-13 중간 → F-1592. 병합은 203 병합 뒤(main을 합쳐 E2E 환경 0042 맞춤 · 203 의존 fixme 확인).

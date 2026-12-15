@@ -29,6 +29,7 @@ import { ORG_SCHEMAS } from '../org/org-contract.js';
 import { IAM_ME_SCHEMAS } from '../iam/iam-me-contract.js';
 import { AUTH_SSO_SCHEMAS } from '../auth/auth-sso-contract.js';
 import { MAIL_SCHEMAS } from '../org/mail-contract.js';
+import { DBCAT_SCHEMAS } from '../dbcat/dbcat-contract.js';
 import { IAM_USERS_SCHEMAS } from '../iam/iam-users-contract.js';
 import { HOME_SCHEMAS } from '../home/home-contract.js';
 
@@ -389,6 +390,8 @@ export const SCHEMAS = {
   },
   // ---- 홈 집계(T-P5-002) — 계약 조각 home.openapi.json 그대로
   ...HOME_SCHEMAS,
+  // ---- DB 카탈로그(T-P5-203) — 계약 조각 dbcat.openapi.json 그대로(C2 칸 포함 — 라우트는 C1만, C2는 T-P5-204)
+  ...DBCAT_SCHEMAS,
 } as const;
 
 export type SchemaName = keyof typeof SCHEMAS;
