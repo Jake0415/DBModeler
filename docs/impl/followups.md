@@ -1638,3 +1638,4 @@
 | F-1637 | [속도] [TP5103-12] apps/collab/src/batch/kinds/move.ts:207 — 연쇄 이동(A→B 참조 반영 전 B→C 끝남)에서 사라진 B를 가리키는 제3영역 참조가 refsFollowed에 들어감. 원래 심각도 높음(D-165) | 높음 | 공동 편집 · T-P5-103b | P5 G6 전 |
 | F-1638 | [속도] [TP5103-13] apps/collab/src/batch/move-follow.ts:39 — 참조 결과 감사 저장 실패 시 커밋한 변경이 남고 409. 되돌리고 500 SERVER_AUDIT_FAILED. 원래 심각도 높음(D-165) | 높음 | 공동 편집 · T-P5-103b | P5 G6 전 |
 | F-1639 | [TP5103-14] apps/api/src/model-cross-area/collab-move.client.ts:36 — 503 + audit_failed 본문을 확정 실패로 분류. 503은 결과 불명(CollabApplyClient 선례) | 중간 | BE · T-P5-103b | P5 G6 전 |
+| F-1640 | [TP5103-16] apps/collab/src/batch/move-run.ts:110 — 이전 버전에서 대상 커밋 뒤 참조 결과 감사 전 중단된 이동은 같은 키 재시도로 참조 처리를 잇지 못함(D-163 미완료 기록 복구 경로) | 중간 | 공동 편집 | P5 G6 전 |
