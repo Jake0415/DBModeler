@@ -7,7 +7,10 @@ import { useQuery } from '@tanstack/react-query';
 import { Link } from 'react-router';
 import type { DbcatOutputCard } from '@neodb/api-client';
 import { useApi } from '../../context';
-import { catHref } from '../system/catLinks';
+import { CAT_DENIED, CatFetchError, catHref, isCatDenied } from '../system/catLinks';
+
+/** 서버 403(볼 권한 회수 · 조회 범위 밖) — 카드 설명 자리에 권한 안내, 링크는 흐리게(TP5207-01) */
+export const CAT_OUT_DENIED = 'DB 카탈로그를 볼 권한이 없어 산출물을 볼 수 없습니다';
 
 /** 카드 자리(목업 순서 · 형식 배지 · 링크 글). 서버가 아직 답하지 않았으면 목업의 기본 설명 */
 const CARDS: Array<{ k: 'catm' | 'catc'; kind: DbcatOutputCard['kind']; title: string; desc: string; fmts: string[]; tab: 'match' | 'conform'; link: string }> = [
@@ -21,11 +24,12 @@ export function CatOutCards({ code }: { code: string }) {
     queryKey: ['dbcat', 'outputs', code],
     queryFn: async ({ signal }) => {
       const r = await api.call('dbcatListOutputs', { path: { code }, signal });
-      if (!r.ok) throw new Error(r.error.message);
+      if (!r.ok) throw new CatFetchError(r.status, r.error.message);
       return r.data.items;
     },
     retry: false,
   });
+  const denied = isCatDenied(q.error);
   return (
     <div id="catout">
       <div className="section-t">
@@ -38,7 +42,7 @@ export function CatOutCards({ code }: { code: string }) {
             <div key={c.k} className="ocard" data-k={c.k}>
               <b>{c.title}</b>
               <div className="caption muted" id={`${c.k}-c`}>
-                {it ? it.summary : c.desc}
+                {denied ? CAT_OUT_DENIED : it ? it.summary : c.desc}
               </div>
               <div className="f">
                 {c.fmts.map((f) => (
@@ -46,9 +50,15 @@ export function CatOutCards({ code }: { code: string }) {
                     {f}
                   </span>
                 ))}
-                <Link className="badge" id={`${c.k}-a`} to={catHref(code, it?.sourceId, it?.snapshotId, c.tab)}>
-                  {c.link}
-                </Link>
+                {denied ? (
+                  <span className="badge dim" id={`${c.k}-a`} role="link" aria-disabled="true" title={CAT_DENIED}>
+                    {c.link}
+                  </span>
+                ) : (
+                  <Link className="badge" id={`${c.k}-a`} to={catHref(code, it?.sourceId, it?.snapshotId, c.tab)}>
+                    {c.link}
+                  </Link>
+                )}
               </div>
             </div>
           );

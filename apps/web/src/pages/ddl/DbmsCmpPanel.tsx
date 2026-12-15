@@ -25,6 +25,7 @@ import {
   unassignedOf,
   type CmpBasis,
 } from './cmpRules';
+import { CAT_DENIED, CatFetchError, isCatDenied } from '../system/catLinks';
 
 export interface DbmsCmpProps {
   open: boolean;
@@ -47,7 +48,7 @@ export function DbmsCmpPanel({ open, areaId, sys, canCat, confVer, ver, onClose,
     queryKey: ['dbcat', 'sources', sys.code],
     queryFn: async ({ signal }) => {
       const r = await api.call('dbcatListSources', { path: { code: sys.code }, signal });
-      if (!r.ok) throw new Error(r.error.message);
+      if (!r.ok) throw new CatFetchError(r.status, r.error.message);
       return cmpSourcesOf(r.data.items, r.data.picked);
     },
     enabled: on,
@@ -59,7 +60,7 @@ export function DbmsCmpPanel({ open, areaId, sys, canCat, confVer, ver, onClose,
     queryKey: ['dbcat', 'area-summary', areaId, srcId, basis],
     queryFn: async ({ signal }) => {
       const r = await api.call('dbcatGetAreaSummary', { path: { areaId }, query: { sourceId: srcId!, basis }, signal });
-      if (!r.ok) throw new Error(r.error.message);
+      if (!r.ok) throw new CatFetchError(r.status, r.error.message);
       return r.data;
     },
     enabled: on && !!srcId,
@@ -71,21 +72,25 @@ export function DbmsCmpPanel({ open, areaId, sys, canCat, confVer, ver, onClose,
     queryKey: ['dbcat', 'match-unassigned', snapId, basis],
     queryFn: async ({ signal }) => {
       const r = await api.call('dbcatGetMatch', { path: { snapshotId: snapId! }, query: { basis }, signal });
-      if (!r.ok) throw new Error(r.error.message);
+      if (!r.ok) throw new CatFetchError(r.status, r.error.message);
       return unassignedOf(r.data.rows);
     },
     enabled: on && !!snapId && !!s?.used,
     retry: false,
   });
-  const loading = on && (srcQ.isPending || (!!srcId && sumQ.isPending));
-  const failed = srcQ.isError || sumQ.isError;
-  const noSnap = !canCat || (srcQ.isSuccess && !srcId);
-  const line = cmpLineOf(s);
-  const more = s?.used ? cmpMoreOf(s) : 0;
-  const un = unQ.data ?? 0;
-  const detailDim = !canCat;
-  const alterDim = noSnap || (!!s && !s.snapshotId);
-  const alterWhy = !canCat ? 'DB 카탈로그를 볼 권한이 없습니다' : '수집한 판이 없습니다';
+  // 서버 403(dbcat.view 회수 · 조회 범위 밖)은 권한 없음과 같게 — 안내 + 두 버튼 흐리게(TP5207-01)
+  const denied = isCatDenied(srcQ.error) || isCatDenied(sumQ.error);
+  const noView = !canCat || denied;
+  const loading = on && !denied && (srcQ.isPending || (!!srcId && sumQ.isPending));
+  const failed = !denied && (srcQ.isError || sumQ.isError);
+  const noSnap = noView || (srcQ.isSuccess && !srcId);
+  const line = cmpLineOf(noView ? null : s);
+  const more = !noView && s?.used ? cmpMoreOf(s) : 0;
+  const un = noView ? 0 : (unQ.data ?? 0);
+  const detailDim = noView;
+  // 판을 확인하기 전(불러오는 중 · 실패)에도 흐리게 — 판이 있다고 확인된 뒤에만 누를 수 있다(F-1644)
+  const alterDim = noSnap || !s || !s.snapshotId;
+  const alterWhy = noView ? CAT_DENIED : noSnap || (s && !s.snapshotId) ? '수집한 판이 없습니다' : '비교 결과를 확인한 뒤 누를 수 있습니다';
 
   return (
     <aside className={`rpanel wide${open ? ' open' : ''}`} id="pn-cmp" aria-label="DBMS 비교">
@@ -164,7 +169,7 @@ export function DbmsCmpPanel({ open, areaId, sys, canCat, confVer, ver, onClose,
             ) : noSnap || (s && !s.snapshotId) ? (
               <tr className="er">
                 <td colSpan={4} className="caption muted">
-                  {cmpEmptyText(canCat, sys.name)}
+                  {cmpEmptyText(!noView, sys.name)}
                 </td>
               </tr>
             ) : s && !s.used ? (
@@ -234,7 +239,7 @@ export function DbmsCmpPanel({ open, areaId, sys, canCat, confVer, ver, onClose,
           className={`btn${detailDim ? ' dim' : ''}`}
           id="cmp-detail"
           aria-disabled={detailDim || undefined}
-          title={detailDim ? 'DB 카탈로그를 볼 권한이 없습니다' : undefined}
+          title={detailDim ? CAT_DENIED : undefined}
           onClick={() => {
             if (detailDim) return;
             void nav(cmpDetailHref(sys.code, s?.snapshotId ? srcId : null, basis));

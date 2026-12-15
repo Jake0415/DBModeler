@@ -29,6 +29,8 @@ let M: C2Model;
 let SRC = '';
 let SNAP = '';
 let EMPTY_AREA = '';
+let CLEAN = ''; // 영역 C(확정본 없음) — 표준 준수(s=ok) 컬럼 8개 · 판에 없는 테이블: 점검 문제 없음(초록) · 비교 ‘모델에만’ 8건(앞 6행 + 외 n건)
+const CLEAN_COLS = ['ITEM_CD', 'ITEM_NM', 'ITEM_DESC', 'UNIT_PRC', 'ITEM_SPEC', 'ITEM_GRP', 'MAKER_NM', 'SORT_SEQ']; // 시스템 컬럼(등록 · 수정 일시 등 — 비교 제외 규칙)은 쓰지 않는다
 
 const pct = (r: number | null | undefined) => (r == null ? '—' : `${Number(r).toFixed(1)}%`);
 const kstDay = (iso: string) => new Date(new Date(iso).getTime() + 9 * 3600_000).toISOString().slice(0, 10);
@@ -74,6 +76,16 @@ test.beforeAll('준비 — collab · ERP 영역 A(v1 확정 · v2 작업) · B(�
     const vers = await ok<{ items: Array<{ ver: number; state: string }> }>(await mod.get(`/api/v1/areas/${M.b}/versions`), 'B 버전');
     await putEntities(collab.url, sid, M.b, vers.items.find((x) => x.state === 'edit')!.ver, [
       { phys: 'ORD_X', name: '주문시험', attrs: [{ name: '주문순서', phys: 'ORDER', type: 'V', len: 10, scale: null, pk: true, nn: true, dom: null, desc: '예약어 컬럼 시험', s: 'ex', exReason: '차단 시험' }] },
+    ]);
+    // 영역 C — 차단 · 경고가 없는 자료(BH-ddl-019 초록)이자 차이 7건 이상 자료(BH-ddl-029 외 n건)
+    CLEAN = await mkArea(adm, SYS, { name: `C2다수 ${RUN}` });
+    const cv = await ok<{ items: Array<{ ver: number; state: string }> }>(await mod.get(`/api/v1/areas/${CLEAN}/versions`), 'C 버전');
+    await putEntities(collab.url, sid, CLEAN, cv.items.find((x) => x.state === 'edit')!.ver, [
+      {
+        phys: 'ITEM_M',
+        name: '품목',
+        attrs: CLEAN_COLS.map((phys, i) => ({ name: `품목칸${i + 1}`, phys, type: 'V', len: 20, scale: null, pk: i === 0, nn: i === 0, dom: null, desc: `품목칸${i + 1} 시험 속성 설명`, s: 'ok' })),
+      },
     ]);
     ({ src: SRC, snap: SNAP } = await buildSnap(adm));
     await mkSystem(adm, EMPTY, EMPTY_NAME);
@@ -154,45 +166,81 @@ test('[BH-system-075] 원천 없음 ‘수집 원천 없음’ → 원천만 있
 });
 
 // ───────────── ddl 출력 전 점검 ─────────────
-/** 띠 · 패널 — 띠 머리 숫자와 패널 요약 · 표가 같은지, 색 · 문구가 차단/경고/없음에 맞는지 */
-async function gateMatches(page: Page): Promise<{ b: number; w: number }> {
-  const head = page.locator('#gb-text b');
-  await expect(head).toHaveText(/^출력 전 점검: 차단 \d+ · 경고 \d+\.$/);
-  const [, b, w] = /차단 (\d+) · 경고 (\d+)/.exec((await head.textContent())!)!.map(Number) as [number, number, number];
-  const banner = page.locator('#gb-banner');
-  if (b) {
-    await expect(banner).toHaveClass(/\bdanger\b/);
-    await expect(page.locator('#gb-text')).toContainText('차단 항목(물리명·타입 누락 · 이름 중복 · 이름 변경 순서 등)이 있어 내려받기가 막힙니다 — 오른쪽 점검 행의 [모델에서 열기] · [표준 맞추기]로 고치세요.');
-  } else if (w) {
-    await expect(banner).toHaveClass(/\bwarning\b/);
-    await expect(page.locator('#gb-text')).toContainText('표준 위반은 경고로 남고 예외 사유와 함께 출력합니다.');
-  } else {
-    await expect(banner).toHaveClass(/\bsuccess\b/);
-    await expect(page.locator('#gb-text')).toContainText('문제 없음.');
-  }
+type Finding = { lvl: 'block' | 'warn'; msg: string; entityId?: string | null; attrId?: string | null; fix?: string | null };
+type DdlResp = { basis: { kind: string; docId?: string | null }; gate: { block: Finding[]; warn: Finding[]; counts: { tables: number; relations: number } } };
+/** 화면이 부르는 미리보기(outputsGetDdl) 응답 — 그 영역 · 그 프리셋의 서버 판정을 기다려 받는다(이전 옵션의 결과로 단언하지 않게) */
+async function ddlResp(page: Page, area: string, preset: 'create' | 'alter', act: () => Promise<unknown>): Promise<DdlResp> {
+  const [r] = await Promise.all([
+    page.waitForResponse((x) => {
+      const u = new URL(x.url());
+      return x.request().method() === 'GET' && u.pathname === `/api/v1/areas/${area}/ddl` && u.searchParams.get('preset') === preset;
+    }),
+    act(),
+  ]);
+  expect(r.status(), `미리보기 ${area} · ${preset}`).toBe(200);
+  return (await r.json()) as DdlResp;
+}
+const BANNER = {
+  danger: '차단 항목(물리명·타입 누락 · 이름 중복 · 이름 변경 순서 등)이 있어 내려받기가 막힙니다 — 오른쪽 점검 행의 [모델에서 열기] · [표준 맞추기]로 고치세요.',
+  warning: '표준 위반은 경고로 남고 예외 사유와 함께 출력합니다.',
+  success: '문제 없음.',
+} as const;
+/** 띠 · 패널 = 서버 판정 — 색 · 띠 문구(정한 분기), 요약 ‘N테이블 · N관계 · N차단 · N경고’, 표 행마다 구분 배지 · 항목 글 · 고칠 곳 링크(모델에서 열기 · 표준 맞추기) */
+async function gateIs(page: Page, area: string, d: DdlResp, tone: keyof typeof BANNER) {
+  const g = d.gate;
+  const b = g.block.length;
+  const w = g.warn.length;
+  await expect(page.locator('#gb-text b')).toHaveText(`출력 전 점검: 차단 ${b} · 경고 ${w}.`);
+  await expect(page.locator('#gb-banner')).toHaveClass(new RegExp(`\\b${tone}\\b`));
+  await expect(page.locator('#gb-text')).toContainText(BANNER[tone]);
   const pn = page.locator('#pn-gateb');
-  const ml = pn.locator('#gb-body .mline');
-  await expect(ml).toHaveText(new RegExp(`^\\d+테이블\\d+관계${b}차단${w}경고$`));
+  await expect(pn.locator('#gb-body .mline')).toHaveText(`${g.counts.tables}테이블${g.counts.relations}관계${b}차단${w}경고`);
   const rows = pn.locator('#gb-body tbody tr');
-  if (b + w) {
-    await expect(rows).toHaveCount(b + w);
-    await expect(pn.locator('#gb-body tbody .badge.b-danger')).toHaveCount(b);
-    await expect(pn.locator('#gb-body tbody .badge.b-warning')).toHaveCount(w);
-  } else await expect(rows).toHaveText(['문제 없음']);
+  const all = [...g.block, ...g.warn];
+  if (!all.length) await expect(rows).toHaveText(['문제 없음']);
+  else {
+    await expect(rows).toHaveCount(all.length);
+    const snap = d.basis.kind !== 'work' && d.basis.docId ? `&snap=${encodeURIComponent(d.basis.docId)}` : '';
+    for (const [i, f] of all.entries()) {
+      const row = rows.nth(i);
+      await expect(row.locator('td').nth(0)).toHaveText(f.lvl === 'block' ? '차단' : '경고');
+      await expect(row.locator('td .badge')).toHaveClass(f.lvl === 'block' ? /\bb-danger\b/ : /\bb-warning\b/);
+      await expect(row.locator('td').nth(1)).toContainText(f.msg);
+      const model = row.getByRole('link', { name: '모델에서 열기' });
+      const std = row.getByRole('link', { name: '표준 맞추기' });
+      if (!f.entityId) await expect(model).toHaveCount(0);
+      else {
+        await expect(model).toHaveAttribute('href', `/model?area=${encodeURIComponent(area)}&focus=${encodeURIComponent(f.entityId)}${snap}`);
+        if (f.fix === 'std' && d.basis.kind === 'work') await expect(std).toHaveAttribute('href', `/standardize?area=${encodeURIComponent(area)}&f=todo&from=ddl&e=${encodeURIComponent(f.entityId)}${f.attrId ? `&a=${encodeURIComponent(f.attrId)}` : ''}`);
+        else await expect(std).toHaveCount(0);
+      }
+    }
+  }
   await expect(pn.locator('#gb-body')).toContainText('문법·물리명 누락은 차단, 표준 위반은 경고 + 예외 사유로 진행합니다.');
-  return { b, w };
 }
 
-test('[BH-ddl-018][BH-ddl-019][PN-37] 출력 전 점검 띠 · 패널 — 차단 있으면 빨강 + 막힘 안내(영역 B 예약어), 차단 없으면 노랑/초록 · 표 ‘구분 · 항목’ · 요약 ‘N테이블 · N관계 · N차단 · N경고’', async ({ page, accountAuth }) => {
-  await open(page, accountAuth, 'tmod', `/ddl?area=${M.b}`);
-  const B = await gateMatches(page);
-  expect(B.b, '영역 B(예약어 ORDER)는 차단이 있다').toBeGreaterThan(0);
-  await gotoIdle(page, `/ddl?area=${M.a}`);
-  const A = await gateMatches(page);
-  expect(A.b, '영역 A 확정본은 차단이 없다').toBe(0);
-  // 옵션 변경(프리셋)에도 다시 판정
-  await page.locator('#preset').selectOption('alter');
-  await gateMatches(page);
+test('[BH-ddl-018][BH-ddl-019][PN-37] 출력 전 점검 띠 · 패널 — 차단(영역 B 예약어) 빨강 + 막힘 안내, 경고만(영역 A 확정본 · 표준 예외 5) 노랑, 문제 없음(영역 C) 초록 · 표 ‘구분 · 항목 · 고칠 곳’ · 요약 = 서버', async ({ page, accountAuth }) => {
+  await page.context().clearCookies();
+  await accountAuth.login(acct('tmod'));
+  await page.waitForURL((u) => !u.pathname.startsWith('/login'));
+  // 빨강 — 영역 B 작업본(ORD_X.ORDER 예약어 = 차단)
+  const B = await ddlResp(page, M.b, 'create', () => gotoIdle(page, `/ddl?area=${M.b}`));
+  expect(B.gate.block.length, '영역 B(예약어 ORDER)는 차단이 있다').toBeGreaterThan(0);
+  expect(B.gate.block.some((f) => f.msg.includes('ORDER')), '차단 항목에 예약어 ORDER').toBe(true);
+  await gateIs(page, M.b, B, 'danger');
+  // 노랑 — 영역 A 확정본(EMP_M 3 · DEPT_M 2 컬럼 모두 표준 예외 = 경고 5, 차단 0)
+  const A = await ddlResp(page, M.a, 'create', () => gotoIdle(page, `/ddl?area=${M.a}`));
+  expect([A.basis.kind, A.gate.block.length, A.gate.warn.length], '영역 A 확정본 = 경고만 5').toEqual(['confirmed', 0, 5]);
+  await gateIs(page, M.a, A, 'warning');
+  // 옵션 변경(프리셋 ALTER) — 새 옵션의 서버 응답을 기다린 뒤 그 판정으로 단언
+  const A2 = await ddlResp(page, M.a, 'alter', () => page.locator('#preset').selectOption('alter'));
+  await expect(page.locator('#preset')).toHaveValue('alter');
+  expect(A2.gate.block.length, 'ALTER도 차단 없음').toBe(0);
+  await gateIs(page, M.a, A2, A2.gate.warn.length ? 'warning' : 'success');
+  // 초록 — 영역 C 작업본(표준 준수 컬럼만 · 관계 없음 = 차단 0 · 경고 0)
+  const C = await ddlResp(page, CLEAN, 'create', () => gotoIdle(page, `/ddl?area=${CLEAN}`));
+  expect([C.basis.kind, C.gate.block.length, C.gate.warn.length, C.gate.counts.tables], '영역 C = 문제 없음 · 1테이블').toEqual(['work', 0, 0, 1]);
+  await gateIs(page, CLEAN, C, 'success');
 });
 
 // ───────────── ddl DBMS 비교 ─────────────
@@ -243,6 +291,82 @@ test('[BH-ddl-029] 판이 있는 시스템 — 이 영역 일치율 · 모델에
   }
   await expect(cmp(page).locator('#cmp-tbl tbody tr.er')).toContainText([`영역 미배정(DB에만 있는 테이블) 컬럼 ${un}개는 DB 카탈로그의 시스템 단위에서 봅니다`]);
   await expect(cmp(page).locator('#cmp-tbl tbody')).not.toContainText('외 ');
+});
+
+test('[BH-ddl-029] 차이 7건 이상(영역 C — 모델에만 8) — 앞 6행 + ‘외 n건 — [DB 카탈로그에서 자세히]’ = 서버 비교', async ({ page, accountAuth }) => {
+  const S = await apiAs<AreaSum>('tmod', `/api/v1/areas/${CLEAN}/dbcat/summary?sourceId=${SRC}&basis=work`);
+  const c = S.counts!;
+  const total = c.model + c.db + c.diff;
+  expect(c.model, '영역 C 컬럼 8개가 판에 없음(모델에만)').toBe(CLEAN_COLS.length);
+  expect(S.rows, '서버도 앞 6행만').toHaveLength(6);
+  await open(page, accountAuth, 'tmod', `/ddl?area=${CLEAN}`);
+  await page.getByRole('button', { name: 'DBMS 비교', exact: true }).click();
+  await expect(cmp(page).locator('#cmp-basis')).toHaveValue('work');
+  await expect(cmp(page).locator('#cmp-line > span')).toHaveText([`${pct(S.rate)}이 영역 일치율`, `${c.model}모델에만`, `${c.db}DB에만`, `${c.diff}다름`]);
+  const body = cmp(page).locator('#cmp-tbl tbody tr:not(.er)');
+  await expect(body).toHaveCount(6);
+  for (const [i, r] of S.rows.entries()) {
+    await expect(body.nth(i).locator('td').nth(0)).toHaveText(`${r.t}.${r.c}`);
+    await expect(body.nth(i).locator('td').nth(3)).toHaveText('모델에만');
+  }
+  await expect(cmp(page).locator('#cmp-tbl tbody tr.er').first()).toHaveText(`외 ${total - 6}건 — [DB 카탈로그에서 자세히]`);
+  expect(total - 6, '나머지 건수').toBe(2);
+});
+
+test('[BH-ddl-029] 확정본 기준에서 이 영역이 빠지면(서버 used 없음) ‘이 업무 영역은 확정본이 없어 비교에서 빠졌습니다 …’ · 줄 머리 일치율 ‘—’', async ({ page, accountAuth }) => {
+  // 확정본 없는 영역 B를 확정본 기준으로 — 서버는 판만 답하고 이 영역의 비교본(used)은 없다
+  const S = await apiAs<AreaSum>('tmod', `/api/v1/areas/${M.b}/dbcat/summary?sourceId=${SRC}&basis=conf`);
+  expect([S.snapshotId, S.used, S.rows.length]).toEqual([SNAP, null, 0]);
+  // 화면의 기준 모델은 확정본 칸이 흐림(작업본 기본)이라 고를 수 없다 — 요청 쿼리만 basis=conf로 바꾸고 응답은 실제 서버 그대로 쓴다
+  await page.route(`**/api/v1/areas/${M.b}/dbcat/summary?*`, (route) => {
+    const u = new URL(route.request().url());
+    u.searchParams.set('basis', 'conf');
+    return route.continue({ url: u.toString() });
+  });
+  await open(page, accountAuth, 'tmod', `/ddl?area=${M.b}`);
+  const [r] = await Promise.all([
+    page.waitForResponse((x) => new URL(x.url()).pathname === `/api/v1/areas/${M.b}/dbcat/summary`),
+    page.getByRole('button', { name: 'DBMS 비교', exact: true }).click(),
+  ]);
+  expect(((await r.json()) as AreaSum).used, '화면이 받은 실제 서버 응답도 used 없음').toBeNull();
+  await expect(cmp(page).locator('#cmp-tbl tbody')).toHaveText('이 업무 영역은 확정본이 없어 비교에서 빠졌습니다 — [기준 모델]을 작업본으로 바꾸세요');
+  await expect(cmp(page).locator('#cmp-line > span').first()).toHaveText('—이 영역 일치율');
+  await page.unroute(`**/api/v1/areas/${M.b}/dbcat/summary?*`);
+});
+
+test('[TP5207-01][BH-ddl-029][BH-system-075][BH-outputs-033] 서버 403(볼 권한 회수 · 조회 범위 밖) — 비교 패널 · 시스템 홈 칸 · 산출물 카드 모두 권한 안내 + 액션 흐리게', async ({ page, accountAuth }) => {
+  // tmod는 화면 권한(dbcat.view)이 있다 — 요청 사이에 권한이 회수된 경우를 서버 403 응답(계약 오류 꼴)으로 만든다
+  const deny = { status: 403, contentType: 'application/json', body: JSON.stringify({ code: 'FORBIDDEN', message: 'DB 카탈로그를 볼 권한이 없습니다' }) };
+  await page.route(`**/api/v1/areas/${M.a}/dbcat/summary?*`, (route) => route.fulfill(deny));
+  await page.route(`**/api/v1/systems/${SYS}/dbcat/summary`, (route) => route.fulfill(deny));
+  await page.route(`**/api/v1/systems/${SYS}/dbcat/outputs`, (route) => route.fulfill(deny));
+  // DBMS 비교 — 원천 목록은 실제 서버(판 있음), 영역 요약만 403
+  await open(page, accountAuth, 'tmod', `/ddl?area=${M.a}`);
+  await page.getByRole('button', { name: 'DBMS 비교', exact: true }).click();
+  await expect(cmp(page).locator('#cmp-src option')).toHaveText([new RegExp(`^운영 · 판 ${SNAP} `)]);
+  await expect(cmp(page).locator('#cmp-tbl tbody')).toHaveText('DB 카탈로그를 볼 권한이 없어 비교 결과를 보여 줄 수 없습니다');
+  await expect(cmp(page).getByRole('button', { name: '다시 시도' })).toHaveCount(0);
+  await expect(cmp(page).locator('#cmp-line > span')).toHaveText(['—이 영역 일치율', '—모델에만', '—DB에만', '—다름']);
+  for (const id of ['#cmp-detail', '#cmp-alter']) {
+    await expect(cmp(page).locator(id)).toHaveAttribute('aria-disabled', 'true');
+    await expect(cmp(page).locator(id)).toHaveAttribute('title', 'DB 카탈로그를 볼 권한이 없습니다');
+  }
+  await cmp(page).locator('#cmp-detail').click({ force: true });
+  await cmp(page).locator('#cmp-alter').click({ force: true });
+  await expect(page).toHaveURL((u) => u.pathname === '/ddl');
+  await expect(page.locator('#preset')).toHaveValue('create');
+  // 시스템 홈 — 칸에 권한 안내, 링크 없음
+  await gotoIdle(page, `/system?system=${SYS}`);
+  await expect(page.locator('#k-cat')).toHaveText('DB 카탈로그를 볼 권한이 없습니다');
+  await expect(page.locator('#k-cat a')).toHaveCount(0);
+  // 산출물 — 두 카드 설명 자리에 권한 안내 · 링크 흐리게(주소 없음)
+  await gotoIdle(page, `/outputs?area=${M.a}`);
+  for (const k of ['catm', 'catc']) {
+    await expect(page.locator(`#${k}-c`)).toHaveText('DB 카탈로그를 볼 권한이 없어 산출물을 볼 수 없습니다');
+    await expect(page.locator(`#${k}-a`)).toHaveAttribute('aria-disabled', 'true');
+    await expect(page.locator(`#${k}-a`)).not.toHaveAttribute('href', /.*/);
+  }
+  await page.unrouteAll();
 });
 
 test('[BH-ddl-029] 판이 없는 시스템 ‘<시스템>은(는) 아직 수집한 판이 없습니다 …’, 볼 권한이 없으면(tview) ‘DB 카탈로그를 볼 권한이 없어 …’ + [모델 변경분 ALTER] 흐리게', async ({ page, accountAuth }) => {

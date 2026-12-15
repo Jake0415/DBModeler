@@ -11,6 +11,21 @@ export const pctText = (rate: number | null | undefined): string => (rate == nul
 /** ISO → KST 날짜 ‘YYYY-MM-DD’(목업 판 일자 S0.day) */
 export const kstDate = (iso: string): string => fmtAt(iso).slice(0, 10);
 
+/**
+ * 카탈로그 연결 화면의 질의 실패 — HTTP 상태를 지닌다(TP5207-01). 403(dbcat.view 회수 · 조회 범위 밖 — FORBIDDEN · FORBIDDEN_SCOPE)은
+ * 일반 실패(‘불러오지 못함’ · 다시 시도)가 아니라 권한 안내 + 액션 흐리게(05-c2 §7 · dbcatGetAreaSummary 계약).
+ */
+export class CatFetchError extends Error {
+  constructor(
+    readonly status: number,
+    message: string,
+  ) {
+    super(message);
+  }
+}
+export const isCatDenied = (e: unknown): boolean => e instanceof CatFetchError && e.status === 403;
+export const CAT_DENIED = 'DB 카탈로그를 볼 권한이 없습니다';
+
 /** DB 카탈로그 화면 주소 — 원천 · 판을 넘긴다(목업 cat = db-catalog.html?system=…&src=…&snap=…) */
 export function catHref(code: string, src?: string | null, snap?: string | null, tab?: 'match' | 'conform'): string {
   const p = new URLSearchParams({ system: code });

@@ -6,7 +6,7 @@
 import { useQuery } from '@tanstack/react-query';
 import { Link } from 'react-router';
 import { useApi } from '../../context';
-import { catCellOf } from './catLinks';
+import { CAT_DENIED, CatFetchError, catCellOf, isCatDenied } from './catLinks';
 
 export function DbcatCell({ code }: { code: string }) {
   const api = useApi();
@@ -14,7 +14,7 @@ export function DbcatCell({ code }: { code: string }) {
     queryKey: ['dbcat', 'summary', code],
     queryFn: async ({ signal }) => {
       const r = await api.call('dbcatGetSystemSummary', { path: { code }, signal });
-      if (!r.ok) throw new Error(r.error.message);
+      if (!r.ok) throw new CatFetchError(r.status, r.error.message);
       return r.data;
     },
     retry: false,
@@ -27,7 +27,8 @@ export function DbcatCell({ code }: { code: string }) {
       </dt>
       <dd id="k-cat">
         {!c ? (
-          <span className="muted">{q.isError ? '불러오지 못함' : '—'}</span>
+          // 서버 403(볼 권한 회수 · 조회 범위 밖)은 일반 실패가 아니라 권한 안내 — 링크 없음(TP5207-01)
+          <span className="muted">{isCatDenied(q.error) ? CAT_DENIED : q.isError ? '불러오지 못함' : '—'}</span>
         ) : c.kind === 'nosrc' ? (
           <span className="muted">수집 원천 없음</span>
         ) : c.kind === 'nosnap' ? (
