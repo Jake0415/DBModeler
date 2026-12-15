@@ -107,6 +107,8 @@ interface Held {
   pin: Pin | null;
   /** RV-R03 서버 리버스 점검(201 응답) */
   reverse: DdlReverseCheck;
+  /** 서버가 읽지 못한 묶음(failed)의 안내 — 같은 입력으로 다시 누르면 이 안내만(TP5104-02 재리뷰) */
+  err?: string;
 }
 type Planned = Held & { plan: ModelImportPlan };
 interface Done {
@@ -199,17 +201,23 @@ function ImportFlow({ system, reqSys }: { system: System; reqSys: string }) {
   const [viewSrc, setViewSrc] = useState('');
   /** 펼친 [파일과 다른 점](BH-import-025) — 물리명 */
   const [openDiff, setOpenDiff] = useState<ReadonlySet<string>>(() => new Set());
+  /** 새 파일을 고른 횟수(TP5104-01 재리뷰) — 고르는 즉시 입력이 바뀐 것으로 본다(읽기 끝 · 실패와 상관없이) */
+  const [pickN, setPickN] = useState(0);
+  /** WR-09(TP5104-05 재리뷰) — 미리보기를 만들 때 고정한 대상 영역의 작업 버전 · 저장본. 쓰기 직전 다시 조회해 다르면 재확인 */
+  const [viewPin, setViewPin] = useState<Pin | null>(null);
   const readTok = useRef(0);
   const fileRef = useRef<HTMLInputElement>(null);
   const nameRef = useRef<HTMLInputElement>(null);
 
   const dst = (): Dst => (kind === 'new' ? { target: 'new_area', areaName: name.trim() } : { target: 'existing_area', areaId });
-  const sigNow = JSON.stringify([text, file, dst()]);
+  const sigNow = JSON.stringify([text, file, dst(), pickN]);
   // 기다리던 응답이 돌아왔을 때 지금 입력 · 대상과 비교한다(TP5104-01)
   const sigRef = useRef(sigNow);
   useEffect(() => {
     sigRef.current = sigNow;
   });
+  // 대상 영역을 바꾸거나 미리보기 뒤에 영역 목록이 오면 그 영역으로 고정(목업 — 대상이 바뀌면 미리보기를 다시 만든다)
+  if (view && kind === 'cur' && area && viewPin?.areaId !== area.id) setViewPin(pinOf(area));
   const cur = held && held.sig === sigNow ? held : null;
   const plan = cur?.plan ?? null;
   const stale = !!view && !fileErr && viewSrc !== text;
@@ -229,6 +237,7 @@ function ImportFlow({ system, reqSys }: { system: System; reqSys: string }) {
   const parseNow = (src: string) => {
     setFileErr(null);
     setViewSrc(src);
+    setViewPin(kind === 'cur' ? pinOf(area) : null);
     setView(viewOf(parseDdl(src, system.dbms as DdlDialect)));
   };
   const cancelRead = () => {
@@ -251,6 +260,9 @@ function ImportFlow({ system, reqSys }: { system: System; reqSys: string }) {
   };
   const onFile = (f: File) => {
     const tok = ++readTok.current;
+    // 고르는 즉시 기다리던 계획 응답 · 들고 있던 묶음을 무효로(이전 DDL을 자동 반영하지 않는다)
+    sigRef.current = `pick:${pickN + 1}`;
+    setPickN((n) => n + 1);
     setReading(true);
     const fail = (why: string) => {
       if (tok !== readTok.current) return;
@@ -329,6 +341,7 @@ function ImportFlow({ system, reqSys }: { system: System; reqSys: string }) {
       return false;
     }
     if (samePin(h.pin, pinOf(fresh))) return true;
+    setViewPin(pinOf(fresh));
     setHeld(null);
     drop(h.batch);
     toast(T.pinMoved, 'info');
@@ -363,7 +376,10 @@ function ImportFlow({ system, reqSys }: { system: System; reqSys: string }) {
       if (!handled(u)) toast(failureSentence('오류 테이블을 빼는 선택을 저장하지 못했습니다 — 가져오지 않았습니다', u.status >= 500 || u.status === 0 ? undefined : u.error), 'danger');
       return;
     }
-    const nx = await fetchPlan({ ...pl, batch: u.data.batch });
+    // 저장 직후 새 묶음 · rev를 들고 있는다 — 계획 받기가 실패하면 다시 누를 때 계획부터(낡은 rev로 선택을 다시 저장하지 않음)
+    const saved: Held = { ...pl, batch: u.data.batch, plan: null };
+    setHeld(saved);
+    const nx = await fetchPlan(saved);
     if (!nx) return void (moved(pl.sig) ? toast(T.moved, 'info') : undefined);
     if (nx.plan.commitGate !== 'ok') return void toast(T.recheck, 'info');
     await commit(nx);
@@ -379,8 +395,10 @@ function ImportFlow({ system, reqSys }: { system: System; reqSys: string }) {
     if (foot.why) return void toast(foot.why, 'danger');
     const sig0 = sigNow;
     const had = cur;
-    // WR-09: 화면이 보인 작업 버전 · 저장본(이미 올린 묶음이 있으면 그때 고정한 것)
-    const seen = isNew ? null : (had?.pin ?? pinOf(area));
+    // 같은 입력으로 서버가 읽지 못한 묶음이 있으면 다시 올리지 않고 그 안내만
+    if (had?.err) return void toast(had.err, 'danger');
+    // WR-09: 미리보기를 만들 때 고정한 작업 버전 · 저장본(이미 올린 묶음이 있으면 그때 고정한 것)
+    const seen = isNew ? null : (had?.pin ?? viewPin);
     setBusy(true);
     try {
       // BH-import-018: 같은 사용자임이 확인될 때만 쓴다 — 다른 탭에서 바뀌었거나(같은 세션 쿠키) 확인하지 못했으면 가져오지 않는다
@@ -393,6 +411,9 @@ function ImportFlow({ system, reqSys }: { system: System; reqSys: string }) {
         toast(`다른 탭에서 사용자가 바뀌었습니다(지금 ${who.data.name}) — 새로고침한 뒤 다시 처리하세요`, 'danger', [{ label: '새로고침', fn: () => window.location.reload() }]);
         return;
       }
+      // BH-import-028(TP5104-06 재리뷰): 쓰기 직전 대상 시스템 상태를 다시 본다 — 화면을 연 뒤 사용 중지 · 삭제됐으면 보내지 않는다(띠 · 이력 취소 막음은 목록이 바뀌며 함께)
+      const sl = await sysList.refetch();
+      if (sl.data && !sl.data.some((s) => s.code === system.code)) return void toast(sysOffText(system.name, 'off'), 'danger');
       let pin: Pin | null = null;
       if (!isNew) {
         // BH-import-017: 실행 순간의 영역 상태로 다시 판정(결재 · 확정 · 보관), WR-09: 본 작업 버전 · 저장본 그대로인지
@@ -401,6 +422,7 @@ function ImportFlow({ system, reqSys }: { system: System; reqSys: string }) {
         if (w) return void toast(`${T.locked}(${w}) — 가져오지 않았습니다`, 'danger');
         pin = pinOf(fresh);
         if (!samePin(seen, pin)) {
+          setViewPin(pin);
           if (had) {
             setHeld(null);
             drop(had.batch);
@@ -432,23 +454,25 @@ function ImportFlow({ system, reqSys }: { system: System; reqSys: string }) {
           return;
         }
         const b = up.data.batch;
-        // 서버가 읽지 못한 묶음(failed — DDL_NO_TABLE 등): 서버 오류 줄 첫 문장을 그대로
-        if (b.status !== 'ready') {
-          const e = up.data.ddl.notes.find((x) => x.lv === 'err');
-          return void toast(`가져오지 않았습니다 — ${e ? `${e.line}줄: ${e.msg}` : (b.errorCode ?? '서버가 DDL을 읽지 못했습니다')}`, 'danger');
-        }
+        // TP5104-02(재리뷰): 응답 직후 묶음을 들고 있는다(failed여도) — 그사이 입력이 바뀌었으면 바로 버린다
         if (moved(sig0)) {
-          drop(b);
+          if (DISCARDABLE.has(b.status)) drop(b);
           return void toast(T.moved, 'info');
         }
-        h = { sig: sig0, batch: b, plan: null, pin, reverse: up.data.ddl.reverse };
+        // 서버가 읽지 못한 묶음(failed — DDL_NO_TABLE 등): 서버 오류 줄 첫 문장을 그대로
+        const e = b.status === 'ready' ? undefined : up.data.ddl.notes.find((x) => x.lv === 'err');
+        const err = b.status === 'ready' ? undefined : `가져오지 않았습니다 — ${e ? `${e.line}줄: ${e.msg}` : (b.errorCode ?? '서버가 DDL을 읽지 못했습니다')}`;
+        h = { sig: sig0, batch: b, plan: null, pin, reverse: up.data.ddl.reverse, ...(err ? { err } : {}) };
         setHeld(h);
+        if (err) return void toast(err, 'danger');
       }
       const pl = await fetchPlan(h);
       if (!pl) return void (moved(sig0) ? toast(T.moved, 'info') : undefined);
       const c = planCounts(pl.plan);
       // 건너뜀 · 되살림 · 제외 · 막음이 없으면 바로 반영, 있으면 표에 덧입혀 멈춘다(사용자가 보고 다시 누름)
-      if (pl.plan.commitGate === 'ok' && !c.skip && !c.rev && !c.out && !pl.plan.plan.tables.some((t) => t.revive)) return void (await commit(pl));
+      // 이미 ‘빼고 가져오기’를 저장한 묶음(TP5104-03 재리뷰 — 저장 뒤 계획 받기 실패 → 다시 누름)이면 제외는 확인한 것
+      const outOk = !c.out || pl.batch.choices.skipBlocked;
+      if (pl.plan.commitGate === 'ok' && !c.skip && !c.rev && outOk && !pl.plan.plan.tables.some((t) => t.revive)) return void (await commit(pl));
       toast(T.recheck, 'info');
     } finally {
       setBusy(false);
@@ -466,7 +490,10 @@ function ImportFlow({ system, reqSys }: { system: System; reqSys: string }) {
         if (!handled(u)) toast(failureSentence('선택을 바꾸지 못했습니다', u.status >= 500 ? undefined : u.error), 'danger');
         return;
       }
-      await fetchPlan({ ...cur, batch: u.data.batch });
+      // 저장 직후 새 rev를 들고 있는다(계획 받기가 실패해도 다음 선택이 낡은 rev로 409가 되지 않게)
+      const saved: Held = { ...cur, batch: u.data.batch };
+      setHeld(saved);
+      await fetchPlan(saved);
     } finally {
       setRevPend(null);
       setBusy(false);

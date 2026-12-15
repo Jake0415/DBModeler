@@ -344,6 +344,78 @@ test.describe('DDL 가져오기 — 권한 · 대상 시스템', () => {
     expect(posted, '가져오기 요청을 보내지 않는다').toBe(0);
     await p.context().close();
   });
+
+  test('[BH-import-028][TP5104-06] 이력이 있는 영역을 연 뒤 시스템이 사용 중지됨 — [가져오기] · 이력의 [가져오기 취소] 요청을 보내지 않는다(실제 서버)', async ({ browser }) => {
+    test.setTimeout(240_000);
+    // 이력 있는 영역이 있으면 서버가 사용 중지를 거절한다(사용 중인 영역 없음 — system-life stop). 그래서 화면을 연 채로
+    // ① 화면으로 새 영역 가져오기(이력 한 건) → ② 그 영역을 연 화면(이력 · [가져오기 취소] 보임) → ③ API로 그 가져오기 취소(영역 삭제) + 시스템 사용 중지 → ④ 열린 화면에서 쓰기
+    const code = `OFH${RUN}`;
+    const name = `중지 이력 ${RUN}`;
+    const mk = await adm!.post('/api/v1/systems', { headers: { 'idempotency-key': randomUUID() }, data: { code, name, schema: code, dbms: 'Oracle', dbmsVersion: '19c' } });
+    expect(mk.status(), `시스템 만들기 — ${await mk.text()}`).toBe(201);
+    // tmodin을 이 시스템 모델러로(파일 끝 DB 복원 + finally로 원상)
+    const pu = await adm!.patch('/api/v1/users/tmodin', { headers: { 'idempotency-key': randomUUID() }, data: { systems: ['ERP', code] } });
+    expect(pu.status(), `담당 시스템 추가 — ${await pu.text()}`).toBe(200);
+    const modin = await apiAs(BASEURL, 'tmodin');
+    try {
+      const tbl = (q: string) => `CREATE TABLE ${q}H_M ( -- 이력 ${q.slice(0, -1)}\n  H_ID VARCHAR2(10) NOT NULL, -- 이력ID\n  CONSTRAINT ${q}H_PK PRIMARY KEY (H_ID)\n);`;
+      const p = await openAs(browser, BASEURL, 'tmodin');
+      await openImport(p, `system=${code}`);
+      await readDdl(p, tbl(pre()));
+      const nm = `IMP028H ${RUN}`;
+      await p.getByLabel('새 업무 영역 이름 *').fill(nm);
+      await go(p).click();
+      await expect(p.locator('#xi-done-t')).toHaveText(`가져왔습니다 — ${nm} v1 작업 중`, { timeout: 30_000 });
+      const A = ((await (await modin.get(`/api/v1/systems/${code}/areas?limit=50`)).json()) as { items: Array<{ id: string; name: string }> }).items.find((x) => x.name === nm)!;
+      const prior = (await historyOf(modin, A.id))[0]!;
+      expect(prior.status).toBe('applied');
+      // ② 그 영역을 연 화면 — 이력의 [가져오기 취소]는 지금 누를 수 있다
+      await openImport(p, `area=${A.id}`);
+      const undo = p.locator('#dd-hist').getByRole('button', { name: '가져오기 취소' });
+      await expect(undo).toBeVisible({ timeout: 30_000 });
+      await expect(undo).not.toHaveAttribute('aria-disabled', 'true');
+      await expect(p.locator('#sys-off')).toHaveCount(0);
+      // ③ 다른 곳(API)에서 가져오기 취소 → 영역 삭제(30일 보관) → 사용 중인 영역이 없어 시스템 사용 중지
+      const rev = String(((await (await modin.get(`/api/v1/model-imports/${prior.id}`)).json()) as { batch: { rev: number } }).batch.rev);
+      const dry = await modin.post(`/api/v1/model-imports/${prior.id}/undo`, { headers: { 'if-match': rev, 'idempotency-key': randomUUID() }, data: { dryRun: true } });
+      expect(dry.status(), `취소 미리보기 — ${await dry.text()}`).toBe(200);
+      const ud = await modin.post(`/api/v1/model-imports/${prior.id}/undo`, { headers: { 'if-match': rev, 'idempotency-key': randomUUID() }, data: { dryRun: false, seq: ((await dry.json()) as { seq: number }).seq } });
+      expect(ud.status(), `가져오기 취소 — ${await ud.text()}`).toBe(200);
+      const srev = String(((await (await adm!.get(`/api/v1/systems/${code}`)).json()) as { rev: number }).rev);
+      const st = await adm!.post(`/api/v1/systems/${code}/stop`, { headers: { 'if-match': srev } });
+      expect(st.status(), `사용 중지 — ${await st.text()}`).toBeLessThan(300);
+      // ④ 열린 화면에서 [가져오기] — 쓰기 직전 시스템을 다시 보고 보내지 않는다, 막는 띠 · 이력 [가져오기 취소] 흐리게
+      const want = `이 시스템(${name})은 사용 중지됨 — 가져올 수 없습니다`;
+      const sent: string[] = [];
+      p.on('request', (r) => {
+        if (r.method() === 'POST' && /\/model-imports/.test(r.url())) sent.push(new URL(r.url()).pathname);
+      });
+      await readDdl(p, tbl(pre()));
+      // 토스트는 그 문구로 찾는다(다른 알림 토스트가 뒤에 붙을 수 있다)
+      const offToast = p.locator('#toasts .toast', { hasText: want });
+      // 화면은 아직 사용 중지를 모른다 — [가져오기]를 누를 수 있다(읽기가 끝난 뒤)
+      await expect(go(p)).not.toHaveAttribute('aria-disabled', 'true', { timeout: 30_000 });
+      await expect(p.locator('#sys-off')).toHaveCount(0);
+      await go(p).click();
+      await expect(offToast.first()).toBeVisible({ timeout: 30_000 });
+      await expect(p.locator('#sys-off')).toContainText(want);
+      await expect(undo).toHaveAttribute('aria-disabled', 'true', { timeout: 30_000 });
+      await expect(p.locator(`#ih-why-${prior.id}`)).toContainText(want);
+      // 앞 토스트를 닫은 뒤 눌러 [가져오기 취소]의 토스트임을 가린다
+      await offToast.first().locator('button').last().click();
+      await expect(offToast).toHaveCount(0, { timeout: 15_000 });
+      await undo.click({ force: true });
+      await expect(offToast.first()).toBeVisible({ timeout: 10_000 });
+      expect(sent, '가져오기 · 가져오기 취소 요청을 보내지 않는다').toEqual([]);
+      // 실제 서버: 이 시스템에 새 묶음이 생기지 않았다(가져오기 이력 = 처음 한 건, API로 취소한 상태 그대로)
+      const after = await historyOf(adm!, A.id);
+      expect(after.map((h) => [h.id, h.status]), '서버 이력 그대로').toEqual([[prior.id, 'undone']]);
+      await p.context().close();
+    } finally {
+      await modin.dispose();
+      await adm!.patch('/api/v1/users/tmodin', { headers: { 'idempotency-key': randomUUID() }, data: { systems: ['ERP'] } });
+    }
+  });
 });
 
 test.describe('DDL 가져오기 — 가져올 위치 · 실행 순간 검사', () => {
@@ -537,6 +609,8 @@ test.describe('DDL 가져오기 — 가져오기 · 완료 · 이력 · 취소',
     const W = await mkArea(adm!, SYS.code, { name: `IMP020 ${RUN}` });
     const p = await openAs(browser, BASEURL, 'tmod');
     const P = pre();
+    // 준비: W에 원래 있던 테이블 하나(API) — 가져오기 취소 뒤에도 남아야 한다(027)
+    await apiImport(mod!, `CREATE TABLE ERP.${P}KEEP_M ( -- 원래 있던 ${P}\n  K_ID VARCHAR2(10) NOT NULL, -- 키\n  CONSTRAINT ${P}KEEP_PK PRIMARY KEY (K_ID)\n);`, { target: 'existing_area', areaId: W });
     // 준비: 같은 시스템 다른 영역에 P PRJ_M이 있다(새 영역 가져오기 — 화면으로)
     await openImport(p);
     await readDdl(p, `CREATE TABLE ${P}PRJ_M ( -- ${lg('프로젝트기본', P)}\n  PRJ_ID VARCHAR2(10) NOT NULL, -- 프로젝트ID\n  CONSTRAINT ${P}PRJ_M_PK PRIMARY KEY (PRJ_ID)\n);`);
@@ -582,6 +656,12 @@ test.describe('DDL 가져오기 — 가져오기 · 완료 · 이력 · 취소',
     // 027: 감사 ‘모델 DDL 가져오기 취소’(그 묶음) — 서버 감사 로그
     const ev = (await (await adm!.get(`/api/v1/audit/events?q=${encodeURIComponent(hist[0]!.id)}`)).json()) as { items: Array<{ act: string; target: string }> };
     expect(ev.items.map((x) => x.act), '취소 감사').toContain('모델 DDL 가져오기 취소');
+    // 027: 서버 작업본 — 이번에 가져온 테이블(RQRM_D · TMP_LOG)은 지운 항목으로(살아 있는 엔터티에서 빠짐), 원래 있던 KEEP_M은 그대로
+    const wVer = (await areasOf(mod!)).find((x) => x.id === W)!.version.ver;
+    const wNow = (await modelNow(mod!, W, wVer, `${P}U`)).entities.map((e) => e.phys);
+    expect(wNow, '원래 있던 테이블은 남는다').toContain(`${P}KEEP_M`);
+    expect(wNow, '이번에 가져온 테이블은 지운 항목으로').not.toContain(`${P}RQRM_D`);
+    expect(wNow, '이번에 가져온 테이블은 지운 항목으로').not.toContain(`${P}TMP_LOG`);
     // 024: 같은 DDL을 다시 W로 — 지운 테이블과 물리명이 같다 → 되살림 띠 · 기본 되살림
     await openImport(p, `area=${W}`);
     await readDdl(p, ddl3(P));

@@ -531,3 +531,106 @@ describe('DDL 가져오기 화면 — 리뷰 1 수정(TP5104-01 ~ 08)', () => {
     expect(screen.getByRole('link', { name: '표준 맞추기' }).getAttribute('href')).toBe('/standardize?area=a-new&from=import&imp=ddl-1');
   });
 });
+
+describe('DDL 가져오기 화면 — 재리뷰 1 수정(TP5104-01 · 02 · 03 · 05)', () => {
+  const FAIL500 = { status: 500, body: { code: 'INTERNAL', message: '처리하지 못했습니다. 서버 오류입니다. 잠시 뒤 다시 하세요' } };
+
+  it('[TP5104-01] 계획 응답을 기다리는 동안 새 파일을 고르면 고르는 즉시 무효 — 읽기가 실패해도 이전 DDL은 반영하지 않는다', async () => {
+    const { imp, ctl } = setup();
+    let open!: () => void;
+    ctl.planGate = new Promise<void>((r) => (open = r));
+    await read();
+    fireEvent.click(goBtn());
+    await waitFor(() => expect(ctl.planWaits).toBe(1));
+    const big = new File(['x'], 'big.sql');
+    Object.defineProperty(big, 'size', { value: 2 * 1024 * 1024 + 1 });
+    await pick(big);
+    await waitFor(() => expect($('#pstate')!.textContent).toBe('파일 읽기 실패'));
+    open();
+    await waitFor(() => expect(sentOp(imp, 'discard')).toHaveLength(1));
+    await waitFor(() => expect(goBtn().getAttribute('aria-busy')).toBeNull());
+    expect(sentOp(imp, 'commit')).toHaveLength(0);
+    expect($('#xi-done-t')).toBeNull();
+  });
+
+  it('[TP5104-01] 계획 응답을 기다리는 동안 새 파일을 고르고 아직 읽는 중이어도 이전 DDL은 반영하지 않는다', async () => {
+    const { imp, ctl } = setup();
+    let open!: () => void;
+    ctl.planGate = new Promise<void>((r) => (open = r));
+    await read();
+    fireEvent.click(goBtn());
+    await waitFor(() => expect(ctl.planWaits).toBe(1));
+    await pick(new File([`${SAMPLE}\n-- 새 파일`], 'next.sql', { type: 'text/plain' }));
+    open();
+    await waitFor(() => expect(sentOp(imp, 'discard')).toHaveLength(1));
+    await waitFor(() => expect($<HTMLTextAreaElement>('#ddl')!.value).toContain('-- 새 파일'));
+    await waitFor(() => expect(goBtn().getAttribute('aria-busy')).toBeNull());
+    expect(sentOp(imp, 'commit')).toHaveLength(0);
+    expect($('#xi-done-t')).toBeNull();
+  });
+
+  it('[TP5104-02] 서버가 읽지 못한 묶음(failed)도 응답 직후 들고 있다가 입력이 바뀌면 버린다', async () => {
+    const { imp, ddlSent } = setup('tmod', { status: 'failed' });
+    await read();
+    fireEvent.click(goBtn());
+    await waitFor(() => expect(toasts()).toContain('가져오지 않았습니다 — 1줄: CREATE TABLE 문을 찾지 못했습니다'));
+    expect(ddlSent).toHaveLength(1);
+    await waitFor(() => expect(goBtn().getAttribute('aria-busy')).toBeNull());
+    fireEvent.change($('#ddl')!, { target: { value: `${SAMPLE}\n-- 고침` } });
+    await waitFor(() => expect(sentOp(imp, 'discard')).toHaveLength(1));
+    expect(sentOp(imp, 'discard')[0]!.id).toBe('ddl-1');
+    await waitFor(() => expect(imp.batch!.status).toBe('discarded'));
+  });
+
+  it('[TP5104-03] 빼고 가져오기 선택을 저장한 뒤 계획 받기가 실패하면 다시 누를 때 계획부터(낡은 rev로 선택을 다시 저장하지 않음)', async () => {
+    const tables = () => [ptable({ phys: 'RQRM_D' }), ptable({ phys: 'PRJ_M' }), ptable({ phys: 'TMP_LOG', action: 'exclude' })];
+    const { imp } = setup('tmod', { prep: (f) => (f.plan = planOf({ tables: tables(), gate: 'needChoice', summary: { blocking: 1 } })) });
+    await read();
+    fireEvent.click(goBtn());
+    await waitFor(() => expect($('#dd-skip')?.textContent).toContain('TMP_LOG'));
+    imp.plan = planOf({ tables: tables(), gate: 'ok', summary: { blocking: 1 } });
+    imp.queue.plan = [FAIL500];
+    fireEvent.click(goBtn());
+    await waitFor(() => expect(toasts()).toContain('검사 결과를 받지 못했습니다'));
+    expect(sentOp(imp, 'choices')).toHaveLength(1);
+    await waitFor(() => expect(goBtn().getAttribute('aria-busy')).toBeNull());
+    fireEvent.click(goBtn());
+    await waitFor(() => expect($('#xi-done-t')).not.toBeNull());
+    expect(sentOp(imp, 'choices')).toHaveLength(1);
+    expect(toasts()).not.toContain('그사이 다른 사람이 바꿨습니다');
+    expect(sentOp(imp, 'commit')).toHaveLength(1);
+    // 반영은 선택 저장이 올린 새 rev로
+    expect(sentOp(imp, 'commit')[0]!.ifMatch).toBe(String(Number(sentOp(imp, 'choices')[0]!.ifMatch) + 1));
+  });
+
+  it('[TP5104-06][BH-import-028] 화면을 연 뒤 시스템이 사용 중지되면 [가져오기]는 쓰기 직전 다시 확인해 올리지 않고 막는 띠 · 이력 [가져오기 취소]도 흐리게', async () => {
+    const { cat, imp, ddlSent } = setup('tmod', { path: '/import?area=e_hr', prep: (f) => (f.history = [histEntry({ id: 'h-1', status: 'applied' })]) });
+    await read();
+    await waitFor(() => expect(goBtn().getAttribute('aria-disabled')).toBeNull());
+    expect($('#sys-off')).toBeNull();
+    cat.life.ERP = { state: 'off', deletedAt: null, deletedByName: null, purgeAt: null };
+    fireEvent.click(goBtn());
+    await waitFor(() => expect(toasts()).toContain(sysOffText('통합ERP', 'off')));
+    expect(ddlSent).toHaveLength(0);
+    await findEl('#sys-off');
+    expect(sentOp(imp, 'undo')).toHaveLength(0);
+  });
+
+  it('[TP5104-05] 작업 버전 · 수정 번호는 미리보기를 만들 때 고정 — 그 뒤 화면 목록이 새 버전으로 바뀌었어도 쓰기 직전 다시 확인', async () => {
+    const { cat, r, ddlSent } = setup('tmod', { path: '/import?area=e_hr', prep: (f) => (f.plan = P3([{ phys: 'RQRM_D', action: 'skip' }, { phys: 'PRJ_M' }, { phys: 'TMP_LOG' }])) });
+    await read();
+    await waitFor(() => expect(goBtn().getAttribute('aria-disabled')).toBeNull());
+    // 미리보기는 v1로 만들었다 — 그 뒤 v1 확정 → v2 작업 중, 화면 목록도 이미 v2를 받았다(첫 클릭 전에)
+    cat.areas[0] = { ...cat.areas[0]!, version: { ver: 2, state: 'edit', baseVer: 1, rev: 1, work: null } };
+    await r.queryClient.refetchQueries();
+    await waitFor(() => expect(($<HTMLSelectElement>('#dst-area')!.selectedOptions[0]!.textContent ?? '')).toContain('v2'));
+    fireEvent.click(goBtn());
+    await waitFor(() => expect(toasts()).toContain(T.pinMoved));
+    expect(ddlSent).toHaveLength(0);
+    // 다시 확인한 뒤(새로 고정) 누르면 올린다
+    await waitFor(() => expect(goBtn().getAttribute('aria-busy')).toBeNull());
+    fireEvent.click(goBtn());
+    await waitFor(() => expect($('#dd-exist')).not.toBeNull());
+    expect(ddlSent).toHaveLength(1);
+  });
+});
