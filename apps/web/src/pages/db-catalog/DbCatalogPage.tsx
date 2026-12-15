@@ -7,7 +7,7 @@
  *   dbcat.source 없음 = [원천 관리] 숨김. 쓰기 판정 순서는 domain dbcatWriteGate(권한 → 대체 시스템 → 시스템 상태 → 원천 중지).
  * - 탭: 수집 · 수집 이력(판 수) · 테이블 · 컬럼 · 모델 비교 · 표준 준수(C2 — MatchTab, 주소 basis · mf · mq · cf · cq).
  */
-import { useEffect, useRef, useState, type KeyboardEvent } from 'react';
+import { useCallback, useEffect, useRef, useState, type KeyboardEvent } from 'react';
 import { useQueryClient } from '@tanstack/react-query';
 import { Link, useLocation, useNavigate } from 'react-router';
 import type { System } from '@neodb/api-client';
@@ -130,6 +130,11 @@ function Body(p: { code: string; url: UrlState; list: DbcatSourceList | undefine
   const sysW = list ? sysOffText(sysState, p.redir) : '';
   const cwhy = list ? collectWhy({ can: canCollect, sys: sysState, redir: p.redir, status: cur?.status ?? null, admin: canSource }) : '';
   const [draft, setDraft] = useState<Draft | null>(null);
+  // 탭 조회(비교 · 준수)가 볼 권한 없음 403이면 페이지 접근 거부 화면으로(목업 db-catalog.html 95~97 — 본문 · 머리 도구 숨김, TP5206-02).
+  // 열람 제한 403(detail.reason=snapshot)은 탭 안 안내로 남는다(parts isNoView · isRestricted). Body는 시스템마다 key로 새로 그려 시스템을 바꾸면 풀린다
+  const [lost, setLost] = useState(false);
+  const onNoView = useCallback(() => setLost(true), []);
+  const noView = p.noView || lost;
   // ex = 모델 비교의 제외 규칙 [바꾸기]로 열었음 — 테이블 패턴 칸에 포커스(목업 exedit)
   const [panel, setPanel] = useState<{ edit: boolean; ex?: boolean } | null>(null);
   const rowFocus = useRef<string>('');
@@ -141,9 +146,9 @@ function Body(p: { code: string; url: UrlState; list: DbcatSourceList | undefine
   const setUrl = (patch: Partial<UrlState>) => void nav({ pathname: loc.pathname, search: writeUrl(loc.search, { ...target, ...patch }), hash: loc.hash }, { replace: true });
   const want = writeUrl(loc.search, target);
   useEffect(() => {
-    if (p.noView || !list) return;
+    if (noView || !list) return;
     if (want !== loc.search) void nav({ pathname: loc.pathname, search: want, hash: loc.hash }, { replace: true });
-  }, [want, loc.search, loc.pathname, loc.hash, nav, list, p.noView]);
+  }, [want, loc.search, loc.pathname, loc.hash, nav, list, noView]);
 
   // 미리보기는 만든 원천 · 스키마에 묶인다(R-04) — 원천이 바뀌면 지운다(같은 원천 · 스키마면 그대로 — F-042)
   useEffect(() => {
@@ -188,7 +193,7 @@ function Body(p: { code: string; url: UrlState; list: DbcatSourceList | undefine
   };
   const refreshSources = () => void qc.invalidateQueries({ queryKey: sourcesKey(code) });
 
-  if (p.noView)
+  if (noView)
     return (
       <>
         <div className="page-header">
@@ -322,9 +327,10 @@ function Body(p: { code: string; url: UrlState; list: DbcatSourceList | undefine
                   lock={sysW}
                   onFail={onFail}
                   onExEdit={() => setPanel({ edit: true, ex: true })}
+                  onNoView={onNoView}
                 />
               ) : (
-                <ConformTab src={cur} url={url} setUrl={setUrl} onGoCollect={() => selectTab('collect')} onFail={onFail} />
+                <ConformTab src={cur} url={url} setUrl={setUrl} onGoCollect={() => selectTab('collect')} onFail={onFail} onNoView={onNoView} />
               )
             )}
             {!p.loading && !p.failed && !cur && <Next />}

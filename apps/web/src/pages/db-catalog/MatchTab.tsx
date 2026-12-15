@@ -3,6 +3,7 @@
  * - 판 고르기(기본 최신) · 모델 비교는 기준 모델(확정본 기본 · 작업본). 계산은 서버(dbcatGetMatch · dbcatGetConform)가 하고 화면은 그대로 그린다.
  * - 칩 · 찾기는 받은 행을 화면에서 거른다(주소 mf · mq / cf · cq). 찾기 칸은 250ms 뒤 주소에 남긴다(한글 조합 — F-037).
  * - 내려받기(결과 CSV · ALTER 초안)는 서버가 권한을 다시 본다 — 403이면 서버 응답대로 안내(C2X-01, 회수된 결재 사본 · 권한).
+ * - 조회 403(TP5206-02): 볼 권한 없음(parts isNoView)이면 페이지에 알려(onNoView) 페이지 접근 거부 화면으로, 열람 제한(isRestricted)이면 탭 안 안내.
  */
 import { useEffect, useRef, useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
@@ -12,7 +13,7 @@ import { Icon } from '../../shell/icons';
 import { Reason } from '../../shell/Reason';
 import { useToast } from '../../shell/Toast';
 import { ReadFail } from './HistTab';
-import { Denied, isDenied, Next, type OnFail } from './parts';
+import { isNoView, isRestricted, Next, Restricted, type OnFail } from './parts';
 import { dbcatPort, type DbcatSnapshot, type DbcatSource } from './port';
 import { DBCAT_KEY, DbcatError, useSnaps, writeFailText } from './queries';
 import {
@@ -126,7 +127,7 @@ function SearchBox(p: { id: string; value: string; label: string; onCommit: (v: 
 }
 
 /** 내려받기 — 서버 파일 이름(Content-Disposition) → 없으면 계약 꼴. 실패는 서버 응답대로 */
-/** 내려받기 — 실패는 서버 응답대로 알림. 403(권한 회수)이면 결과도 다시 받아 접근 거부면 전용 안내로 바뀐다(onDenied, TP5206-02) */
+/** 내려받기 — 실패는 서버 응답대로 알림. 403이면 결과도 다시 받아 볼 권한 없음이면 페이지 접근 거부 화면, 열람 제한만이면 탭 그대로(onDenied, TP5206-02) */
 function useDownload(onFail: OnFail, onDenied: () => void) {
   const toast = useToast();
   const busy = useRef(false);
@@ -149,6 +150,15 @@ function useDownload(onFail: OnFail, onDenied: () => void) {
   };
 }
 
+/** 조회 403 판정 — 볼 권한 없음이면 페이지에 알리고(그리기는 페이지 몫) true, 열람 제한이면 그 오류 */
+function useDenyGate(errors: readonly unknown[], onNoView: () => void): { noView: boolean; restricted: DbcatError | null } {
+  const noView = errors.some(isNoView);
+  useEffect(() => {
+    if (noView) onNoView();
+  }, [noView, onNoView]);
+  return { noView, restricted: (errors.find(isRestricted) as DbcatError | undefined) ?? null };
+}
+
 function useSnapPick(src: DbcatSource, url: UrlState) {
   const snaps = useSnaps(src.id);
   const L = snaps.data;
@@ -158,7 +168,7 @@ function useSnapPick(src: DbcatSource, url: UrlState) {
 
 /* ───────────── ④ 모델 비교 ───────────── */
 
-export function MatchTab(p: { src: DbcatSource; url: UrlState; setUrl: SetUrl; onGoCollect: () => void; canSource: boolean; lock: string; onExEdit: () => void; onFail: OnFail }) {
+export function MatchTab(p: { src: DbcatSource; url: UrlState; setUrl: SetUrl; onGoCollect: () => void; canSource: boolean; lock: string; onExEdit: () => void; onFail: OnFail; onNoView: () => void }) {
   const { url, setUrl } = p;
   const api = useApi();
   const toast = useToast();
@@ -178,7 +188,9 @@ export function MatchTab(p: { src: DbcatSource; url: UrlState; setUrl: SetUrl; o
     },
   });
   const download = useDownload(p.onFail, () => void q.refetch());
-  if (isDenied(snaps.error) || isDenied(q.error)) return <Denied />;
+  const gate = useDenyGate([snaps.error, q.error], p.onNoView);
+  if (gate.noView) return <div className="pad" aria-busy="true" />;
+  if (gate.restricted) return <Restricted error={gate.restricted} />;
   if (snaps.error) return <ReadFail what="판 목록" error={snaps.error} onRetry={() => void snaps.refetch()} />;
   if (!L) return <div className="pad" aria-busy="true" />;
   if (!L.length) return <NoSnap onGoCollect={p.onGoCollect} />;
@@ -389,7 +401,7 @@ export function MatchTab(p: { src: DbcatSource; url: UrlState; setUrl: SetUrl; o
 
 /* ───────────── ⑤ 표준 준수 ───────────── */
 
-export function ConformTab(p: { src: DbcatSource; url: UrlState; setUrl: SetUrl; onGoCollect: () => void; onFail: OnFail }) {
+export function ConformTab(p: { src: DbcatSource; url: UrlState; setUrl: SetUrl; onGoCollect: () => void; onFail: OnFail; onNoView: () => void }) {
   const { url, setUrl } = p;
   const api = useApi();
   const { snaps, L, snapId } = useSnapPick(p.src, url);
@@ -407,7 +419,9 @@ export function ConformTab(p: { src: DbcatSource; url: UrlState; setUrl: SetUrl;
     },
   });
   const download = useDownload(p.onFail, () => void q.refetch());
-  if (isDenied(snaps.error) || isDenied(q.error)) return <Denied />;
+  const gate = useDenyGate([snaps.error, q.error], p.onNoView);
+  if (gate.noView) return <div className="pad" aria-busy="true" />;
+  if (gate.restricted) return <Restricted error={gate.restricted} />;
   if (snaps.error) return <ReadFail what="판 목록" error={snaps.error} onRetry={() => void snaps.refetch()} />;
   if (!L) return <div className="pad" aria-busy="true" />;
   if (!L.length) return <NoSnap onGoCollect={p.onGoCollect} />;
