@@ -1578,3 +1578,8 @@
 | F-1577 | [TP5009-03] docs/ux/mockups/assets/app.js:1454 — 옛 업무 영역별 finalModel 키 · 대기 요청이 남아 저장된 끄기가 켜기로 읽히고 옛 요청 승인이 시스템 정책에 반영되지 않음. 전환 기준 · 옛 요청 재요청 처리 | 중간 | UX | P5 G6 |
 | F-1578 | [TP5009-04] docs/ux/mockups/settings.html:274 — 시스템 체크를 처음 한 번만 만들어 새 시스템 · 이름 바뀐 시스템이 다시 열기 전까지 반영 안 됨 | 중간 | UX | P5 G6 |
 | F-1579 | [TP5009-05] apps/web/test/mypage-profile.test.ts:51 — BH-mypage-013 단위 시험이 목업에서 뺀 임시 비밀번호 배지를 요구. ProfileTab:134 닿지 않는 배지 정리와 함께(F-1446 FE 후속) · 결재 정책 설명 칸 ‘업무 영역별’ 문구(F-1430 FE 후속) · 메일 링크 줄(F-1432 BE 후속 apps/worker notify mail-send) | 낮음 | FE · BE | P5 G6 |
+| F-1580 | [TP5203-02] infra/nginx/nginx.conf:128 — dbcat 미리보기 올리기 경로가 기본 2MB 제한에 걸려 F-1556의 100MB 파일이 413. 그 경로에 멀티파트 여유 · 스트리밍 설정 + 프록시 거친 시험 | 높음 | 운영(infra) | P5 G6 |
+| F-1581 | [TP5203-07] apps/worker/src/dbcat/read-preview.ts:41 — XLSX 읽기 시간 초과 · 파일 열기 실패가 검증 메시지로 바뀌어 ready로 끝날 수 있음. 입력 검증 실패와 작업 실패 구분 · 재시도 · 최종 failed 단언 | 중간 | BE | P5 G6 |
+| F-1582 | [TP5203-08] apps/api/src/dbcat/dbcat-collect.service.ts:209 — F-1554 폐기가 최신 권한을 다시 읽지 않음, 조회 · 폐기 409가 계약 설명 · x-errors와 다름. 계약 담당과 응답 확정 + 실제 HTTP 시험 | 중간 | 계약 · BE | T-P5-204 |
+| F-1583 | [TP5203-09] apps/api/src/dbcat/dbcat.controller.ts:55 — 원천 등록 · 변경 · 중지 · 재개 성공 응답의 ETag가 생성 OpenAPI에 없음. 헤더 선언 · 계약 비교 시험 | 중간 | 계약 · BE | T-P5-204 |
+| F-1584 | [TP5203-10] packages/domain/src/dbcat-match.ts:118 — F-1561 name · label이 아직 선택값. 필수 타입으로 · C2 응답 검증에 포함 | 중간 | 계약 | T-P5-204 전 |
