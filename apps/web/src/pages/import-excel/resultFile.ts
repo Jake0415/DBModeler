@@ -14,7 +14,7 @@ import { MODEL_DEF_HEADER_SPEC, MODEL_DEF_LIMITS } from '@neodb/domain';
 import { colName, crc32 } from '../model-confirm/xlsxLite';
 import { BUILTIN_FMT, formatNumber, general } from './numFmt';
 
-/** 시트 한 장 — 채워진 칸만: 행 번호(1부터) → (열 번호(0부터) → 값) */
+/** 시트 한 장 — 행 번호(1부터) → (열 번호(0부터) → 값). 결과 열의 빈 문자열도 셀로 담는다. */
 export interface RawSheet {
   name: string;
   rows: Map<number, Map<number, string>>;
@@ -62,39 +62,70 @@ function take(budget: Budget, n: number): void {
 /** 압축 입력 공급 단위(TP5010-01) — Chromium은 한 번에 받은 입력의 해제 결과를 모아 돌려주므로 입력을 잘게 나눠야 청크 사이 검사가 의미 있다 */
 export const INFLATE_CHUNK = 64 * 1024;
 
-/**
- * deflate 풀기 — 압축 입력을 INFLATE_CHUNK씩 요청할 때만 공급(highWaterMark 0)하고, 공급 전 · 출력 청크마다 항목(선언 크기) · 누적 상한 · 취소를 본다.
- * 넘으면 남은 입력을 공급하지 않고 스트림을 취소하고 멈춘다.
- */
+/** DEFLATE 저장 블록만 있으면 출력 길이를 할당 없이 안다. 나머지 형식은 최악의 확장률로 입력을 제한한다. */
+function storedLength(data: Uint8Array): number | null {
+  let size = 0;
+  for (let p = 0; p + 5 <= data.length;) {
+    const header = data[p]!;
+    const len = u16(data, p + 1);
+    if ((header & 6) !== 0 || (len ^ u16(data, p + 3)) !== 0xffff) return null;
+    p += 5 + len;
+    if (p > data.length) return null;
+    size += len;
+    if (header & 1) return p === data.length ? size : null;
+  }
+  return null;
+}
+
+/** 입력 쓰기와 그 출력을 함께 기다린다. 직전 쓰기의 대기 출력을 모두 검사한 뒤에만 다음 입력을 고른다. */
 export async function inflate(data: Uint8Array, declared: number, budget: Budget): Promise<Uint8Array> {
-  let fed = 0;
-  let stop: unknown = null;
-  const src = new ReadableStream<Uint8Array>(
-    {
-      pull(c) {
-        if (stop) return;
-        if (budget.signal?.aborted) return void c.error((stop = aborted()));
-        if (budget.left < 0) return void c.error((stop = new XlsxLimitError('압축 해제 크기 상한을 넘었습니다')));
-        if (fed >= data.length) return void c.close();
-        c.enqueue(data.subarray(fed, (fed += INFLATE_CHUNK)));
-      },
-    },
-    { highWaterMark: 0 },
-  );
-  const reader = src.pipeThrough(new DecompressionStream('deflate-raw') as unknown as ReadableWritablePair<Uint8Array, Uint8Array>).getReader();
+  if (budget.signal?.aborted) throw aborted();
+  const stored = storedLength(data);
+  if (stored !== null && stored > Math.min(declared, budget.left)) throw new XlsxLimitError('압축 해제 크기 상한을 넘었습니다');
+  const stream = new DecompressionStream('deflate-raw');
+  const reader = stream.readable.getReader();
+  const writer = stream.writable.getWriter();
   const parts: Uint8Array[] = [];
   let n = 0;
+  let fed = 0;
+  let next = reader.read();
+  let writing: Promise<void> | undefined;
+  let closing = false;
   try {
     for (;;) {
-      const r = await reader.read();
-      if (r.done) break;
-      n += r.value.length;
-      if (n > declared) throw new XlsxLimitError('ZIP 항목이 선언한 크기보다 큽니다');
-      take(budget, r.value.length);
-      parts.push(r.value);
+      if (budget.signal?.aborted) throw aborted();
+      // 먼저 이미 나온 출력을 비운다. write가 진행 중이면 새 출력 또는 쓰기 완료까지 기다린다.
+      const r = closing ? await next : await Promise.race([next, writing]);
+      if (r !== undefined) {
+        if (r.done) break;
+        if (r.value.length > declared - n) throw new XlsxLimitError('ZIP 항목이 선언한 크기보다 큽니다');
+        if (r.value.length > budget.left) throw new XlsxLimitError('압축 해제 크기 상한을 넘었습니다');
+        n += r.value.length;
+        budget.left -= r.value.length;
+        parts.push(r.value);
+        next = reader.read();
+      } else if (writing) {
+        writing = undefined;
+      } else if (fed === data.length) {
+        closing = true;
+        writing = writer.close();
+        // close와 마지막 read가 함께 거부될 수 있다. 아래에서 원래 오류를 전달한다.
+        void writing.catch(() => undefined);
+      } else {
+        const left = Math.min(declared - n, budget.left);
+        if (left <= 0) throw new XlsxLimitError('압축 해제 크기 상한을 넘었습니다');
+        // 길이/거리 쌍은 최소 2비트로 최대 258바이트를 낸다. 끝에서는 최대 8바이트 단위로 진행한다.
+        const chunk = stored === null ? Math.min(INFLATE_CHUNK, Math.max(8, Math.floor(left / (4 * 258)))) : INFLATE_CHUNK;
+        // 종료 코드만 다음 입력에 남기면 정상 파일도 마지막 출력에서 예산이 0이 된다.
+        // 짧은 꼬리는 앞 입력을 줄여 마지막 출력과 종료 코드를 함께 해제기에 보낸다.
+        const end = fed + chunk >= data.length ? data.length : Math.min(fed + chunk, data.length - 8);
+        writing = writer.write(data.subarray(fed, end) as Uint8Array<ArrayBuffer>);
+        fed = end;
+      }
     }
+    await writing;
   } catch (e) {
-    await reader.cancel().catch(() => undefined);
+    await Promise.allSettled([reader.cancel(), writer.abort(e), writing, next]);
     throw e;
   }
   if (parts.length === 1) return parts[0]!;
@@ -305,7 +336,7 @@ const widthOf = (rows: ReadonlyMap<number, ReadonlyMap<number, string>>): number
 /**
  * 결과 파일 시트(목업 800 ~ 806): 원래 시트 차례대로 값 그대로(앞 ‘검사 요약’은 버림). 데이터 시트(또는 1행에 문제가 있는 시트)는
  * 끝(가장 넓은 폭 다음 열)에 ‘검사 결과’ 열 — 1행은 머리글(1행 문제가 있으면 ‘ — ’ 뒤에), 마지막 행까지의 행은 ‘[구분] 열: 내용’을 ‘ / ’로.
- * 마지막에 ‘검사 요약’ 시트. 빈 칸은 담지 않는다(희소).
+ * 마지막에 ‘검사 요약’ 시트. 정상 행도 결과 열에 빈 문자열 셀을 쓴다.
  */
 export function resultBook(raw: readonly RawSheet[], dataSheets: ReadonlySet<string>, issues: readonly ImportIssue[]): RawSheet[] {
   const by = new Map<string, string[]>();
@@ -322,12 +353,12 @@ export function resultBook(raw: readonly RawSheet[], dataSheets: ReadonlySet<str
         const w = widthOf(rows);
         if (w >= MAX_COL) throw new Error('결과 열을 붙일 자리가 없습니다');
         const put = (r: number, v: string) => {
-          if (!v) return;
           let cells = rows.get(r);
           if (!cells) rows.set(r, (cells = new Map()));
           cells.set(w, v);
         };
         put(1, `${RESULT_HEAD}${head ? ` — ${head.join(' / ')}` : ''}`);
+        for (const [r, cells] of rows) if (r > 1) cells.set(w, '');
         const end = lastRow(rows);
         for (const x of issues) if (x.sheet === s.name && x.row >= 2 && x.row <= end) put(x.row, by.get(`${s.name}|${x.row}`)!.join(' / '));
       }

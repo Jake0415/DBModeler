@@ -100,8 +100,8 @@ describe('[BH-import-excel-064][BH-import-excel-065] 결과 파일 — 이름 ·
   });
   it('1행에 문제가 있는 시트는 데이터 시트가 아니어도 결과 열을 붙이고 머리글 뒤에 적는다(문제 없는 행의 결과 칸은 비움)', () => {
     const out = resultBook([sheetOf('인덱스', [['인덱스명', '컬럼'], ['IX', 'A']])], new Set(), [issue({ sheet: '인덱스', row: 1, col: '', msg: '인덱스 시트는 가져오지 않습니다' })]);
-    expect(dense(out[0]!)).toEqual([['인덱스명', '컬럼', '검사 결과 — [경고] 인덱스 시트는 가져오지 않습니다'], ['IX', 'A']]);
-    expect(out[0]!.rows.get(2)!.has(2)).toBe(false);
+    expect(dense(out[0]!)).toEqual([['인덱스명', '컬럼', '검사 결과 — [경고] 인덱스 시트는 가져오지 않습니다'], ['IX', 'A', '']]);
+    expect(out[0]!.rows.get(2)!.has(2)).toBe(true);
   });
 });
 
@@ -268,7 +268,7 @@ describe('[BH-import-excel-053] 문제 탭 [행 보기] — 화면', () => {
 });
 
 describe('[BH-import-excel-064] ③ 머리 [검사 결과 표시된 엑셀 내려받기] — 화면', () => {
-  it('누르면 ‘<원본>_검사결과.xlsx’(원본 시트 + 결과 열 + 검사 요약) · 성공 토스트', async () => {
+  it('[BH-import-excel-064] 결과 파일에 정상 행의 빈 문자열 셀과 문제 행의 안내를 쓰고 성공 토스트를 띄운다', async () => {
     setup(() => undefined);
     await toPreview(realFile('인사_검사결과.xlsx'));
     const b = await waitFor(() => {
@@ -286,14 +286,15 @@ describe('[BH-import-excel-064] ③ 머리 [검사 결과 표시된 엑셀 내�
     expect(book.map((s) => s.name)).toEqual(['테이블 설계', '작성가이드', '검사 요약']);
     expect(book[0]!.rows[0]).toEqual([...HEAD, '검사 결과']);
     expect(book[0]!.rows[2]![HEAD.length]).toBe('[경고] PK: LOG_M에 PK가 없습니다');
-    // TP5010-06 — 독립 리더(node:zlib · 화면 코드 안 씀)로 결과 열 칸을 직접: 머리글 · 문제 없는 2행은 결과 칸이 비어 있음(쓰이지 않음) · 3행은 문제
+    // TP5010-06 — 독립 리더로 머리글, 정상 행의 빈 문자열 셀, 문제 행의 안내를 확인한다.
     const RC = colLetters(HEAD.length);
     const cells = independentCells(bytes, 1);
     expect(cells.get(`${RC}1`)).toBe('검사 결과');
     expect(cells.get('A2')).toBe(FILE_ROWS[1]![0]); // 2행은 있다(원본 값)
-    expect(cells.has(`${RC}2`)).toBe(false); // 문제 없는 행 — 결과 칸 빈 값
+    expect(cells.has(`${RC}2`)).toBe(true);
+    expect(cells.get(`${RC}2`)).toBe('');
     expect(cells.get(`${RC}3`)).toBe('[경고] PK: LOG_M에 PK가 없습니다');
-    expect([...cells.keys()].filter((k) => k.replace(/\d+$/, '') === RC)).toEqual([`${RC}1`, `${RC}3`]);
+    expect([...cells.keys()].filter((k) => k.replace(/\d+$/, '') === RC)).toEqual([`${RC}1`, `${RC}2`, `${RC}3`]);
     expect(book[1]!.rows).toEqual([['안내']]);
     expect(book[2]!.rows).toEqual([['구분', '시트', '행', '열', '내용'], ['경고', '테이블 설계', '3', 'PK', 'LOG_M에 PK가 없습니다'], ['경고', '', '0', '', '파일 전체 알림']]);
     expect($('#toasts')!.textContent).toContain('각 시트 끝에 ‘검사 결과’ 열을 붙인 파일을 내려받았습니다 — 고친 뒤 [다른 파일 올리기](검사 결과 열 · 요약 시트는 무시합니다)');

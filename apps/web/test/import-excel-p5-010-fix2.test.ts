@@ -28,7 +28,7 @@ const noisy = (n: number) => {
 };
 
 /** 실제 DecompressionStream 앞에 끼워 공급되는 압축 입력 청크 크기를 적는다 */
-function tapDecompression(onChunk: (n: number, i: number) => void): number[] {
+function tapDecompression(onChunk: (n: number, i: number) => void, onOutput?: (n: number) => void): number[] {
   const Real = globalThis.DecompressionStream;
   const sizes: number[] = [];
   vi.stubGlobal(
@@ -38,16 +38,23 @@ function tapDecompression(onChunk: (n: number, i: number) => void): number[] {
       writable: WritableStream<Uint8Array>;
       constructor(fmt: CompressionFormat) {
         const real = new Real(fmt);
-        const tap = new TransformStream<Uint8Array, Uint8Array>({
-          transform(ch, c) {
+        const writer = real.writable.getWriter();
+        this.writable = new WritableStream({
+          write(ch) {
             sizes.push(ch.length);
             onChunk(ch.length, sizes.length);
-            c.enqueue(ch);
+            return writer.write(ch as Uint8Array<ArrayBuffer>);
           },
+          close: () => writer.close(),
+          abort: (e) => writer.abort(e),
         });
-        void tap.readable.pipeTo(real.writable as unknown as WritableStream<Uint8Array>).catch(() => undefined);
-        this.writable = tap.writable;
         this.readable = real.readable as unknown as ReadableStream<Uint8Array>;
+        if (onOutput) this.readable = this.readable.pipeThrough(new TransformStream({
+          transform(chunk, c) {
+            onOutput(chunk.length);
+            c.enqueue(chunk);
+          },
+        }));
       }
     },
   );
@@ -80,6 +87,59 @@ describe('[BH-import-excel-053][BH-import-excel-064] TP5010-01 압축 입력을 
     const sizes = tapDecompression(() => undefined);
     await expect(inflate(z, raw.length, { left: 128 * 1024 })).rejects.toBeInstanceOf(XlsxLimitError);
     expect(sizes.length).toBeLessThanOrEqual(4);
+  });
+  it.each([
+    ['항목', 128, 4096],
+    ['누적', 4096, 128],
+    ['시작부터 소진', 4096, 0],
+  ] as const)('[BH-import-excel-053][BH-import-excel-064] %s 예산 소진 뒤 입력 0회, 출력 초과는 한 청크 이하', async (_, declared, left) => {
+    const limit = Math.min(declared, left);
+    const outputChunk = 32;
+    let produced = 0;
+    let feedsAfterLimit = 0;
+    // 입력 하나에서 여러 출력을 만드는 해제기를 계측한다. 운영 크기의 파일이나 메모리 할당은 필요 없다.
+    vi.stubGlobal('DecompressionStream', class extends TransformStream<Uint8Array, Uint8Array> {
+      constructor() {
+        super({
+          transform(input, controller) {
+            if (produced >= limit) feedsAfterLimit++;
+            for (let i = 0; i < input.length * 4; i += outputChunk) {
+              const chunk = new Uint8Array(Math.min(outputChunk, input.length * 4 - i));
+              produced += chunk.length;
+              controller.enqueue(chunk);
+            }
+          },
+        });
+      }
+    });
+    await expect(inflate(new Uint8Array(256), declared, { left })).rejects.toBeInstanceOf(XlsxLimitError);
+    expect(feedsAfterLimit).toBe(0);
+    expect(produced).toBeGreaterThanOrEqual(limit);
+    expect(produced).toBeLessThanOrEqual(limit + outputChunk);
+  });
+  it('[BH-import-excel-064] 실제 deflate 출력이 남은 예산을 넘는 첫 청크에서 멈춘다', async () => {
+    const text = new TextEncoder().encode('테이블 정의서\n'.repeat(200));
+    const compressed = deflateRawSync(text);
+    const limit = 127;
+    let produced = 0;
+    let lastChunk = 0;
+    let feedsAfterLimit = 0;
+    tapDecompression(() => {
+      if (produced >= limit) feedsAfterLimit++;
+    }, (size) => {
+      produced += size;
+      lastChunk = size;
+    });
+    await expect(inflate(compressed, text.length, { left: limit })).rejects.toBeInstanceOf(XlsxLimitError);
+    expect(feedsAfterLimit).toBe(0);
+    expect(produced).toBeGreaterThan(limit);
+    expect(produced - lastChunk).toBeLessThanOrEqual(limit);
+  });
+  it('[BH-import-excel-053] 실제 해제 크기와 항목·누적 상한이 같으면 마지막 바이트까지 복원한다', async () => {
+    // 이 정상 문서는 압축 바이트 17개 중 16개만으로 출력이 전부 나오고, 마지막 바이트에 종료 코드가 걸친다.
+    const source = Buffer.from('model row '.repeat(29));
+    const out = await inflate(deflateRawSync(source), source.length, { left: source.length });
+    expect(Buffer.from(out).equals(source)).toBe(true);
   });
   it('readXlsx도 같은 공급 — 시트 항목이 여러 청크로', async () => {
     const sizes = tapDecompression(() => undefined);
