@@ -1583,3 +1583,8 @@
 | F-1582 | [TP5203-08] apps/api/src/dbcat/dbcat-collect.service.ts:209 — F-1554 폐기가 최신 권한을 다시 읽지 않음, 조회 · 폐기 409가 계약 설명 · x-errors와 다름. 계약 담당과 응답 확정 + 실제 HTTP 시험 | 중간 | 계약 · BE | T-P5-204 |
 | F-1583 | [TP5203-09] apps/api/src/dbcat/dbcat.controller.ts:55 — 원천 등록 · 변경 · 중지 · 재개 성공 응답의 ETag가 생성 OpenAPI에 없음. 헤더 선언 · 계약 비교 시험 | 중간 | 계약 · BE | T-P5-204 |
 | F-1584 | [TP5203-10] packages/domain/src/dbcat-match.ts:118 — F-1561 name · label이 아직 선택값. 필수 타입으로 · C2 응답 검증에 포함 | 중간 | 계약 | T-P5-204 전 |
+| F-1585 | [TP5205-07] e2e/behaviors/p5-205-db-catalog.spec.ts:341 — 보류한 중지 · 재개 요청에 X-NeoDB-Actor 없음, 299 판 변경 검증이 조건부로 건너뜀. 203 병합 뒤 fixme 풀 때 헤더 · 두 판 준비 | 중간 | FE · QA | 205 후속(203 병합 뒤) |
+| F-1586 | [TP5205-08] apps/web/src/pages/db-catalog/queries.ts:49 — nextCursor를 버려 201번째부터 오래된 판이 이력 · 비교 · 테이블 선택에서 사라짐 | 중간 | FE | T-P5-206 |
+| F-1587 | [TP5205-09] DbCatalogPage.tsx:284 — 사용 중지 · 삭제 시스템에 원천이 없으면 [원천 만들기]가 활성(목업 129는 흐리게+이유) | 중간 | FE | 205 후속(203 병합 뒤) |
+| F-1588 | [TP5205-10] DbCatalogPage.tsx:116 — 화면 안내가 시스템별 수집 권한을 받지 않아 담당 밖 DA에게 수집 절차 안내 · 보기 전용에도 수집 단계(BH-041 · F-038) | 중간 | FE | 205 후속(203 병합 뒤) |
+| F-1589 | [TP5205-11] HistTab.tsx:87 — F-039 비교 판 선택 주소 복원 · 파일 종류별 추가 · 교체 빠짐 | 중간 | FE | T-P5-206 |
