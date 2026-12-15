@@ -22,7 +22,7 @@ import { AreaCrumbs, AreaFail, AreaNav, NEED_VIEW, useAreaSystem } from '../ddl/
 import { OutputsError } from '../ddl/DdlPage';
 import { confirmedVerOf, dlWhyOf, exportAccessOf, hiddenOf } from '../ddl/ddlRules';
 import { ReasonDialog, isReasonRequired } from '../ddl/ReasonDialog';
-import { createExport, downloadExportFile, getCompliance, getExport, listExports, piiCountOf, saveBlob, snapshotDenied, type Compliance, type ExportItem } from '../ddl/outputsPort';
+import { createExport, downloadExportFile, getCompliance, getExport, listExports, piiCountOf, saveBlob, snapshotDenied, type ExportItem } from '../ddl/outputsPort';
 import type { EntitySnap, RelationSnap } from '@neodb/model-doc';
 import { attrPrivacy, canUser, privacyCells, privacyColumns, typeStr, type DomainSecurityLookup } from '@neodb/rules';
 import { CatOutCards } from './CatOutCards';
@@ -74,8 +74,10 @@ import {
 import { CHANGE_HEAD, REVIEW_HEAD, TERM_HEAD, changeLogOf, modelReviewOf, prevConfirmedOf, termUsageOf, type PreviewModel, type PreviewRows } from './previewRows';
 import { readWorkModel } from './workModel';
 import { denySnap, forgetSnaps, goneSplit, listSnapIdsOf, type GoneSnaps } from './goneSnaps';
-import { APX_NONE, apxBodyOf, apxHeadsOf, apxOnOf, apxToastOf, apxWhyLineOf, apxWhyOf, cmpHeadOf, compEntRowsOf, compPolicyOf, unmappedRowsOf, type ApxPick } from './apxRows';
-import { useCheckPolicy } from '../rules/policyPort';
+import { APX_NONE, apxBodyOf, apxHeadsOf, apxOnOf, apxToastOf, apxWhyLineOf, apxWhyOf, cmpHeadOf, compEntRowsOf, compPolicyOf, compSumOf, unmappedRowsOf, type ApxPick, type CompSum } from './apxRows';
+import { getVersion as getPolicyVersion, unwrap as unwrapPolicy, useCheckPolicy } from '../rules/policyPort';
+import { checkPolicyOf } from '@neodb/domain';
+import type { ModelSnapshotMeta } from '@neodb/api-client';
 
 export function OutputsPage() {
   const loc = useLocation();
@@ -284,11 +286,13 @@ function OutputsScreen({ areaId }: { areaId: string }) {
   });
   /** 작업본의 용어 · 검토 · 변경 이력 미리보기 자료 — 공동 편집 문서를 한 번 읽는다(TP4005-01 · BH-outputs-014 · 목업 compute 173 ~ 178줄) */
   const wantsModel = card === 'term' || card === 'rev' || card === 'chg' || needComp;
+  /** 준수 판정에 지금 사전을 견주나 — 편집 중 작업본만(apps/api complianceAt과 같은 때, TP5302-02) */
+  const workDict = needComp && area!.version.state === 'edit';
   const workQ = useQuery({
-    queryKey: ['outputs', 'workmodel', areaId, sheetBasis?.ver ?? 0],
+    queryKey: ['outputs', 'workmodel', areaId, sheetBasis?.ver ?? 0, workDict],
     enabled: wantsModel && sheetBasis?.kind === 'work',
     retry: false,
-    queryFn: ({ signal }) => readWorkModel(api, area!, signal),
+    queryFn: ({ signal }) => readWorkModel(api, area!, signal, workDict),
   });
   /**
    * 변경 이력의 비교 기준 — 고른 기준(작업본 포함)보다 앞선 마지막 확정본(버전 목록의 사본 해시로 그 사본을 읽는다). 없으면 ‘비교할 이전 확정본 없음’.
@@ -319,6 +323,7 @@ function OutputsScreen({ areaId }: { areaId: string }) {
     if (sheetQ.error) void sheetQ.refetch();
     if (workQ.error) void workQ.refetch();
     if (prevQ.error) void prevQ.refetch();
+    if (polVerQ.error) void polVerQ.refetch();
     if (prevFailed) void versQ.refetch();
     if (lookError) retryLook();
   };
@@ -328,13 +333,45 @@ function OutputsScreen({ areaId }: { areaId: string }) {
   const modelCols = useMemo(() => (card === 'term' || card === 'rev' || card === 'chg' ? modelColsOf(card, modelSrc, pickIds) : null), [card, modelSrc, pickIds]);
   /** 준수율 정책 — 저장된 검수 기준 + 시스템 DBMS(apps/api compliancePolicy와 같은 변환) */
   const sysDbms = system!.dbms;
-  const compPolicy = useMemo(() => compPolicyOf(savedPolicy, sysDbms), [savedPolicy, sysDbms]);
+  /**
+   * 검수 기준 판(TP5302-01 — apps/api basisPolicy와 같다): 확정본 · 제출 사본은 낸 때의 판(사본 meta.checkVer)을 그 판 조회(rulePolicyGetVersion)로,
+   * 작업본 · 판 기록이 없는 사본은 지금 판. 사본을 읽기 전이면 판을 모른다(null — 머리에 판을 붙이지 않는다)
+   */
+  const snapVer = sheetBasis && sheetBasis.kind !== 'work' ? (sheetQ.data?.checkVer ?? null) : null;
+  const otherVer = snapVer !== null && snapVer !== savedPolicy?.ver;
+  const polVerQ = useQuery({
+    queryKey: ['outputs', 'policy-ver', snapVer ?? 0],
+    enabled: needComp && otherVer,
+    retry: false,
+    staleTime: Infinity,
+    queryFn: async ({ signal }) => checkPolicyOf(unwrapPolicy(await getPolicyVersion(api, snapVer!, signal))),
+  });
+  const basisPol = otherVer ? (polVerQ.data ?? null) : savedPolicy;
+  const polState: SheetState | 'ready' = otherVer ? (polVerQ.error ? 'error' : polVerQ.data ? 'ready' : 'loading') : 'ready';
+  const polKnown = polState === 'ready' && (sheetBasis?.kind === 'work' || !!sheetQ.data);
+  const compPolicy = useMemo(() => compPolicyOf(basisPol, sysDbms), [basisPol, sysDbms]);
   const wantUnmap = apxOn.includes('unmap');
-  /** 준수검사 엔터티별 행 · 미매핑 목록(rules complianceOf · complianceUnmapped — 사본 · 작업본 모델로). 자료가 아직이면 그 상태 */
-  const compRows = useMemo<SheetState | { ent: string[][]; unmap: string[][] | null }>(
-    () => (!needComp ? 'loading' : typeof modelSrc === 'string' ? modelSrc : { ent: card === 'cmp' ? compEntRowsOf(modelSrc.cur, compPolicy) : [], unmap: wantUnmap ? unmappedRowsOf(modelSrc.cur, compPolicy) : null }),
-    [needComp, modelSrc, card, compPolicy, wantUnmap],
+  /**
+   * 준수검사 요약(고른 테이블만 셀 때) · 엔터티별 행 · 미매핑 목록(rules complianceOf · complianceUnmapped — 사본 · 작업본 모델로). 자료 · 검수 기준 판이 아직이면 그 상태.
+   * 판정은 전체 모델, 집계는 고른 테이블만(파일 worker complianceSheets · appendixSheets와 같다 — TP5302-03)
+   */
+  const compRows = useMemo<SheetState | { ent: string[][]; unmap: string[][] | null; sum: CompSum | null }>(
+    () =>
+      !needComp
+        ? 'loading'
+        : typeof modelSrc === 'string'
+          ? modelSrc
+          : polState !== 'ready'
+            ? polState
+            : {
+                ent: card === 'cmp' ? compEntRowsOf(modelSrc.cur, compPolicy, pickIds) : [],
+                unmap: wantUnmap ? unmappedRowsOf(modelSrc.cur, compPolicy, pickIds) : null,
+                sum: pickIds ? compSumOf(modelSrc.cur, compPolicy, pickIds) : null,
+              },
+    [needComp, modelSrc, polState, card, compPolicy, wantUnmap, pickIds],
   );
+  /** 미리보기 요약 — 영역 전체면 서버 준수율 조회 그대로, 고른 테이블이면 같은 판정으로 고른 것만 센 값(서버 조회는 영역 전체라) */
+  const compShown: CompSum | undefined = pickIds ? (typeof compRows === 'string' ? undefined : (compRows.sum ?? undefined)) : compQ.data;
   const why = snapPending ? '사본 열람을 확인하는 중' : noVer ? dlWhyOf({ kind: 'hidden', ended: false }, access, '산출물') : goWhyOf(card, kind, access, { roles, pickN: pickIds ? pickIds.length : null });
 
   // 왼쪽 모델 트리 — 고른 기준의 테이블(물리 · 읽기 전용, 목업 treeData mode 'P' · ro). 고르면 범위 = 선택한 테이블 + 그 테이블 · 테이블 정의서 카드(목업 pickEnt)
@@ -764,10 +801,10 @@ function OutputsScreen({ areaId }: { areaId: string }) {
             </fieldset>
             <div className="section-t">미리보기</div>
             <div className="prev" id="o-prev">
-              <Preview card={card} title={cardInfo.title} verLabel={verLabel} erd={card === 'erd' && !noVer ? { caption: erdCaptionOf(kind, selVer, endedStep), rows: erdTitleOf({ system: system!.name, area: area!.name, kind, ver: selVer, step: endedStep, docId: kind === 'confirmed' ? (compQ.data?.basis.docId ?? null) : selSnap }) } : null} comp={compQ.data} compPending={!noVer && compQ.isPending} compError={!!compQ.error && !fail} onRetry={() => void compQ.refetch()} polVer={compPolicy.ver ?? null} entRows={typeof compRows === 'string' ? compRows : compRows.ent} onEntRetry={retrySheet} sheet={card === 'tbl' && (compQ.data || noVer) ? sheetHeadOf(ents, tblSheet) : ''} cols={cols} onColsRetry={retrySheet} />
+              <Preview card={card} title={cardInfo.title} verLabel={verLabel} erd={card === 'erd' && !noVer ? { caption: erdCaptionOf(kind, selVer, endedStep), rows: erdTitleOf({ system: system!.name, area: area!.name, kind, ver: selVer, step: endedStep, docId: kind === 'confirmed' ? (compQ.data?.basis.docId ?? null) : selSnap }) } : null} comp={compShown} compPending={!noVer && compQ.isPending} compError={!!compQ.error && !fail} onRetry={() => void compQ.refetch()} polVer={polKnown ? (compPolicy.ver ?? null) : null} entRows={typeof compRows === 'string' ? compRows : compRows.ent} onEntRetry={retrySheet} sheet={card === 'tbl' && (compQ.data || noVer) ? sheetHeadOf(ents, tblSheet) : ''} cols={cols} onColsRetry={retrySheet} />
             </div>
             <div className="prev u-mt-8" id="o-apx-prev" hidden={!apxOn.length}>
-              {apxOn.length ? <ApxPreview on={apxOn} comp={compQ.data} compError={!!compQ.error} unmap={typeof compRows === 'string' ? compRows : (compRows.unmap ?? 'loading')} onRetry={retrySheet} /> : null}
+              {apxOn.length ? <ApxPreview on={apxOn} comp={compShown} compError={!!compQ.error} unmap={typeof compRows === 'string' ? compRows : (compRows.unmap ?? 'loading')} onRetry={retrySheet} /> : null}
             </div>
             <div className={`banner u-mt-12${note.tone ? ` ${note.tone}` : ''}`} id="o-note">
               <div>
@@ -845,7 +882,7 @@ const PREVIEW_ROWS = 6;
 function modelOfSnap(r: Awaited<ReturnType<typeof getSnapshot>>): PreviewModel {
   if (!r.ok) throw new OutputsError(r.status, r.error);
   const b = r.data.body as { entities?: EntitySnap[]; relations?: RelationSnap[]; extra?: Record<string, unknown> };
-  return { entities: b.entities ?? [], relations: b.relations ?? [], ...(b.extra ? { extra: b.extra } : {}) };
+  return { entities: b.entities ?? [], relations: b.relations ?? [], ...(b.extra ? { extra: b.extra } : {}), checkVer: (r.data.meta as ModelSnapshotMeta | undefined)?.checkVer ?? null };
 }
 
 /** 용어 사용 현황 · 모델 검토 · 변경 이력 미리보기(목업 compute — BH-outputs-014) — ids = 선택한 테이블(null = 전체) */
@@ -875,7 +912,7 @@ function piiColsOf(src: SheetSrc, ids: readonly string[] | null): SheetCols {
   };
 }
 
-function Preview(p: { card: CardKey; title: string; verLabel: string; sheet?: string; cols?: SheetCols | null; onColsRetry?: () => void; erd: { caption: string; rows: Array<[string, string]> } | null; comp?: Compliance; compPending: boolean; compError: boolean; onRetry: () => void; polVer: number | null; entRows: SheetState | string[][]; onEntRetry: () => void }) {
+function Preview(p: { card: CardKey; title: string; verLabel: string; sheet?: string; cols?: SheetCols | null; onColsRetry?: () => void; erd: { caption: string; rows: Array<[string, string]> } | null; comp?: CompSum; compPending: boolean; compError: boolean; onRetry: () => void; polVer: number | null; entRows: SheetState | string[][]; onEntRetry: () => void }) {
   if (p.erd) {
     // 공식 ERD — 머리(표기 · 배치 · 용지) + 표제란(목업 P.erd · erdTitle)
     return (
@@ -995,7 +1032,7 @@ function Preview(p: { card: CardKey; title: string; verLabel: string; sheet?: st
  * 미매핑은 고른 기준 모델의 rules complianceUnmapped — 그 수가 머리의 건수
  */
 const UNMAP_HEAD = ['엔터티.속성', '물리명', '상태', '비고'] as const;
-function ApxPreview(p: { on: readonly ('rate' | 'unmap')[]; comp: Compliance | undefined; compError: boolean; unmap: SheetState | string[][]; onRetry: () => void }) {
+function ApxPreview(p: { on: readonly ('rate' | 'unmap')[]; comp: CompSum | undefined; compError: boolean; unmap: SheetState | string[][]; onRetry: () => void }) {
   const rows = typeof p.unmap === 'string' ? null : p.unmap;
   const heads = p.comp ? apxHeadsOf(p.on, p.comp, rows?.length ?? 0) : null;
   const wait = p.compError ? failureSentence('준수율을 불러오지 못했습니다') : '불러오는 중…';

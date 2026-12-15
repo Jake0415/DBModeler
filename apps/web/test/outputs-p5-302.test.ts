@@ -2,13 +2,14 @@
 // T-P5-302 산출물 부록 화면 — 오른쪽 패널 ‘부록’(OUT-R05 · BH-outputs-034 ~ 038) · 같은 결과 옵션 중복 제거 표시(OUT-R03) ·
 // 표준 준수검사 결과 미리보기 머리 · 엔터티별 행(BH-outputs-013 — 모델 화면과 같은 rules complianceOf). 가짜 서버 outputsServer.ts.
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { cleanup, fireEvent, screen, waitFor } from '@testing-library/react';
+import { cleanup, fireEvent, screen, waitFor, within } from '@testing-library/react';
+import { recentRowOf } from '../src/pages/outputs/outputsRules';
 import { defaultCheckPolicy } from '@neodb/domain';
 import { complianceOf } from '@neodb/rules';
 import { renderApp } from './render';
 import { CONF, MODEL_OK, fakeOutputs, installFetch, sentOf, type FakeOutputs } from './outputsServer';
 import { meOf } from './fixtures';
-import { apxBodyOf, apxHeadsOf, apxOnOf, apxToastOf, apxWhyLineOf, apxWhyOf, cmpHeadOf, compEntRowsOf, compPolicyOf, unmappedRowsOf } from '../src/pages/outputs/apxRows';
+import { apxBodyOf, apxHeadsOf, apxOnOf, apxToastOf, apxWhyLineOf, apxWhyOf, cmpHeadOf, compEntRowsOf, compPolicyOf, compSumOf, pagesOf, unmappedRowsOf } from '../src/pages/outputs/apxRows';
 import type { PreviewModel } from '../src/pages/outputs/previewRows';
 
 const $ = <T extends HTMLElement = HTMLElement>(s: string) => document.querySelector<T>(s)!;
@@ -44,7 +45,7 @@ const SNAP_BODY = {
 };
 const PREVIEW: PreviewModel = SNAP_BODY as unknown as PreviewModel;
 
-async function open(path: string, who = 'tmodin', setup?: (f: FakeOutputs) => void) {
+async function open(path: string, who = 'tmodin', setup?: (f: FakeOutputs) => void, meta: Record<string, unknown> = {}) {
   const f = fakeOutputs(meOf(who));
   setup?.(f);
   const base = f.responder;
@@ -52,7 +53,7 @@ async function open(path: string, who = 'tmodin', setup?: (f: FakeOutputs) => vo
     const u = new URL(url, 'http://x');
     if (/^\/api\/v1\/areas\/a1\/versions\/3\/snapshot$/.test(u.pathname)) {
       f.sent.push({ url, method: 'GET', body: undefined, headers: new Headers() });
-      return { status: 200, body: { body: { schemaVer: 1, views: [], memos: [], ...SNAP_BODY }, docId: CONF.docId, kind: 'confirmed', meta: { areaId: 'a1', at: '2026-12-01T00:00:00.000Z', baseHash: null, hash: CONF.snapshotHash, ver: 3, by: 'u1' } } };
+      return { status: 200, body: { body: { schemaVer: 1, views: [], memos: [], ...SNAP_BODY }, docId: CONF.docId, kind: 'confirmed', meta: { areaId: 'a1', at: '2026-12-01T00:00:00.000Z', baseHash: null, hash: CONF.snapshotHash, ver: 3, by: 'u1', ...meta } } };
     }
     return base(url, init);
   };
@@ -122,6 +123,49 @@ describe('부록 규칙(apxRows — rules exportAppendixWhy · complianceOf · c
     expect(cmpHeadOf(C, 9)).toBe(`요약 · 준수율 ${C.rate}% (미준수 ${C.bad}, 예외 ${C.ex}, 신청 중 ${C.req}, 비대상 ${C.na}) — 모델 화면과 같은 계산 · 검수 기준 v9`);
     expect(cmpHeadOf({ ...C, off: 2 }, null)).toBe(`요약 · 준수율 ${C.rate}% (미준수 ${C.bad}, 예외 ${C.ex}, 신청 중 ${C.req}, 비대상 ${C.na}, 미적용 규칙 2개) — 모델 화면과 같은 계산`);
     expect(compPolicyOf({ ...defaultCheckPolicy(), ver: 4 }, 'MySQL')).toMatchObject({ ver: 4, dbms: 'MySQL' });
+  });
+});
+
+describe('리뷰 1 수정(TP5302-02 · 03 · 04) — 요약 · 상세 · 파일이 같은 판정 입력', () => {
+  const pol = compPolicyOf(null, 'Oracle');
+  /** 작업본 모델 — 사원 속성 a11(사원번호)이 표준(ok) · 엔터티 사원 · 부서가 엔터티 용어(et1 · et2)에 연결 */
+  const WORK: PreviewModel = {
+    entities: [
+      { ...SNAP_BODY.entities[0]!, attrs: [A({ id: 'a11', name: '사원번호', phys: 'EMP_NO', s: 'ok', term: 't-a11' }), A({ id: 'a12', name: '사원명', phys: 'EMP_NM', s: 'ex', exReason: '이유' })], term: 'et1' },
+      { ...SNAP_BODY.entities[1]!, attrs: [A({ id: 'a21', name: '부서번호', phys: 'DEPT_NO', s: 'ok', term: 't-a21' })], term: 'et2' },
+    ],
+    relations: [],
+  } as unknown as PreviewModel;
+  /** 서버(apps/api complianceInput)와 같은 입력으로 센 미준수 — 삭제된 용어 = 연결 끊김, 엔터티 용어 물리명(대소문자 무시)이 다르거나 없으면 미준수 */
+  it('[BH-outputs-035][TP5302-02] 작업본 — 사전에서 삭제된 용어 · 없어진 엔터티 용어를 미매핑 · 요약에 같이 넣는다(표 건수 = 요약 미준수 수)', () => {
+    const base = compSumOf(WORK, pol);
+    const dict = { gone: ['사원번호'], entityTerms: [{ id: 'et1', phys: 'emp' }] };
+    const m: PreviewModel = { ...WORK, dict };
+    const rows = unmappedRowsOf(m, pol);
+    expect(rows).toEqual([
+      ['사원.사원번호', 'EMP_NO', '삭제된 용어', ''],
+      ['부서 (엔터티)', 'DEPT', '삭제된 용어', ''],
+    ]);
+    const s = compSumOf(m, pol);
+    expect(rows.length).toBe(s.bad);
+    expect(s.bad).toBe(base.bad + 2);
+    // 엔터티 용어 물리명이 테이블명과 다르면 미준수(사라짐이 아니라 미준수)
+    expect(unmappedRowsOf({ ...WORK, dict: { gone: [], entityTerms: [{ id: 'et1', phys: 'EMP' }, { id: 'et2', phys: 'DEPT_X' }] } }, pol)).toEqual([['부서 (엔터티)', 'DEPT', '미준수', '']]);
+    // 엔터티별 행도 같은 입력
+    expect(compEntRowsOf(m, pol).map((r) => r[2])).toEqual(['1', '1']);
+  });
+  it('[OUT-R05][TP5302-03] 선택한 테이블 — 판정은 전체 사본, 요약 · 미매핑 · 엔터티별 행은 고른 테이블만(파일과 같다)', () => {
+    const all = unmappedRowsOf(PREVIEW, pol);
+    expect(unmappedRowsOf(PREVIEW, pol, ['e2'])).toEqual(all.filter((r) => r[0] === '부서 (엔터티)'));
+    const one = complianceOf({ entities: MODEL_OK.entities.filter((e) => e.id === 'e2'), relations: [] }, JUDGE);
+    expect(compSumOf(PREVIEW, pol, ['e2'])).toMatchObject({ rate: one.rate, bad: one.bad, ex: one.ex, req: one.req, na: one.na });
+    expect(compSumOf(PREVIEW, pol, null)).toMatchObject({ rate: C.rate, bad: C.bad, ex: C.ex, na: C.na });
+    expect(compEntRowsOf(PREVIEW, pol, ['e2']).map((r) => r[0])).toEqual(['부서']);
+  });
+  it('[BH-outputs-037][TP5302-04] 쪽 수 — 서버 renderMeta.pages 그대로(렌더 결과가 없으면 붙이지 않는다)', () => {
+    expect(pagesOf({ renderMeta: { pages: 5 } } as never)).toBe(' · 5쪽');
+    expect(pagesOf({ renderMeta: null } as never)).toBe('');
+    expect(pagesOf(undefined)).toBe('');
   });
 });
 
@@ -213,5 +257,41 @@ describe('[BH-outputs-013] 표준 준수검사 결과 미리보기 머리 — �
     await waitFor(() => expect(rowsOf('#o-prev')).toEqual(compEntRowsOf(PREVIEW, pol)));
     expect(rowsOf('#o-prev').map((r) => r[0])).toEqual(['부서', '사원']);
     expect([...document.querySelectorAll('#o-prev th')].map((x) => x.textContent)).toEqual(['엔터티', '대상', '미준수', '예외', '비대상', '준수율']);
+  });
+  it('[BH-outputs-013][TP5302-01] 확정본 · 제출 사본 — 검수 기준은 사본의 판(meta.checkVer)을 읽어 머리 · 엔터티별 행에 쓴다(지금 판 아님)', async () => {
+    const { ver: _v, ...body } = defaultCheckPolicy();
+    const f = await open('/outputs?area=a1&k=cmp', 'tmodin', (g) => {
+      const base = g.responder;
+      g.responder = async (url, init) => {
+        const p = new URL(url, 'http://x').pathname;
+        if (p === '/api/v1/rule-policy') return { status: 200, body: { at: null, body, by: null, ver: 7 } };
+        if (p === '/api/v1/rule-policy/versions/2') {
+          g.sent.push({ url, method: 'GET', body: undefined, headers: new Headers() });
+          return { status: 200, body: { at: null, body, by: null, ver: 2 } };
+        }
+        return base(url, init);
+      };
+    }, { checkVer: 2 });
+    await waitFor(() => expect($('#o-prev .ph').textContent).toBe(`요약 · 준수율 ${C.rate}% (미준수 ${C.bad}, 예외 ${C.ex}, 신청 중 ${C.req}, 비대상 ${C.na}) — 모델 화면과 같은 계산 · 검수 기준 v2`));
+    expect(sentOf(f, 'GET', '/api/v1/rule-policy/versions/2').length).toBeGreaterThan(0);
+    await waitFor(() => expect(rowsOf('#o-prev')).toEqual(compEntRowsOf(PREVIEW, compPolicyOf({ ...defaultCheckPolicy(), ver: 2 }, 'Oracle'))));
+  });
+  it('[OUT-R05][TP5302-03] 선택한 테이블 — 부록 미리보기 요약 · 미매핑은 고른 테이블만(판정은 전체 사본)', async () => {
+    await open('/outputs?area=a1');
+    fireEvent.change($('#o-scope'), { target: { value: 'pick' } });
+    await waitFor(() => expect(document.querySelectorAll('#o-pick input[type="checkbox"]')).toHaveLength(2));
+    fireEvent.click(within($('#o-pick')).getByText('DEPT', { exact: true }));
+    fireEvent.click(box('rate'));
+    fireEvent.click(box('unmap'));
+    const one = complianceOf({ entities: MODEL_OK.entities.filter((e) => e.id === 'e2'), relations: [] }, JUDGE);
+    await waitFor(() => expect([...document.querySelectorAll('#o-apx-prev .ph')].map((x) => x.textContent)).toEqual([
+      `부록 A · 표준 준수율 — ${one.rate}% (미준수 ${one.bad} · 예외 ${one.ex} · 신청 중 ${one.req} · 비대상 ${one.na}) · 모델 화면과 같은 계산`,
+      `부록 B · 미매핑 목록 — ${one.bad}건`,
+    ]));
+    expect(rowsOf('#o-apx-prev')).toEqual([['부서 (엔터티)', 'DEPT', '미준수', '']]);
+  });
+  it('[BH-outputs-037][TP5302-04] 최근 만든 산출물 — ERD PDF는 서버 쪽 수(renderMeta.pages) 그대로', () => {
+    const x = { at: '2026-12-08T09:05:00Z', basisKind: 'confirmed', ver: 3, kind: 'erd', format: 'pdf', by: 'u1', byName: '김모델', renderMeta: { pages: 4 } } as never;
+    expect(recentRowOf(x, '인사관리').what).toMatch(/ · 4쪽$/);
   });
 });

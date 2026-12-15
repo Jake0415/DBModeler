@@ -4,10 +4,10 @@
  * 준수율 complianceOf · 미매핑 complianceUnmapped(worker 부록 시트 · 준수검사 엔터티별 시트와 같은 입력: 판정 extra + 엔터티별 판정 byEnt + 검수 기준). 화면에 계산식을 따로 두지 않는다.
  */
 import { EXPORT_APPENDIX_KINDS, EXPORT_APPENDIX_WHY, UNMAPPED_REASON_NAME, defaultCheckPolicy, type CheckPolicy, type Dbms, type ExportAppendixKind } from '@neodb/domain';
-import { complianceJudgeByEnt, complianceOf, complianceUnmapped, exportAppendixWhy, type CompliancePolicy, type DdlModel } from '@neodb/rules';
+import { complianceJudgeByEnt, complianceOf, complianceUnmapped, exportAppendixWhy, type ComplianceEntityTerms, type CompliancePolicy, type DdlModel } from '@neodb/rules';
 import type { Export } from '@neodb/api-client';
 import { complianceSummaryOf, kindOfCard, type CardKey } from './outputsRules';
-import { judgedExtra, type PreviewModel } from './previewRows';
+import { judgedExtra, type JudgeDict, type PreviewModel } from './previewRows';
 
 export type ApxPick = Readonly<Record<ExportAppendixKind, boolean>>;
 export const APX_NONE: ApxPick = { rate: false, unmap: false };
@@ -61,28 +61,62 @@ export function compPolicyOf(p: CheckPolicy | null, dbms: Dbms): CompliancePolic
   return { ver: x.ver, dbms, fields: x.fields, naming: x.naming as unknown as Record<string, unknown>, model: x.model as unknown as CompliancePolicy['model'] };
 }
 
-/** 판정 입력 — 판정 extra(본문 extra + 문서 표시) · 엔터티별 판정(같은 속성 id가 두 엔터티에 있으면 어느 쪽에도 쓰지 않음 — F-599) */
-function inputsOf(m: PreviewModel) {
-  const extra = judgedExtra(m);
-  const model = { entities: m.entities, relations: [], ...(extra ? { extra } : {}) } as unknown as DdlModel;
-  return { model, byEnt: complianceJudgeByEnt(model) };
+type Marks = Record<string, Record<string, unknown> & { term?: string }>;
+/**
+ * 연결한 엔터티 용어 — apps/api outputs linkedEntityTerms와 같은 판정(TP5302-02): 지금 사전(dict-links entityTerms)에 그 용어가 없으면 열쇠 없음(삭제된 용어),
+ * 물리명이 테이블명과 다르면(대소문자 · 앞뒤 공백 무시 — rules stdJudge entityTermRow) ‘≠ 물리명’, 같으면 테이블명 그대로. 엔터티마다 자기 id를 열쇠로 바꾼다
+ */
+function linkedEntityTerms(model: DdlModel, dict: JudgeDict): { model: DdlModel; entityTerms: ComplianceEntityTerms } {
+  const marks = (model.extra?.entities ?? {}) as Marks;
+  const phys = new Map(dict.entityTerms.map((t) => [t.id, t.phys.trim().toUpperCase()]));
+  const ents: Marks = Object.assign(Object.create(null), marks);
+  const out = Object.create(null) as Record<string, { phys: string }>;
+  for (const e of model.entities) {
+    if (e.ref || e.del || !Object.hasOwn(marks, e.id) || !marks[e.id]?.term) continue;
+    const t = phys.get(marks[e.id]!.term!);
+    ents[e.id] = { ...marks[e.id], term: e.id };
+    if (t !== undefined) out[e.id] = { phys: t === (e.phys ?? '').trim().toUpperCase() ? e.phys : `≠ ${e.phys}` };
+  }
+  return { model: { ...model, extra: { ...model.extra, entities: ents } } as DdlModel, entityTerms: out };
 }
-const live = (m: PreviewModel) => m.entities.filter((e) => !e.ref && !(e as { del?: boolean }).del);
+
+/**
+ * 판정 입력 — apps/api complianceInput · worker complianceInputs와 같다: 판정 extra(본문 extra + 문서 표시) · 엔터티별 판정(같은 속성 id가 두 엔터티에 있으면 어느 쪽에도 쓰지 않음 — F-599).
+ * 판정은 전체 모델로 만들고(TP5301-03) 집계 모델은 고른 테이블만(ids — null = 전체, TP5302-03). 편집 중 작업본이면 지금 사전(m.dict — 삭제된 용어 · 엔터티 용어)을 같이(TP5302-02)
+ */
+function inputsOf(m: PreviewModel, ids: readonly string[] | null) {
+  const extra = judgedExtra(m);
+  const full = { entities: m.entities, relations: [], ...(extra ? { extra } : {}) } as unknown as DdlModel;
+  const byEnt = complianceJudgeByEnt(full, m.dict ? new Set(m.dict.gone) : undefined);
+  const linked = m.dict ? linkedEntityTerms(full, m.dict) : { model: full, entityTerms: undefined };
+  const model = ids ? { ...linked.model, entities: linked.model.entities.filter((e) => ids.includes(e.id)) } : linked.model;
+  return { model, byEnt, entityTerms: linked.entityTerms };
+}
 const cmp = (a: string, b: string) => (a < b ? -1 : a > b ? 1 : 0);
 
+/** 요약(준수율 · 미준수 · 예외 · 신청 중 · 비대상 · 미적용 규칙) — 고른 테이블만 셀 때(서버 준수율 조회는 영역 전체). 파일 부록 A · 준수검사 ‘요약’ 시트와 같은 계산 */
+export function compSumOf(m: PreviewModel, policy: CompliancePolicy, ids: readonly string[] | null = null): CompSum {
+  const { model, byEnt, entityTerms } = inputsOf(m, ids);
+  const r = complianceOf(model, {}, policy, entityTerms, { byEnt });
+  return { rate: r.rate, bad: r.bad, ex: r.ex, req: r.req, na: r.na, off: r.off };
+}
+
 /** 엔터티별 행(목업 P.cmp — 엔터티 하나만 든 모델로 같은 complianceOf, worker 엔터티별 시트와 같은 이름 순) — [엔터티, 대상, 미준수, 예외, 비대상, 준수율] */
-export function compEntRowsOf(m: PreviewModel, policy: CompliancePolicy): string[][] {
-  const { model, byEnt } = inputsOf(m);
-  return live(m)
+export function compEntRowsOf(m: PreviewModel, policy: CompliancePolicy, ids: readonly string[] | null = null): string[][] {
+  const { model, byEnt, entityTerms } = inputsOf(m, ids);
+  return model.entities
+    .filter((e) => !e.ref && !e.del)
     .sort((a, b) => cmp(a.name, b.name) || cmp(a.id, b.id))
     .map((e) => {
-      const r = complianceOf({ ...model, entities: model.entities.filter((x) => x.id === e.id) }, {}, policy, undefined, { byEnt });
+      const r = complianceOf({ ...model, entities: [e] }, {}, policy, entityTerms, { byEnt });
       return [e.name, String(r.tot), String(r.bad), String(r.ex), String(r.na), rateText(r.rate)];
     });
 }
 
 /** 미매핑 목록(목업 w2Unmapped · 부록 B) — [엔터티.속성(엔터티는 ‘<이름> (엔터티)’), 물리명, 상태, 비고(후보 있음)] */
-export function unmappedRowsOf(m: PreviewModel, policy: CompliancePolicy): string[][] {
-  const { model, byEnt } = inputsOf(m);
-  return complianceUnmapped(model, {}, policy, undefined, { byEnt }).map((r) => [r.label, r.phys, UNMAPPED_REASON_NAME[r.reason], r.cand ? '후보 있음' : '']);
+export function unmappedRowsOf(m: PreviewModel, policy: CompliancePolicy, ids: readonly string[] | null = null): string[][] {
+  const { model, byEnt, entityTerms } = inputsOf(m, ids);
+  return complianceUnmapped(model, {}, policy, entityTerms, { byEnt }).map((r) => [r.label, r.phys, UNMAPPED_REASON_NAME[r.reason], r.cand ? '후보 있음' : '']);
 }
+
+export { pagesOf } from './outputsRules';

@@ -68,7 +68,8 @@ describe('카드 · 패널', () => {
     await open('/outputs?area=a1&k=cmp', 'tmodin', (g) => {
       g.queue.compliance = [{ status: 200, body: { basis: { kind: 'confirmed', ver: 3, docId: null, snapshotHash: 'h', official: true }, rate: null, bad: 0, ex: 0, na: 2, req: 0, tot: 0, rule: 0, gone: 0, off: 1 } }];
     });
-    await waitFor(() => expect($('#o-prev .ph').textContent).toBe(`요약 · 준수율 미산정 (미준수 0, 예외 0, 신청 중 0, 비대상 2, 미적용 규칙 1개)${tail}`));
+    // TP5302-01: 검수 기준 판은 사본 meta.checkVer — 이 가짜에는 해시 'h' 사본이 없어 판을 모르므로 판을 붙이지 않는다(지금 판으로 짐작하지 않음)
+    await waitFor(() => expect($('#o-prev .ph').textContent).toBe('요약 · 준수율 미산정 (미준수 0, 예외 0, 신청 중 0, 비대상 2, 미적용 규칙 1개) — 모델 화면과 같은 계산'));
   });
   it('[SC-38] 기준을 작업본으로 — 안내 경고 · 만들기 흐리게 + 이유 · DDL 카드 링크가 기준을 따라감', async () => {
     await open('/outputs?area=a1');

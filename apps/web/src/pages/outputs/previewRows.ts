@@ -19,6 +19,18 @@ export interface PreviewModel {
    * 모델 검토 · 변경 이력은 entities(문서의 원래 값)만 본다 — 판정을 섞으면 직전 확정본과 같은 속성도 ‘변경’이 된다(TP4005-R21)
    */
   termEntities?: readonly EntitySnap[];
+  /**
+   * 지금 사전의 연결 상태(modelVersionsGetDictLinks) — 편집 중 작업본에만(apps/api complianceAt이 dictLinksOf를 견주는 때와 같다, TP5302-02).
+   * 확정본 · 제출 사본은 당시 표준이라 없음(BH-model-537)
+   */
+  dict?: JudgeDict;
+  /** 사본을 만든 때의 검수 기준 판(meta.checkVer — 서버 basisPolicy와 같은 값, TP5302-01). 없으면(작업본 · 이전 판 사본) 지금 판 */
+  checkVer?: number | null;
+}
+/** 판정에 쓰는 지금 사전 — 삭제된 용어 이름 · 연결한 엔터티 용어의 지금 물리명(dict-links 응답 그대로) */
+export interface JudgeDict {
+  gone: readonly string[];
+  entityTerms: readonly { id: string; phys: string }[];
 }
 export interface PreviewRows {
   head: readonly string[];

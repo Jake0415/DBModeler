@@ -96,6 +96,26 @@ async function importArea(target: { areaName: string } | { areaId: string }, row
   await mod.dispose();
   return made;
 }
+/** 뒤 시험이 사전에서 지울 기관 용어(작업본 표준 속성이 쓴다) */
+const GONE = { name: '부록검증', abbr: 'APXCHK' };
+type Doc = { id: string; rev: number; step: string };
+async function dictReq(c: APIRequestContext, title: string, items: Array<Record<string, unknown>>): Promise<Doc> {
+  const r = await c.post('/api/v1/approvals', { headers: key(), data: { type: 'dict', basket: `P5302-${randomUUID()}`, title, why: 'P5302 부록 시험', items } });
+  expect(r.status(), `${title} 신청 — ${await r.text()}`).toBe(201);
+  return (await r.json()) as Doc;
+}
+/** 사전 신청을 결재선 끝까지 승인(DA → 업무 담당 → 기관 담당) */
+async function dictApprove(d1: Doc): Promise<void> {
+  let d = d1;
+  for (let i = 0; i < 5 && d.step !== 'done'; i++) {
+    const a = await apiAs(d.step === 'da' ? 'tda' : d.step === 'biz' ? 'tbiz' : 'town');
+    const r = await a.post(`/api/v1/approvals/${d.id}/approve`, { headers: { 'If-Match': String(d.rev) }, data: {} });
+    expect(r.status(), `승인 — ${await r.text()}`).toBe(200);
+    d = (await r.json()) as Doc;
+    await a.dispose();
+  }
+  expect(d.step, `${d1.id} 반영`).toBe('done');
+}
 type Ver = { ver: number; rev: number; state: string };
 async function versions(a: string): Promise<Ver[]> {
   const mod = await apiAs('tmod');
@@ -161,8 +181,20 @@ test.beforeAll('준비 — collab · worker · 영역 v1 확정본', async ({ br
     expect([200, 201], await n.text()).toContain(n.status());
     await mod.dispose();
   }
-  // v2 작업본 — 테이블 하나 더(기준 버전을 바꾸면 그 사본으로 다시 센다 — BH-outputs-035)
-  await importArea({ areaId: area }, [col('P5302_ORD_M', '주문', 'CUST_NO', '고객번호', 'VARCHAR2', { length: '10', ...pk })]);
+  // 기관 용어 하나(사전 신청 → 결재선 끝까지 승인) — 작업본의 표준 속성이 쓰고, 뒤 시험이 지운다(TP5302-02 · 공통 표준은 기관에서 지울 수 없음)
+  const mod = await apiAs('tmod');
+  const doms = ((await (await mod.get('/api/v1/dictionary/search?kind=domain&limit=5')).json()) as { items: Array<{ name: string }> }).items;
+  expect(doms.length, '도메인').toBeGreaterThan(0);
+  await dictApprove(await dictReq(mod, 'P5302 용어 추가', [
+    { key: 'w1', kind: 'word', op: 'add', name: GONE.name, abbr: GONE.abbr },
+    { key: 't1', kind: 'term', op: 'add', name: GONE.name, abbr: GONE.abbr, dom: doms[0]!.name, parts: [GONE.name] },
+  ]));
+  await mod.dispose();
+  // v2 작업본 — 테이블 하나 더(기준 버전을 바꾸면 그 사본으로 다시 센다 — BH-outputs-035) + 그 기관 용어를 쓰는 속성(TP5302-02 시험이 표준 맞추기로 연결)
+  await importArea({ areaId: area }, [
+    col('P5302_ORD_M', '주문', 'CUST_NO', '고객번호', 'VARCHAR2', { length: '10', ...pk }),
+    col('P5302_ORD_M', '주문', GONE.abbr, GONE.name, 'VARCHAR2', { length: '10' }),
+  ]);
 });
 
 // ── 서버 값 ──
@@ -200,6 +232,15 @@ const bodyAfter = (rows: string[][], head: string) => {
   return rows.slice(at + 1).filter((r) => r.some((v) => v !== ''));
 };
 const rateText = (r: number | null) => (r === null ? '미산정' : `${r}%`);
+/** PDF 실제 쪽 수 — 쪽 객체(/Type /Page) 수와 쪽 트리 뿌리(/Type /Pages … /Count n)가 같아야 한다 */
+function pdfPages(pdf: Buffer): number {
+  const s = pdf.toString('latin1');
+  const n = (s.match(/\/Type\s*\/Page(?![a-zA-Z])/g) ?? []).length;
+  const counts = [...s.matchAll(/\/Type\s*\/Pages\b[^>]*?\/Count\s+(\d+)|\/Count\s+(\d+)[^>]*?\/Type\s*\/Pages\b/g)].map((m) => Number(m[1] ?? m[2]));
+  expect(n, 'PDF 쪽 객체').toBeGreaterThan(0);
+  expect(Math.max(...counts, 0), 'PDF 쪽 트리 Count = 쪽 객체 수').toBe(n);
+  return n;
+}
 /** 부록 A 머리(목업 drawApx) — 서버 준수율 값으로 */
 const apxRateHead = (L: string, c: Comp) => `부록 ${L} · 표준 준수율 — ${rateText(c.rate)} (미준수 ${c.bad} · 예외 ${c.ex} · 신청 중 ${c.req} · 비대상 ${c.na}) · 모델 화면과 같은 계산`;
 const box = (p: Page, k: 'rate' | 'unmap') => p.locator(`#o-apx-${k}`);
@@ -210,7 +251,8 @@ async function openOutputs(browser: Browser, who: string, k = 'tbl'): Promise<Pa
   const p = await openAs(browser, BASE, who);
   await p.goto(`/outputs?area=${area}&k=${k}`);
   await expect(p.locator('#o-title')).toBeVisible({ timeout: 30_000 });
-  await expect(p.locator('#o-ver option').first()).toHaveText('v1 확정본 (공식)', { timeout: 30_000 });
+  // 확정본 선택지 — 준수율 조회가 결재 문서 번호를 알려 주면 ‘ · REQ-…’가 붙는다(읽은 때에 따라 다름)
+  await expect(p.locator('#o-ver option').first()).toHaveText(/^v1 확정본 \(공식\)( · REQ-\d{4}-\d{4})?$/, { timeout: 30_000 });
   return p;
 }
 /** [만들기] → 보낸 본문 · 만든 행 id */
@@ -366,13 +408,20 @@ test('[BH-outputs-037][OUT-R03][OUT-R05] ERD png · svg — 두 칸 흐리게 + 
   // pdf는 ERD의 첫 형식이라 요청에 format 칸을 싣지 않는다(exportBodyOf — 서버 기본값)
   expect(made.body).toMatchObject({ kind: 'erd', appendix: { rate: true, unmap: true } });
   expect(made.body.format ?? 'pdf').toBe('pdf');
-  await p.context().close();
   // 인쇄 왕복 — 부록 없는 같은 ERD PDF보다 쪽이 많고(부록이 새 쪽에서 시작), PDF 글자에 부록 머리가 있다
   const c = await apiAs('tmod');
   const withApx = await doneOf(c, made.id);
   const plain = await doneOf(c, (await createApi(c, { kind: 'erd', format: 'pdf' })).id);
   expect(withApx.renderMeta?.pages, '부록 포함 최종 쪽 수').toBeGreaterThan(plain.renderMeta!.pages!);
-  const t = pdfText(await fileOf(c, made.id));
+  const pdf = await fileOf(c, made.id);
+  // TP5302-04 — 내려받은 PDF의 실제 쪽 수 = 서버 renderMeta.pages = 화면(최근 만든 산출물 행)에 보인 쪽 수
+  const pages = pdfPages(pdf);
+  expect(pages, '내려받은 PDF 실제 쪽 수 = renderMeta.pages').toBe(withApx.renderMeta!.pages);
+  await p.reload();
+  // 최근 행(새것이 위) — 부록 없는 ERD(방금 API로 만든 것) · 부록 포함 ERD 순, 쪽 수는 각 행의 renderMeta.pages
+  await expect(p.locator('#recent tr td:nth-child(2)').filter({ hasText: /^ERD/ })).toHaveText([`ERD (공식) · ${plain.renderMeta!.pages}쪽`, `ERD (공식) · ${pages}쪽`], { timeout: 30_000 });
+  await p.context().close();
+  const t = pdfText(pdf);
   expect(t.text.replace(/\s+/g, '')).toContain('부록A');
   expect(t.text.replace(/\s+/g, '')).toContain('부록B');
   // 서버도 이미지 형식에는 넣지 않는다(dropped image)
@@ -400,4 +449,119 @@ test('[BH-outputs-038][OUT-R05] 만들기 권한 · 흐리게 규칙은 그대�
   const r = await v.post(`/api/v1/areas/${area}/exports`, { headers: key(), data: { kind: 'table_def', basis: 'confirmed', ver: 1, appendix: { rate: true, unmap: true } } });
   expect(r.status(), await r.text()).toBe(403);
   await v.dispose();
+});
+
+// ── 리뷰 1 수정(TP5302-01 · 02 · 03) — 미리보기 = 서버 · 파일 값 ──
+/** 화면 부록 B 표(6행까지)와 파일 부록 B 행 — 엑셀은 끝의 빈 칸을 싣지 않아 4칸으로 채운다 */
+const four = (rows: string[][]) => rows.map((r) => [0, 1, 2, 3].map((i) => r[i] ?? ''));
+
+test('[OUT-R05][BH-outputs-035] 선택한 테이블 — 부록 미리보기 요약 · 미매핑은 고른 테이블만 = 만든 파일의 부록 시트(TP5302-03)', async ({ browser }) => {
+  const c = await apiAs('tmod');
+  const conf = await compOf(c, 'basis=confirmed&ver=1');
+  const p = await openOutputs(browser, 'tmod');
+  await p.locator('#o-scope').selectOption('pick');
+  await p.locator('#o-pick').getByText('P5302_CUST_M', { exact: true }).click();
+  await expect(p.locator('#o-pick input[type="checkbox"]:checked')).toHaveCount(1);
+  await box(p, 'rate').check();
+  await box(p, 'unmap').check();
+  await expect(apxHeads(p)).toHaveCount(2);
+  await expect(apxHeads(p).nth(1)).toHaveText(/^부록 B · 미매핑 목록 — \d+건$/, { timeout: 30_000 });
+  const heads = await apxHeads(p).allTextContents();
+  const n = Number(/— (\d+)건$/.exec(heads[1]!)![1]);
+  expect(n, '고른 테이블만 — 영역 전체보다 적다').toBeLessThan(conf.bad);
+  const shown = await apxRows(p);
+  expect(shown.map((r) => r[0]).every((x) => x.startsWith('고객 ') || x.startsWith('고객.')), shown.map((r) => r[0]).join(' / ')).toBe(true);
+  const made = await makeOnScreen(p);
+  expect(made.body).toMatchObject({ appendix: { rate: true, unmap: true } });
+  await doneOf(c, made.id);
+  const sh = await sheetsOf(await fileOf(c, made.id));
+  const names = Object.keys(sh);
+  const aName = names.find((x) => x.startsWith('부록 A'))!, bName = names.find((x) => x.startsWith('부록 B'))!;
+  const fileRows = bodyAfter(sh[bName]!, '대상');
+  expect(fileRows.length, '파일 미매핑 수 = 화면 건수').toBe(n);
+  expect(four(fileRows.slice(0, 6))).toEqual(shown);
+  // 부록 A — 화면 머리의 값(고른 테이블만 센 것)이 파일 요약 줄과 같다
+  const m = /— (\S+) \(미준수 (\d+) · 예외 (\d+) · 신청 중 (\d+) · 비대상 (\d+)\)/.exec(heads[0]!)!;
+  expect(sh[aName]!.flat().join(' | ')).toContain(`준수율 ${m[1] === '미산정' ? '—%' : m[1]} (미준수 ${m[2]}, 예외 ${m[3]}, 신청 중 ${m[4]}, 비대상 ${m[5]}`);
+  await p.context().close();
+  await c.dispose();
+});
+
+test('[BH-outputs-035][OUT-R05] 작업본 — 연결 용어가 사전에서 삭제되면 부록 미매핑 표 건수 · 행 = 준수율 API 미준수(같은 사전 상태 — TP5302-02)', async ({ browser }) => {
+  const c = await apiAs('tmod');
+  type Hit = { id: string; name: string; abbr: string; ver: number; kind: string };
+  const t = ((await (await c.get(`/api/v1/dictionary/search?kind=term&q=${encodeURIComponent(GONE.name)}&limit=10`)).json()) as { items: Hit[] }).items.find((x) => x.kind === 'term' && x.name === GONE.name)!;
+  expect(t, '기관 용어').toBeTruthy();
+  // 그 용어를 쓰는 속성(주문.부록검증)을 표준으로 — 표준 맞추기 화면에서 그 행만 골라 적용(사전에 있음 → 표준 ok + 용어 연결)
+  const wv = (await versions(area)).find((x) => x.state === 'edit')!.ver;
+  const stdOf = async () => ((await (await c.get(`/api/v1/areas/${area}/versions/${wv}/std-align?limit=200`)).json()) as { items: Array<{ name: string; s: string | null }> }).items.find((x) => x.name === GONE.name)?.s;
+  const sp = await openAs(browser, BASE, 'tmod');
+  await sp.goto(`/standardize?area=${area}`);
+  const cb = sp.getByRole('checkbox', { name: `주문.${GONE.name} 선택`, exact: true });
+  await expect(cb).toBeVisible({ timeout: 60_000 });
+  if (!(await cb.isChecked())) await cb.check();
+  await sp.locator('#sd-apply').click();
+  await expect(sp.locator('#mo-apply')).toBeVisible();
+  await sp.locator('#ap-go').click();
+  await expect(sp).toHaveURL(/\/model\?/, { timeout: 60_000 });
+  await sp.context().close();
+  await expect.poll(stdOf, { timeout: 90_000, message: '주문.부록검증 표준' }).toBe('ok');
+  const before = await compOf(c, 'basis=work');
+  await dictApprove(await dictReq(c, 'P5302 용어 삭제', [{ key: 'k1', kind: 'term', op: 'delete', name: t.name, abbr: t.abbr, itemId: t.id, itemVer: t.ver }]));
+  await expect.poll(async () => (await compOf(c, 'basis=work')).gone, { timeout: 30_000, message: '연결 끊김이 준수율에 반영' }).toBeGreaterThan(before.gone);
+  const work = await compOf(c, 'basis=work');
+  const p = await openOutputs(browser, 'tmod');
+  await p.locator('#o-ver').selectOption('work');
+  await box(p, 'unmap').check();
+  await expect(apxHeads(p)).toHaveText([`부록 A · 미매핑 목록 — ${work.bad}건`], { timeout: 30_000 });
+  // 6행 넘게 있어도 삭제된 용어 행은 그 엔터티(주문) 쪽 — 미리보기가 그 행을 보이는지 앞쪽 행으로 확인할 수 없으면 건수로만 본다
+  const shown = await apxRows(p);
+  expect(shown.length).toBe(Math.min(6, work.bad));
+  if (work.bad <= 6) expect(shown.map((r) => r[2])).toContain('삭제된 용어');
+  await p.context().close();
+  await c.dispose();
+});
+
+test('[BH-outputs-013][BH-outputs-035] 사본을 만든 뒤 검수 기준이 바뀌어도 — 확정본 미리보기 머리 · 엔터티별 행 · 미매핑 = 서버 요약 = 만든 파일(사본의 검수 기준 판, TP5302-01)', async ({ browser }) => {
+  const c = await apiAs('tmod');
+  const snap = (await (await c.get(`/api/v1/areas/${area}/versions/1/snapshot`)).json()) as { meta: { checkVer?: number | null } };
+  const snapVer = snap.meta.checkVer!;
+  expect(snapVer, '사본의 검수 기준 판').toBeGreaterThan(0);
+  // 검수 기준 바꾸기(DA) — 엔터티 접미 규칙을 막음으로(고객 · 고객이력은 ‘정보’로 끝나지 않는다)
+  const da = await apiAs('tda');
+  const cur = (await (await da.get('/api/v1/rule-policy')).json()) as { ver: number; body: { model: { entitySuffix: Array<{ w: string; a: string }>; entitySuffixLvl: string } } };
+  const body = structuredClone(cur.body);
+  body.model.entitySuffix = [{ w: '정보', a: 'INFO' }];
+  body.model.entitySuffixLvl = 'block';
+  let imp = (await (await da.post('/api/v1/rule-policy/impacts', { headers: key(), data: { body } })).json()) as { id: string; state: string };
+  await expect.poll(async () => (imp = (await (await da.get(`/api/v1/rule-policy/impacts/${imp.id}`)).json()) as typeof imp).state, { timeout: 60_000 }).toBe('done');
+  const saved = await da.put('/api/v1/rule-policy', { headers: { 'If-Match': String(cur.ver) }, data: { body, impactId: imp.id, ack: true } });
+  expect(saved.status(), await saved.text()).toBe(200);
+  const nowVer = ((await saved.json()) as { policy: { ver: number } }).policy.ver;
+  await da.dispose();
+  expect(nowVer).not.toBe(snapVer);
+  const conf = await compOf(c, 'basis=confirmed&ver=1');
+  // 준수검사 카드 — 머리의 판 = 사본의 판, 엔터티별 행 = 파일
+  const p = await openOutputs(browser, 'tmod', 'cmp');
+  await expect(p.locator('#o-prev .ph')).toHaveText(`요약 · 준수율 ${rateText(conf.rate)} (미준수 ${conf.bad}, 예외 ${conf.ex}, 신청 중 ${conf.req}, 비대상 ${conf.na}${conf.off ? `, 미적용 규칙 ${conf.off}개` : ''}) — 모델 화면과 같은 계산 · 검수 기준 v${snapVer}`, { timeout: 30_000 });
+  const rowsLoc = p.locator('#o-prev tbody tr');
+  await expect(rowsLoc).toHaveCount(Math.min(6, conf.entities!.length), { timeout: 30_000 });
+  const ents = await rowsLoc.evaluateAll((trs) => trs.map((tr) => [...tr.querySelectorAll('td')].map((td) => td.textContent ?? '')));
+  const made = await makeOnScreen(p);
+  await doneOf(c, made.id);
+  const sh = await sheetsOf(await fileOf(c, made.id));
+  expect(bodyAfter(sh['엔터티별']!, '엔터티').slice(0, 6).map((r) => r.slice(0, 6))).toEqual(ents);
+  expect(sh['요약']!.flat().join(' | ')).toContain(`검수 기준 v${snapVer}`);
+  // 테이블 정의서 + 부록 B — 미매핑 행(상태 이름까지) = 파일
+  await p.locator('#cards .ocard[data-k="tbl"]').click();
+  await box(p, 'unmap').check();
+  await expect(apxHeads(p)).toHaveText([`부록 A · 미매핑 목록 — ${conf.bad}건`], { timeout: 30_000 });
+  const shown = await apxRows(p);
+  const m2 = await makeOnScreen(p);
+  await doneOf(c, m2.id);
+  const sh2 = await sheetsOf(await fileOf(c, m2.id));
+  const aName = Object.keys(sh2).find((x) => x.startsWith('부록 A'))!;
+  expect(four(bodyAfter(sh2[aName]!, '대상').slice(0, 6))).toEqual(shown);
+  await p.context().close();
+  await c.dispose();
 });
