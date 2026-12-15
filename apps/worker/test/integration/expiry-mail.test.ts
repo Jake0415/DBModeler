@@ -207,6 +207,19 @@ describe('[N-07] 메일 발송(notify.mail_send) — SMTP 시험 전송', () => 
     expect(Number((await one<{ n: string }>("select count(*) n from notify.mails where status = 'queued'")).n)).toBe(0);
   });
 
+  it('[F-1518][BH-mypage-060] worker 시계가 DB 시계보다 늦어도(시계 어긋남 90초) 방금 넣은 줄을 깨우기 · 1분 안전망이 바로 보낸다 — 때 판정은 DB 시계', async () => {
+    // next_at 기본값은 DB now()다. 판정을 worker 시계(new Date())로 하면 worker가 늦을 때 그만큼 ‘아직 때가 아님’으로 건너뛰어 90초 queued(F-1518 재현)
+    const id = Number((await one<{ id: string }>(`insert into notify.mails (biz_key, topic, to_user, to_addr, subject) values ('mail:test:it-skew', 'test', 'tda', 'tda@neodb.test', '시계 어긋남') returning id`)).id);
+    vi.useFakeTimers({ now: Date.now() - 90_000, toFake: ['Date'] });
+    try {
+      const r = await sendQueuedMails(app.db, { transport: json, env }); // now를 주입하지 않음 — 운영(깨우기 · cron)과 같은 호출
+      expect(r).toEqual({ sent: 1, retried: 0, failed: 0 });
+    } finally {
+      vi.useRealTimers();
+    }
+    expect((await one<{ status: string }>(`select status from notify.mails where id = ${id}`)).status).toBe('sent');
+  });
+
   it('[N-07] 실패하면 60초 · 120초 … 다시 시도하고 5번 다 쓰면 실패 목록 — 오류에 비밀번호 값이 없다', async () => {
     const id = Number((await one<{ id: string }>(`insert into notify.mails (biz_key, topic, to_user, to_addr, subject) values ('mail:test:it-retry', 'test', 'tda', 'tda@neodb.test', '테스트') returning id`)).id);
     let t = Date.now() + 1000;

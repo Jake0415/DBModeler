@@ -78,6 +78,13 @@ export type AdminRequestRejectBody = {
     why: string;
 };
 
+/**
+ * 거절 규칙 보강(BH-settings-122 · TP5001-03) — 거절 본문은 요청 종류별: kind role_change = RoleChangeRejectBody(why 선택), 그 밖 = org AdminRequestRejectBody(why 필수 1 ~ 1000자 — 없거나 빈 글이면 지금처럼 400 VALIDATION_REQUIRED_INPUT(field why)). 본문만으로는 종류를 모르므로 서버가 요청 행 kind로 고른다 — 이미 있는 operation의 본문 스키마(org AdminRequestRejectBody)는 바꾸지 않고, 앱 문서는 두 스키마의 anyOf로 받은 뒤 서비스가 종류별로 다시 검사한다. role_change 처리 권한은 users(rules adminConfirmPerm — Admin이 아니면 403, 화면 문구 domain ROLE_CHANGE_ADMIN_DENY). 거절하면 본인에게 알림(제목 domain roleChangeRejectedTitle(roleChangeLabel)) · 감사 act ‘역할 요청 거절’(domain ROLE_CHANGE_REJECT_AUDIT_ACT) · target 이름 · why 요청 라벨. 화면 토스트 domain roleChangeRejectToast(이름)
+ */
+export type AdminRequestRejectByKind = {
+    [key: string]: unknown;
+};
+
 export type AdminRequestValues = PolicyLoosenValues | RoleGrantValues | ProfileValues | RoleChangeValues;
 
 export type AlignBasisChangedError = {
@@ -409,6 +416,16 @@ export type ApprovalExItem = {
      * 예외 사유(없으면 —)
      */
     why: string;
+};
+
+export type ApprovalGap = {
+    code: string;
+    name: string;
+    steps: Array<'da' | 'biz' | 'final'>;
+};
+
+export type ApprovalGaps = {
+    gaps: Array<ApprovalGap>;
 };
 
 export type ApprovalHistoryEntry = {
@@ -1306,6 +1323,7 @@ export type Candidate = {
     here?: Array<CandPlaceHere>;
     id: string;
     kind: CandKind;
+    mine: boolean;
     name: string;
     /**
      * 발생 위치 수(전체)
@@ -1395,6 +1413,13 @@ export type CandidateDetail = {
      * 등록 사유
      */
     why: string;
+};
+
+/**
+ * 후보 목록 행에 더하는 칸(F-1531) — 부른 사람이 그 후보를 등록했거나(createdBy) 발생 위치(places) 하나 이상을 남겼으면 true. 홈 ‘내 후보’가 상세를 하나씩 부르지 않게 목록 질의에서 함께 계산한다(EXISTS — 상세 places와 같은 기준)
+ */
+export type CandidateMine = {
+    mine: boolean;
 };
 
 export type CandidatePage = {
@@ -1999,6 +2024,7 @@ export type CreateUserRequest = {
      * 계정 사업 — 끝나지 않은 사업만(없음 400 field projectId · 끝남 409 CONFLICT_STATE project_ended — 수정에서 지금 사업을 그대로 보내면 통과) · null = 연결 풂. 사업 기간 연장 · 종료가 이 칸으로 계정을 찾는다
      */
     projectId?: string | null;
+    riskyWhy?: string;
     /**
      * 하나 이상 — 비우려면 viewOnly: true. 높은 역할(업무 담당자 · DA · 기관 담당자 · Admin · 감리)은 지금 409(Q-6), 기관 담당자가 0명일 때 첫 기관 담당자만 바로
      */
@@ -3019,12 +3045,29 @@ export type DictBatchBasket = {
 
 export type DictBatchChangedDetail = {
     from?: number;
+    overlap?: Array<{
+        n: number;
+        name: string;
+    }>;
     /**
      * 다시 확인할 행 순번(달라진 행만)
      */
     rows: Array<number>;
     to?: number;
     what: 'policy' | 'dict' | 'fix';
+};
+
+/**
+ * 409 DICT_BATCH_CHANGED — 검증 뒤 기준 · 사전 · 보정이 바뀌었거나 판정이 달라진 행이 있다(다시 확인할 행 rows · 겹친 신청 행 overlap)
+ */
+export type DictBatchChangedError = {
+    code: 'DICT_BATCH_CHANGED';
+    detail: DictBatchChangedDetail;
+    field?: string;
+    /**
+     * 디자인 가이드 §11.2 형식 문구
+     */
+    message: string;
 };
 
 export type DictBatchCounts = {
@@ -3155,6 +3198,16 @@ export type DictBatchMapping = {
  */
 export type DictBatchMode = 'roundtrip' | 'init';
 
+/**
+ * 신청 409 DICT_BATCH_CHANGED detail에 더하는 칸(BH-excel-import-124 · F-1273 · D-159 ⑮) — 검증 뒤 다른 신청이 같은 항목을 예약해 신청 때 재판정이 결재 대기(waitSame · waitDiff)로 바꾼 행(@neodb/domain dictBatchOverlapRows — 앞 DICT_BATCH_OVERLAP_MAX건 · 행 번호 · 항목 이름, 볼 수 없는 문서 번호는 싣지 않음). 비어 있지 않으면 화면은 domain dictBatchOverlapToast를 띄우고 결과 검토에서 그 행을 연다. 재현: 두 계정이 같은 항목을 고친 묶음 · 바구니 신청을 차례로(시드 불필요 — 시험은 API로)
+ */
+export type DictBatchOverlap = {
+    overlap: Array<{
+        n: number;
+        name: string;
+    }>;
+};
+
 export type DictBatchPage = {
     items: Array<DictBatch>;
     nextCursor: string | null;
@@ -3273,6 +3326,24 @@ export type DictBatchSubmit = {
      */
     token: string;
     why: string;
+};
+
+export type DictBatchSubmitConflict = DictBatchChangedError | SessionActorMismatchError | DictBatchSubmitOtherConflict;
+
+/**
+ * 409 CONFLICT_STATE · CONFLICT_STALE_REVISION · CONFLICT_DUPLICATE — ApiError와 같은 꼴
+ */
+export type DictBatchSubmitOtherConflict = {
+    code: 'CONFLICT_STATE' | 'CONFLICT_STALE_REVISION' | 'CONFLICT_DUPLICATE';
+    /**
+     * 화면이 쓰는 추가 값
+     */
+    detail?: unknown;
+    field?: string;
+    /**
+     * 디자인 가이드 §11.2 형식 문구
+     */
+    message: string;
 };
 
 export type DictBatchSubmitResult = {
@@ -5245,6 +5316,167 @@ export type HeaderMap = {
     req: string;
 };
 
+export type HomeAccount = {
+    daysLeft: number;
+    /**
+     * 진행 중 내 신청 수(‘남은 일: 진행 중 신청’)
+     */
+    openRequests: number;
+    until: string;
+} | null;
+
+export type HomeAreaRow = {
+    id: string;
+    name: string;
+    /**
+     * domain homeAreaNext + 검토 중이면 단계 · 머문 일 · 기한 넘김
+     */
+    next: {
+        days: number | null;
+        docId: string | null;
+        /**
+         * linkWait만 — 진행 중인 연결 신청 중 부른 사람이 볼 수 있는 문서 번호 전부(domain homeAreaNext · 목업 home.html 146줄 a.open). 볼 수 없는 신청만 있으면 빈 목록이고 docId는 null — 그래도 kind는 linkWait(submit으로 떨어지지 않는다, TP5001-05). 문구는 domain homeLinkWaitText
+         */
+        docIds?: Array<string>;
+        kind: 'review' | 'next' | 'start' | 'empty' | 'align' | 'linkWait' | 'submit';
+        late: boolean;
+        step: 'da' | 'biz' | 'final' | null;
+    };
+    system: string;
+};
+
+export type HomeBlock = {
+    /**
+     * 유형(반려 사유 · 재검사 실패 규칙 · 사전 신청 검사 문제)
+     */
+    kind: string;
+    /**
+     * 문서 수
+     */
+    n: number;
+    texts: Array<{
+        docs: Array<string>;
+        more: number;
+        text: string;
+    }>;
+};
+
+export type HomeDocRow = {
+    days: number;
+    id: string;
+    /**
+     * 기한(slaDays) 넘김 — 진행 중 문서만
+     */
+    late: boolean;
+    step: 'da' | 'biz' | 'final' | 'rejected' | 'withdrawn';
+    title: string;
+    type: 'dict' | 'model';
+};
+
+export type HomeFlow = {
+    /**
+     * domain homeBottleneck
+     */
+    bottleneck: {
+        avgDays: number;
+        step: 'da' | 'biz' | 'final';
+    } | null;
+    done: number;
+    /**
+     * 반려 · 회수
+     */
+    ended: number;
+    stages: Array<HomeFlowStage>;
+} | null;
+
+export type HomeFlowStage = {
+    /**
+     * 소수 첫째 자리
+     */
+    avgDays: number | null;
+    n: number;
+    step: 'da' | 'biz' | 'final';
+};
+
+export type HomeMyFix = {
+    first: string | null;
+    n: number;
+};
+
+export type HomeOrgLate = {
+    n: number;
+    top: Array<HomeDocRow>;
+} | null;
+
+export type HomeQueue = {
+    /**
+     * 그중 기한 넘김
+     */
+    late: number;
+    /**
+     * ‘나머지 N건 결재함에서 보기’
+     */
+    more: number;
+    n: number;
+    oldestDays: number | null;
+    /**
+     * 기한 넘김 먼저, 그 안에서 오래된 순
+     */
+    top: Array<HomeDocRow>;
+} | null;
+
+export type HomeSummary = {
+    account: HomeAccount;
+    areas: Array<HomeAreaRow>;
+    asOf: string;
+    /**
+     * 막힘 사유 유형 상위 5(문서 수 순)
+     */
+    blocks: Array<HomeBlock> | null;
+    flow: HomeFlow;
+    /**
+     * 모델러만 — 작업 중 영역의 끝나지 않은 연결 신청
+     */
+    linkPending: {
+        /**
+         * 첫 문서 번호(볼 수 있는 것)
+         */
+        first: string | null;
+        n: number;
+    } | null;
+    myFix: HomeMyFix;
+    /**
+     * 진행 중 + 보완 필요(rejected · withdrawn) 내 신청 — 보완 필요 먼저
+     */
+    myLive: Array<HomeDocRow>;
+    orgLate: HomeOrgLate;
+    queue: HomeQueue;
+    /**
+     * DA만 — 재검사 실패 이력이 있는 진행 중 문서
+     */
+    recheckFail: {
+        /**
+         * 첫 문서 번호(볼 수 있는 것)
+         */
+        first: string | null;
+        n: number;
+    } | null;
+    slaDays: number;
+    /**
+     * 진행 중 결재 상위 5건(오래된 순) — DA · 기관 담당자 · Admin
+     */
+    stale: Array<HomeDocRow> | null;
+    viewOnly: HomeViewOnly;
+};
+
+export type HomeViewOnly = {
+    /**
+     * 감리만이면 true(‘감리 — 끝난 결재 문서’ · ‘감리 — 감사 로그 · 산출물’)
+     */
+    auditor: boolean;
+    dictItems: number;
+} | null;
+
 /**
  * 멱등 키 충돌(apps/api 공용 IdempotencyInterceptor) — idempotency_key_reused = 같은 키로 다른 요청(본문 · 경로가 다름), idempotency_in_progress = 같은 키의 첫 요청이 아직 처리 중(끝난 뒤 같은 키로 다시 보내면 첫 응답을 그대로 받는다)
  */
@@ -6423,6 +6655,13 @@ export type OpsGoal = {
 };
 
 /**
+ * 결재 정책 저장 400 VALIDATION_FORMAT detail에 더하는 칸(BH-settings-029) — 운영 목표 칸(goalPct · slaDays) 중 범위 밖 · 정수 아님인 칸 전부(@neodb/domain opsGoalBadFields와 같은 판정). 하나라도 있으면 아무것도 저장하지 않는다. field = 첫 칸(화면이 그 탭을 열고 포커스), 화면 문구 domain opsGoalSaveBlocked(fields 길이)
+ */
+export type OpsGoalFields = {
+    fields: Array<'goalPct' | 'slaDays'>;
+};
+
+/**
  * 운영 목표 저장(approvalsUpdatePolicy 본문에 더하는 선택 칸 — 없으면 그대로). 세지는 · 느슨해지는 쪽이 없어 바로 적용(BH-settings-039). 결재 기한은 저장 즉시 진행 중 문서 모두에 적용한다 — 문서의 신청 시점 · policy_ver와 상관없이 현재 기관 설정 하나로 ‘기한 넘김’을 다시 센다(D-144 ⑥ · 목업 app.js 2708줄). 검사 = domain parseOpsGoal(정수 · 범위 밖 = 400 VALIDATION_FORMAT field goalPct · slaDays, 문구 = opsGoalError — BH-settings-025 ~ 029). 감사 ‘설정 변경 — 운영 목표’(opsGoalAuditWhy — 바뀐 칸만). 사유 why는 계약대로 필수(F-1359 — 바꾸지 않음)
  */
 export type OpsGoalUpdate = {
@@ -7383,6 +7622,13 @@ export type RestoreStateConflict = {
     requestId?: string;
 };
 
+/**
+ * 등록 · 수정 본문에 더하는 선택 칸(F-1496 · D-155) — 저장 뒤 역할에 rules riskyCombo 문구가 있고 저장 전과 다르면(@neodb/domain riskyWhyNeeded) 필수: 없으면 400 VALIDATION_REQUIRED_INPUT(field riskyWhy — ‘위험한 겸임 사유를 입력하세요’), 200자 넘으면 400 VALIDATION_FORMAT. 저장하면 감사 행(사용자 등록 · 역할 변경)의 why 끝에 ‘ · 위험한 겸임: {riskyCombo} — {riskyWhy}’를 붙이고 after.riskyWhy에도 남긴다. 높은 역할이 두 사람 확인으로 가면 확인 요청(admin_requests.why)에도 함께 실린다. 필요 없을 때 보내면 무시하지 않고 그대로 감사에 남긴다
+ */
+export type RiskyWhy = {
+    riskyWhy?: string;
+};
+
 export type Role = 'modeler' | 'biz' | 'da' | 'owner' | 'admin' | 'auditor';
 
 /**
@@ -7391,6 +7637,13 @@ export type Role = 'modeler' | 'biz' | 'da' | 'owner' | 'admin' | 'auditor';
 export type RoleChangeOption = {
     key: string;
     label: string;
+};
+
+/**
+ * 역할 변경 요청(admin_requests kind role_change) 거절 본문(BH-settings-122 — 목업 754줄은 사유 칸 없이 [거절]) — why 선택(없거나 빈 글이면 빈 글로 저장). 다른 종류의 거절 본문은 org AdminRequestRejectBody(why 필수) 그대로
+ */
+export type RoleChangeRejectBody = {
+    why?: string;
 };
 
 /**
@@ -7480,6 +7733,13 @@ export type RoleImpactRequest = {
      * null = 새 계정
      */
     userId: string | null;
+};
+
+/**
+ * 수정 응답에 더하는 칸(BH-settings-123) — 이 저장으로 그 사람의 대기 중 역할 변경 요청(admin_requests kind role_change)이 채워지면(rules roleChangeConfirmCheck === ok) 같은 트랜잭션에서 요청을 ok(decided_by = 저장한 사람)로 닫고 본인에게 알림(제목 @neodb/domain roleChangeDoneTitle(저장 뒤 역할)) — 닫은 요청 번호(AR-…), 없으면 null. 채워지지 않았으면 요청은 그대로 대기
+ */
+export type RoleRequestDone = {
+    roleRequestDone: string | null;
 };
 
 /**
@@ -8062,7 +8322,7 @@ export type StdStatus = 'ok' | 'ex' | 'req' | 'comb' | 'unreg' | 'na';
 
 export type StopUserRequest = {
     /**
-     * 사유(퇴사 · 전출 · 휴직) — 필수
+     * 사유(퇴사 · 전출 · 휴직) — 필수 · 앞뒤 공백 정리 · 1 ~ 200자(넘으면 400 VALIDATION_FORMAT field why). iam.users.stop_why에 저장(F-1507)
      */
     why: string;
 };
@@ -8869,6 +9129,7 @@ export type UpdateUserRequest = {
      * 계정 사업 — 끝나지 않은 사업만(없음 400 field projectId · 끝남 409 CONFLICT_STATE project_ended — 수정에서 지금 사업을 그대로 보내면 통과) · null = 연결 풂. 사업 기간 연장 · 종료가 이 칸으로 계정을 찾는다
      */
     projectId?: string | null;
+    riskyWhy?: string;
     roles?: Array<'modeler' | 'biz' | 'da' | 'owner' | 'admin' | 'auditor'>;
     systems?: Array<string>;
     until?: string | null;
@@ -8886,7 +9147,64 @@ export type UpdateUserResult = {
      * 바뀐 것이 없으면 false(쓰기 · 감사 없음)
      */
     changed: boolean;
+    roleRequestDone: string | null;
     user: UserItem;
+};
+
+export type UserAuthChangeRequest = {
+    auth: 'local' | 'sso';
+    why: string;
+};
+
+export type UserAuthChangeResult = {
+    auth: 'local' | 'sso';
+    changed: boolean;
+    id: string;
+    /**
+     * 그 사람의 열린 세션을 끝냈는가(바뀌었으면 true)
+     */
+    sessionsEnded: boolean;
+    /**
+     * SSO → ID · 비밀번호일 때만 — 이 응답에 한 번(12자)
+     */
+    tempPassword: string | null;
+    tempPasswordUntil: string | null;
+};
+
+export type UserDeleteCheck = {
+    deletable: boolean;
+    /**
+     * @neodb/domain userDeleteHint
+     */
+    hint: string;
+    history: UserHistory;
+    reason: 'has_history' | 'last_admin' | 'self' | null;
+};
+
+export type UserDeleteRequest = {
+    /**
+     * 경로 id와 같아야 한다(대소문자 무시)
+     */
+    confirmId: string;
+};
+
+export type UserDeleteResult = {
+    id: string;
+    name: string;
+    /**
+     * ID 예약(iam.reserved_ids)을 남김
+     */
+    reserved: true;
+};
+
+/**
+ * 삭제를 막는 이력 수(@neodb/domain UserHistory · USER_DELETE_HISTORY_KINDS — 목업 settings.html 556줄 historyOf). docs = 신청자이거나 결재 이력(appr.doc_history who)에 있는 결재 문서 · batches = 올린 엑셀 묶음(intake.dict_batches by) · audits = 그 사람이 남긴 감사 기록 중 업무 이력(domain isUserDeleteAuditAct — 로그인 · 비밀번호 · 잠금 · 계정 · 연락처 · 사용자 등록 · 세션 사건은 세지 않음) · cands = 발생 위치를 남긴 후보
+ */
+export type UserHistory = {
+    audits: number;
+    batches: number;
+    cands: number;
+    docs: number;
 };
 
 export type UserItem = {
@@ -8952,6 +9270,9 @@ export type UserItem = {
      */
     roles: Array<'modeler' | 'biz' | 'da' | 'owner' | 'admin' | 'auditor'>;
     status: 'active' | 'stopped' | 'locked';
+    stopWhy: string | null;
+    stoppedAt: string | null;
+    stoppedBy: string | null;
     /**
      * 담당 시스템 코드 목록 또는 ["전체"]
      */
@@ -8982,6 +9303,29 @@ export type UserPage = {
  * 계정에 더하는 칸 pendingRoles — 확인 대기 중인 높은 역할(rules pendingGrantOf, 결재 판정에는 쓰지 않음). 계정 패널 ‘기관 담당자 확인 대기’ 배지
  */
 export type UserPendingRoles = Array<Role>;
+
+/**
+ * 계정에 더하는 칸(F-1507 · BH-settings-118 · 137) — iamStopUser가 StopUserRequest.why(필수 · 앞뒤 공백 정리 · 1 ~ 200자, 넘으면 400 VALIDATION_FORMAT field why)를 iam.users.stop_why에, 때 · 한 사람을 stopped_at · stopped_by에 저장하고 iamResumeUser가 셋을 비운다. 감사 ‘계정 사용 중지’ why = 사유(지금과 같음). 화면 상태 칸 = @neodb/domain userStopNote(stopWhy). 0042 이전 중지 행은 셋 다 null
+ */
+export type UserStopInfo = {
+    stopWhy: string | null;
+    stoppedAt: string | null;
+    stoppedBy: string | null;
+};
+
+export type UserSystemOption = {
+    code: string;
+    name: string;
+    /**
+     * deleted일 때 영구 삭제 예정 시각
+     */
+    purgeAt: string | null;
+    state: 'active' | 'stopped' | 'deleted';
+};
+
+export type UserSystemOptions = {
+    items: Array<UserSystemOption>;
+};
 
 /**
  * 읽기 칸(영역) — catalog Area(areasList · areasGet)에 더하는 칸. 시스템 홈 영역 표(system.html 150 ~ 152)의 배지 · 테이블 수 · 담당 · 신청일과 상태 칩(39)을 이 칸 + version.work로 그린다(tables만 호출자 열람 기준 — 설계 §13.2, reviewStep · submittedAt은 단계 이름 · 시각뿐이라 그대로): @neodb/rules workLabel(version.work, { state: version.state, ver: version.ver, step: reviewStep }, tables)
@@ -9120,6 +9464,14 @@ export type OrgListAdminRequestsData = {
     body?: never;
     path?: never;
     query?: {
+        /**
+         * 요청 종류 정확 일치(domain ADMIN_REQUEST_KINDS)
+         */
+        kind?: 'policy_loosen' | 'role_grant' | 'role_widen' | 'profile' | 'role_change';
+        /**
+         * 받는 사람 ID 정확 일치(BH-settings-121 — 계정 패널 역할 변경 요청 띠: kind=role_change&target={id}&status=wait). 보이는 행 규칙은 그대로(거른 뒤 적용)
+         */
+        target?: string;
         limit?: number;
         /**
          * 앞 응답의 nextCursor. 첫 쪽은 비운다
@@ -9271,7 +9623,7 @@ export type OrgConfirmAdminRequestResponses = {
 export type OrgConfirmAdminRequestResponse = OrgConfirmAdminRequestResponses[keyof OrgConfirmAdminRequestResponses];
 
 export type OrgRejectAdminRequestData = {
-    body: AdminRequestRejectBody;
+    body: AdminRequestRejectBody | RoleChangeRejectBody;
     headers: {
         /**
          * 읽을 때 받은 ETag(rev). 다르면 409 CONFLICT_STALE_REVISION, 빠지면 400 VALIDATION_REQUIRED_INPUT(field If-Match)
@@ -9405,6 +9757,39 @@ export type OrgWithdrawAdminRequestResponses = {
 };
 
 export type OrgWithdrawAdminRequestResponse = OrgWithdrawAdminRequestResponses[keyof OrgWithdrawAdminRequestResponses];
+
+export type IamGetApprovalGapsData = {
+    body?: never;
+    path?: never;
+    query?: never;
+    url: '/api/v1/approval-gaps';
+};
+
+export type IamGetApprovalGapsErrors = {
+    /**
+     * 오류 — AUTH_REQUIRED · SESSION_EXPIRED · SESSION_REVOKED
+     */
+    401: ApiError;
+    /**
+     * 오류 — SESSION_PASSWORD_CHANGE_REQUIRED · SESSION_PASSWORD_EXPIRED · FORBIDDEN
+     */
+    403: ApiError;
+    /**
+     * 오류 — SERVER_INTERNAL
+     */
+    500: ApiError;
+};
+
+export type IamGetApprovalGapsError = IamGetApprovalGapsErrors[keyof IamGetApprovalGapsErrors];
+
+export type IamGetApprovalGapsResponses = {
+    /**
+     * 공백 목록(없으면 빈 배열)
+     */
+    200: ApprovalGaps;
+};
+
+export type IamGetApprovalGapsResponse = IamGetApprovalGapsResponses[keyof IamGetApprovalGapsResponses];
 
 export type ApprovalsGetPolicyData = {
     body?: never;
@@ -12243,6 +12628,14 @@ export type AuditLogListEventsData = {
     path?: never;
     query?: {
         /**
+         * 감사 대상(target) 정확 일치(F-1529). 대소문자 · 공백을 바꾸지 않고 그대로 비교
+         */
+        target?: string;
+        /**
+         * 감사 내용(act) 정확 일치(F-1529 — 화면이 10페이지까지 따라가며 찾던 것을 대신한다). q · kind · period와 함께 AND. 보는 사람 범위(rules auditScopeFilter)는 그대로
+         */
+        act?: string;
+        /**
          * 한 번에 받을 수(기본 50 · 최대 200)
          */
         limit?: number;
@@ -12300,6 +12693,14 @@ export type AuditLogExportEventsData = {
     body?: never;
     path?: never;
     query?: {
+        /**
+         * 감사 대상(target) 정확 일치(F-1529). 대소문자 · 공백을 바꾸지 않고 그대로 비교
+         */
+        target?: string;
+        /**
+         * 감사 내용(act) 정확 일치(F-1529 — 화면이 10페이지까지 따라가며 찾던 것을 대신한다). q · kind · period와 함께 AND. 보는 사람 범위(rules auditScopeFilter)는 그대로
+         */
+        act?: string;
         /**
          * 검색어 — 목록과 같다(100자까지)
          */
@@ -15256,7 +15657,7 @@ export type DictBatchesSubmitErrors = {
     /**
      * 오류 — SESSION_ACTOR_MISMATCH · CONFLICT_STALE_REVISION · CONFLICT_DUPLICATE · CONFLICT_STATE · DICT_BATCH_CHANGED
      */
-    409: ApiError;
+    409: DictBatchSubmitConflict;
     /**
      * 오류 — VALIDATION_MALFORMED
      */
@@ -16693,6 +17094,39 @@ export type ExportsRenderInputResponses = {
 };
 
 export type ExportsRenderInputResponse = ExportsRenderInputResponses[keyof ExportsRenderInputResponses];
+
+export type HomeGetSummaryData = {
+    body?: never;
+    path?: never;
+    query?: never;
+    url: '/api/v1/home/summary';
+};
+
+export type HomeGetSummaryErrors = {
+    /**
+     * 오류 — AUTH_REQUIRED · SESSION_EXPIRED · SESSION_REVOKED
+     */
+    401: ApiError;
+    /**
+     * 오류 — SESSION_PASSWORD_CHANGE_REQUIRED · SESSION_PASSWORD_EXPIRED
+     */
+    403: ApiError;
+    /**
+     * 오류 — SERVER_INTERNAL
+     */
+    500: ApiError;
+};
+
+export type HomeGetSummaryError = HomeGetSummaryErrors[keyof HomeGetSummaryErrors];
+
+export type HomeGetSummaryResponses = {
+    /**
+     * 홈 집계
+     */
+    200: HomeSummary;
+};
+
+export type HomeGetSummaryResponse = HomeGetSummaryResponses[keyof HomeGetSummaryResponses];
 
 export type JudgeProjectionRebuildData = {
     body?: JudgeRebuildRequest;
@@ -21594,6 +22028,39 @@ export type TypesSetStatusResponses = {
 
 export type TypesSetStatusResponse = TypesSetStatusResponses[keyof TypesSetStatusResponses];
 
+export type IamListUserSystemOptionsData = {
+    body?: never;
+    path?: never;
+    query?: never;
+    url: '/api/v1/user-system-options';
+};
+
+export type IamListUserSystemOptionsErrors = {
+    /**
+     * 오류 — AUTH_REQUIRED · SESSION_EXPIRED · SESSION_REVOKED
+     */
+    401: ApiError;
+    /**
+     * 오류 — SESSION_PASSWORD_CHANGE_REQUIRED · SESSION_PASSWORD_EXPIRED · FORBIDDEN
+     */
+    403: ApiError;
+    /**
+     * 오류 — SERVER_INTERNAL
+     */
+    500: ApiError;
+};
+
+export type IamListUserSystemOptionsError = IamListUserSystemOptionsErrors[keyof IamListUserSystemOptionsErrors];
+
+export type IamListUserSystemOptionsResponses = {
+    /**
+     * 시스템 목록
+     */
+    200: UserSystemOptions;
+};
+
+export type IamListUserSystemOptionsResponse = IamListUserSystemOptionsResponses[keyof IamListUserSystemOptionsResponses];
+
 export type IamListUsersData = {
     body?: never;
     path?: never;
@@ -21808,6 +22275,176 @@ export type IamUpdateUserResponses = {
 };
 
 export type IamUpdateUserResponse = IamUpdateUserResponses[keyof IamUpdateUserResponses];
+
+export type IamChangeUserAuthData = {
+    body: UserAuthChangeRequest;
+    headers: {
+        /**
+         * 행위자 확인(F-721 · D-077 · @neodb/domain ACTOR_HEADER) — 화면이 알고 있는 계정 id(/auth/me의 id). 공용 클라이언트가 쓰기 요청에 붙인다. 세션 계정과 다르거나 없으면 쓰기 전에 409 SESSION_ACTOR_MISMATCH(detail.reason = mismatch · missing). 설정으로 끄지 않는다
+         */
+        'X-NeoDB-Actor': string;
+    };
+    path: {
+        /**
+         * 로그인 ID(소문자)
+         */
+        id: string;
+    };
+    query?: never;
+    url: '/api/v1/users/{id}/auth';
+};
+
+export type IamChangeUserAuthErrors = {
+    /**
+     * 오류 — VALIDATION_REQUIRED_INPUT · VALIDATION_REQUIRED_SELECT · VALIDATION_FORMAT · VALIDATION_MALFORMED
+     */
+    400: ApiError;
+    /**
+     * 오류 — AUTH_REQUIRED · SESSION_EXPIRED · SESSION_REVOKED
+     */
+    401: ApiError;
+    /**
+     * 오류 — SESSION_PASSWORD_CHANGE_REQUIRED · SESSION_PASSWORD_EXPIRED · SESSION_ORIGIN_MISMATCH · FORBIDDEN · FORBIDDEN_STALE_PERMISSION · FORBIDDEN_SELF_ROLE_CHANGE
+     */
+    403: ApiError;
+    /**
+     * 오류 — NOT_FOUND
+     */
+    404: ApiError;
+    /**
+     * 오류 — SESSION_ACTOR_MISMATCH · CONFLICT_STATE
+     */
+    409: ApiError;
+    /**
+     * 오류 — VALIDATION_MALFORMED
+     */
+    413: ApiError;
+    /**
+     * 오류 — VALIDATION_MALFORMED
+     */
+    415: ApiError;
+    /**
+     * 오류 — SERVER_INTERNAL · SERVER_AUDIT_FAILED
+     */
+    500: ApiError;
+};
+
+export type IamChangeUserAuthError = IamChangeUserAuthErrors[keyof IamChangeUserAuthErrors];
+
+export type IamChangeUserAuthResponses = {
+    /**
+     * 바꿈(같은 값이면 changed false) — 임시 비밀번호는 SSO → ID · 비밀번호일 때만 이 응답에 한 번
+     */
+    200: UserAuthChangeResult;
+};
+
+export type IamChangeUserAuthResponse = IamChangeUserAuthResponses[keyof IamChangeUserAuthResponses];
+
+export type IamDeleteUserData = {
+    body: UserDeleteRequest;
+    headers: {
+        /**
+         * 행위자 확인(F-721 · D-077 · @neodb/domain ACTOR_HEADER) — 화면이 알고 있는 계정 id(/auth/me의 id). 공용 클라이언트가 쓰기 요청에 붙인다. 세션 계정과 다르거나 없으면 쓰기 전에 409 SESSION_ACTOR_MISMATCH(detail.reason = mismatch · missing). 설정으로 끄지 않는다
+         */
+        'X-NeoDB-Actor': string;
+    };
+    path: {
+        /**
+         * 로그인 ID(소문자)
+         */
+        id: string;
+    };
+    query?: never;
+    url: '/api/v1/users/{id}/delete';
+};
+
+export type IamDeleteUserErrors = {
+    /**
+     * 오류 — VALIDATION_REQUIRED_INPUT · VALIDATION_FORMAT · VALIDATION_MALFORMED
+     */
+    400: ApiError;
+    /**
+     * 오류 — AUTH_REQUIRED · SESSION_EXPIRED · SESSION_REVOKED
+     */
+    401: ApiError;
+    /**
+     * 오류 — SESSION_PASSWORD_CHANGE_REQUIRED · SESSION_PASSWORD_EXPIRED · SESSION_ORIGIN_MISMATCH · FORBIDDEN · FORBIDDEN_STALE_PERMISSION · FORBIDDEN_SELF_ROLE_CHANGE
+     */
+    403: ApiError;
+    /**
+     * 오류 — NOT_FOUND
+     */
+    404: ApiError;
+    /**
+     * 오류 — SESSION_ACTOR_MISMATCH · CONFLICT_STATE
+     */
+    409: ApiError;
+    /**
+     * 오류 — VALIDATION_MALFORMED
+     */
+    413: ApiError;
+    /**
+     * 오류 — VALIDATION_MALFORMED
+     */
+    415: ApiError;
+    /**
+     * 오류 — SERVER_INTERNAL · SERVER_AUDIT_FAILED
+     */
+    500: ApiError;
+};
+
+export type IamDeleteUserError = IamDeleteUserErrors[keyof IamDeleteUserErrors];
+
+export type IamDeleteUserResponses = {
+    /**
+     * 지움 — ID는 예약됐다
+     */
+    200: UserDeleteResult;
+};
+
+export type IamDeleteUserResponse = IamDeleteUserResponses[keyof IamDeleteUserResponses];
+
+export type IamGetUserDeleteCheckData = {
+    body?: never;
+    path: {
+        /**
+         * 로그인 ID(소문자)
+         */
+        id: string;
+    };
+    query?: never;
+    url: '/api/v1/users/{id}/delete-check';
+};
+
+export type IamGetUserDeleteCheckErrors = {
+    /**
+     * 오류 — AUTH_REQUIRED · SESSION_EXPIRED · SESSION_REVOKED
+     */
+    401: ApiError;
+    /**
+     * 오류 — SESSION_PASSWORD_CHANGE_REQUIRED · SESSION_PASSWORD_EXPIRED · FORBIDDEN
+     */
+    403: ApiError;
+    /**
+     * 오류 — NOT_FOUND
+     */
+    404: ApiError;
+    /**
+     * 오류 — SERVER_INTERNAL
+     */
+    500: ApiError;
+};
+
+export type IamGetUserDeleteCheckError = IamGetUserDeleteCheckErrors[keyof IamGetUserDeleteCheckErrors];
+
+export type IamGetUserDeleteCheckResponses = {
+    /**
+     * 삭제 판정
+     */
+    200: UserDeleteCheck;
+};
+
+export type IamGetUserDeleteCheckResponse = IamGetUserDeleteCheckResponses[keyof IamGetUserDeleteCheckResponses];
 
 export type IamResetUserPasswordData = {
     body?: never;

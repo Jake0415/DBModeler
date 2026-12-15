@@ -532,7 +532,10 @@ describe('통합: 비밀번호 기한 · 세션 남은 시간', () => {
     expect(me.session.absoluteExpiresAt).toBe(s!.e.toISOString());
   });
 
-  it('[F-1452] /auth/me — 기본값과 다른 정책(pwDays 45 · warnMin 7)을 저장하면 응답이 그 값(F-1452)', async () => {
+  // F-1502 RED 기록(T-P5-002, 2026-12-15): auth.controller.ts getMe가 세션 정책 대신 기본값(pwDays 90 · warnMin 5)을 쓰게 잠시 고정하면
+  // 이 시험이 ‘AssertionError: expected 90 to be 45’로 실패했다(1 failed · 35 skipped, -t F-1452) — 되돌린 뒤 통과. 기본값 고정 회귀를 잡는다.
+  // F-1498(SSO 비상 로그인 모드 권한 · 감사)의 RED 기록은 e2e/rbac/p4-bypass.spec.ts(QA 쓰기 범위) 몫이다.
+  it('[F-1452][F-1502] /auth/me — 기본값과 다른 정책(pwDays 45 · warnMin 7)을 저장하면 응답이 그 값(F-1452 — 기본값 고정이면 RED: expected 90 to be 45)', async () => {
     await setPolicy({ mode: 'local', pwDays: 45, warnMin: 7 });
     try {
       const sid = (await api.login('adm1', PW)).cookie!;

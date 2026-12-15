@@ -42,8 +42,17 @@ function caught(fn: () => unknown): { status: number; body: { code: string; mess
 
 describe('질의 해석 — 거부 경로(400 VALIDATION_MALFORMED)', () => {
   it('기본값: 기간 30일 · 종류 없음 · 검색 없음 · 커서 없음 · limit 50', () => {
-    expect(parseAuditListQuery({})).toEqual({ period: '30', kind: null, words: [], cursor: null, limit: AUDIT_LIST_LIMIT_DEFAULT });
+    expect(parseAuditListQuery({})).toEqual({ period: '30', kind: null, words: [], act: null, target: null, cursor: null, limit: AUDIT_LIST_LIMIT_DEFAULT });
     expect(AUDIT_LIST_LIMIT_DEFAULT).toBe(50);
+  });
+
+  it('[F-1529] act · target 정확 일치 — 글자 그대로(공백 · 대소문자 유지), 빈 값 · 상한 넘음 · NUL은 400, 지문에 들어가 다른 필터 커서를 거른다', () => {
+    expect(parseAuditListQuery({ act: '사용자 삭제', target: ' 홍길동 (Hong) ' })).toMatchObject({ act: '사용자 삭제', target: ' 홍길동 (Hong) ' });
+    for (const [k, v] of [['act', ''], ['act', 'x'.repeat(201)], ['target', 'x'.repeat(501)], ['target', 'a\u0000b']] as const) {
+      expect(caught(() => parseAuditListQuery({ [k]: v })), `${k}=${v.length}`).toMatchObject({ status: 400, body: { code: 'VALIDATION_MALFORMED', field: k } });
+    }
+    expect(auditFilterFingerprint({ period: '30', kind: null, words: [] })).toBe(auditFilterFingerprint({ period: '30', kind: null, words: [], act: null, target: null }));
+    expect(auditFilterFingerprint({ period: '30', kind: null, words: [], act: '사용자 삭제', target: null })).not.toBe(auditFilterFingerprint({ period: '30', kind: null, words: [] }));
   });
 
   it('기간은 30 · 365 · all 만 — 그 밖(0 · 7 · 빈 값 아닌 글자)은 400 field period', () => {

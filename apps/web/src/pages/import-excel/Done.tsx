@@ -185,8 +185,25 @@ function Lost({ busy, onRetry }: { busy: boolean; onRetry: () => void }) {
   );
 }
 
+/**
+ * 완료 목록 첫 줄(목업 import-excel.html 660): 방식 · 추가 수(되살림) · 건너뜀 · 뺀 테이블 · 만든 관계(기존 부모 연결 n) · 다른 영역 참조 엔터티 n · ‘가져온 테이블’ 보기.
+ * link · refs는 가져온 계획(relCounts)에서 — 서버 결과에는 관계 수만 있다.
+ */
+export function doneLine(o: { isNew: boolean; tables: number; revived: number; skipped: readonly string[]; excluded: readonly string[]; relations: number; link: number; refs: number }): string {
+  return [
+    `${o.isNew ? '새 업무 영역' : '추가만'} · 테이블 ${o.tables}개 추가${o.revived ? `(그중 원래 엔터티로 되살림 ${o.revived})` : ''}`,
+    o.skipped.length ? `이미 있어 건너뜀 ${o.skipped.length}(${o.skipped.join(', ')})` : '',
+    o.excluded.length ? `막혀서 뺀 테이블 ${o.excluded.length}(${o.excluded.join(', ')}) — 고친 파일을 이 영역에 다시 올리면 남은 것만 더합니다` : '',
+    `만든 관계 ${o.relations}${o.link ? `(기존 부모 연결 ${o.link})` : ''}`,
+    o.refs ? `다른 영역 참조 엔터티 ${o.refs}` : '',
+    '‘가져온 테이블’ 보기',
+  ]
+    .filter(Boolean)
+    .join(' · ');
+}
+
 /** 완료 화면 */
-export function DoneCard(props: { batchId: string; areaName: string; isNew: boolean; result: ModelImportCommitResult; skipped: string[]; excluded: string[]; warns: number; fkCand?: number; canRole: boolean; onItemsUndone: () => void }) {
+export function DoneCard(props: { batchId: string; areaName: string; isNew: boolean; result: ModelImportCommitResult; skipped: string[]; excluded: string[]; warns: number; fkCand?: number; link?: number; refs?: number; canRole: boolean; onItemsUndone: () => void }) {
   const { result: res } = props;
   const qc = useQueryClient();
   const [gone, setGone] = useState(false);
@@ -196,14 +213,8 @@ export function DoneCard(props: { batchId: string; areaName: string; isNew: bool
     if (r.areaDeleted) setGone(true);
     else props.onItemsUndone();
   });
-  const mode = props.isNew ? '새 업무 영역' : '추가만';
   const area = encodeURIComponent(res.areaId);
-  const line = [
-    `${mode} · 테이블 ${res.created.tables}개 추가${res.created.revived ? `(그중 원래 엔터티로 되살림 ${res.created.revived})` : ''}`,
-    props.skipped.length ? `이미 있어 건너뜀 ${props.skipped.length}(${props.skipped.join(', ')})` : '',
-    props.excluded.length ? `막혀서 뺀 테이블 ${props.excluded.length}(${props.excluded.join(', ')}) — 고친 파일을 이 영역에 다시 올리면 남은 것만 더합니다` : '',
-    `만든 관계 ${res.created.relations}`,
-  ].filter(Boolean);
+  const line = doneLine({ isNew: props.isNew, tables: res.created.tables, revived: res.created.revived, skipped: props.skipped, excluded: props.excluded, relations: res.created.relations, link: props.link ?? 0, refs: props.refs ?? 0 });
   return (
     <>
       <div className="xi-card">
@@ -211,9 +222,10 @@ export function DoneCard(props: { batchId: string; areaName: string; isNew: bool
           {gone ? `가져오기를 취소했습니다 — 업무 영역 ‘${props.areaName}’은(는) 삭제됨(30일 보관)` : `가져왔습니다 — ${props.areaName} v${res.ver} 작업 중`}
         </h2>
         <ul className="caption u-m-0 u-lh-22 xi-ul">
-          <li>{line.join(' · ')}</li>
+          <li>{line}</li>
           {props.fkCand ? <li className="u-warning">관계 없는 FK 후보 컬럼 {props.fkCand}개 — 모델 검증에서 다시 보고 ERD에서 관계를 맺으세요</li> : null}
           {props.warns ? <li>경고 {props.warns}건 — 가져온 뒤 모델 검증에서 다시 봅니다</li> : null}
+          <li>관계명은 비어 있습니다 — ERD 관계 패널에서 명사로 입력하세요(소속 · 담당)</li>
         </ul>
         {gone ? null : (
           <div className="caption u-mt-12">

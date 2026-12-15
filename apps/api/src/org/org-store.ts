@@ -85,6 +85,15 @@ export function canReachAdminRequest(ctx: RulesCtx, me: Actor | undefined, r: Pi
   return r.requester === me.id || r.target === me.id || canUser(ctx, me, adminConfirmPerm(r.kind));
 }
 
+/**
+ * 사유 없이 거절한 역할 변경 요청의 저장용 reject_why — DB 제약 admin_requests_reject_ck(거절이면 1자 이상) 때문에만 둔다(완화 F-1599).
+ * 밖으로 내보내지 않는다(TP5002-07): 응답 · 목록 · 상세의 rejectWhy는 빈 글(계약 RoleChangeRejectBody — publicRejectWhy), 감사 why · 알림에도 넣지 않는다.
+ */
+export const ROLE_CHANGE_REJECT_NO_WHY = '(사유 없음)';
+/** 응답에 싣는 거절 사유 — 역할 변경 요청의 저장용 라벨은 빈 글로 */
+export const publicRejectWhy = (r: Pick<AdminRequestRow, 'kind' | 'rejectWhy'>): string | null =>
+  r.kind === 'role_change' && r.rejectWhy === ROLE_CHANGE_REJECT_NO_WHY ? '' : r.rejectWhy;
+
 export function toAdminRequestDto(r: AdminRequestRow, names: ReadonlyMap<string, string>, ctx: RulesCtx, me: Actor | undefined, now = Date.now()): AdminRequestDto {
   const status = shownStatus(r, now);
   const who = { kind: r.kind, status, requester: r.requester, target: r.target };
@@ -95,7 +104,7 @@ export function toAdminRequestDto(r: AdminRequestRow, names: ReadonlyMap<string,
     why: r.why, impact: r.impact, before: r.before, after: r.after,
     createdAt: r.createdAt.toISOString(), until: r.until.toISOString(),
     decidedAt: r.decidedAt ? r.decidedAt.toISOString() : null, decidedBy: r.decidedBy, decidedByName: r.decidedBy ? (names.get(r.decidedBy) ?? r.decidedBy) : null,
-    rejectWhy: r.rejectWhy, rev: r.rev,
+    rejectWhy: publicRejectWhy(r), rev: r.rev,
     canConfirm: canConfirmAdminRequest(ctx, me, who),
     deny: status === 'wait' ? adminConfirmDeny(ctx, me, who) : null,
   };
