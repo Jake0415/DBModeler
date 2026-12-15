@@ -165,6 +165,7 @@
 | [D-158](decisions/D-158-p4-g6-run2-close.md) | P4 G6 2회차 실패(통과 2432 · 실패 16 · fixme 59, PW 예상 밖 6) → 3회째 없이 P4 마감 · P5로. 남은 실패 F-1534 ~ 1540 [속도](P5 G6) | 사후 검토 |
 | [D-159](decisions/D-159-p5-start.md) | P5 시작 — 작업 37개 채택 · 확인 필요 16건 추천안(dbcat.import 208에서 추가 · 자체 DDL 파서 · zip P6 · 제외 5행 확정 · F-1430 시스템별 · F-1509 목업 라벨 등) · P4 followups 219행 정리 규칙 | 사후 검토 |
 | [D-160](decisions/D-160-p5-007-rows.md) | T-P5-007 질문 4건 — tadm admin.confirm 404(숨김)를 거부로 인정 · 제외 3행(BH-candidates-022 · uploads-029 · std-common-034) · BH-standardize-035 제외 해제 · R-10 태그는 106이 뺌 | 사후 검토 |
+| [D-161](decisions/D-161-p5-move-port.md) | 영역 이동 · DDL 가져오기 문서 반영 — api는 판정 · 권한 · 잠금 · 멱등, 문서 반영은 MODEL_MOVE_PORT로 collab(§13 쓰기 주인), 포트 없으면 409 collab_apply_pending · 103이 move · import_ddl 받는 쪽 | 사후 검토 |
 
 ## 이어서 할 일 (2026-12-02 세션 정리)
 > 새 세션은 이 절부터 읽는다. 기준 커밋은 git log 맨 위.
