@@ -1,14 +1,58 @@
 // CSV 데이터 행을 바이트로 세는 상태 기계(T-P5-203 수정 2 — TP5203-04 · 12).
 // api apps/api/src/dbcat/dbcat-files.ts CsvRowCounter와 같은 사본(앱끼리 코드 공유가 없어 두 벌 — 바꾸면 함께. 같은 답은 api dbcat-unit 시험이 본다).
 const TD = (globalThis as unknown as { TextDecoder: new (label: string, opt: { fatal: boolean }) => { decode(b: Uint8Array): string } }).TextDecoder;
-/** 칸 하나뿐인 줄의 ASCII 밖 바이트가 모두 공백 글자인가(UTF-8 → CP949 — domain dbcatDecode 순서, trim과 같은 공백) */
-const blankBytes = (b: readonly number[]) => {
-  for (const enc of ['utf-8', 'euc-kr']) {
-    try { return new TD(enc, { fatal: true }).decode(new Uint8Array(b)).trim() === ''; } catch { /* 다음 인코딩 */ }
+type WsEnc = 'utf-8' | 'euc-kr';
+const DEC: Readonly<Record<WsEnc, { decode(b: Uint8Array): string }>> = { 'utf-8': new TD('utf-8', { fatal: true }), 'euc-kr': new TD('euc-kr', { fatal: true }) };
+const wsCache = new Map<string, boolean | null>();
+/** 글자 하나(바이트 묶음)가 trim이 지우는 공백인가 — 풀 수 없는 바이트면 null */
+const wsOf = (enc: WsEnc, b: readonly number[]): boolean | null => {
+  const k = enc + ':' + b.join(',');
+  let v = wsCache.get(k);
+  if (v === undefined) {
+    try { v = DEC[enc].decode(new Uint8Array(b)).trim() === ''; } catch { v = null; }
+    if (wsCache.size < 4096) wsCache.set(k, v);
   }
-  return false;
+  return v;
 };
-const MB_MAX = 4096;
+/**
+ * 칸 하나뿐인 줄의 ASCII 밖 바이트가 모두 공백 글자인가(F-1593) — 바이트를 모으지 않고 글자마다 판정해 줄 길이 상한이 없다.
+ * 판정은 그 바이트를 이어 붙여 한 번에 푼 것과 같다: UTF-8로 전부 풀리면 UTF-8 글자로, 아니면 CP949(euc-kr)로(domain dbcatDecode 순서 · trim 공백).
+ * 글자 나누기 = UTF-8 첫 바이트가 정한 길이 · CP949 두 바이트(앞 0x81 ~ 0xFE).
+ */
+class BlankBytes {
+  private u: number[] = [];
+  private uNeed = 0;
+  private uBad = false;
+  private uWs = true;
+  private k: number[] = [];
+  private kBad = false;
+  private kWs = true;
+  reset(): void { this.u = []; this.uNeed = 0; this.uBad = false; this.uWs = true; this.k = []; this.kBad = false; this.kWs = true; }
+  /** 뒤에 무엇이 와도 공백 줄이 될 수 없음 */
+  get settled(): boolean { return (this.uBad || !this.uWs) && (this.kBad || !this.kWs); }
+  push(c: number): void {
+    if (!this.uBad) {
+      if (!this.u.length) this.uNeed = c >= 0xc2 && c <= 0xdf ? 2 : c >= 0xe0 && c <= 0xef ? 3 : c >= 0xf0 && c <= 0xf4 ? 4 : 0;
+      if (!this.uNeed) this.uBad = true;
+      else {
+        this.u.push(c);
+        if (this.u.length === this.uNeed) { const w = wsOf('utf-8', this.u); if (w === null) this.uBad = true; else if (!w) this.uWs = false; this.u = []; }
+      }
+    }
+    if (!this.kBad) {
+      if (!this.k.length && (c < 0x81 || c > 0xfe)) this.kBad = true;
+      else {
+        this.k.push(c);
+        if (this.k.length === 2) { const w = wsOf('euc-kr', this.k); if (w === null) this.kBad = true; else if (!w) this.kWs = false; this.k = []; }
+      }
+    }
+  }
+  /** 줄 끝 판정(바이트가 없으면 공백) */
+  blank(): boolean {
+    const uBad = this.uBad || this.u.length > 0, kBad = this.kBad || this.k.length > 0;
+    return uBad ? !kBad && this.kWs : this.uWs;
+  }
+}
 const BOM = [0xef, 0xbb, 0xbf] as const;
 
 /**
@@ -28,7 +72,7 @@ export class CsvRowCounter {
   private start = true;
   private empty = true;
   private blank = true;
-  private mb: number[] = [];
+  private bb = new BlankBytes();
   private cutDone = false;
   /** 맨 앞에서 뗀 BOM 바이트 수(3 = 끝남) */
   private bom = 0;
@@ -38,9 +82,9 @@ export class CsvRowCounter {
     let counted = false;
     if (!this.empty) {
       if (this.n < 0) this.n = 0;
-      else if (!(this.blank && (!this.mb.length || blankBytes(this.mb)))) { this.n++; counted = true; }
+      else if (!(this.blank && this.bb.blank())) { this.n++; counted = true; }
     }
-    this.start = true; this.empty = true; this.blank = true; this.mb = [];
+    this.start = true; this.empty = true; this.blank = true; this.bb.reset();
     return counted;
   }
 
@@ -70,7 +114,7 @@ export class CsvRowCounter {
       if (c === 0x22 && this.start) { this.q = true; this.start = false; this.empty = false; this.blank = false; continue; }
       this.start = false; this.empty = false;
       if (this.blank) {
-        if (c >= 0x80) { if (this.mb.length < MB_MAX) this.mb.push(c); else this.blank = false; }
+        if (c >= 0x80) { this.bb.push(c); if (this.bb.settled) this.blank = false; }
         else if (c !== 0x20 && c !== 0x09 && c !== 0x0b && c !== 0x0c) this.blank = false;
       }
     }

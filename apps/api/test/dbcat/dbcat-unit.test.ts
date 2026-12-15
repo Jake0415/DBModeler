@@ -211,6 +211,21 @@ describe('수정 2 — CSV 읽는 중 셈은 domain 파서(R-01 · R-12)와 같�
     expect(count([0xef, 0xbb, 0x0a, ...L('1\n')])).toEqual([1, 1]);
     expect(count([0xef, 0xbb, 0xbf, 0x0a, ...L('A\n1\n')])).toEqual([1, 1]);
   });
+  it('[F-1593] 전각 공백만 있는 긴 줄(UTF-8 1,366자 · CP949 3,000자)은 빈 줄 — 파서와 같이 세지 않는다(api · worker)', async () => {
+    const count = (b: Buffer) => [CsvRowCounter, WorkerCounter].map((C) => { const c = new C(10); c.feed(b); return c.end(); });
+    const IDEO = String.fromCharCode(0x3000);
+    const text = `${H}\nRQMS,T1,TABLE,a\n${IDEO.repeat(1366)}\n  ${IDEO.repeat(3000)}\t\n`;
+    expect(dataRows(text)).toBe(1);
+    expect(count(Buffer.from(text))).toEqual([1, 1]);
+    expect((await both(text, 1)).over).toBeUndefined();
+    const cp = Buffer.concat([Buffer.from(`${H}\nRQMS,T1,TABLE,a\n`), Buffer.alloc(6000, 0xa1), Buffer.from('\n')]);
+    expect(count(cp)).toEqual([1, 1]);
+    // 공백이 아닌 글자가 하나라도 섞이면 데이터 행(긴 줄 끝 · 조각 경계를 넘어도)
+    const tail = Buffer.concat([Buffer.from(`${H}\n`), Buffer.from(IDEO.repeat(2000) + '가\n')]);
+    expect(count(tail)).toEqual([1, 1]);
+    const split = [CsvRowCounter, WorkerCounter].map((C) => { const c = new C(10); const b = Buffer.from(`${H}\n${IDEO.repeat(1500)}\n`); c.feed(b.subarray(0, 100)); c.feed(b.subarray(100, 3001)); c.feed(b.subarray(3001)); return c.end(); });
+    expect(split).toEqual([0, 0]);
+  });
   it('여러 모양을 섞은 파일 — 상한 안이면 글 전체, 셈은 dbcatCsvRows와 같다', async () => {
     const text = `${H}\r\n"RQMS",A1,"x""y",\rRQMS,A2,ab"c,"\n"\n,,,\n"",,,\r\n \r\n` + 'RQMS,A3,TABLE,끝';
     const want = dataRows(text);
