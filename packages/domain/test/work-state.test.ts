@@ -32,7 +32,8 @@ const pathBlock = (src: string, p: AuditPath): string => {
   expect(j, `${p.name} 끝 표지`).toBeGreaterThan(i);
   return src.slice(i, j);
 };
-const auditInPath = (src: string, p: AuditPath): number => pathBlock(src, p).split(`pushAudit({ act: '${WORK_AUDIT_ACTS[p.st]}'`).length - 1;
+const auditCount = (src: string, st: AuditPath['st']): number => src.split(`pushAudit({ act: '${WORK_AUDIT_ACTS[st]}'`).length - 1;
+const auditInPath = (src: string, p: AuditPath): number => auditCount(pathBlock(src, p), p.st);
 
 describe('작성 상태 값 · 이름', () => {
   it('[BH-model-528] 상태 = todo · doing · done, 이름은 목업 WORK_NAME(app.js 697)과 글자까지 같다', () => {
@@ -99,6 +100,8 @@ describe('작성 상태 기록 · 요청 · 감사', () => {
     const html = mock('model.html').join('\n');
     // 경로마다 그 블록(시작 표지 ~ 끝 표지)을 찾아 그 안에 해당 act의 pushAudit가 꼭 하나 있는지 본다(TP5001-07 — 한 경로를 빼도 다른 경로로 통과하지 않게)
     for (const p of WORK_AUDIT_PATHS) expect(auditInPath(html, p), p.name).toBe(1);
+    expect(auditCount(html, 'done'), 'model.html 전체 작업 완료 표시').toBe(1);
+    expect(auditCount(html, 'doing'), 'model.html 전체 작업 완료 풀기').toBe(3);
     // 시험이 약하지 않은지: 경로 하나에서만 pushAudit를 뺀 사본은 그 경로에서 실패한다
     for (const p of WORK_AUDIT_PATHS) {
       const cut = html.replace(pathBlock(html, p), pathBlock(html, p).replace(`pushAudit({ act: '${WORK_AUDIT_ACTS[p.st]}'`, 'void ({ act: \'x\''));
