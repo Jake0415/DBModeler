@@ -1,5 +1,9 @@
 // 논리 변경 대기 띠 #ban-sync(F-904 · BH-model-500 · 501 — 목업 model.html 109 · 2635 ~ 2644)
+import { useState } from 'react';
+import { createPortal } from 'react-dom';
 import type { ModelCtx } from '../registry';
+import { SyncPreviewDialog } from '../panel/W2Dialogs';
+import { SYNC_NONE } from '../panel/w2More';
 import { relState } from '../relations/relStore';
 import { pendingText } from './physSync';
 
@@ -55,6 +59,7 @@ export function focusSyncSummary(fallback?: () => HTMLElement | null): void {
 
 export function SyncBanner({ ctx }: { ctx: ModelCtx }) {
   const s = ctx.sync!;
+  const [prev, setPrev] = useState(false);
   const [b, rest] = pendingText(s.list);
   const view = () => {
     ctx.confirm?.open('check');
@@ -70,6 +75,11 @@ export function SyncBanner({ ctx }: { ctx: ModelCtx }) {
       <button type="button" className="btn sm" id="sync-view" onClick={view}>
         변경 보기
       </button>
+      {/* T-P5-406 · BH-model-559 · 560: 반영 미리보기 창(보기는 전체 — [반영]은 권한대로) */}
+      <button type="button" className="btn sm" id="sync-prev" onClick={() => (s.list.length ? setPrev(true) : ctx.actions.toast(SYNC_NONE, 'info'))}>
+        반영 미리보기
+      </button>
+      {prev && createPortal(<SyncPreviewDialog ctx={ctx} onClose={() => setPrev(false)} />, document.body)}
       <button type="button" className={`btn sm${s.why ? ' disabled' : ''}`} id="sync-go" title={s.why ?? undefined} aria-disabled={s.why ? true : undefined} onClick={() => (s.why ? ctx.actions.toast(s.why, 'info') : s.apply())}>
         물리에 반영
       </button>

@@ -1,6 +1,11 @@
 // 엔터티 패널 ‘제약 · 인덱스’ 탭(물리 · 통합 — BH-model-291 · 292 · 293 · PH-R03 — 목업 consRows 1179 ~ 1190 · ix-add 1242) — 이름은 namesFor(명명 템플릿).
-// 직접 추가 인덱스 = model-doc EntitySnap.ix(602m) — [+ 인덱스]는 ‘<테이블>_IX9n’ 이름으로 둘째 컬럼(없으면 첫 컬럼) 한 줄을 더한다. UK 추가는 계약에 칸이 없어 두지 않는다.
+// 직접 추가 인덱스 = model-doc EntitySnap.ix(602m) — [+ 인덱스]는 ‘<테이블>_IX9n’ 이름으로 둘째 컬럼(없으면 첫 컬럼) 한 줄을 더한다.
+// [+ UK](T-P5-406 · BH-model-553 · 554) = 창에서 컬럼 묶음을 골라 EntitySnap.uks에 더한다(rules ukCheck를 제출 전에 — W2Dialogs.UkDialog).
+import { useState } from 'react';
+import { createPortal } from 'react-dom';
 import { Link } from 'react-router';
+import { UkDialog } from './W2Dialogs';
+import { refEditWhy } from './w2More';
 import type { EntitySnap } from '@neodb/model-doc';
 import * as ed from '../edits';
 import type { ModelCtx } from '../registry';
@@ -12,8 +17,10 @@ export const nextIxName = (e: EntitySnap): string => `${e.phys}_IX${String(90 + 
 
 export function ConstraintTab({ ctx, entity }: { ctx: ModelCtx; entity: EntitySnap }) {
   const pc = usePhysCtx(ctx);
+  const [uk, setUk] = useState(false);
   const c = consOf(ctx.items, entity, pc);
   const ro = ctx.access.state !== 'show';
+  const ukDim = entity.ref ? refEditWhy(entity.name) : ctx.access.state === 'dim' ? ctx.access.reason : null;
   if (c.warn)
     return (
       <div className="banner warning" id="cons-warn">
@@ -73,6 +80,13 @@ export function ConstraintTab({ ctx, entity }: { ctx: ModelCtx; entity: EntitySn
             + 인덱스
           </button>
         )}
+        {/* T-P5-406 · BH-model-553 · 554 · 33 §2: 편집 역할 없음 = 없음, 막힘 · 참조 엔터티 = 흐리게 + 이유(누르면 토스트) */}
+        {ctx.access.state !== 'hidden' && (
+          <button type="button" className={`btn sm${ukDim ? ' disabled' : ''}`} id="uk-add" aria-disabled={ukDim ? true : undefined} title={ukDim ?? undefined} onClick={() => (ukDim ? ctx.actions.toast(ukDim, 'info') : ctx.actions.guard() && setUk(true))}>
+            + UK
+          </button>
+        )}
+        {uk && createPortal(<UkDialog ctx={ctx} e={entity} pc={pc} onClose={() => setUk(false)} />, document.body)}
         <span className="grow" />
         <span className="caption muted">
           이름은{' '}

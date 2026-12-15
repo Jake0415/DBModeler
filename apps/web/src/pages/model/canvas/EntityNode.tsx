@@ -287,6 +287,8 @@ export function EntityBody({ d, measure = false }: { d: EntityNodeData; measure?
       )}
       <div className="more">+ {rest.length}개 속성</div>
       <SubtypeBox v={subtypeOfKey(d.subt)} layout={d.layout} />
+      {/* T-P5-406 · BH-model-561: 설정 › 시스템 컬럼 세트(물리 · 통합 — 목업 nodeHTML 624 .sysc) */}
+      {d.sysc ? <div className="sysc">{d.sysc}</div> : null}
     </div>
   );
 }
@@ -336,7 +338,7 @@ function EntityNodeView({ data }: NodeProps) {
 const same = (a: NodeProps, b: NodeProps) => {
   const x = a.data as EntityNodeData, y = b.data as EntityNodeData;
   return (
-    x.entity === y.entity && x.layout === y.layout && x.fk === y.fk && x.sel === y.sel && x.remote === y.remote && x.rename === y.rename && x.attrEdit === y.attrEdit && x.attrPk === y.attrPk && x.tab === y.tab && x.fresh === y.fresh && x.pend === y.pend && x.ghost === y.ghost && x.gone === y.gone && x.goneLocked === y.goneLocked && x.subt === y.subt
+    x.entity === y.entity && x.layout === y.layout && x.fk === y.fk && x.sel === y.sel && x.remote === y.remote && x.rename === y.rename && x.attrEdit === y.attrEdit && x.attrPk === y.attrPk && x.tab === y.tab && x.fresh === y.fresh && x.pend === y.pend && x.ghost === y.ghost && x.gone === y.gone && x.goneLocked === y.goneLocked && x.subt === y.subt && x.sysc === y.sysc
   );
 };
 export const EntityNode = memo(EntityNodeView, same);

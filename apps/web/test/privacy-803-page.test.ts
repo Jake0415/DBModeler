@@ -102,7 +102,10 @@ describe('모델 — 보안 탭(목업 secRows 1219 ~ 1223)', () => {
     await waitFor(() => expect(cells('주민번호')[3]).toContain('직접 지정'));
     expect(secRow('주민번호').textContent).toContain('암호화 대상 컬럼');
     expect(cells('주민번호')[2]).toBe('양방향');
-    fireEvent.click(within(secRow('주민번호')).getByRole('button', { name: '주민번호 도메인으로 되돌리기' }));
+    // T-P5-406(BH-model-558 · 목업 openSec 1323 secd-back): [도메인으로 되돌리기]는 행이 아니라 직접 지정 창 안에 있다
+    expect(within(secRow('주민번호')).queryByRole('button', { name: '주민번호 도메인으로 되돌리기' })).toBeNull();
+    fireEvent.click(within(secRow('주민번호')).getByRole('button', { name: '주민번호 보안 속성 변경' }));
+    fireEvent.click(within(screen.getByRole('group', { name: '주민번호 보안 속성 직접 지정' })).getByRole('button', { name: '주민번호 도메인으로 되돌리기' }));
     await waitFor(() => expect(m.attr('a-cnm').sec).toBeUndefined());
     expect(cells('주민번호')[3]).toContain('도메인 상속');
   });

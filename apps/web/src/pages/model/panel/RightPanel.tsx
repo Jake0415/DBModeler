@@ -11,6 +11,7 @@ import { entityTabs, panelKinds, type ModelCtx } from '../registry';
 import { RefPanelBanner } from '../refs/refs';
 import { CLS_WORD, badCount, clsHint, entityCls } from './entityCls';
 import { EntityClsRows, SubtypeRows } from './W2Rows';
+import { LibraryRow } from './W2Library';
 
 export function RightPanel({ ctx, wide, onWide, onClose }: { ctx: ModelCtx; wide: boolean; onWide(): void; onClose(): void }) {
   const kind = panelKinds.find((k) => k.match(ctx));
@@ -125,6 +126,7 @@ export function EntityInfoTab({ ctx, entity: e }: { ctx: ModelCtx; entity: Entit
           </>
         )}
       </dl>
+      <LibraryRow ctx={ctx} e={e} />
       {!ro && (
         <div className="field">
           <label htmlFor="ent-desc">정의</label>

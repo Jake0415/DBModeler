@@ -4,6 +4,7 @@
  */
 import type { SystemAdmin } from '@neodb/api-client';
 import { kstDate } from '@neodb/domain';
+import { exclKey } from './sysColsW2';
 
 export const HOLD = 30;
 const DAY = 864e5;
@@ -95,5 +96,7 @@ export const releaseConfirm = (code: string) => ({
 export const CODE_RESERVED = '영구 삭제한 시스템의 코드입니다 — 다시 쓰려면 Admin이 [영구 삭제한 시스템 코드]에서 예약을 먼저 풉니다';
 
 /** 시스템 컬럼 두 체크의 바뀐 수(저장 바 n건에 더함) */
-export const colChanges = (base: { hideInLogical: boolean; codeTableRegOnly: boolean } | undefined, cur: { hideInLogical: boolean; codeTableRegOnly: boolean } | null): number =>
-  !base || !cur ? 0 : Number(base.hideInLogical !== cur.hideInLogical) + Number(base.codeTableRegOnly !== cur.codeTableRegOnly);
+export const colChanges = (base: { hideInLogical: boolean; codeTableRegOnly: boolean; excl?: readonly string[] } | undefined, cur: { hideInLogical: boolean; codeTableRegOnly: boolean; excl?: string } | null): number =>
+  !base || !cur
+    ? 0
+    : Number(base.hideInLogical !== cur.hideInLogical) + Number(base.codeTableRegOnly !== cur.codeTableRegOnly) + Number(cur.excl !== undefined && exclKey(base.excl) !== cur.excl);
