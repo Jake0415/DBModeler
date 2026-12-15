@@ -8,3 +8,6 @@
 
 ### 조정자 판정
 - 01 ~ 03 막는 실패 → 수정 1 docs/impl/specs/T-P5-217-fix1.md(opus-5-5 medium). 04 → F-1693.
+
+## 수정 1 (커밋 051997d9)
+- 01 실행 응답 changeBatchId → 이력 대조 · kind=import_dbcat은 읽기 전용 SELECT(공개 API 없음, p4-307 선례 — 조정자 수용, F-1695) · 02 tbiz 사본 404 · 카탈로그 200 확인 뒤 후보 응답 · 상자 단언 · 03 제목에 BH-db-catalog-022. s29 12/12.

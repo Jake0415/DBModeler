@@ -1693,3 +1693,4 @@
 | F-1692 | e2e/behaviors/p5-406-model-w2.spec.ts 851(참조 엔터티) — 직전 시험이 물리 보기로 끝나면 rp-title 경합으로 불안정(406 수정 1 첫 실행 1 실패 · 재실행 통과). 시험 시작 때 논리 보기로 되돌리기. | 낮음 | FE | P6 |
 | F-1693 | [TP5217-04] e2e/scenarios/s29-dbcat-c3.spec.ts:11 — 영역 off 상태는 스키마에 있으나 공개 API로 만들 수 없음(카탈로그 계약은 영역 중지 API를 W1 밖으로 둠). 주석에 그 근거와 기존 통합 시험이 off: true를 검증함을 적기. ⑦ ‘사용 중지 영역’ 제외 E2E는 영역 중지 API가 생기면 추가. | 낮음 | 시나리오 QA | P6 |
 | F-1694 | [D-173] 라이브러리 공통 묶음 행의 ‘판 번호 없음’ 표본(docs/ux/mockups/assets/w2.js:126 · model.html:1952 · 33-w2-mockup 132줄)이 D-173(공통 엔터티 = 업무 영역 확정본 등록 — 판 번호 있음)과 다름 → 목업 · 문서 고치고 변경 기록. | 낮음 | UX | P5 G6 전 |
+| F-1695 | [T-P5-217 수정 1] 변경 묶음 kind(import_dbcat · import_ddl)를 돌려주는 공개 API가 없음(std-align.service.ts:248은 둘 다 src ddl, model-imports access.ts:153 · checkpoints는 kind 미노출) → s29 ⑥이 읽기 전용 SELECT로 단언(p4-307 선례). 이력 · std-align 응답에 kind 노출 뒤 E2E를 API 단언으로. | 낮음 | BE · 시나리오 QA | P6 |
