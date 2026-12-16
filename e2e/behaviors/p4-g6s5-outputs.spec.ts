@@ -1,5 +1,5 @@
 // T-P4-G6S5 — 산출물(SC-38) E2E 보강(P4 G6 1회차 수정 ⑤): BH-outputs-019(단위 시험만이던 양식 · 표지)를 실제 화면으로 덮고,
-// BH-outputs-008(결재 문서 없는 이전 확정본 — F-1275)은 화면 · API로 만들 수 없어 선택 시드 legacy(T-P5-001 · T-P5-952 — e2e:db:prepare)로 준비해 확인한다.
+// BH-outputs-008(결재 문서 없는 이전 확정본 — F-1275)은 화면 · API로 만들 수 없어 선택 시드 legacy(T-P5-001 · T-P5-952 — 시험 시작 때 시드 도구 호출, e2e/fixtures/legacy-seed.ts)로 준비해 확인한다.
 // 기대 근거(목업 = 사양): docs/ux/mockups/outputs.html 72 ~ 73줄(o-tpl 기관 양식 (KDA 산출물 양식 v2) · 기본 양식, o-cover 표지 기본 켬) ·
 //   209줄(만들기 결과 토스트 꼬리 ‘ · {양식}’ + 표지면 ‘ · 표지 포함’) + docs/impl/trace/behaviors/outputs.json. 목업의 ‘시연’ 토스트는 제품에서 실제 만들기 결과 토스트다.
 // - 데이터는 화면 · API로만(DB 직접 쓰기 없음): 엑셀 정의서 가져오기 → 표준 맞추기 → 확정 신청 → 승인(v1 확정본). 파일 시작에 DB를 시드 TEMPLATE으로 되돌린다.
@@ -10,6 +10,7 @@ import { XLSX_MIME, defXlsx, type DefRow } from '../fixtures/model-def-data';
 import { startImportWorker, stopImportWorker, stopImportWorkerAndWait } from '../fixtures/import-worker';
 import { makeSystem } from '../fixtures/p3cov-data';
 import { resetScenarioBeforeAll } from '../fixtures/scenario-db';
+import { ensureLegacySeed } from '../fixtures/legacy-seed';
 import { stopCollab, type CollabHandle } from '../scenarios/collab-server';
 import { collabEnvProblem, openAs, startFixedCollab, testPassword } from '../scenarios/support';
 
@@ -205,11 +206,13 @@ test('[BH-outputs-019] 양식 · 표지 — 기본은 ‘기관 양식’ · 표
 });
 
 // 결재 문서 없는 확정본은 화면 · API로 만들 수 없어 선택 시드 legacy(@neodb/db seedFixtures — 시스템 LEGACY · 영역 ‘이전 확정 영역’ v1 · v2 확정, 결재 문서 없음)로 준비한다.
-// 관문 DB는 e2e:db:prepare(GATE_SEED_FIXTURES), worktree는 SEED_FIXTURES=legacy 로 worktree-env.ps1 -Seed -TestAccounts 뒤 e2e:db:reset -- --snapshot.
+// 공용 TEMPLATE에는 넣지 않고(TP5952-03) 이 시험이 시작할 때 시드 도구를 불러 시나리오 DB에 넣는다 — 기본 TEMPLATE(legacy 없음)으로 시작하는 관문 · worktree · ci:e2e 모두 같은 준비(TP5952-01).
+// 파일 끝 종료 정리가 DB를 TEMPLATE에서 다시 만들므로 다음 파일에 남지 않는다.
 test('[BH-outputs-008] 기준 버전 — 결재 문서가 없는 이전 확정본(시드)은 버전마다 ‘vN 확정본 (공식) · 결재 문서 기록 없음’(최신순 · 다음 버전이 확정돼도 남음)이고 최신 확정본이 기본 · 이전 확정본도 고를 수 있음 (F-1275)', async ({ browser }) => {
+  ensureLegacySeed();
   const da = await apiAs('tda');
   const list = await da.get('/api/v1/systems/LEGACY/areas');
-  expect(list.status(), `선택 시드 legacy가 없음(SEED_FIXTURES=legacy 로 시험 계정 시드) — ${await list.text()}`).toBe(200);
+  expect(list.status(), `선택 시드 legacy 준비 뒤 시스템 LEGACY 영역 목록 — ${await list.text()}`).toBe(200);
   const legacy = ((await list.json()) as { items: Array<{ id: string; name: string }> }).items.find((x) => x.name === '이전 확정 영역');
   expect(legacy, '선택 시드 legacy 영역 ‘이전 확정 영역’').toBeTruthy();
   const vers = ((await (await da.get(`/api/v1/areas/${legacy!.id}/versions`)).json()) as { items: Array<{ ver: number; state: string; docId: string | null }> }).items;
@@ -221,8 +224,23 @@ test('[BH-outputs-008] 기준 버전 — 결재 문서가 없는 이전 확정�
   const ver = p.locator('#o-ver');
   await expect(ver.locator('option')).toHaveText(['v2 확정본 (공식) · 결재 문서 기록 없음', 'v1 확정본 (공식) · 결재 문서 기록 없음']);
   await expect(ver.locator('option:checked')).toHaveText('v2 확정본 (공식) · 결재 문서 기록 없음');
+  // 미리보기 머리(목업 P.tbl — ‘{카드} · vN 확정본’)가 최신 확정본 v2 기준
+  const head = p.locator('#o-prev .ph').first();
+  await expect(head).toContainText('v2 확정본');
+  // TP5952-02: v1을 고르면 서버에 v1 확정본 기준(basis=confirmed&ver=1)으로 묻고 성공해야 하며, 응답 기준이 v1 확정본이고 화면도 v1 기준으로 바뀐다
+  const v1Res = p.waitForResponse((r) => {
+    const u = new URL(r.url());
+    return /\/areas\/[^/]+\/compliance$/.test(u.pathname) && u.searchParams.get('basis') === 'confirmed' && u.searchParams.get('ver') === '1';
+  }, { timeout: 30_000 });
   await ver.selectOption({ label: 'v1 확정본 (공식) · 결재 문서 기록 없음' });
+  const res = await v1Res;
+  expect(res.status(), `v1 확정본 기준 준수율 조회 — ${await res.text()}`).toBe(200);
+  const basis = ((await res.json()) as { basis: { kind: string; ver: number } }).basis;
+  expect({ kind: basis.kind, ver: basis.ver }, '서버가 돌려준 기준 = v1 확정본').toEqual({ kind: 'confirmed', ver: 1 });
   await expect(ver.locator('option:checked')).toHaveText('v1 확정본 (공식) · 결재 문서 기록 없음');
+  await expect(head).toContainText('v1 확정본');
+  await expect(head).not.toContainText('v2 확정본');
+  await expect(p.locator('#o-note')).toContainText('공식 산출물은 확정본으로만 만듭니다.');
   await expect(p.locator('#o-snap-err')).toHaveCount(0);
   await p.context().close();
 });
