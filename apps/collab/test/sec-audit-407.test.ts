@@ -4,7 +4,7 @@ import { describe, expect, it } from 'vitest';
 import * as Y from 'yjs';
 import { ATTR_SECURITY_AUDIT } from '@neodb/domain';
 import { addEntity, createDoc, setAttr, transactAtomic, addAttr } from '@neodb/model-doc';
-import { secAuditInputs, secChangesBetween, secChangesOfTransaction, type SecChange } from '../src/sec-audit.js';
+import { secAuditInputs, secChangesBetween, secChangesOfTransaction, type SecChange, type SecTxOptions } from '../src/sec-audit.js';
 
 const AREA = '00000000-0000-4000-8000-000000000001';
 const SEC = { kind: 'sensitive' as const, enc: 'one' as const, basis: '개인정보 보호법 제23조', why: '건강 기록과 함께 쓴다' };
@@ -15,13 +15,13 @@ function base(): Y.Doc {
   return d;
 }
 /** 편집자 쪽 갱신 하나를 서버 문서에 넣으며 그 트랜잭션의 보안 변경을 모은다 */
-function changesOf(server: Y.Doc, fn: (c: Y.Doc) => void): SecChange[] {
+function changesOf(server: Y.Doc, fn: (c: Y.Doc) => void, opts?: SecTxOptions): SecChange[] {
   const c = new Y.Doc();
   Y.applyUpdate(c, Y.encodeStateAsUpdate(server));
   const sv = Y.encodeStateVector(c);
   fn(c);
   let got: SecChange[] = [];
-  const on = (tr: Y.Transaction) => { got = secChangesOfTransaction(tr); };
+  const on = (tr: Y.Transaction) => { got = secChangesOfTransaction(tr, opts); };
   server.on('afterTransaction', on);
   Y.applyUpdate(server, Y.encodeStateAsUpdate(c, sv), { source: 'connection' });
   server.off('afterTransaction', on);
@@ -67,6 +67,37 @@ describe('보안 직접 지정 감사 — 갱신에서 바뀐 sec 칸 찾기', (
     expect(ent).toEqual([{ entityId: 'e5', attrId: 'p1', entity: { name: '환자', phys: 'TB_PAT' }, attr: { name: '병명', phys: 'DISEASE' }, before: null, after: SEC }]);
   });
 
+  it('[BH-model-558] 수정 2 TP5407-06 — 서버가 원본 확정본과 대조한 새 참조 사본(참조 가져오기 — 복사)의 승계 보안 값은 직접 지정이 아니다', () => {
+    const d = base();
+    const REF = { area: '00000000-0000-4000-8000-000000000009', id: 'src1', ver: 2 };
+    const copy = (id: string) => (c: Y.Doc) => addEntity(c, { id, name: '회원', phys: 'TB_MBR', ref: REF, attrs: [{ id: 'm1', name: '휴대폰', phys: 'HP_NO', sec: SEC }] });
+    // 검증(COLLAB_CHECK_NEW_REFS)이 켜져 있으면 승계 값 — 감사 없음(가져오기 자체의 기존 기록에 맡김)
+    expect(changesOf(d, copy('e8'), { trustRefCopies: true })).toEqual([]);
+    // 검증이 꺼져 있으면 서버가 사본 내용을 믿을 수 없으므로 직접 지정으로 남긴다(우회 막음)
+    expect(changesOf(d, copy('e9'))).toMatchObject([{ entityId: 'e9', attrId: 'm1', before: null, after: SEC }]);
+    // 참조 사본이 아닌 새 엔터티는 검증이 켜져 있어도 직접 지정으로 남긴다
+    expect(changesOf(d, (c) => addEntity(c, { id: 'e10', name: '환자', phys: 'TB_PAT', attrs: [{ id: 'p1', name: '병명', phys: 'DISEASE', sec: SEC }] }), { trustRefCopies: true }))
+      .toMatchObject([{ entityId: 'e10', attrId: 'p1', before: null, after: SEC }]);
+  });
+
+  it('[BH-model-558] 수정 2 TP5407-06 — 서버 묶음(가져오기 · 이동 · 복원)이 새로 만든 속성의 승계 보안 값은 직접 지정이 아니고, 되살린 속성은 지우기 전 값과 비교한다', () => {
+    const d = base();
+    setAttr(d, 'e1', 'a2', { sec: SEC });
+    ((d.getMap('entities').get('e1') as Y.Map<Y.Map<Y.Map<unknown>>>).get('attrs')!.get('a2')!).set('del', { by: 'mod', at: '2026-12-16' });
+    const before = new Y.Doc();
+    Y.applyUpdate(before, Y.encodeStateAsUpdate(d));
+    // 가져오기 · 이동으로 생긴 새 엔터티 · 속성(보안 값 함께) — 감사 없음
+    addEntity(d, { id: 'e7', name: '고객', phys: 'TB_C', attrs: [{ id: 'c1', name: '메일', phys: 'MAIL', sec: SEC }] });
+    // 지운 속성을 같은 보안 값 그대로 되살림 — 바뀜 없음
+    ((d.getMap('entities').get('e1') as Y.Map<Y.Map<Y.Map<unknown>>>).get('attrs')!.get('a2')!).delete('del');
+    expect(secChangesBetween(before, d)).toEqual([]);
+    // 되살리며 보안 값도 바뀌면(체크포인트 되돌림이 덮어씀) 지우기 전 값 → 새 값
+    const b2 = new Y.Doc();
+    Y.applyUpdate(b2, Y.encodeStateAsUpdate(before));
+    ((d.getMap('entities').get('e1') as Y.Map<Y.Map<Y.Map<unknown>>>).get('attrs')!.get('a2')!).set('sec', null);
+    expect(secChangesBetween(b2, d)).toMatchObject([{ entityId: 'e1', attrId: 'a2', before: SEC, after: null }]);
+  });
+
   it('[BH-model-557] 수정 1 TP5407-02 — 두 문서 상태 사이(서버 묶음 전후)의 보안 값 바뀜: 바뀐 · 되살아난 속성만, 지운 속성 · 같은 뜻은 빼고', () => {
     const d = base();
     setAttr(d, 'e1', 'a2', { sec: SEC });
@@ -76,7 +107,8 @@ describe('보안 직접 지정 감사 — 갱신에서 바뀐 sec 칸 찾기', (
     setAttr(d, 'e1', 'a2', { sec: null }); // 값 → 없음
     addEntity(d, { id: 'e7', name: '고객', phys: 'TB_C', attrs: [{ id: 'c1', name: '메일', phys: 'MAIL', sec: { ...SEC, kind: 'general' } }] });
     const got = secChangesBetween(before, d);
-    expect(got.map((x) => [x.entityId, x.attrId, x.before?.kind ?? null, x.after?.kind ?? null])).toEqual([['e1', 'a1', null, 'sensitive'], ['e1', 'a2', 'sensitive', null], ['e7', 'c1', null, 'general']]);
+    // 묶음이 새로 만든 e7 · c1(가져오기 · 이동 사본)의 승계 값은 빠진다(수정 2 TP5407-06)
+    expect(got.map((x) => [x.entityId, x.attrId, x.before?.kind ?? null, x.after?.kind ?? null])).toEqual([['e1', 'a1', null, 'sensitive'], ['e1', 'a2', 'sensitive', null]]);
     expect(got[0]).toEqual({ entityId: 'e1', attrId: 'a1', entity: { name: '주문', phys: 'TB_ORD' }, attr: { name: '전화번호', phys: 'TELNO' }, before: null, after: SEC });
     // 지운 속성은 빼고, 같은 문서끼리는 바뀐 것 없음
     const b2 = new Y.Doc();

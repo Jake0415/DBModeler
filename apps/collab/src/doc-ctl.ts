@@ -231,7 +231,7 @@ export class DocCtl implements VersionGate {
   /** 적재가 끝난 뒤(아직 연결 없음): 작업용 사본을 만들고 갱신 수신자를 건다 — 이 뒤의 갱신만 저장 대상이다 */
   attach(): void {
     this.cloneShadow();
-    this.document.on('afterTransaction', (tr: Y.Transaction) => { this.lastKeys = itemKeysOfTransaction(tr); this.lastSec = secChangesOfTransaction(tr); });
+    this.document.on('afterTransaction', (tr: Y.Transaction) => { this.lastKeys = itemKeysOfTransaction(tr); this.lastSec = secChangesOfTransaction(tr, { trustRefCopies: this.cfg.checkNewRefs === true }); });
     this.document.on('update', (update: Uint8Array, origin: unknown) => this.onUpdate(update, origin));
     const every = Math.min(this.cfg.checkpointIntervalMs, 60_000);
     this.tickTimer = setInterval(() => this.maybePeriodic(), every);

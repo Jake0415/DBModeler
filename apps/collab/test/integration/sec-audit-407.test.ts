@@ -7,9 +7,10 @@ import path from 'node:path';
 import { randomUUID } from 'node:crypto';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import * as Y from 'yjs';
-import { ATTR_SECURITY_AUDIT, COLLAB_RPC_PREFIX } from '@neodb/domain';
+import { createHash } from 'node:crypto';
+import { ATTR_SECURITY_AUDIT, COLLAB_RPC_PREFIX, defaultCheckPolicy } from '@neodb/domain';
 import {
-  SCHEMA_VER, addAttr, addEntity, batchPath, createDoc, docName, setAttr, transactAtomic, type BatchRequest, type CheckpointRestorePayload,
+  SCHEMA_VER, addAttr, addEntity, batchPath, createDoc, docName, importRefCopies, setAttr, transactAtomic, type BatchRequest, type CheckpointRestorePayload, type RefSource,
 } from '@neodb/model-doc';
 import { checkpointRestoreRequestKey } from '@neodb/rules';
 import { startCollab, type CollabServer } from '../../src/server.js';
@@ -33,7 +34,7 @@ describe('통합: 보안 속성 직접 지정 감사(T-P5-407)', () => {
     // 수정 1: 서버 묶음(체크포인트 되돌림) 시험을 위해 내부 RPC도 연다
     const secretFile = path.join(mkdtempSync(path.join(tmpdir(), 'collab-407-')), 'secret');
     writeFileSync(secretFile, `${SECRET}\n`);
-    srv = await startCollab(w.cfg({ COLLAB_RPC_PORT: '0', COLLAB_RPC_HOST: '127.0.0.1', COLLAB_RPC_SECRET_FILE: secretFile, COLLAB_BATCH_TIMEOUT_MS: '5000' }), () => undefined);
+    srv = await startCollab(w.cfg({ COLLAB_RPC_PORT: '0', COLLAB_RPC_HOST: '127.0.0.1', COLLAB_RPC_SECRET_FILE: secretFile, COLLAB_BATCH_TIMEOUT_MS: '5000', COLLAB_CHECK_NEW_REFS: '1' }), () => undefined);
   }, 300_000);
   afterAll(async () => {
     for (const c of clients) c.destroy();
@@ -134,5 +135,37 @@ describe('통합: 보안 속성 직접 지정 감사(T-P5-407)', () => {
     // 묶음 감사 행(작업본 전체 되돌리기)도 같은 순번으로 그대로
     const batchRows = await w.sql<{ act: string; seq: string }>(`select act, after->>'seqTo' as seq from audit.events where act = '작업본 전체 되돌리기' and target = $1`, [`${areaId}:1`]);
     expect(batchRows).toEqual([{ act: '작업본 전체 되돌리기', seq: String(body.seqTo) }]);
+  }, 60_000);
+
+  it('[BH-model-558] 수정 2 TP5407-06 — 참조 가져오기(원본 확정본 복사)로 승계한 보안 값은 ‘보안 속성 직접 지정’ 감사가 없다(서버가 원본과 대조 — COLLAB_CHECK_NEW_REFS)', async () => {
+    // 원본 영역의 확정본 v1 — 속성에 보안 직접 지정 값
+    const area = await w.newArea('HR', '참조원본407');
+    const entity = { name: '회원', phys: 'TB_MBR', desc: '', attrs: [{ name: '휴대폰', phys: 'HP_NO', type: 'V', len: 20, scale: null, pk: false, nn: false, dom: null, desc: '', sec: SEC }] };
+    const body = JSON.stringify({ entities: [{ id: 'e-src', ...entity }], relations: [], views: [], memos: [] });
+    const [s] = await w.sql<{ id: string }>(`insert into model.snapshots (area_id, ver, hash, body, seq, by, check_ver) values ($1, 1, $2, $3, 1, 'mod', $4) returning id`,
+      [area, createHash('sha256').update(area).digest('hex'), body, defaultCheckPolicy().ver]);
+    await w.sql(`update model.model_versions set state = 'review', snapshot_id = $2 where area_id = $1 and ver = 1`, [area, s!.id]);
+    await w.sql(`update model.model_versions set state = 'confirmed' where area_id = $1 and ver = 1`, [area]);
+    const src: RefSource = { area, id: 'e-src', ver: 1, entity };
+
+    const here = await w.newArea('HR', '참조대상407');
+    await w.sql(`insert into model.ydoc_checkpoints (area_id, ver, seq, kind, state, schema_ver) values ($1, 1, 0, 'manual', $2, $3)`,
+      [here, Buffer.from(Y.encodeStateAsUpdate(createDoc({ systemCode: 'HR', area: here, ver: 1 }))), SCHEMA_VER]);
+    const c = await TestClient.open({ url: srv.url, name: docName(here, 1), cookie: w.tok.mod });
+    clients.push(c);
+    expect(importRefCopies(c.doc, [{ source: src, x: 5, y: 5 }]).ok).toBe(true);
+    await waitFor(() => c.lastAckSeq >= 1, 10_000, '참조 가져오기 저장');
+    expect(c.of('reject')).toEqual([]);
+    expect(await seqs(here)).toHaveLength(1);
+    // 사본 속성에 보안 값이 실제로 승계됐다(저장된 갱신을 새 문서에 풀어 확인)
+    const ups = await w.sql<{ update: Buffer }>(`select update from model.ydoc_updates where area_id = $1 and ver = 1`, [here]);
+    const got = new Y.Doc();
+    Y.applyUpdate(got, Y.encodeStateAsUpdate(createDoc({ systemCode: 'HR', area: here, ver: 1 })));
+    for (const u of ups) Y.applyUpdate(got, new Uint8Array(u.update));
+    const secs: unknown[] = [];
+    got.getMap('entities').forEach((e) => ((e as Y.Map<unknown>).get('attrs') as Y.Map<Y.Map<unknown>>).forEach((a) => secs.push(a.get('sec'))));
+    expect(secs).toEqual([SEC]);
+    // 승계 값 — 보안 직접 지정 감사 없음
+    expect(await audits(here)).toEqual([]);
   }, 60_000);
 });

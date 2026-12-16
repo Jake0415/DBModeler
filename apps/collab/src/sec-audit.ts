@@ -4,6 +4,8 @@
 //  · 대상: 이미 있던 속성의 `sec` 칸이 이 트랜잭션에서 바뀐 것 + 이 트랜잭션에서 새로 생긴 속성(엔터티)의 저장되는 보안 값이 도메인 상속(없음)이 아닌 것
 //    (수정 1 TP5407-01 — 오프라인에서 만들고 지정한 두 편집이 재연결 때 한 갱신으로 합쳐져도 빠지지 않게. 붙여 넣기로 값과 함께 온 속성도 직접 지정으로 남긴다).
 //    같은 뜻의 값 다시 쓰기는 빼고, 지운(del) 엔터티 · 속성도 뺀다.
+//    수정 2 TP5407-06 — 복사로 승계한 값은 직접 지정이 아니다: 서버가 원본 확정본과 대조한 새 참조 사본(COLLAB_CHECK_NEW_REFS 켬)의 속성 ·
+//    서버 묶음이 새로 만든 속성(가져오기 · 이동 · 복원)은 뺀다. 서버가 검증할 수 없는 복사(클라이언트 표시)는 우회가 되므로 직접 지정으로 남긴다.
 //  · 서버 묶음(ORIGIN.batch — 체크포인트 되돌림 · 가져오기 등)은 묶음 저장 거래(batch/tx.ts)가 묶음 전후 상태를 비교(secChangesBetween)해 같은 거래에 남긴다(TP5407-02).
 //  · 행위: 새 값이 있으면 set(‘보안 속성 직접 지정’), 없으면 reset(‘보안 속성 도메인으로 되돌림’). 사유 = 새 값의 사유(되돌림은 빈 글).
 import * as Y from 'yjs';
@@ -39,11 +41,25 @@ function attrPath(doc: Y.Doc, type: YType): { ent: Y.Map<unknown>; entityId: str
   return { ent, entityId: ent._item.parentSub, attrId: it.parentSub };
 }
 
+/** 참조 사본 엔터티(ref = 다른 영역 원본) */
+const isRefCopy = (ent: Y.Map<unknown>): boolean => {
+  const r = ent.get('ref');
+  return typeof r === 'object' && r !== null;
+};
+
+export interface SecTxOptions {
+  /**
+   * 수정 2 TP5407-06 — 새 참조 사본의 속성 보안 값을 승계로 보고 빼도 되는가. 서버가 그 사본을 원본 확정본과 대조했을 때만 켠다
+   * (doc-ctl = COLLAB_CHECK_NEW_REFS). 꺼져 있으면 사본 내용을 클라이언트가 마음대로 넣을 수 있어 빼면 감사 우회가 되므로 직접 지정으로 남긴다.
+   */
+  trustRefCopies?: boolean;
+}
+
 /**
  * 트랜잭션 하나가 바꾼 보안 칸(afterTransaction 안에서 부른다 — 이전 값은 그 트랜잭션의 지운 항목에서 읽는다).
  * 순서: 엔터티 id · 속성 id.
  */
-export function secChangesOfTransaction(tr: Y.Transaction): SecChange[] {
+export function secChangesOfTransaction(tr: Y.Transaction, opts: SecTxOptions = {}): SecChange[] {
   const out = new Map<string, SecChange>();
   const ents = tr.doc.getMap('entities');
   // 이 트랜잭션에서 만든 타입 — 그 안의 칸 바뀜은 changed에 따로 오지 않는다(부모 쪽 키로만, 수정 1 TP5407-01)
@@ -52,6 +68,8 @@ export function secChangesOfTransaction(tr: Y.Transaction): SecChange[] {
   /** 새로 생긴 속성 — 저장되는 보안 값이 있으면(도메인 상속이 아니면) 직접 지정(이전 = 없음) */
   const fresh = (ent: Y.Map<unknown>, entityId: string, attr: unknown, attrId: string): void => {
     if (!(attr instanceof Y.Map) || !live(attr) || !live(ent)) return;
+    // 수정 2 TP5407-06 — 서버가 원본 확정본과 대조한 새 참조 사본(참조 가져오기 = 복사)의 속성 값은 승계 — 직접 지정이 아니다
+    if (opts.trustRefCopies && isRefCopy(ent) && isNew(ent)) return;
     const after = attrSecurityFrom(attr.get('sec'));
     if (after) out.set(`${entityId}\u0000${attrId}`, change(ent, entityId, attr, attrId, null, after));
   };
@@ -110,15 +128,15 @@ function change(ent: Y.Map<unknown>, entityId: string, attr: Y.Map<unknown>, att
 const sortChanges = (xs: SecChange[]): SecChange[] =>
   xs.sort((a, b) => (a.entityId === b.entityId ? (a.attrId < b.attrId ? -1 : a.attrId > b.attrId ? 1 : 0) : a.entityId < b.entityId ? -1 : 1));
 
-/** 문서의 살아 있는 속성마다 보안 값 — 키 = 엔터티 id · 속성 id */
-function secIndex(doc: Y.Doc): Map<string, { ent: Y.Map<unknown>; entityId: string; attr: Y.Map<unknown>; attrId: string; sec: AttrSecurity | null }> {
-  const out = new Map<string, { ent: Y.Map<unknown>; entityId: string; attr: Y.Map<unknown>; attrId: string; sec: AttrSecurity | null }>();
+/** 문서의 속성마다 보안 값 — 키 = 엔터티 id · 속성 id. alive = 엔터티 · 속성이 살아 있는가(지운 것도 넣는다 — 되살림 비교용) */
+function secIndex(doc: Y.Doc): Map<string, { ent: Y.Map<unknown>; entityId: string; attr: Y.Map<unknown>; attrId: string; sec: AttrSecurity | null; alive: boolean }> {
+  const out = new Map<string, { ent: Y.Map<unknown>; entityId: string; attr: Y.Map<unknown>; attrId: string; sec: AttrSecurity | null; alive: boolean }>();
   doc.getMap('entities').forEach((ent, entityId) => {
-    if (!(ent instanceof Y.Map) || !live(ent)) return;
+    if (!(ent instanceof Y.Map)) return;
     const attrs = ent.get('attrs');
     if (!(attrs instanceof Y.Map)) return;
     attrs.forEach((attr, attrId) => {
-      if (attr instanceof Y.Map && live(attr)) out.set(`${entityId}\u0000${attrId}`, { ent, entityId, attr, attrId, sec: attrSecurityFrom(attr.get('sec')) });
+      if (attr instanceof Y.Map) out.set(`${entityId}\u0000${attrId}`, { ent, entityId, attr, attrId, sec: attrSecurityFrom(attr.get('sec')), alive: live(ent) && live(attr) });
     });
   });
   return out;
@@ -126,13 +144,18 @@ function secIndex(doc: Y.Doc): Map<string, { ent: Y.Map<unknown>; entityId: stri
 
 /**
  * 두 문서 상태 사이의 보안 값 바뀜(수정 1 TP5407-02 — 서버 묶음: 체크포인트 되돌림 · 가져오기 등이 저장 거래에서 부른다).
- * 뒤 상태에 살아 있는 속성만: 앞에서 살아 있지 않았으면 이전 = 없음(되살림 · 새 속성), 지운 속성은 뺀다. 같은 뜻은 뺀다.
+ * 뒤 상태에 살아 있는 속성만 · 같은 뜻은 뺀다. 지운 속성은 뺀다.
+ * 수정 2 TP5407-06 — 앞 상태에 없던 속성(묶음이 새로 만든 것 — 가져오기 · 이동 · 복원 사본)의 보안 값은 승계라 뺀다(묶음 자체의 감사 행에 맡김).
+ * 앞에서 지워져 있던 속성을 되살렸으면 지우기 전 값과 견준다(같은 값으로 되살림은 바뀜 아님).
  */
 export function secChangesBetween(before: Y.Doc, after: Y.Doc): SecChange[] {
   const b = secIndex(before);
   const out: SecChange[] = [];
   for (const [k, x] of secIndex(after)) {
-    const prev = b.get(k)?.sec ?? null;
+    if (!x.alive) continue;
+    const was = b.get(k);
+    if (!was) continue;
+    const prev = was.sec;
     if (canonicalize(prev) === canonicalize(x.sec)) continue;
     out.push(change(x.ent, x.entityId, x.attr, x.attrId, prev, x.sec));
   }
