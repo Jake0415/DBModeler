@@ -237,7 +237,9 @@ test('모든 API — 그 권한이 하나도 없는 계정은 403(계약 x-perm 
       n++;
       const r = await callOp(c, o);
       expect.soft(r.status(), `${a.id} ${o.method} ${o.path} (${o.perms.join(' · ')})`).toBe(403);
-      expect.soft(((await r.json().catch(() => null)) as { code?: string } | null)?.code, `${a.id} ${o.method} ${o.path}`).toBe('FORBIDDEN');
+      // P5 계약이 따로 정한 역할 거부 코드(T-P5-951): DB 카탈로그 가져오기 = DBCAT_IMPORT_FORBIDDEN(detail.why), 보관 카탈로그 = DBCAT_ARCHIVE_FORBIDDEN(ArchiveDenyFilter)
+      const want = o.perms.includes('dbcat.import') ? 'DBCAT_IMPORT_FORBIDDEN' : o.perms.includes('dbcat.archive') ? 'DBCAT_ARCHIVE_FORBIDDEN' : 'FORBIDDEN';
+      expect.soft(((await r.json().catch(() => null)) as { code?: string } | null)?.code, `${a.id} ${o.method} ${o.path}`).toBe(want);
     }
     await c.dispose();
   }

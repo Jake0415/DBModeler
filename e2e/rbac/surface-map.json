@@ -102,19 +102,44 @@
       }
     },
     "dbcat.view": {
-      "surface": null,
       "phase": "P5",
-      "why": "DB 카탈로그는 P5 — API 없음"
+      "surface": {
+        "spec": "e2e/rbac/p5-matrix.spec.ts",
+        "api": { "method": "GET", "path": "/api/v1/systems/{code}/dbcat/sources", "note": "대상 시스템마다 원천 목록 · 판 테이블 · 가져오기 후보 — 범위 밖 시스템 403 FORBIDDEN_SCOPE" },
+        "screen": { "path": "/db-catalog?system={system}", "show": "[role=combobox][aria-label='수집 원천']", "as": "tmod", "not": "tview", "denied": "DB 카탈로그를 볼 권한이 없습니다" }
+      }
     },
     "dbcat.collect": {
-      "surface": null,
       "phase": "P5",
-      "why": "DB 카탈로그는 P5 — API 없음"
+      "surface": {
+        "spec": "e2e/rbac/p5-matrix.spec.ts",
+        "api": { "method": "POST", "path": "/api/v1/dbcat/sources/{sourceId}/previews", "note": "정상 CSV로 판정 — 허용 201 미리보기(저장 안 함), 거부 403(담당 밖 FORBIDDEN_SCOPE, CAT-10)" },
+        "screen": { "path": "/db-catalog?system={system}", "dim": "수집 버튼 흐리게 + 이유 ‘Admin · 이 시스템 담당 DA · 담당 모델러만 할 수 있습니다’ — e2e/scenarios/s22-dbcat-perm-state.spec.ts", "as": "tmod", "not": "taud" }
+      }
     },
     "dbcat.source": {
-      "surface": null,
       "phase": "P5",
-      "why": "DB 카탈로그는 P5 — API 없음"
+      "surface": {
+        "spec": "e2e/rbac/p5-matrix.spec.ts",
+        "api": { "method": "PATCH", "path": "/api/v1/dbcat/sources/{sourceId}", "ifMatch": "999999", "note": "Admin만 — 허용 = 입력 오류 400, 거부 403" },
+        "screen": { "path": "/db-catalog?system={system}", "show": "button:has-text('원천 관리')", "as": "tadm", "not": "tmod" }
+      }
+    },
+    "dbcat.import": {
+      "phase": "P5",
+      "surface": {
+        "spec": "e2e/rbac/p5-matrix.spec.ts",
+        "api": { "method": "POST", "path": "/api/v1/dbcat/snapshots/{snapshotId}/import-preview", "note": "거부 403 DBCAT_IMPORT_FORBIDDEN(역할 없음 · 담당 밖)" },
+        "screen": { "path": "/db-catalog?system={system}", "note": "역할 없음 = 고르기 칸 · [모델로 가져오기] 숨김, 담당 밖 = 흐리게 + 이유 — e2e/scenarios/s29-dbcat-c3.spec.ts ③" }
+      }
+    },
+    "dbcat.archive": {
+      "phase": "P5",
+      "surface": {
+        "spec": "e2e/rbac/p5-matrix.spec.ts",
+        "api": { "method": "GET", "path": "/api/v1/dbcat/archive/sources", "note": "Admin · 감리만 — 거부 403 DBCAT_ARCHIVE_FORBIDDEN" },
+        "screen": { "path": "/db-catalog", "note": "보관 카탈로그 — e2e/scenarios/s29-dbcat-c3.spec.ts ⑪" }
+      }
     },
     "dict.view": {
       "phase": "P2",
