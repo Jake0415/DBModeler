@@ -147,6 +147,21 @@ describe('[RP-R03][BH-model-550][BH-model-551][BH-model-552][BH-model-562] 라�
     expect(d.querySelector('tr[data-lib="a1|e-cust"]')!.className).toContain('hl');
     fireEvent.click(within(d).getByRole('button', { name: '닫기' }));
   });
+  it('[T-P5-408][F-1689][D-173] 공통 행 = 다른 행과 같은 모양 — 원본 영역 ‘공통’ · 원본 확정본 vN · 사용처 vN(‘공통 영역 기준’ 없음, 목업 409)', async () => {
+    const rows = [
+      { areaId: 'a-cmn', areaName: '공통', entityId: 'c1', name: '부서기본', phys: 'DEPT_B', base: 2, reg: true, uses: [{ areaId: 'a5', areaName: '영업관리', ver: 2, stale: false }], stale: 0 },
+      // 계약에 남은 호환 칸(common) — 서버는 싣지 않지만 와도 판 번호로 보인다
+      { areaId: '_common', areaName: '공통', entityId: 'c2', name: '공통코드기본', phys: 'CMN_CD_B', base: 2, reg: true, common: true, uses: [{ areaId: 'a5', areaName: '영업관리', ver: 2, stale: false, common: true }], stale: 0 },
+    ] as unknown as Row[];
+    await open('/model?area=a1&focus=e-ord', 'tmod', { rows });
+    fireEvent.click(more());
+    fireEvent.click(await screen.findByRole('menuitem', { name: '공통 엔터티 라이브러리' }));
+    const d = await libDlg();
+    const cells = (k: string) => [...d.querySelector(`tr[data-lib="${k}"]`)!.querySelectorAll('td')].map((c) => c.textContent);
+    expect(cells('a-cmn|c1')).toEqual(['부서기본 DEPT_B', '공통', 'v2', '영업관리 v2', '—', '참조로 가져오기']);
+    expect(cells('_common|c2').slice(1, 4)).toEqual(['공통', 'v2', '영업관리 v2']);
+    expect(d.textContent).not.toContain('공통 영역 기준');
+  });
   it('빈 라이브러리 = 안내 글', async () => {
     await open('/model?area=a1&focus=e-ord', 'tmod', { rows: [] });
     fireEvent.click(more());

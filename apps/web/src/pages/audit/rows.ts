@@ -3,7 +3,23 @@
  * 배지 색은 목업 56 · 59 · 60 · 63 · 64줄 규칙, 종류(kind)는 서버(kinds.ts)가 매긴 그대로.
  */
 import type { AuditEventPage, AuditListItem } from '@neodb/api-client';
-import { DICT_PUBLISH_ACT } from '@neodb/domain';
+import { ATTR_SECURITY_AUDIT, DICT_PUBLISH_ACT, ENCRYPT_KIND_NAME, PRIVACY_KIND_NAME } from '@neodb/domain';
+
+type SecVal = NonNullable<NonNullable<AuditListItem['sec']>['after']>;
+/** 보안 감사 문구(T-P5-408 F-1688) — 한 곳에 모음. null 칸 = 도메인 값 */
+export const SEC_TEXT = { domain: '도메인 값', reset: '도메인 값으로 되돌림' } as const;
+/** 목업 model.html 1331줄 pushAudit 형식 ‘개인정보 구분 <구분> · 암호화 <암호화>[ · 법정 근거 <근거>]’ */
+export const secValText = (s: SecVal): string =>
+  `개인정보 구분 ${s.kind ? PRIVACY_KIND_NAME[s.kind] : SEC_TEXT.domain} · 암호화 ${s.enc ? ENCRYPT_KIND_NAME[s.enc] : SEC_TEXT.domain}${s.basis ? ` · 법정 근거 ${s.basis}` : ''}`;
+/**
+ * 보안 속성 직접 지정 · 도메인으로 되돌림 행의 내용(BH-model-557 · 558) — 직접 지정 = 새 값, 되돌림 = ‘도메인 값으로 되돌림 (이전: …)’
+ * (되돌림의 이전 값은 조정자 답 안 A — 목업 보강은 followup). 보안 행이 아니거나 sec가 없으면 null
+ */
+export function secContent(i: AuditListItem): string | null {
+  if (!i.sec || (i.act !== ATTR_SECURITY_AUDIT.set && i.act !== ATTR_SECURITY_AUDIT.reset)) return null;
+  if (i.sec.after) return secValText(i.sec.after);
+  return i.sec.before ? `${SEC_TEXT.reset} (이전: ${secValText(i.sec.before)})` : SEC_TEXT.reset;
+}
 
 export interface AuditRowView {
   id: string;
@@ -59,7 +75,7 @@ export function toRow(i: AuditListItem): AuditRowView {
     badge: badgeOf(i),
     // 결재 문서 번호만 결재함 링크(목업 50줄)
     target: { text: i.target, href: i.target.startsWith('REQ-') ? docHref(i.target) : null, title: null, code: null },
-    content: i.changed.join(' · ') || '—',
+    content: secContent(i) ?? (i.changed.join(' · ') || '—'),
     tail: null,
     why: i.why,
     ip: i.ip || '—',

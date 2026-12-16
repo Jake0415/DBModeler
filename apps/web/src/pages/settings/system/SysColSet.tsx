@@ -1,6 +1,6 @@
 /**
  * 시스템 컬럼 세트 편집(T-P5-406 · PH-R05 · BH-settings-051 · 159 ~ 161) — 목업 settings.html 112 ~ 117 · 398 ~ 416줄.
- * - 행 빼기(×) = systemLifeRemoveColumn(If-Match rev) 바로 저장 → 토스트(domain syscolSavedText) + [되돌리기](같은 용어 다시 추가) · 포커스 [용어로 추가]
+ * - 행 빼기(×) = systemLifeRemoveColumn(If-Match rev) 바로 저장 → 토스트(domain syscolSavedText) + [되돌리기](systemLifeRestoreColumn — 원래 위치 · 원래 값, F-1690) · 포커스 [용어로 추가]
  * - [용어로 추가] → 창(찾기 · 사용 중 표준 용어 30개 · ‘이미 있음’ · 필수 체크) → systemLifeAddColumn 바로 저장 → 토스트
  * 권한: 설정 화면 자체가 settings(Admin) 전용 — 서버가 다시 검사(403은 sysFailure 문구).
  */
@@ -38,7 +38,11 @@ export function useSysColWrite() {
     if (!done(r)) return null;
     return r.data.cols.find((c) => c.termId === termId) ?? null;
   };
-  /** 빼기 + [되돌리기](같은 용어 · 필수로 다시 더함 — 옛 기본 줄(termId 없음)은 같은 이름의 사용 중 용어를 찾아 더한다) */
+  /**
+   * 빼기 + [되돌리기](F-1690 · BH-settings-161) — systemLifeRestoreColumn(If-Match rev · 본문 없음): 서버가 빼기 감사 기록에서 원래 위치 · 원래 값
+   * (옛 기본 줄 termId 없음 포함)을 읽어 되살린다(목업 settings.html 404줄 M.splice(at, 0, r)). 실패는 빼기 · 추가와 같게(이유 토스트 · 409는 다시 읽음),
+   * 404(되살릴 기록 없음)도 지금 세트를 다시 읽는다
+   */
   const remove = async (c: Col) => {
     const r = await api.call('systemLifeRemoveColumn', { path: { name: c.name }, headers: { 'If-Match': String(rev()) } });
     if (!done(r)) return;
@@ -48,13 +52,8 @@ export function useSysColWrite() {
         label: '되돌리기',
         fn: () =>
           void (async () => {
-            let termId = c.termId ?? null;
-            if (!termId) {
-              const q = await api.call('systemLifeListColumnCandidates', { query: { q: c.name } });
-              termId = q.ok ? (q.data.items.find((x) => x.name === c.name && x.term === c.term)?.termId ?? null) : null;
-            }
-            if (!termId) return toast('되돌리지 못했습니다 — [용어로 추가]에서 다시 고르세요', 'danger');
-            await add(termId, c.req);
+            const b = await api.call('systemLifeRestoreColumn', { path: { name: c.name }, headers: { 'If-Match': String(rev()) } });
+            if (!done(b) && b.status === 404) void qc.invalidateQueries({ queryKey: sysColumnsKey(), exact: true });
           })(),
       },
     ]);
