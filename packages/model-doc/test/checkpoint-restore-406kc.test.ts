@@ -156,6 +156,30 @@ describe('[ARCH-13.1][W-5] checkpointPick — 종속 규칙 고정점(목업 231
     expect(checkpointPick(rows, ['E:zz']).dropped).toEqual(['E:zz']);
   });
 
+  it('[ARCH-13.1][W-5] 시점 뒤 생긴 보기(지운 항목으로)는 그 보기에 놓인 새 엔터티(지운 항목으로)에 딸린다 — 엔터티를 남기면 보기 · 그 위치도 남는다(목업 UX3-01 · T-P6-R04)', () => {
+    // 가져오기처럼: 시점에는 보기가 없고, 뒤에 새 엔터티와 그것을 놓은 보기가 생긴다(기존 엔터티도 함께 놓임)
+    const doc = createDoc(META);
+    addEntity(doc, { id: 'e-old', name: '직급', phys: 'GRD' });
+    const cp = toSnapshot(doc);
+    addEntity(doc, { id: 'e-new', name: '사원', phys: 'EMP' });
+    addView(doc, { id: 'v-all', name: '전체', pos: [{ entity: 'e-old', x: 10, y: 10 }, { entity: 'e-new', x: 300, y: 40 }] });
+    entitiesMap(doc).get('e-old')!.set('name', '직급2');
+    const rows = checkpointDiff(cp, doc);
+    expect(row(rows, 'V:v-all')).toMatchObject({ op: 'del', of: ['E:e-new'], need: ['E:e-new'] });
+    // 기본 선택에서 새 엔터티만 빼고 종속 규칙으로 맞추면(화면이 체크할 때마다 · 서버가 적용 직전) 보기 행도 빠진다
+    const fx = checkpointPick(rows, defaultPick(rows).filter((k) => k !== 'E:e-new'));
+    expect(fx.keys).toEqual(['E:e-old']);
+    expect(fx.dropped).toEqual(['V:v-all']);
+    expect(fx.notes['V:v-all']).toBe('‘사원’을(를) 고르지 않아 함께 남김');
+    // 적용 — 남긴 엔터티의 보기 위치가 그대로 남는다
+    apply(doc, cp, fx.keys);
+    const v = viewsMap(doc).get('v-all')!;
+    expect(v.get('del')).toBeFalsy();
+    expect((v.get('pos') as Y.Map<unknown>).get('e-new')).toEqual({ x: 300, y: 40 });
+    expect(liveItems(doc).views.find((x) => x.id === 'v-all')?.pos).toEqual(expect.arrayContaining([{ entity: 'e-new', x: 300, y: 40 }]));
+    expect(entitiesMap(doc).get('e-old')!.get('name')).toBe('직급');
+  });
+
   it('[W-5] defaultPick — 남이 바꾼 항목 · 그 항목에 딸린 행 · W: 행은 기본 해제', () => {
     const doc = base();
     const cp = toSnapshot(doc);

@@ -282,6 +282,10 @@ export function checkpointDiff(cp: Snapshot | LiveItems, doc: Y.Doc, opt: Checkp
       if (v) { add(r, 'of', v.key); if (v.op === 'revive') add(r, 'need', v.key); }
       if (e) { add(r, 'of', e.key); if (e.op === 'revive') add(r, 'need', e.key); }
     }
+    // 그 시점 뒤 생긴 보기(지운 항목으로)는 그 보기에 놓인 새 엔터티(지운 항목으로)가 남는 동안 남는다 — 엔터티를 남기면 보기 · 그 위치도 남음(목업 UX3-01 · T-P6-R04)
+    if (r.kind === 'view' && r.op === 'del') {
+      for (const pp of S.view.get(p.a)?.pos ?? []) { const e = eRow(pp.entity); if (e && e.op === 'del') { add(r, 'of', e.key); add(r, 'need', e.key); } }
+    }
   }
   // 항목 키 · 엔터티를 지운 항목으로 보낼 때 함께 바뀌는 관계(deleteEntity — 같은 grp)
   const liveRelsOf = (eid: string): string[] => [...S.rel.values()].filter((x) => x.from === eid || x.to === eid).map((x) => x.id).sort();

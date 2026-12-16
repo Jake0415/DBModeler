@@ -9,7 +9,7 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import * as Y from 'yjs';
 import { COLLAB_RPC_PREFIX, defaultCheckPolicy } from '@neodb/domain';
 import {
-  SCHEMA_VER, addEntity, addRelation, batchPath, batchRequestKey, checkpointDiff, checkpointStats, createDoc, defaultPick, deleteEntity, docName, entitiesMap, relationsMap, liveItems, toSnapshot,
+  SCHEMA_VER, addEntity, addRelation, batchPath, batchRequestKey, checkpointDiff, checkpointPick, checkpointStats, createDoc, defaultPick, deleteEntity, docName, entitiesMap, relationsMap, liveItems, toSnapshot,
   parseNotice, type BatchRequest, type CheckpointRestorePayload, type Snapshot,
 } from '@neodb/model-doc';
 import { checkpointRestoreRequestKey, submissionOf } from '@neodb/rules';
@@ -111,8 +111,18 @@ describe('통합: 작업본 시점으로 되돌리기(T-P2-406kc)', () => {
     const rows = checkpointDiff(cp, a.doc);
     // 가져온 EMP_M은 남기고(고르지 않음) 직급 이름 · 뒤에 그린 엔터티만 되돌린다
     const empKey = rows.find((r) => r.name.startsWith('사원'))!.key;
-    const keys = defaultPick(rows).filter((k) => k !== empKey);
+    // 가져오기가 만든 보기(전체 · 물리 — EMP를 놓음)는 EMP에 딸린다(목업 UX3-01): EMP를 빼고 종속 규칙으로 맞추면(화면이 체크할 때마다) 보기 행도 빠진다(T-P6-R04)
+    const viewKeys = rows.filter((r) => r.kind === 'view').map((r) => r.key).sort();
+    expect(viewKeys).toEqual(['V:all', 'V:phys']);
+    for (const vk of viewKeys) expect(rows.find((r) => r.key === vk)).toMatchObject({ op: 'del', of: [empKey], need: [empKey] });
+    const fx = checkpointPick(rows, defaultPick(rows).filter((k) => k !== empKey));
+    expect(fx.dropped).toEqual(viewKeys);
+    const keys = fx.keys;
     expect(keys.sort()).toEqual([`E:grd-${areaId}`, `E:post-${areaId}`]);
+    const empId = empKey.slice(2);
+    const empPos = (d: Y.Doc) => Object.fromEntries(liveItems(d).views.map((v) => [v.id, v.pos.find((p) => p.entity === empId) ?? null]));
+    const empPos0 = empPos(a.doc);
+    expect(empPos0).toEqual({ all: expect.objectContaining({ entity: empId }), phys: expect.objectContaining({ entity: empId }) });
     const base = await lastSeq(areaId);
     const audits0 = await count('audit.events', `act = '작업본 되돌리기'`, []);
     const req = await restoreReq(areaId, { source: cpSource(cpSeq), mode: 'pick', keys, label: '작업본 되돌리기 전' }, { baseSeq: base });
@@ -126,6 +136,7 @@ describe('통합: 작업본 시점으로 되돌리기(T-P2-406kc)', () => {
       await waitFor(() => entitiesMap(c.doc).get(`grd-${areaId}`)?.get('name') === '직급', 10_000, '되돌린 이름 방송');
       expect(entitiesMap(c.doc).get(`post-${areaId}`)!.get('del')).toEqual({ at: expect.any(String), by: 'mod', grp: cb });
       expect(liveItems(c.doc).entities.some((e) => e.phys === imp.phys)).toBe(true);     // 고르지 않은 항목은 그대로
+      expect(empPos(c.doc)).toEqual(empPos0);                                              // 남긴 엔터티의 보기 위치도 그대로(T-P6-R04)
     }
     expect(await lastSeq(areaId)).toBe(base + 1);
     const [cpr] = await w.sql<{ seq: string; label: string; by: string; stats: unknown }>(`select seq, label, by, stats from model.ydoc_checkpoints where area_id = $1 and kind = 'before_restore'`, [areaId]);
