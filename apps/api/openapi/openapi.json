@@ -2806,6 +2806,121 @@
             ],
             "type": "string"
           },
+          "sec": {
+            "description": "보안 속성 직접 지정 · 도메인으로 되돌림 행이면 이전 → 새 보안 값(null = 도메인 상속), 그 밖의 행은 null — 다른 행의 전후 값은 싣지 않는다",
+            "properties": {
+              "after": {
+                "description": "보안 직접 지정 값 — null이면 도메인 상속",
+                "properties": {
+                  "basis": {
+                    "description": "법정 근거",
+                    "type": [
+                      "string",
+                      "null"
+                    ]
+                  },
+                  "enc": {
+                    "description": "암호화(two 양방향 · one 일방향) — null이면 도메인 값",
+                    "enum": [
+                      "two",
+                      "one",
+                      null
+                    ],
+                    "type": [
+                      "string",
+                      "null"
+                    ]
+                  },
+                  "kind": {
+                    "description": "개인정보 구분 — null이면 도메인 값",
+                    "enum": [
+                      "general",
+                      "unique",
+                      "sensitive",
+                      null
+                    ],
+                    "type": [
+                      "string",
+                      "null"
+                    ]
+                  },
+                  "why": {
+                    "description": "사유",
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "kind",
+                  "enc",
+                  "basis",
+                  "why"
+                ],
+                "type": [
+                  "object",
+                  "null"
+                ]
+              },
+              "before": {
+                "description": "보안 직접 지정 값 — null이면 도메인 상속",
+                "properties": {
+                  "basis": {
+                    "description": "법정 근거",
+                    "type": [
+                      "string",
+                      "null"
+                    ]
+                  },
+                  "enc": {
+                    "description": "암호화(two 양방향 · one 일방향) — null이면 도메인 값",
+                    "enum": [
+                      "two",
+                      "one",
+                      null
+                    ],
+                    "type": [
+                      "string",
+                      "null"
+                    ]
+                  },
+                  "kind": {
+                    "description": "개인정보 구분 — null이면 도메인 값",
+                    "enum": [
+                      "general",
+                      "unique",
+                      "sensitive",
+                      null
+                    ],
+                    "type": [
+                      "string",
+                      "null"
+                    ]
+                  },
+                  "why": {
+                    "description": "사유",
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "kind",
+                  "enc",
+                  "basis",
+                  "why"
+                ],
+                "type": [
+                  "object",
+                  "null"
+                ]
+              }
+            },
+            "required": [
+              "before",
+              "after"
+            ],
+            "type": [
+              "object",
+              "null"
+            ]
+          },
           "sysCode": {
             "type": [
               "string",
@@ -17400,7 +17515,7 @@
         "description": "@neodb/domain LibraryEntry",
         "properties": {
           "areaId": {
-            "description": "원본 영역 id — 공통 묶음이면 COMMON_GROUP_AREA(_common)",
+            "description": "원본 영역 id — 공통 묶음이면 COMMON_GROUP_AREA(_common). 서버는 공통 묶음 행을 싣지 않는다(D-173 — 호환을 위해 남긴 값)",
             "type": "string"
           },
           "areaName": {
@@ -18377,6 +18492,10 @@
             "items": {
               "additionalProperties": false,
               "properties": {
+                "active": {
+                  "description": "준수율 · 표준 판정이 쓰는 용어인가 — 공표된 판(ver > 0) · 사용 중(rules entityTermActive, stdJudge entityTerms와 같은 판정, T-P5-407). 사용 중지(retired)는 목록에 남고 false — 모델 화면 · 산출물 부록은 false를 ‘연결 끊김’으로 센다",
+                  "type": "boolean"
+                },
                 "id": {
                   "type": "string"
                 },
@@ -18386,7 +18505,8 @@
               },
               "required": [
                 "id",
-                "phys"
+                "phys",
+                "active"
               ],
               "type": "object"
             },
@@ -77957,6 +78077,271 @@
           "VALIDATION_REQUIRED_INPUT",
           "VALIDATION_FORMAT",
           "VALIDATION_MALFORMED",
+          "CONFLICT_STALE_REVISION",
+          "SERVER_INTERNAL",
+          "SERVER_AUDIT_FAILED"
+        ],
+        "x-perm": "settings"
+      }
+    },
+    "/api/v1/system-columns/cols/{name}/restore": {
+      "post": {
+        "description": "권한: settings(가드 + 실행 직전 재검사). 토스트 [되돌리기] — 본문 없음: 서버가 그 컬럼명의 가장 최근 ‘설정 변경 — 시스템 컬럼 빼기’ 감사 기록에서 원래 값(옛 기본 줄은 termId null 그대로) · 원래 위치를 읽어 그 자리에 되살린다(지금 세트가 짧으면 끝 — 화면이 값을 보내지 않아 사전 용어 규칙을 우회하지 못함). 판정 순서(F-1658과 같음 — 무변경이 먼저): 같은 컬럼명이 이미 있으면 If-Match와 상관없이 200 지금 세트, 빼기 기록이 없으면 404 NOT_FOUND, 되살릴 것이 있을 때만 If-Match를 보고 다르면 409 CONFLICT_STALE_REVISION, 규칙에 어긋나면 400 field cols. 감사 ‘설정 변경 — 시스템 컬럼 빼기 되돌림’(같은 트랜잭션, T-P5-407).",
+        "operationId": "systemLifeRestoreColumn",
+        "parameters": [
+          {
+            "description": "시스템 컬럼명(대소문자 무시)",
+            "in": "path",
+            "name": "name",
+            "required": true,
+            "schema": {
+              "maxLength": 30,
+              "minLength": 1,
+              "type": "string"
+            }
+          },
+          {
+            "description": "읽을 때 받은 rev(SystemAdmin.system.rev · SystemColumns.rev) — 다르면 409 CONFLICT_STALE_REVISION",
+            "in": "header",
+            "name": "If-Match",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "$ref": "#/components/parameters/ActorId"
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SystemColumnsW2"
+                }
+              }
+            },
+            "description": "되살림(이미 있으면 지금 값)",
+            "headers": {
+              "ETag": {
+                "description": "현재 rev — 다음 수정 요청의 If-Match",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "examples": {
+                  "VALIDATION_FORMAT": {
+                    "value": {
+                      "code": "VALIDATION_FORMAT",
+                      "message": "저장하지 않았습니다. {label} 형식이 맞지 않습니다. 고친 뒤 다시 저장하세요"
+                    }
+                  },
+                  "VALIDATION_MALFORMED": {
+                    "value": {
+                      "code": "VALIDATION_MALFORMED",
+                      "message": "요청을 처리하지 않았습니다. 요청 내용이 올바르지 않습니다. 새로고침한 뒤 다시 시도하세요"
+                    }
+                  },
+                  "VALIDATION_REQUIRED_INPUT": {
+                    "value": {
+                      "code": "VALIDATION_REQUIRED_INPUT",
+                      "message": "{label}을(를) 입력하세요"
+                    }
+                  }
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            },
+            "description": "오류 — VALIDATION_REQUIRED_INPUT · VALIDATION_FORMAT · VALIDATION_MALFORMED"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "examples": {
+                  "AUTH_REQUIRED": {
+                    "value": {
+                      "code": "AUTH_REQUIRED",
+                      "message": "요청을 처리하지 않았습니다. 로그인이 필요합니다. 로그인한 뒤 다시 시도하세요"
+                    }
+                  },
+                  "SESSION_EXPIRED": {
+                    "value": {
+                      "code": "SESSION_EXPIRED",
+                      "message": "요청을 처리하지 않았습니다. 세션이 만료됐습니다. 다시 로그인하세요"
+                    }
+                  },
+                  "SESSION_REVOKED": {
+                    "value": {
+                      "code": "SESSION_REVOKED",
+                      "message": "요청을 처리하지 않았습니다. 이 기기의 세션이 로그아웃됐습니다. 다시 로그인하세요"
+                    }
+                  }
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            },
+            "description": "오류 — AUTH_REQUIRED · SESSION_EXPIRED · SESSION_REVOKED"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "examples": {
+                  "FORBIDDEN": {
+                    "value": {
+                      "code": "FORBIDDEN",
+                      "message": "{roles}만 {action}할 수 있습니다"
+                    }
+                  },
+                  "FORBIDDEN_STALE_PERMISSION": {
+                    "value": {
+                      "code": "FORBIDDEN_STALE_PERMISSION",
+                      "message": "권한이 바뀌었습니다 — 새로고침한 뒤 다시 하세요"
+                    }
+                  },
+                  "SESSION_ORIGIN_MISMATCH": {
+                    "value": {
+                      "code": "SESSION_ORIGIN_MISMATCH",
+                      "message": "요청을 처리하지 않았습니다. 다른 출처에서 온 요청입니다. NeoDB 화면에서 다시 시도하세요"
+                    }
+                  },
+                  "SESSION_PASSWORD_CHANGE_REQUIRED": {
+                    "value": {
+                      "code": "SESSION_PASSWORD_CHANGE_REQUIRED",
+                      "message": "요청을 처리하지 않았습니다. 임시 비밀번호로 로그인했습니다. 새 비밀번호를 먼저 정하세요"
+                    }
+                  },
+                  "SESSION_PASSWORD_EXPIRED": {
+                    "value": {
+                      "code": "SESSION_PASSWORD_EXPIRED",
+                      "message": "요청을 처리하지 않았습니다. 비밀번호를 바꾼 지 {days}일이 지났습니다. 새 비밀번호를 먼저 정하세요"
+                    }
+                  }
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            },
+            "description": "오류 — SESSION_PASSWORD_CHANGE_REQUIRED · SESSION_PASSWORD_EXPIRED · SESSION_ORIGIN_MISMATCH · FORBIDDEN · FORBIDDEN_STALE_PERMISSION"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "examples": {
+                  "NOT_FOUND": {
+                    "value": {
+                      "code": "NOT_FOUND",
+                      "message": "요청을 처리하지 않았습니다. 찾는 대상이 없습니다 — 삭제됐거나 다른 곳으로 옮겨졌을 수 있습니다. 목록을 새로고침하거나 홈에서 다시 시작하세요"
+                    }
+                  }
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            },
+            "description": "오류 — NOT_FOUND"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "examples": {
+                  "CONFLICT_STALE_REVISION": {
+                    "value": {
+                      "code": "CONFLICT_STALE_REVISION",
+                      "message": "저장하지 않았습니다. 그사이 다른 사람이 먼저 바꿨습니다. 최신 상태를 다시 불러온 뒤 고치세요"
+                    }
+                  },
+                  "SESSION_ACTOR_MISMATCH": {
+                    "value": {
+                      "code": "SESSION_ACTOR_MISMATCH",
+                      "detail": {
+                        "reason": "mismatch"
+                      },
+                      "message": "요청을 처리하지 않았습니다. 이 화면을 연 뒤 로그인한 계정이 바뀌었습니다. 화면을 새로 고친 뒤 다시 하세요"
+                    }
+                  }
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            },
+            "description": "오류 — SESSION_ACTOR_MISMATCH · CONFLICT_STALE_REVISION"
+          },
+          "413": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            },
+            "description": "오류 — VALIDATION_MALFORMED"
+          },
+          "415": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            },
+            "description": "오류 — VALIDATION_MALFORMED"
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "examples": {
+                  "SERVER_AUDIT_FAILED": {
+                    "value": {
+                      "code": "SERVER_AUDIT_FAILED",
+                      "message": "감사 로그를 남기지 못했습니다 — {verb}지 않았습니다(원래대로 되돌렸습니다)"
+                    }
+                  },
+                  "SERVER_INTERNAL": {
+                    "value": {
+                      "code": "SERVER_INTERNAL",
+                      "message": "요청을 처리하지 못했습니다. 일시적인 오류입니다. 잠시 후 다시 시도하세요"
+                    }
+                  }
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            },
+            "description": "오류 — SERVER_INTERNAL · SERVER_AUDIT_FAILED"
+          }
+        },
+        "summary": "시스템 컬럼 빼기 되돌리기 — 원래 위치 · 원래 값으로 되살림 · 바로 저장 · 감사(BH-settings-161)",
+        "tags": [
+          "catalog"
+        ],
+        "x-errors": [
+          "AUTH_REQUIRED",
+          "SESSION_EXPIRED",
+          "SESSION_REVOKED",
+          "SESSION_PASSWORD_CHANGE_REQUIRED",
+          "SESSION_PASSWORD_EXPIRED",
+          "SESSION_ORIGIN_MISMATCH",
+          "SESSION_ACTOR_MISMATCH",
+          "FORBIDDEN",
+          "FORBIDDEN_STALE_PERMISSION",
+          "VALIDATION_REQUIRED_INPUT",
+          "VALIDATION_FORMAT",
+          "VALIDATION_MALFORMED",
+          "NOT_FOUND",
           "CONFLICT_STALE_REVISION",
           "SERVER_INTERNAL",
           "SERVER_AUDIT_FAILED"

@@ -1040,6 +1040,53 @@ export type AuditListItem = {
         itemKindName: string | null;
     } | null;
     result: 'ok' | 'denied' | 'failed';
+    /**
+     * 보안 속성 직접 지정 · 도메인으로 되돌림 행이면 이전 → 새 보안 값(null = 도메인 상속), 그 밖의 행은 null — 다른 행의 전후 값은 싣지 않는다
+     */
+    sec?: {
+        /**
+         * 보안 직접 지정 값 — null이면 도메인 상속
+         */
+        after: {
+            /**
+             * 법정 근거
+             */
+            basis: string | null;
+            /**
+             * 암호화(two 양방향 · one 일방향) — null이면 도메인 값
+             */
+            enc: 'two' | 'one' | null;
+            /**
+             * 개인정보 구분 — null이면 도메인 값
+             */
+            kind: 'general' | 'unique' | 'sensitive' | null;
+            /**
+             * 사유
+             */
+            why: string;
+        } | null;
+        /**
+         * 보안 직접 지정 값 — null이면 도메인 상속
+         */
+        before: {
+            /**
+             * 법정 근거
+             */
+            basis: string | null;
+            /**
+             * 암호화(two 양방향 · one 일방향) — null이면 도메인 값
+             */
+            enc: 'two' | 'one' | null;
+            /**
+             * 개인정보 구분 — null이면 도메인 값
+             */
+            kind: 'general' | 'unique' | 'sensitive' | null;
+            /**
+             * 사유
+             */
+            why: string;
+        } | null;
+    } | null;
     sysCode: string | null;
     target: string;
     /**
@@ -6164,7 +6211,7 @@ export type JudgeRebuildRequest = {
  */
 export type LibraryEntry = {
     /**
-     * 원본 영역 id — 공통 묶음이면 COMMON_GROUP_AREA(_common)
+     * 원본 영역 id — 공통 묶음이면 COMMON_GROUP_AREA(_common). 서버는 공통 묶음 행을 싣지 않는다(D-173 — 호환을 위해 남긴 값)
      */
     areaId: string;
     areaName: string;
@@ -6533,6 +6580,10 @@ export type ModelDictLinks = {
      */
     dictGen: number;
     entityTerms: Array<{
+        /**
+         * 준수율 · 표준 판정이 쓰는 용어인가 — 공표된 판(ver > 0) · 사용 중(rules entityTermActive, stdJudge entityTerms와 같은 판정, T-P5-407). 사용 중지(retired)는 목록에 남고 false — 모델 화면 · 산출물 부록은 false를 ‘연결 끊김’으로 센다
+         */
+        active: boolean;
         id: string;
         phys: string;
     }>;
@@ -22290,6 +22341,74 @@ export type SystemLifeRemoveColumnResponses = {
 };
 
 export type SystemLifeRemoveColumnResponse = SystemLifeRemoveColumnResponses[keyof SystemLifeRemoveColumnResponses];
+
+export type SystemLifeRestoreColumnData = {
+    body?: never;
+    headers: {
+        /**
+         * 읽을 때 받은 rev(SystemAdmin.system.rev · SystemColumns.rev) — 다르면 409 CONFLICT_STALE_REVISION
+         */
+        'If-Match': string;
+        /**
+         * 행위자 확인(F-721 · D-077 · @neodb/domain ACTOR_HEADER) — 화면이 알고 있는 계정 id(/auth/me의 id). 공용 클라이언트가 쓰기 요청에 붙인다. 세션 계정과 다르거나 없으면 쓰기 전에 409 SESSION_ACTOR_MISMATCH(detail.reason = mismatch · missing). 설정으로 끄지 않는다
+         */
+        'X-NeoDB-Actor': string;
+    };
+    path: {
+        /**
+         * 시스템 컬럼명(대소문자 무시)
+         */
+        name: string;
+    };
+    query?: never;
+    url: '/api/v1/system-columns/cols/{name}/restore';
+};
+
+export type SystemLifeRestoreColumnErrors = {
+    /**
+     * 오류 — VALIDATION_REQUIRED_INPUT · VALIDATION_FORMAT · VALIDATION_MALFORMED
+     */
+    400: ApiError;
+    /**
+     * 오류 — AUTH_REQUIRED · SESSION_EXPIRED · SESSION_REVOKED
+     */
+    401: ApiError;
+    /**
+     * 오류 — SESSION_PASSWORD_CHANGE_REQUIRED · SESSION_PASSWORD_EXPIRED · SESSION_ORIGIN_MISMATCH · FORBIDDEN · FORBIDDEN_STALE_PERMISSION
+     */
+    403: ApiError;
+    /**
+     * 오류 — NOT_FOUND
+     */
+    404: ApiError;
+    /**
+     * 오류 — SESSION_ACTOR_MISMATCH · CONFLICT_STALE_REVISION
+     */
+    409: ApiError;
+    /**
+     * 오류 — VALIDATION_MALFORMED
+     */
+    413: ApiError;
+    /**
+     * 오류 — VALIDATION_MALFORMED
+     */
+    415: ApiError;
+    /**
+     * 오류 — SERVER_INTERNAL · SERVER_AUDIT_FAILED
+     */
+    500: ApiError;
+};
+
+export type SystemLifeRestoreColumnError = SystemLifeRestoreColumnErrors[keyof SystemLifeRestoreColumnErrors];
+
+export type SystemLifeRestoreColumnResponses = {
+    /**
+     * 되살림(이미 있으면 지금 값)
+     */
+    200: SystemColumnsW2;
+};
+
+export type SystemLifeRestoreColumnResponse = SystemLifeRestoreColumnResponses[keyof SystemLifeRestoreColumnResponses];
 
 export type CatalogListSystemsData = {
     body?: never;
