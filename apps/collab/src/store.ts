@@ -126,6 +126,15 @@ export class Store {
     }
   }
 
+  /**
+   * D-175 새 참조 사본의 같은 시스템 판정 근거 — 원본 영역 id(uuid 형식만 — DocCtl이 거름) → 시스템. 지운 · 없는 영역은 빠진다(판정에서 거부).
+   * 키는 소문자(uuid 칸은 소문자로 돌아온다). 본문 · 권한은 읽지 않는다 — 시스템 코드만.
+   */
+  async areaSystems(ids: readonly string[]): Promise<Map<string, string>> {
+    const r = await this.pool.query(`select id, system_code from catalog.areas where id = any($1::uuid[]) and deleted_at is null`, [[...ids]]);
+    return new Map((r.rows as { id: string; system_code: string }[]).map((a) => [a.id.toLowerCase(), a.system_code]));
+  }
+
   /** 만료된 고정(state edit · freeze_expires_at < now()) — 정리 후보 */
   async expiredFreezes(): Promise<ExpiredFreeze[]> {
     const r = await this.pool.query(

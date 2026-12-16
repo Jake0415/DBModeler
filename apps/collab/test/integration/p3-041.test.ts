@@ -53,8 +53,13 @@ describe('통합: 참조 사본을 원본 새 판으로 갱신(T-P3-041)', () =>
     const area = await w.newArea('HR', `사본${++n}`);
     const c = await open(area, who, tok);
     const s = sourceOf(srcArea, 1);
+    // D-175: 새 참조 사본은 같은 시스템 원본만 받는다 — 다른 시스템(FIN) 원본의 사본은 D-175 전 옛 자료로 만든다(원본 영역을 잠시 HR로 두고 넣은 뒤 되돌림).
+    // 원본 새 판 갱신의 열람 판정(canView)은 그 옛 사본에 그대로 걸린다
+    const sys = (await w.sql<{ system_code: string }>(`select system_code from catalog.areas where id = $1`, [srcArea]))[0]!.system_code;
+    if (sys !== 'HR') await w.sql(`update catalog.areas set system_code = 'HR' where id = $1`, [srcArea]);
     addEntity(c.doc, { id: 'e-ref', name: s.entity.name, phys: 'TB_CD', ref: { area: srcArea, id: 'e-src', ver: 1 }, attrs: [{ ...attr(10), id: 'c1' }] });
     await waitFor(() => c.lastAckSeq >= 1, 10_000, '첫 저장');
+    if (sys !== 'HR') await w.sql(`update catalog.areas set system_code = $2 where id = $1`, [srcArea, sys]);
     return { area, c, ctl: srv.ctls.get(docName(area, 1))! };
   }
   const refresh = (c: TestClient, s: RefSource) => { expect(refreshRefCopy(c.doc, 'e-ref', s, { by: 'mod' }).ok).toBe(true); };

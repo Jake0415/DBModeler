@@ -137,13 +137,15 @@ describe('[ERD-06] 참조 가져오기 — 새 참조 사본은 서버가 읽은
   it('[ERD-06] 근거 없으면 거부 + 읽을 원본(wants) · 같은 원본이면 받음 · 내용이 다르면 거부', () => {
     expect(cfg.checkNewRefs).toBe(false); // 기본 끔 — 옛 계약(새 참조 사본 더하기는 고침이 아님)
     const off = ctlOf(tgtDoc(), TGT);
-    expect(off.ctl.trial(off.update((c) => { importRefCopies(c, [{ source: SRC_CUST, x: 1, y: 2 }]); }))).toMatchObject({ ok: true });
+    // D-175: 꺼져 있어도 같은 시스템 판정은 한다 — 원본 영역의 시스템(areaSystems)이 같으면 원본 대조 없이 받음
+    expect(off.ctl.trial(off.update((c) => { importRefCopies(c, [{ source: SRC_CUST, x: 1, y: 2 }]); }), undefined, new Map([[SRC, 'HR']]))).toMatchObject({ ok: true });
     const { ctl, update } = ctlOf(tgtDoc(), TGT, cfgNewRefs);
     const u = update((c) => { expect(importRefCopies(c, [{ source: SRC_CUST, x: 1, y: 2 }]).ok).toBe(true); });
-    expect(ctl.trial(u)).toMatchObject({ ok: false, reason: 'ref-modified', wants: [{ area: SRC, id: 'e-cust', ver: 2 }] });
-    expect(ctl.trial(u, [{ ...SRC_CUST, entity: { ...SRC_CUST.entity, name: '다름' } }])).toMatchObject({ ok: false, reason: 'ref-modified' });
-    expect(ctl.trial(u, [])).toMatchObject({ ok: false, reason: 'ref-modified' });
-    expect(ctl.trial(u, [SRC_CUST])).toMatchObject({ ok: true, changed: true });
+    const hr = new Map([[SRC, 'HR']]);
+    expect(ctl.trial(u, undefined, hr)).toMatchObject({ ok: false, reason: 'ref-modified', wants: [{ area: SRC, id: 'e-cust', ver: 2 }] });
+    expect(ctl.trial(u, [{ ...SRC_CUST, entity: { ...SRC_CUST.entity, name: '다름' } }], hr)).toMatchObject({ ok: false, reason: 'ref-modified' });
+    expect(ctl.trial(u, [], hr)).toMatchObject({ ok: false, reason: 'ref-modified' });
+    expect(ctl.trial(u, [SRC_CUST], hr)).toMatchObject({ ok: true, changed: true });
   });
 
   it('[ERD-06] refWants — 새 참조 사본의 원본을 고르고, 판 · 영역 형식이 틀리거나 다른 문제가 섞이면 읽지 않는다', () => {

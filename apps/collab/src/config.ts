@@ -64,6 +64,7 @@ export interface CollabConfig {
   /**
    * 새 참조 사본(참조 가져오기 — T-P5-103) 쓰기 검증 — 켜면 사용자가 넣은 새 참조 사본은 서버가 읽은 원본 확정본과 같을 때만 받는다(validate newRefs).
    * 기본 끔: 옛 계약(‘새 참조 사본 더하기는 고침이 아니다’)과 그 시험(collab.server)을 지킨다 — 켤지는 조정자 결정(COLLAB_CHECK_NEW_REFS=1).
+   * D-175: 원본 시스템 = 문서 시스템 판정은 권한 규칙이라 이 설정과 상관없이 늘 한다(DocCtl.trial areaSystems) — 이 설정은 원본 확정본 내용 대조만.
    */
   checkNewRefs: boolean;
   /** 메모리 고정 수명(T-P2-602c · D-040 ①) — API가 고정 칸을 쓰지 못하면 이만큼 뒤 스스로 푼다. 기본 = MODEL_FREEZE_TTL_SEC(60 ~ 3600초, 기본 600) */
