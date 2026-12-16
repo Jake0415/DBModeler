@@ -267,14 +267,21 @@ test.describe('모델 화면 · 엔터티 패널', () => {
     const sal = grid.getByRole('row', { name: /급여금액/ });
     await expect(sal.locator('.dot-i')).toHaveAttribute('title', /.+/);
     await sal.click();
-    // 목업 agDetail: 도메인 고르기(#ag-dom — ‘표준 도메인’ 묶음) · 기본값(#ag-def)
-    const dom = p.locator('#ag-dom');
-    await expect(dom).toBeVisible();
-    await expect(dom.locator('optgroup[label="표준 도메인"]')).toHaveCount(1);
+    // 가져온 ‘급여금액’은 사전 용어와 이름이 같아 표준(s=ok — 목업 import.html 253 stdOf, D-180) → 목업 model.html 841 lockWhy('dom'):
+    //   도메인은 고르지 못하고(#ag-dom 없음) 고정 이유가 보인다
+    await expect(p.locator('#ag-dom-why')).toContainText('표준 용어가 도메인을 정합니다 — 바꾸려면 용어를 바꾸거나 예외로 등록하세요');
+    await expect(p.locator('#ag-dom')).toHaveCount(0);
+    // 기본값(#ag-def) — 숫자 타입(N) 컬럼
     await p.locator('#ag-def').fill('abc');
     await p.locator('#ag-def').press('Tab');
     // 목업 model.html 1067 · 1091: 숫자 타입 기본값 오류는 위험 토스트(옛 .or()는 토스트 · 패널 두 요소에 걸려 strict 위반)
     await expect(p.locator('#toasts .toast').filter({ hasText: '숫자만 넣을 수 있습니다' }).last()).toBeVisible();
+    // 표준이 아닌 속성(‘기타내용’ — 사전 용어 아님 · FK 아님) → 목업 agDetail: 도메인 고르기(#ag-dom — ‘표준 도메인’ 묶음)
+    await grid.getByRole('row', { name: /기타내용/ }).click();
+    const dom = p.locator('#ag-dom');
+    await expect(dom).toBeVisible();
+    await expect(dom.locator('optgroup[label="표준 도메인"]')).toHaveCount(1);
+    await expect(p.locator('#ag-dom-why')).toHaveCount(0);
     await p.context().close();
   });
 });
@@ -295,6 +302,12 @@ test.describe('관계 · 보기 · 표 보기 · 사전 패널', () => {
     const h0 = (await child.boundingBox())!.height;
     const edges0 = await p.locator('.react-flow__edge').count();
     await p.locator('#relbtn').click();
+    // [관계]를 처음 누르면 관계 종류 메뉴(#relmenu — 목업 77 ~ 86)가 열린다. 가져오기의 FK 깊이 배치(G6F6)로 두 테이블이 위쪽 줄에 놓여
+    //   메뉴가 부모 노드를 덮는다 — 종류는 기본(식별)대로 두고 Esc로 메뉴만 닫은 뒤(관계 도구는 켠 채) 부모 → 자식을 누른다
+    await expect(p.locator('#relmenu')).toBeVisible();
+    await p.keyboard.press('Escape');
+    await expect(p.locator('#relmenu')).toBeHidden();
+    await expect(p.locator('#relbtn')).toHaveAttribute('aria-pressed', 'true');
     await clickCenter(p, node(p, '거래처'));
     await clickCenter(p, child);
     await expect(p.locator('.toast').last()).toContainText(/거래처 → 거래명세 관계 · FK 1개 추가/);

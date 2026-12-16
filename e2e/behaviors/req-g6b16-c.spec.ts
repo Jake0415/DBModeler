@@ -17,7 +17,9 @@ import { expect, request, test, type APIRequestContext, type Browser, type Page 
 import { XLSX_MIME, defXlsx, type DefRow } from '../fixtures/model-def-data';
 import { startImportWorker, stopImportWorker } from '../fixtures/import-worker';
 import { resetScenarioBeforeAll } from '../fixtures/scenario-db';
-import { stopCollab, type CollabHandle } from '../scenarios/collab-server';
+import type * as Y from 'yjs';
+import { transactAtomic } from '../../packages/model-doc/src/index';
+import { CollabClient, sidOf, stopCollab, waitUntil, type CollabHandle } from '../scenarios/collab-server';
 import { basketWords, collabEnvProblem, confirmAdminRequest, openAs, startFixedCollab, submitBasket, testPassword } from '../scenarios/support';
 
 test.use({ trace: 'off', screenshot: 'off', video: 'off', viewport: { width: 1920, height: 1080 }, acceptDownloads: true });
@@ -103,6 +105,43 @@ async function openModel(p: Page, area: string): Promise<void> {
   await p.waitForLoadState('networkidle');
 }
 const rowOf = (p: Page, ent: string, attr: string) => p.locator('#rows tr').filter({ has: p.locator(`select[aria-label="${ent}.${attr} 처리 방법"]`) });
+
+/**
+ * ‘사전에 있음’(okapply · T-HAVE) 준비 — 가져온 속성은 이름이 사전 용어와 같으면 이미 표준(s=ok — 목업 import.html 253 stdOf · D-180)이라
+ * 사전에 있음 행이 생기지 않는다. 그래서 고른 속성(names, 없으면 모두)의 표준 표시(s · term)를 공동 편집으로 지워 ‘화면에서 그려 넣은 속성’
+ * (표시 없음)과 같은 상태로 만든다 → 목업 app.js stdJudge: 분해되고 같은 이름 용어가 있으면 사전에 있음(T-HAVE). 판정이 그 행들을 사전에 있음으로 볼 때까지 기다린다.
+ */
+async function asDrawn(p: Page, area: string, names?: string[]): Promise<void> {
+  const vs = ((await (await p.request.get(`/api/v1/areas/${area}/versions`)).json()) as { items: Array<{ ver: number; state: string }> }).items;
+  const ver = vs.find((x) => x.state === 'edit')!.ver;
+  const ws = await CollabClient.open({ url: collab!.url, name: `model:${area}:${ver}`, sid: await sidOf(p.context()) });
+  const done: string[] = [];
+  try {
+    const before = ws.acked;
+    transactAtomic(ws.doc, (d) => {
+      d.getMap('entities').forEach((e) => {
+        ((e as Y.Map<unknown>).get('attrs') as Y.Map<Y.Map<unknown>> | undefined)?.forEach((a) => {
+          const n = a.get('name') as string;
+          if (names && !names.includes(n)) return;
+          a.delete('s');
+          a.delete('term');
+          done.push(n);
+        });
+      });
+    });
+    expect(done.length, '표준 표시를 지울 속성').toBeGreaterThan(0);
+    await waitUntil(() => ws.acked > before || ws.of('reject').length > 0, 20_000, '공동 편집 저장 ACK');
+    expect(ws.of('reject').map((x) => x.reason), '공동 편집 쓰기 거부 없음').toEqual([]);
+  } finally {
+    ws.destroy();
+  }
+  await expect
+    .poll(async () => {
+      const r = (await (await p.request.get(`/api/v1/areas/${area}/versions/1/std-align?limit=200`)).json()) as { head: { state: string }; items: Array<{ name: string; st: string }> };
+      return r.head.state === 'fresh' && done.every((n) => r.items.some((x) => x.name === n && x.st === 'okapply'));
+    }, { timeout: 90_000, message: `사전에 있음 판정(${done.join(', ')})` })
+    .toBe(true);
+}
 
 /** 표준 맞추기에서 ‘사전에 있음’ 행을 골라(attrs = ‘엔터티.속성’ 목록, 없으면 모두) 적용 → 모델로 돌아감 · 알림 글 */
 async function applyDictRows(p: Page, area: string, attrs?: Array<[string, string]>): Promise<string> {
@@ -201,9 +240,11 @@ function confirmedArea(browser: Browser, pre = 'G16F'): Promise<string> {
   let made = confirmedBy.get(pre);
   if (!made) {
     made = (async () => {
+      // 가져온 속성은 모두 사전 용어 이름이라 이미 표준(s=ok — D-180) — 표준 맞추기 없이 바로 확정 신청한다
       const area = await stdArea(`G16 확정 ${pre}`, pre, true);
       const p = await openAs(browser, BASE, 'tmod');
-      await applyDictRows(p, area);
+      const st = (await (await p.request.get(`/api/v1/areas/${area}/versions/1/std-align?limit=200`)).json()) as { items: Array<{ name: string; st: string }> };
+      expect(st.items.filter((x) => ['고객번호', '고객명', '등록일자', '주문번호', '주문일자'].includes(x.name)).map((x) => x.st), '확정 준비 — 속성 5개 표준').toEqual(['ok', 'ok', 'ok', 'ok', 'ok']);
       await p.context().close();
       await approveAll(await submitApi(area, `G6B16 확정본 준비 ${pre}`));
       return area;
@@ -218,6 +259,7 @@ test.describe('표준 맞추기 · 확정 신청 · 확정본 DDL · 산출물(�
     test.setTimeout(180_000);
     const cfArea = await stdArea('G16 맞추기', 'G16A');
     const p = await openAs(browser, BASE, 'tmod');
+    await asDrawn(p, cfArea);
     await p.goto(`/standardize?area=${cfArea}`);
     for (const c of ['표준', '사전에 있음', '조합 가능', '미등록 단어']) await expect(p.locator('#chips').getByRole('button', { name: new RegExp(`^${c} \\d+`) })).toBeVisible();
     // 진단 열 — 행마다 진단 코드 · 문구(목업 standardize.html 178 · 187: T-HAVE ‘사전에 있음 <용어 id>’)
@@ -255,6 +297,8 @@ test.describe('표준 맞추기 · 확정 신청 · 확정본 DDL · 산출물(�
     expect(term!.abbr).not.toBe('CUST_NUM');
     await api.dispose();
     const p = await openAs(browser, BASE, 'tmod');
+    // 가져온 속성은 이름이 용어와 같아 이미 표준(s=ok — 목업 import.html 253 stdOf · D-180) — 화면에서 그려 넣은 속성과 같게 표시를 지워 사전에 있음으로 둔다
+    await asDrawn(p, area);
     // 적용 전 기준: 세 행 모두 사전에 있음 · 물리명은 가져온 값
     type Row = { name: string; phys: string | null; st: string };
     const rows = async () => ((await (await p.request.get(`/api/v1/areas/${area}/versions/1/std-align?limit=200`)).json()) as { items: Row[] }).items;
@@ -283,6 +327,7 @@ test.describe('표준 맞추기 · 확정 신청 · 확정본 DDL · 산출물(�
     test.setTimeout(180_000);
     const area = await stdArea('G16 준수율', 'G16R');
     const p = await openAs(browser, BASE, 'tmod');
+    await asDrawn(p, area);
     await applyDictRows(p, area, [['고객', '고객번호']]);
     // 설계 30-metadata-design.md 168 MD-54 · D-074(F-698 ②): 대상 = 엔터티 + 속성(비대상 제외), 준수 = 표준 · 예외 · 신청 중,
     //   엔터티 용어에 연결되지 않은 엔터티는 미준수 → floor(1 / 4 × 100) = 25 · 미준수 3(엔터티 1 + 속성 2)
@@ -305,9 +350,9 @@ test.describe('표준 맞추기 · 확정 신청 · 확정본 DDL · 산출물(�
 
   test('[PN-38] 확정 신청 패널 — 결재선(DA → 최종) · 참조자 · 예외 목록 확인 → 사유 → 신청 201 · 검토 중', async ({ browser }) => {
     test.setTimeout(180_000);
+    // 가져온 속성은 모두 사전 용어 이름이라 이미 표준(s=ok — D-180) — 확정 신청 준비에 표준 맞추기가 필요 없다
     const cfArea = await stdArea('G16 확정신청', 'G16Q');
     const p = await openAs(browser, BASE, 'tmod');
-    await applyDictRows(p, cfArea);
     await openModel(p, cfArea);
     await expect(p.locator('#confirm-btn')).toBeVisible();
     // 목업 model.html 497: 막음이 남으면 [확정 신청]은 모델 검증을 연다 — 첫 판정(PK 필수 자동 켬 · 표준 판정)이 끝나 막음 0이 된 뒤에 누른다
@@ -481,6 +526,8 @@ test.describe('상위 변경 재검토(MD-51)', () => {
       col('G16R_X_M', '재검', 'RVWKA_RVWKB', '보강재검가보강재검나', 'V', { length: '10', pk_yn: 'Y', required: 'Y', table_description: '재검토 시험', description: '재검토 시험 컬럼' }),
     ]);
     await judged(mod, area);
+    // 가져온 컬럼은 용어 이름이라 이미 표준(D-180) — 그려 넣은 속성처럼 표시를 지워 표준 맞추기로 용어를 건다(옛 준비 흐름 그대로)
+    await asDrawn(p, area);
     await applyDictRows(p, area);
     const row = async () => {
       const r = await mod.get(`/api/v1/areas/${area}/versions/1/std-align?limit=200`);
