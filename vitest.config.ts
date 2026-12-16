@@ -1,7 +1,7 @@
 import { defineConfig } from 'vitest/config';
-import { fileURLToPath } from 'node:url';
-import { dirname, resolve } from 'node:path';
+import { resolve } from 'node:path';
 import { SLOW_TESTS, includeSlowTests, vitestRunLimits } from './scripts/vitest-run-limits.mjs';
+import { configCheckoutRoot } from './scripts/vitest-config-root.mjs';
 // 동시 상한 우선순위: VITEST_MAX_WORKERS(vitest 가 덮어씀) > VITEST_MAX_FORKS > 3 — meta.json vitestLimits 와 같은 함수(F-794)
 const { maxWorkers, testTimeout } = vitestRunLimits();
 const runLimits = { maxWorkers, testTimeout };
@@ -10,13 +10,18 @@ const runLimits = { maxWorkers, testTimeout };
 // 느린 시험만 따로: npm run test:slow(vitest.slow.config.ts) — infra/release · 설치 스크립트를 바꾼 작업.
 // 포함 여부는 trace:test meta.json vitestLimits.includeSlow 에 같은 함수로 기록된다.
 const includeSlow = includeSlowTests();
-// 설정 파일 폴더(= 체크아웃 루트) — jsdom 환경 시험이 이 파일을 불러오면 전역 URL이 jsdom 것이고 import.meta.url이 file:이 아닐 수 있어
-// new URL(…, import.meta.url)이 'The URL must be of scheme file'로 깨졌다(G4 7회째, allure-vitest-dom-safe). file:일 때만 경로로 바꾸고, 아니면 실행 위치(루트).
-const configDir = import.meta.url.startsWith('file:') ? dirname(fileURLToPath(import.meta.url)) : process.cwd();
+// 설정 파일 폴더(= 체크아웃 루트) — jsdom 환경 시험이 이 파일을 불러오면 import.meta.url이 file:이 아닐 수 있다(G4 7회째, allure-vitest-dom-safe).
+// 그때도 실행 위치(cwd)가 아니라 이 설정 파일이 속한 체크아웃 루트를 쓴다(F-1481 — scripts/vitest-config-root.mjs).
+const configDir = configCheckoutRoot(import.meta, process.cwd(), 'vitest.config.ts');
 const src = (p: string) => resolve(configDir, 'packages', p, 'src', 'index.ts');
-// 변환 모듈 캐시(fsModuleCache)는 체크아웃마다 따로(T-P4-G4F8) — 기본 위치 node_modules/.vitest-cache 는 worktree들이 junction으로
-// 같이 쓰는 main의 node_modules 안이라, 다른 worktree에서 변환된 모듈(import가 그 worktree 절대 경로)을 main이 그대로 써
-// @neodb/api-client를 다른 worktree의 낡은 dist에서 불러왔다(main G4 6회째 mypage 시험 34건 실패). .gitignore에 .vitest-cache/.
+// 변환 모듈 캐시(fsModuleCache)는 체크아웃마다 따로(T-P4-G4F8). .gitignore에 .vitest-cache/.
+// 왜(F-1477 — 원인 설명 고침): 기본 위치 node_modules/.vitest-cache 는 worktree들이 junction으로 같이 쓰는 main의 node_modules 안이다.
+//   Vitest 5.1.2 캐시 키는 루트 · 모듈 ID · 원본 내용 · 설정 파일 내용을 담으므로 체크아웃끼리 같은 키를 쓰지는 않는다.
+//   대신 키에 **의존성 해석 결과**(import가 풀린 절대 경로)는 없다 — 변환 결과에 박힌 @neodb/* 경로는 변환 당시의 링크를 따른다.
+//   main G4 6회째(mypage 시험 34건 실패)는 main의 render.tsx 캐시에 다른 worktree의 api-client 경로가 남아 있었다:
+//   공용 node_modules 안 @neodb 링크가 잠시 다른 worktree를 가리킬 때 변환된 결과가, 링크가 돌아온 뒤에도 같은 키로 재사용된 것으로 본다
+//   (당시 링크 상태 기록은 없어 추정). 체크아웃마다 캐시를 두면 worktree 실행이 main의 node_modules(공용)에 캐시를 쓰지 않고,
+//   공용 링크를 건드린 worktree의 변환 결과가 main 실행에 섞이지 않는다. 링크를 바꿨다면 그 체크아웃의 .vitest-cache 를 지운다.
 export const fsModuleCachePath = resolve(configDir, '.vitest-cache');
 // 통합 시험(apps/*/test/integration)은 Docker가 필요해 따로 돈다 — npm run test:integration (vitest.integration.config.ts)
 export default defineConfig({

@@ -49,4 +49,14 @@ describe('[T-P1-20][F-233] changedTrackedFiles — git check-ignore -z 로 무�
     const many = Array.from({ length: 30000 }, (_, i) => `test-results/pg/18/docker/base/890702/${800000 + i}`);
     expect(changedTrackedFiles([...many, 'src/b.ts'], root)).toEqual(['src/b.ts']);
   });
+
+  // F-255(TP120-05) — check-ignore 가 오류로 끝나면(종료 코드 0 · 1 밖) stdout 으로 후보를 빼지 않는다: 판정하지 못했다고 멈춘다
+  it('[F-255] git check-ignore 가 비정상 종료(저장소가 아닌 폴더 → 128)하면 후보를 빼지 않고 멈춘다', () => {
+    const notRepo = mkdtempSync(join(tmpdir(), 'neodb-norepo-'));
+    try {
+      expect(() => changedTrackedFiles(['src/a.ts', 'test-results/x.txt'], notRepo)).toThrow(/git check-ignore 실패\(종료 코드 128\)/);
+    } finally {
+      rmSync(notRepo, { recursive: true, force: true });
+    }
+  });
 });

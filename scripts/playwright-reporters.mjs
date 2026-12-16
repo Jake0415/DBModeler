@@ -3,7 +3,9 @@
 // - NEODB_ALLURE_RESULTS 가 있을 때만(npm run trace:test — scripts/trace-runner.mjs playwrightRun) allure-playwright 를 더하고 결과 폴더를 그 값으로.
 //   `npm run e2e` 직접 실행은 Allure 결과를 만들지 않는다. trace 첨부 형식은 trace:test · test:report 가 일반 zip 으로 바꾼다(F-069 — scripts/allure-trace-lib.mjs).
 import { randomBytes } from 'node:crypto';
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { spawnSync } from 'node:child_process';
+import { chmodSync, existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { userInfo } from 'node:os';
 import { dirname, isAbsolute, resolve } from 'node:path';
 
 /** @param {Record<string, string | undefined>} env */
@@ -78,13 +80,35 @@ export function collabEnvDefaults(env, root) {
  * 비밀 파일이 없거나 비었으면 무작위 비밀(48자 16진)로 만든다. 만들었으면 true. 값은 돌려주지도 출력하지도 않는다.
  * @param {string} file 절대 경로
  */
-export function ensureCollabSecret(file) {
+export function ensureCollabSecret(file, { restrict = restrictToOwner } = {}) {
   try {
     if (existsSync(file) && readFileSync(file, 'utf8').trim() !== '') return false;
   } catch { /* 읽을 수 없으면 새로 쓴다 */ }
   mkdirSync(dirname(file), { recursive: true });
-  writeFileSync(file, `${randomBytes(24).toString('hex')}\n`, { mode: 0o600 });
+  // F-630(TP2G6E-02): writeFileSync 의 mode 는 새 파일에만 적용되고 Windows 에서는 ACL 이 아니다 —
+  // 빈 파일을 먼저 두고(있으면 비움) 소유 계정만 읽게 좁힌 **뒤에** 비밀을 쓴다. 좁히지 못하면 쓰지 않고 멈춘다.
+  writeFileSync(file, '', { mode: 0o600 });
+  try {
+    restrict(file);
+  } catch (e) {
+    throw new Error(`collab 비밀 파일 권한을 소유 계정으로 좁히지 못해 비밀을 쓰지 않았습니다: ${file} — ${e instanceof Error ? e.message : String(e)}`);
+  }
+  writeFileSync(file, `${randomBytes(24).toString('hex')}\n`);
   return true;
+}
+
+/**
+ * 파일을 지금 계정만 읽고 쓰게 좁힌다 — POSIX 는 0600, Windows 는 상속을 끊고 지금 계정에만 모든 권한(icacls).
+ * @param {string} file
+ */
+export function restrictToOwner(file) {
+  if (process.platform !== 'win32') {
+    chmodSync(file, 0o600);
+    return;
+  }
+  const user = process.env.USERDOMAIN ? `${process.env.USERDOMAIN}\\${userInfo().username}` : userInfo().username;
+  const r = spawnSync('icacls', [file, '/inheritance:r', '/grant:r', `${user}:F`], { encoding: 'utf8', windowsHide: true });
+  if (r.error || r.status !== 0) throw new Error(`icacls 실패(${r.error?.message ?? `종료 코드 ${r.status}`}) ${String(r.stderr || r.stdout || '').trim()}`);
 }
 
 /**
