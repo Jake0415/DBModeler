@@ -31,10 +31,10 @@ import { loadRulesCtx } from '../approvals/approvals.sql.js';
 import { docsOfSnapshots } from '../model-versions/model-versions.sql.js';
 import { snapshotDocAccess } from '../model-versions/visible-doc.js';
 import {
-  alignTerms, basisNow, checkProposalDomains, checkWaitDocs, scopedJudgeInput, ctxOf, domainIdsByName, judgeInput, liveVisibleDocs, loadAlignDict, loadWorkModel, loadWorkModelAt, openDocKey, openTermDocs, systemDbms, versionRow, type AlignDict, type VersionRow,
+  alignTerms, basisNow, checkProposalDomains, checkWaitDocs, scopedJudgeInput, ctxOf, domainIdsByName, judgeInput, linkedDocsOf, liveVisibleDocs, loadAlignDict, loadWorkModel, loadWorkModelAt, openDocKey, openTermDocs, systemDbms, versionRow, type AlignDict, type VersionRow,
 } from './context.js';
 import {
-  ALIGN_ACTS, DOM_BY_LAST_NAMES, JUDGE_WAKE_CHANNEL, alignFailureError, alignInputPicks, alignFingerprint, alignRequestKey, applyChanges, estimateDomain, basisChangedError, bulkRequest, headOf, judgeRowsNow, listRowOf, ruleOf, mergeReview, modelChangesOf,
+  ALIGN_ACTS, DOM_BY_LAST_NAMES, JUDGE_WAKE_CHANNEL, alignFailureError, alignInputPicks, alignFingerprint, alignRequestKey, applyChanges, domainEstimator, basisChangedError, bulkRequest, headOf, judgeRowsNow, listRowOf, ruleOf, mergeReview, modelChangesOf,
   candOverlayName, candStOf, overlayCand, proposalOf, summaryOf, wakePayload, type HeadRow, type ProjRow,
 } from './std-align-calc.js';
 import { areaIdOf, encodeCursor, parseApply, parseJudgeNames, parseListQuery, parsePreview, parseRebuild, parseVer, type AlignSource, type ApplyPick } from './std-align-input.js';
@@ -86,7 +86,8 @@ export class StdAlignService {
   /** 도메인 추정기(U-14) — 그 모델의 영역 관례 + 분류어 표 도메인의 지금 사전 id */
   private async domainOf(db: Db | DbTx, model: ModelCheckModel): Promise<(name: string) => string | null> {
     const byName = await domainIdsByName(db, DOM_BY_LAST_NAMES);
-    return (name) => estimateDomain(name, model, byName);
+    // 영역 관례는 모델을 한 번 훑어 미리 센다(F-607 — 행마다 모델 전체 속성을 훑지 않는다)
+    return domainEstimator(model, byName);
   }
 
   /** 쓰기 · 결정 가능한 상태 — 결재 중 409 LOCK_HELD · 확정본 409 CONFLICT_STATE · (적용) 고정 중 409 CONFLICT_FROZEN */
@@ -187,7 +188,8 @@ export class StdAlignService {
     if (!entIds.length && !attrIds.length) return new Set();
     const es = new Set(entIds), as = new Set(attrIds);
     const sub = { ...model, entities: model.entities.filter((e) => es.has(e.id) || e.attrs.some((a) => as.has(a.id))) } as ModelCheckModel;
-    const { docs } = await judgeInput(this.db, sub);
+    // 연결 문서만 읽는다(F-749 R1-03 — 사전 단어 · 열린 신청 · 후보는 이 판정에 쓰지 않는다)
+    const docs = await linkedDocsOf(this.db, sub);
     const rows = stdJudge(sub, { entries: [], open: [] }, { policy: await this.policy(this.db), dbms, docs });
     return new Set(rows.filter((r) => r.code === 'T-WAIT').map((r) => (r.entRow ? `e:${r.e}` : `a:${r.ai}`)));
   }

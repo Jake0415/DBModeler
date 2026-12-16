@@ -18,7 +18,8 @@ import {
   DDL_DIALECTS, DDL_LIMITS, DEFAULT_IMPORT_CHOICES, ddlLogical, ddlReverseCheck, modelImportFingerprintBody, uploadFileKey,
   type Actor, type DdlDialect, type DdlNote, type DdlParseStats, type DdlReverseCheck, type StdMark,
 } from '@neodb/domain';
-import { checkDdl, decomposeName, firstIssueRows, judgeDictOf, lookupDenyCode, parseDdl, type CheckCtxInput } from '@neodb/rules';
+import { checkDdl, firstIssueRows, judgeDictOf, lookupDenyCode, parseDdl, type CheckCtxInput } from '@neodb/rules';
+import { decomposeIndex } from '../common/decompose-index.js';
 import { InjectDb, type Db } from '../common/db.provider.js';
 import { AppError, fail } from '../common/errors.js';
 import {
@@ -81,9 +82,11 @@ export function ddlFingerprintBody(body: unknown): unknown {
 
 /** 표준 판정 — 사용 용어 이름이면 ok, 단어 분해가 모두 아는 사용 단어면 comb, 아니면 unreg(엑셀 stdEst와 같은 규칙) */
 export function stdMarkOf(useTerms: ReadonlySet<string>, ctx: CheckCtxInput): (logical: string) => StdMark {
+  // 사전 단어 맵 · 정렬을 이름마다 다시 만들지 않는다(F-1728 — 분해 색인, 결과는 decomposeName과 같다)
+  const decompose = decomposeIndex(ctx);
   return (n) => {
     if (useTerms.has(n)) return 'ok';
-    const parts = decomposeName(n, ctx, []).parts;
+    const parts = decompose(n).parts;
     return !parts.some((p) => p.unknown) && parts.every((p) => p.ok) ? 'comb' : 'unreg';
   };
 }

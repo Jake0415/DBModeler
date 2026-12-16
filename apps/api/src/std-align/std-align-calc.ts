@@ -11,10 +11,11 @@ import {
 } from '@neodb/domain';
 import { toDdlExtra, type BatchFailure, type BatchRequest, type BatchReviewItem, type EntitySnap, type RelationSnap } from '@neodb/model-doc';
 import {
-  alignActions, attrRuleProblems, decomposeName, firstBlock, stdJudge, stdNaMatch, type AlignAttrRef,type CheckCtxInput, type JudgeDictInput, type ModelCheckModel, type StdAlignTerm, type StdAlignType, type StdJudgeRow,
+  alignActions, attrRuleProblems, firstBlock, stdJudge, stdNaMatch, type AlignAttrRef,type CheckCtxInput, type JudgeDictInput, type ModelCheckModel, type StdAlignTerm, type StdAlignType, type StdJudgeRow,
 } from '@neodb/rules';
 import type { AppError } from '../common/errors.js';
 import { fail } from '../common/errors.js';
+import { decomposeCached } from '../common/decompose-index.js';
 import { collabFailureError } from '../model-imports/collab-apply.client.js';
 import type { BulkAlignItem, BulkAlignPayload } from './bulk-payload.js';
 import type { AlignSource } from './std-align-input.js';
@@ -91,18 +92,34 @@ export const DOM_BY_LAST: ReadonlyArray<readonly [string, string]> = [
 ];
 const lastOf = (name: string) => DOM_BY_LAST.find(([x]) => name.endsWith(x));
 export function estimateDomain(name: string, model: ModelCheckModel, byName: ReadonlyMap<string, string>): string | null {
-  const hit = lastOf(name);
-  if (!hit) return null;
-  const conv = new Map<string, number>();
+  return domainEstimator(model, byName)(name);
+}
+/**
+ * 도메인 추정기 — 영역 관례(분류어 → 가장 많이 쓴 도메인)를 모델 한 번 훑어 미리 센다(F-607 · TP2503b-R2-01: 목록 행마다 모델 전체 속성을 훑지 않게).
+ * 결과는 estimateDomain과 같다: 분류어마다 처음 나온 순서의 도메인 중 가장 많은 것(같은 수면 먼저 나온 것), 없으면 분류어 표의 도메인 id.
+ */
+export function domainEstimator(model: ModelCheckModel, byName: ReadonlyMap<string, string>): (name: string) => string | null {
+  const conv = new Map<string, Map<string, number>>();
   const ex = model.extra?.attrs ?? {};
   for (const e of model.entities) for (const a of e.attrs) {
     const x = ex[a.id];
-    if (x?.s !== 'ok' || !x.domain || lastOf(a.name)?.[0] !== hit[0]) continue;
-    conv.set(x.domain, (conv.get(x.domain) ?? 0) + 1);
+    const last = x?.s === 'ok' && x.domain ? lastOf(a.name)?.[0] : undefined;
+    if (!last || !x?.domain) continue;
+    const m = conv.get(last) ?? new Map<string, number>();
+    m.set(x.domain, (m.get(x.domain) ?? 0) + 1);
+    conv.set(last, m);
   }
-  let best: string | null = null, n = 0;
-  for (const [d, c] of conv) if (c > n) { best = d; n = c; }
-  return best ?? byName.get(hit[1]) ?? null;
+  const best = new Map<string, string>();
+  for (const [last, m] of conv) {
+    let b: string | null = null, n = 0;
+    for (const [d, c] of m) if (c > n) { b = d; n = c; }
+    if (b) best.set(last, b);
+  }
+  return (name) => {
+    const hit = lastOf(name);
+    if (!hit) return null;
+    return best.get(hit[0]) ?? byName.get(hit[1]) ?? null;
+  };
 }
 /** 추정에 쓰는 분류어 표의 도메인 이름 전부(사전 id 조회용) */
 export const DOM_BY_LAST_NAMES: readonly string[] = [...new Set(DOM_BY_LAST.map(([, d]) => d))];
@@ -126,7 +143,8 @@ export function proposalOf(
   const t = (row.kind === 'entity' && row.st === 'okapply' ? byName : undefined) ?? (row.termId ? terms.find((x) => x.id === row.termId && live(x)) : undefined) ?? byName;
   if (t) return { termId: t.id, name: t.name, phys: t.abbr, domainId: t.domainId };
   if (!row.name) return null;
-  const parts = decomposeName(row.name, ctx, []).parts;
+  // 같은 ctx로 쪽의 행마다 부른다 — 분해 색인을 ctx마다 한 번(F-607 · F-749, 결과는 decomposeName과 같다)
+  const parts = decomposeCached(row.name, ctx).parts;
   // TP2505b-02 — 약어 없는 조각이 있으면 물리명만 비운다(이름은 유지 — 엔터티 T-WAIT은 그 이름으로 진행 중 문서를 찾는다, 목업 156줄)
   const phys = parts.some((p) => !p.abbr) ? '' : parts.map((p) => p.abbr).join('_');
   return { termId: null, name: row.name, phys, domainId: row.kind === 'attr' ? domainOf(row.name) : null };

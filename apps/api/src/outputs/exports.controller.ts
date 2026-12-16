@@ -5,6 +5,7 @@ import type { Actor } from '@neodb/domain';
 import { Can, CurrentActor } from '../auth/guards.js';
 import { Public } from '../auth/perm-meta.js';
 import { Errors } from '../common/error-meta.js';
+import { maybeGzipJson } from '../common/json-gzip.js';
 import { IdempotencyScope } from '../common/idempotency.interceptor.js';
 import { ref } from '../openapi/schemas.js';
 import { OUTPUTS_OPS as OPS } from './outputs-contract.js';
@@ -76,8 +77,9 @@ export class ExportsController {
   @ApiQuery(OPS.exportsRenderInput.params.rt)
   @ApiOkResponse({ description: OPS.exportsRenderInput.ok.description, schema: ref('ErdRenderInput') })
   @Get('exports/:id/render-input')
-  async renderInput(@Param('id') id: string, @Query('rt') rt: unknown, @Res({ passthrough: true }) reply: FastifyReply) {
+  async renderInput(@Param('id') id: string, @Query('rt') rt: unknown, @Req() req: FastifyRequest, @Res({ passthrough: true }) reply: FastifyReply) {
     void reply.header('Cache-Control', 'no-store');
-    return this.svc.renderInput(id, rt);
+    // 사본 본문이 큰 모델(수 MB ~ 10MB대)은 gzip으로 보낸다(F-1036 — 본문 JSON은 같고 전송만 줄인다)
+    return maybeGzipJson(await this.svc.renderInput(id, rt), req.headers['accept-encoding'], reply);
   }
 }

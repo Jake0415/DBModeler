@@ -1,9 +1,9 @@
 import { sql } from 'drizzle-orm';
 import type { DbTx } from '@neodb/db';
-import type { Actor, ApprItemKind, DictItemOp } from '@neodb/domain';
+import type { Actor, ApprItemKind, DictItemOp, DictKind } from '@neodb/domain';
 import type { RulesCtx } from '@neodb/rules';
 import type { Db } from '../common/db.provider.js';
-import { loadUsageRows } from '../dict/dict-usage.js';
+import { inSnapshot, usageKeys, usageRowsMany, visibleVersions } from '../dict/dict-usage.js';
 
 /**
  * 사전 문서 ‘영향’ 탭 자료(T-P2-G6F11 2번 — 목업 approvals.html 480 ~ 497줄 impactOf · 500 ~ 510줄 impact).
@@ -105,28 +105,39 @@ export function impactTotals(rows: readonly DocImpact[]): { use: number; deps: n
 export async function docImpact(q: Db | DbTx, ctx: RulesCtx, actor: Actor, items: readonly ImpactItem[]): Promise<DocImpact[]> {
   const use = new Map<string, UseCount>();
   const deps = new Map<string, string[]>();
-  for (const it of items) {
-    // 분류는 모델이 직접 쓰지 않는다(쓰는 도메인이 있으면 신청 검사가 막는다)
-    if (!it.itemId || it.kind === 'class') continue;
-    // 볼 수 있는 버전 전부를 상태별로(TPG6F11-07 — 목업 app.js 686 ~ 689줄 termImpact: 작업본 = 컬럼 수 · 결재 중 = 건수 · 확정본 = 버전 수).
-    // 최신 작업본에서 참조가 빠졌어도 이전 확정본 · 결재 중 사본의 영향은 남는다. 열람 필터는 dict-usage visibleVersions(TPG6F11-01)
-    const u = await loadUsageRows(q, ctx, actor, it.kind, { id: it.itemId, name: String(it.before?.name ?? it.name) });
+  // 분류는 모델이 직접 쓰지 않는다(쓰는 도메인이 있으면 신청 검사가 막는다)
+  const known = items.filter((it): it is ImpactItem & { itemId: string } => !!it.itemId && it.kind !== 'class');
+  if (!known.length) return impactRows(items, { use, deps });
+  // F-731 ① · TPG6F16-05 — 열람 가능 버전은 응답당 한 번(같은 스냅샷), 역참조 · 기대는 항목은 묶어서 읽는다(항목마다 되풀이하지 않는다).
+  // 셈 규칙은 그대로: 볼 수 있는 버전 전부를 상태별로(TPG6F11-07 — 목업 app.js 686 ~ 689줄 termImpact: 작업본 = 컬럼 수 · 결재 중 = 건수 · 확정본 = 버전 수).
+  // 최신 작업본에서 참조가 빠졌어도 이전 확정본 · 결재 중 사본의 영향은 남는다. 열람 필터는 dict-usage visibleVersions(TPG6F11-01)
+  const usages = await inSnapshot(q, async (s) => usageRowsMany(s, await visibleVersions(s, ctx, actor),
+    known.map((it) => ({ kind: it.kind as DictKind, keys: usageKeys(it.kind as DictKind, { id: it.itemId, name: String(it.before?.name ?? it.name) }) }))));
+  known.forEach((it, i) => {
+    const u = usages[i]!;
     // 계약 use · 작업본 건수 = 모델 **컬럼** 수 — 속성 행만 센다(엔터티 행은 ent로 따로, TPG6F16-04)
     const cols = u.all.filter((x) => x.kind === 'attr');
-    const vers = (s: string) => new Set(cols.filter((x) => x.state === s).map((x) => `${x.areaId}:${x.ver}`)).size;
+    const vers = (st: string) => new Set(cols.filter((x) => x.state === st).map((x) => `${x.areaId}:${x.ver}`)).size;
     use.set(it.key, {
       n: u.current.filter((x) => x.kind === 'attr').length, work: cols.filter((x) => x.state === 'edit').length, review: vers('review'), conf: vers('confirmed'),
       // ‘아직 쓰는 곳이 있음’ 판정용 엔터티 참조는 볼 수 있는 버전 전부에서 — 최신 작업본에서 빠져도 이전 확정본 · 결재 중 사본의 참조는 남는다(TPG6F16-R1-01)
       ent: u.all.filter((x) => x.kind === 'entity').length,
     });
-    if (it.kind === 'word') {
-      const r = await q.execute(sql`select name from dict.terms where word_ids @> array[${it.itemId}::text] and status <> 'archived'
-        union all select name from dict.entity_terms where word_ids @> array[${it.itemId}::text] and status <> 'archived' order by name`);
-      deps.set(it.key, (r as unknown as { rows: Array<{ name: string }> }).rows.map((x) => x.name));
-    } else if (it.kind === 'domain') {
-      const r = await q.execute(sql`select name from dict.terms where domain_id = ${it.itemId} and status <> 'archived' order by name`);
-      deps.set(it.key, (r as unknown as { rows: Array<{ name: string }> }).rows.map((x) => x.name));
-    }
-  }
+  });
+  // 기대는 항목 — 단어 = 그 단어를 쓰는 용어 · 엔터티 용어, 도메인 = 그 도메인을 쓰는 용어. 항목마다 이름순(예전 항목별 order by name과 같은 정렬 — DB 정렬 규칙)
+  const words = known.filter((it) => it.kind === 'word'), doms = known.filter((it) => it.kind === 'domain');
+  const byId = async (text: ReturnType<typeof sql>, list: ReadonlyArray<{ key: string; itemId: string }>) => {
+    if (!list.length) return;
+    const r = await q.execute(text);
+    const got = new Map<string, string[]>();
+    for (const x of (r as unknown as { rows: Array<{ id: string; name: string }> }).rows) { const l = got.get(x.id); if (l) l.push(x.name); else got.set(x.id, [x.name]); }
+    for (const it of list) deps.set(it.key, got.get(it.itemId) ?? []);
+  };
+  const wIds = [...new Set(words.map((x) => x.itemId))], dIds = [...new Set(doms.map((x) => x.itemId))];
+  await byId(sql`select w.id, x.name from unnest(${sql.param(wIds)}::text[]) as w(id) cross join lateral (
+      select name from dict.terms where word_ids @> array[w.id] and status <> 'archived'
+      union all select name from dict.entity_terms where word_ids @> array[w.id] and status <> 'archived') x order by w.id, x.name`, words);
+  await byId(sql`select d.id, x.name from unnest(${sql.param(dIds)}::text[]) as d(id) cross join lateral (
+      select name from dict.terms where domain_id = d.id and status <> 'archived') x order by d.id, x.name`, doms);
   return impactRows(items, { use, deps });
 }

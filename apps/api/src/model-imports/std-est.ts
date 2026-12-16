@@ -8,7 +8,8 @@
 import { and, eq, inArray, sql } from 'drizzle-orm';
 import { schema, type DbTx } from '@neodb/db';
 import { APPR_REVIEW_STEPS, IMPORT_STD_EST_WORDS_MAX, type Actor, type ImportStdEst, type ModelDefDraft, type ModelDefPlan, type StdMark } from '@neodb/domain';
-import { canUserSeeDoc, decomposeName, type CheckCtxInput } from '@neodb/rules';
+import { canUserSeeDoc, type CheckCtxInput } from '@neodb/rules';
+import { decomposeIndex } from '../common/decompose-index.js';
 import type { Db } from '../common/db.provider.js';
 import { DOC_COLS, loadHist, loadRulesCtx, toApprovalDoc, type DocRow } from '../approvals/approvals.sql.js';
 import { loadStdJudgeInput } from '../model-versions/model-check.ctx.js';
@@ -30,9 +31,11 @@ export function stdEstColumns(draft: Pick<ModelDefDraft, 'tables'>, plan: Pick<M
 export function stdEstOf(names: readonly string[], useTerms: ReadonlySet<string>, ctx: CheckCtxInput, pend: number): ImportStdEst {
   let term = 0, comb = 0;
   const unk = new Set<string>();
+  // 단어 맵 · 정렬은 한 번, 같은 논리명은 한 번만 분해(F-749 · 목업 app.js 1618 — 결과는 decomposeName과 같다)
+  const decompose = decomposeIndex(ctx);
   for (const n of names) {
     if (useTerms.has(n)) { term++; continue; }
-    const parts = decomposeName(n, ctx, []).parts;
+    const parts = decompose(n).parts;
     const unknown = parts.filter((p) => p.unknown);
     // 목업 decompose ok = 모르는 조각 없음 · 신청 중(아직 사용 아님) 단어 없음
     if (!unknown.length && parts.every((p) => p.ok)) comb++;
