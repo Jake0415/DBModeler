@@ -9,8 +9,12 @@ import { mockIdpSsoEnv } from './mock-idp';
 import { testPassword } from './dict-data';
 import { databaseUrl } from './scenario-db';
 
-/** 시험 바깥 서비스 주소(개발 compose infra/dev/compose.sso-mail.yml 기본값) — worker(호스트에서 돈다)가 보내는 SMTP */
-export const MAILPIT_SMTP = { host: 'localhost', port: Number(process.env.MAILPIT_SMTP_PORT || 11025) } as const;
+/**
+ * 시험 바깥 서비스 주소(개발 compose infra/dev/compose.sso-mail.yml 기본값) — worker(호스트에서 돈다)가 보내는 SMTP.
+ * 호스트는 127.0.0.1(T-P5-G6F3): Mailpit은 127.0.0.1에만 게시하는데, nodemailer가 'localhost'를 DNS(resolve4 · resolve6)로 풀면 가끔 ['::1']만
+ * 나와(이 PC 30번 중 4번) 첫 발송이 ECONNREFUSED ::1로 실패하고 재시도가 시험 기다림을 넘겼다. 다른 주소가 필요하면 MAILPIT_SMTP_HOST.
+ */
+export const MAILPIT_SMTP = { host: process.env.MAILPIT_SMTP_HOST || '127.0.0.1', port: Number(process.env.MAILPIT_SMTP_PORT || 11025) } as const;
 export const MAIL_FROM = 'neodb@test.localhost';
 /** 시드 시험 계정 메일 주소(packages/db/src/test-accounts.ts TEST_MAIL_DOMAIN) */
 export const seedMail = (id: string): string => `${id}@test.localhost`;
