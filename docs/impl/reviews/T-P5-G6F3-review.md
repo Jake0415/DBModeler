@@ -11,3 +11,6 @@ SMTP 변경은 제품 메일 설정 API를 거쳐 실제 Mailpit 수신을 확�
 
 ## 조정자 판정
 - 막는 지적 없음 → 병합. TP5G6F3-01(중간)은 followups F-1718.
+
+## 병합 · G4
+- 849ec5de main 병합 → G4(build · typecheck · lint · vitest) 모두 0 — 2026-12-16 17:41 통과 · push.

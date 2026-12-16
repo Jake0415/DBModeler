@@ -1717,3 +1717,4 @@
 | F-1716 | [T-P5-952 리뷰 1 · TP5952-04] p4-003-excel-import.spec.ts:267 BH-excel-import-052 신청 계획이 범위 밖 이름 부재만 확인(items 빈 배열이어도 통과) — 범위 안 갑의 change 1건 단언 | 중간 | QA | P6 |
 | F-1717 | [T-P5-952 리뷰 1 · TP5952-05] p4-003-excel-import.spec.ts:214 BH-excel-import-003 배너 시각 · 이름을 형식 · 같은 API 값으로만 확인 — 기준본 at을 화면 형식으로 바꾸고 시험 계정 이름으로 비교 | 중간 | QA | P6 |
 | F-1718 | [T-P5-G6F3 리뷰 1 · TP5G6F3-01] p4-204-mypage.spec.ts:205 BH-mypage-040 제목 접두사만 비교 — 켬 알림 전체 제목 '역할 변경 요청 거절 — DA 추가' · 링크 /mypage를 따로 단언, 고유 사유로 끔 0 · 켬 1 | 중간 | QA | P6 |
+| F-1719 | [D-178 · UX] docs/impl/trace/behaviors/import.json BH-import-021 기대 문구 ‘3열 격자 배치’가 목업(import.html:305 ~ 307 — FK 깊이별 줄, x=60+(k−1)·380, y=60+L·300)과 다름 — 문구를 목업 배치로 고친다(UX · 추적표, 제품 동작 변화 없음) | 낮음 | P6 | 열림 |
