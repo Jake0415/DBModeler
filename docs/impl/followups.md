@@ -1737,3 +1737,5 @@
 | F-1736 | [속도] [P5 G6 2회차 · D-180] apps/collab/test/integration/checkpoint.restore.test.ts:101 [ARCH-13.1][W-5] — 가져오기가 보기 위치를 쓰게 되어 defaultPick 기대 2 · 실제 4(EMP 위치 행) → T-P6-R04 | 높음 | P6 G6 | 처리됨(T-P6-R04 90d0376f — 제품 쪽: 시점 뒤 생긴 보기 종속 규칙) |
 | F-1737 | [D-180 · UX 검토] 이름은 사전 용어와 같고 물리명이 사전과 다른 가져온 속성(예: 주문일자 ORDR_DT ↔ 사전 ORDR_YMD)도 목업 stdOf가 표준(ok)으로 봄 — 02-flows ‘② 표준 입히기’ 예와 다름. 목업 · 흐름 문서 중 어느 쪽을 맞출지 UX 결정 | 중간 | P6 | 열림 |
 | F-1738 | [T-P6-R04 리뷰 1 · TP6R04-01] apps/web/src/pages/model/recover/CompareDialog.tsx:128 시점 비교 — 새 엔터티를 빼면 그 엔터티가 놓인 새 보기 선택도 풀리지만 보기 체크 칸이 활성으로 남음. 목업 model.html:2739(UX3-01)처럼 필수 행이 빠지면 비활성 + 행별 이유(need · checkpointPick) 표시 | 중간 | P6(403 또는 402) | 열림 |
+| F-1739 | [T-P6-601 리뷰 1 · TP6601-02] scripts/playwright-reporters.mjs:110 ensureCollabSecret — Windows `icacls /inheritance:r /grant:r`은 기존 빈 파일의 다른 주체 명시적 읽기 ACE를 남김. 비밀 쓰기 전 DACL을 현재 계정만으로 설정하고 다른 ACE가 있는 빈 파일로 시험 | 중간 | P6(602 또는 601 수정) | 열림 |
+| F-1740 | [T-P6-601 리뷰 1 · TP6601-03] scripts/allure-vitest-dom-safe.mjs:63 — 일반 JSON.stringify도 호출마다 스택 캡처(10만 번), F-800 시험의 stackCheckCount는 판별 횟수만 세어 비용 회귀를 못 잡음. Allure 직렬화 진입점에 호출 문맥 표시 · 실제 캡처 횟수 검증 | 중간 | P6 | 열림 |
