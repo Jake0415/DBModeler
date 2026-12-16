@@ -51,12 +51,22 @@ function attrOf(a: YMap): PlanAttr {
 }
 
 /** 살아 있는 엔터티의 속성 — 계획 판정 칸 + 확정본에서 되살릴 때 지킬 값(개인정보 직접 지정 · 코드 그룹, T-P3-803. model-doc ImportSourceEntity가 읽는다) */
-export interface DocPlanEntity extends PlanEntity { attrs: Array<PlanAttr & { sec?: unknown; codeId?: unknown }> }
+export interface DocPlanEntity extends PlanEntity {
+  attrs: Array<PlanAttr & { sec?: unknown; codeId?: unknown }>;
+  /** 분류 · 전체(all) · 물리(phys) 보기 위치 — 확정본에서 되살릴 때 빌더가 지킨다(TP5G6F6-01 · 목업 import.html 276줄 확정본 복사). 없으면 칸 없음 */
+  cls?: string;
+  pos?: { all?: { x: number; y: number }; phys?: { x: number; y: number } };
+}
 
 /** 문서 → 살아 있는 엔터티 · 지운 엔터티(지운 표식 del = { at, by, grp }) */
 export function docEntities(doc: Y.Doc): { entities: DocPlanEntity[]; deleted: PlanDeletedEntity[] } {
-  const entities: DocPlanEntity[] = liveItems(doc).entities.map((e) => ({
+  const items = liveItems(doc);
+  const posIn = (view: 'all' | 'phys') => new Map((items.views.find((v) => v.id === view)?.pos ?? []).map((p) => [p.entity, { x: p.x, y: p.y }]));
+  const allPos = posIn('all'), physPos = posIn('phys');
+  const entities: DocPlanEntity[] = items.entities.map((e) => ({
     id: e.id, phys: e.phys, name: e.name, desc: e.desc, ref: !!e.ref,
+    ...(e.cls ? { cls: e.cls } : {}),
+    ...(allPos.has(e.id) || physPos.has(e.id) ? { pos: { ...(allPos.has(e.id) ? { all: allPos.get(e.id)! } : {}), ...(physPos.has(e.id) ? { phys: physPos.get(e.id)! } : {}) } } : {}),
     attrs: e.attrs.map((a) => ({
       id: a.id, phys: a.phys, name: a.name, type: a.type, len: a.len, scale: a.scale, pk: a.pk, nn: a.nn, desc: a.desc,
       ...(a.sec ? { sec: a.sec } : {}), ...(a.codeId ? { codeId: a.codeId } : {}),

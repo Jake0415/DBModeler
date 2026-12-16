@@ -12,7 +12,7 @@ import { canUserSeeDoc, decomposeName, type CheckCtxInput } from '@neodb/rules';
 import type { Db } from '../common/db.provider.js';
 import { DOC_COLS, loadHist, loadRulesCtx, toApprovalDoc, type DocRow } from '../approvals/approvals.sql.js';
 import { loadStdJudgeInput } from '../model-versions/model-check.ctx.js';
-import { stdMarkOf } from './ddl-upload.service.js';
+import { loadStdMark, stdMarkOf } from './ddl-upload.service.js';
 
 type Q = Db | DbTx;
 
@@ -66,14 +66,17 @@ export function importStdOf(names: readonly string[], useTerms: ReadonlySet<stri
   return out;
 }
 
-/** 적용 때 표준 상태 — 반영 가능한 테이블의 컬럼 논리명을 지금 사전(사용 용어 · 단어 · 결재 중 신규 단어)으로 판정 */
-export async function loadImportStd(db: Q, draft: Pick<ModelDefDraft, 'tables'>, plan: Pick<ModelDefPlan, 'tables' | 'summary'>): Promise<Record<string, StdMark>> {
+/**
+ * 적용 때 표준 상태 — 반영 가능한 테이블의 컬럼 논리명을 지금 사전(사용 용어 · 단어 · 결재 중 신규 단어)으로 판정.
+ * 사전은 ‘기관 공통 + 대상 시스템(system — 묶음의 시스템) 전용’만(TP5G6F6-02) — DDL 리버스 점검과 같은 로더(loadStdMark)
+ */
+export async function loadImportStd(db: Q, draft: Pick<ModelDefDraft, 'tables'>, plan: Pick<ModelDefPlan, 'tables' | 'summary'>, system: string): Promise<Record<string, StdMark>> {
   const uniq = [...new Set(stdEstColumns(draft, plan))];
   if (!uniq.length) return {};
-  const T = schema.terms;
-  const used = await db.select({ name: T.name }).from(T).where(and(sql`${T.name} = any(${sql.param(uniq)}::text[])`, eq(T.status, 'active')));
-  const j = await loadStdJudgeInput(db, { entities: [], relations: [] } as never);
-  return importStdOf(uniq, new Set(used.map((u) => u.name)), { dict: j.dict.entries, open: j.dict.open ?? [] });
+  const mark = await loadStdMark(db, uniq, system);
+  const out: Record<string, StdMark> = {};
+  for (const n of uniq) out[n] = mark(n);
+  return out;
 }
 
 /** 계획 응답의 stdEst — 사전(단어 전체 · 결재 중 신규 단어 · 이름이 같은 사용 용어)을 지금 읽어 계산 */

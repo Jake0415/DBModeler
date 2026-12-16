@@ -4,7 +4,7 @@
 import { describe, expect, it } from 'vitest';
 import * as Y from 'yjs';
 import {
-  addEntity, buildImport, createDoc, deleteEntity, entitiesMap, liveItems, setPositions,
+  addEntity, buildImport, createDoc, deleteEntity, entitiesMap, liveItems, setPositions, viewsMap,
   type ImportInput, type ImportPlanRelation,
 } from '../src/index.js';
 
@@ -64,6 +64,19 @@ describe('[BH-import-021] 가져오기 빌더 — 분류(cls)', () => {
     const src = { id: 'c1', phys: 'PRJ_M', name: '프로젝트기본', desc: '', attrs: [{ id: 'c1a', phys: 'PRJ_ID', name: '프로젝트ID', type: 'VARCHAR2', len: 10, scale: null, pk: true, nn: true, desc: '' }] };
     buildImport(doc, { ...input(), plan: { tables: [{ phys: 'PRJ_M', action: 'revive', revive: { source: 'confirmed', entityId: 'c1' } }], relations: [] }, reviveEntities: { c1: src } });
     expect(entitiesMap(doc).get('c1')!.get('cls')).toBe('M');
+  });
+
+  it('[BH-import-021][TP5G6F6-01] 확정본에서 되살리면 확정본 분류를 지킨다 — 비었을 때만 이름 접미사(목업 276 · 280줄 확정본 복사 + if (!e.c))', () => {
+    const doc = createDoc(META);
+    const a = [{ id: 'c1a', phys: 'PRJ_ID', name: '프로젝트ID', type: 'VARCHAR2', len: 10, scale: null, pk: true, nn: true, desc: '' }];
+    const src = { id: 'c1', phys: 'PRJ_M', name: '프로젝트기본', desc: '', cls: 'R', attrs: a };
+    const src2 = { id: 'c2', phys: 'TMP_LOG', name: '임시로그', desc: '', cls: '', attrs: [] };
+    buildImport(doc, { ...input(), plan: { tables: [
+      { phys: 'PRJ_M', action: 'revive', revive: { source: 'confirmed', entityId: 'c1' } },
+      { phys: 'TMP_LOG', action: 'revive', revive: { source: 'confirmed', entityId: 'c2' } },
+    ], relations: [] }, reviveEntities: { c1: src, c2: src2 } });
+    expect(entitiesMap(doc).get('c1')!.get('cls')).toBe('R');
+    expect(entitiesMap(doc).get('c2')!.get('cls')).toBe('K');
   });
 });
 
@@ -143,6 +156,56 @@ describe('[BH-import-021] 가져오기 빌더 — FK 깊이별 배치(목업 305
     // 나머지 새 엔터티 — 위치 있는 기존(되살린 k1 900 + 260 + 40 = 1200)의 아래, PRJ_M은 놓지 않으므로 깊이 0의 첫째는 TMP_LOG
     expect(posOf(doc, 'all', 'TMP_LOG')).toMatchObject({ x: 60, y: 1200 });
     expect(posOf(doc, 'all', 'RQRM_D')).toMatchObject({ x: 60, y: 1500 });
+  });
+
+  it('[BH-import-021][TP5G6F6-01] 확정본에서 되살릴 때 확정본의 전체 · 물리 보기 위치를 지킨다 — 위치가 없을 때만 놓는다(목업 276 · 289줄 liveE(id).x == null)', () => {
+    const doc = createDoc(META);
+    const a = [{ id: 'c1a', phys: 'PRJ_ID', name: '프로젝트ID', type: 'VARCHAR2', len: 10, scale: null, pk: true, nn: true, desc: '' }];
+    const src = { id: 'c1', phys: 'PRJ_M', name: '프로젝트기본', desc: '', attrs: a, pos: { all: { x: 900, y: 900 }, phys: { x: 910, y: 905 } } };
+    const src2 = { id: 'c2', phys: 'TMP_LOG', name: '임시로그', desc: '', attrs: [] };
+    const inp = input();
+    buildImport(doc, { ...inp, reviveEntities: { c1: src, c2: src2 }, plan: { ...inp.plan, tables: inp.plan.tables.map((t) =>
+      t.phys === 'PRJ_M' ? { phys: 'PRJ_M', action: 'revive' as const, revive: { source: 'confirmed' as const, entityId: 'c1' } }
+        : t.phys === 'TMP_LOG' ? { phys: 'TMP_LOG', action: 'revive' as const, revive: { source: 'confirmed' as const, entityId: 'c2' } } : t) } });
+    expect(posOf(doc, 'all', 'PRJ_M')).toMatchObject({ x: 900, y: 900 });
+    expect(posOf(doc, 'phys', 'PRJ_M')).toMatchObject({ x: 910, y: 905 });
+    // 위치 없는 확정본 c2 · 새 엔터티는 위치 있는 c1(900 + 260 + 40 = 1200) 아래로
+    expect(posOf(doc, 'all', 'TMP_LOG')).toMatchObject({ x: 60, y: 1200 });
+    expect(posOf(doc, 'all', 'RQRM_D')).toMatchObject({ x: 60, y: 1500 });
+    expect(posOf(doc, 'phys', 'ITEM_R')).toMatchObject({ x: 60, y: 1800 });
+  });
+
+  it('[BH-import-021][TP5G6F6-03] 긴 FK 사슬(12,000 테이블 · 하위부터 나열)도 스택 넘침 없이 깊이별로 놓는다', () => {
+    const N = 12_000;
+    const doc = createDoc(META);
+    const tables = Array.from({ length: N }, (_, i) => ({ phys: `T${i}`, logical: `표${i}`, desc: null, columns: [col(`K${i}`, `키${i}`, true), col(`K${i + 1}`, `키${i + 1}`)] }));
+    const r = buildImport(doc, { batchId: B, newId: seqIds(), otherEntities: {}, draft: { tables },
+      plan: { tables: tables.map((t) => ({ phys: t.phys, action: 'add' as const, revive: null })), relations: tables.slice(0, -1).map((t, i) => rel(t.phys, `T${i + 1}`, `K${i + 1}`)) } });
+    expect(r.counts).toMatchObject({ tables: N, relations: N - 1 });
+    const ids = new Map<string, string>();
+    entitiesMap(doc).forEach((e, id) => ids.set(String(e.get('phys')), id));
+    const at = (view: string, phys: string) => ((viewsMap(doc).get(view) as Y.Map<unknown>).get('pos') as Y.Map<{ x: number; y: number }>).get(ids.get(phys)!);
+    expect(at('all', `T${N - 1}`)).toEqual({ x: 60, y: 60 });
+    expect(at('all', 'T0')).toEqual({ x: 60, y: 60 + (N - 1) * 300 });
+    expect(at('phys', 'T1')).toEqual({ x: 60, y: 60 + (N - 2) * 300 });
+  }, 120_000);
+
+  it('[BH-import-021][TP5G6F6-03] 순환 · 자기 참조 — 목업 depth와 같은 값(지나는 길에 다시 만나면 0, 자기 참조 뺌)', () => {
+    const doc = createDoc(META);
+    const tables = [
+      { phys: 'A_M', logical: '가', desc: null, columns: [col('A_ID', '가ID', true), col('B_ID', '나ID'), col('UP_A_ID', '상위가ID')] },
+      { phys: 'B_M', logical: '나', desc: null, columns: [col('B_ID', '나ID', true), col('A_ID', '가ID')] },
+      { phys: 'C_M', logical: '다', desc: null, columns: [col('C_ID', '다ID', true), col('B_ID', '나ID')] },
+    ];
+    buildImport(doc, { batchId: B, newId: seqIds(), otherEntities: {}, draft: { tables },
+      plan: { tables: tables.map((t) => ({ phys: t.phys, action: 'add' as const, revive: null })), relations: [
+        rel('A_M', 'B_M', 'B_ID'), rel('B_M', 'A_M', 'A_ID'), rel('C_M', 'B_M', 'B_ID'),
+        { ...rel('A_M', 'A_M', 'UP_A_ID'), columns: [{ col: 'UP_A_ID', parentCol: 'A_ID' }] },
+      ] } });
+    // 목업: depth(A) → B → A(지나는 길) 0 → B = 1 · A = 2, 그다음 B = 1(기억) · C = 1 + B = 2
+    expect(posOf(doc, 'all', 'A_M')).toMatchObject({ x: 60, y: 660 });
+    expect(posOf(doc, 'all', 'B_M')).toMatchObject({ x: 60, y: 360 });
+    expect(posOf(doc, 'all', 'C_M')).toMatchObject({ x: 440, y: 660 });
   });
 
   it('[BH-import-021] place: false면 보기 위치를 쓰지 않는다(DB 카탈로그 가져오기 — 가져온 테이블 보기 격자를 따로 쓴다)', () => {

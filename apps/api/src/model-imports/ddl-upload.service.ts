@@ -12,16 +12,15 @@ import { createHash, randomUUID } from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import { Injectable } from '@nestjs/common';
-import { and, eq, sql } from 'drizzle-orm';
-import { schema } from '@neodb/db';
+import { and, eq, or, sql } from 'drizzle-orm';
+import { readJudgeDictRows, schema, type DbTx } from '@neodb/db';
 import {
   DDL_DIALECTS, DDL_LIMITS, DEFAULT_IMPORT_CHOICES, ddlLogical, ddlReverseCheck, modelImportFingerprintBody, uploadFileKey,
   type Actor, type DdlDialect, type DdlNote, type DdlParseStats, type DdlReverseCheck, type StdMark,
 } from '@neodb/domain';
-import { checkDdl, decomposeName, firstIssueRows, lookupDenyCode, parseDdl, type CheckCtxInput } from '@neodb/rules';
+import { checkDdl, decomposeName, firstIssueRows, judgeDictOf, lookupDenyCode, parseDdl, type CheckCtxInput } from '@neodb/rules';
 import { InjectDb, type Db } from '../common/db.provider.js';
 import { AppError, fail } from '../common/errors.js';
-import { loadStdJudgeInput } from '../model-versions/model-check.ctx.js';
 import {
   AREA, B, D, I, SYS, areaGate, audit, deny, filesDir, keyPath, openVersion, recheckActor, toDto, uniqueViolation, userName, writePerms,
   type ModelImportDto, type WriteOrigin,
@@ -87,6 +86,21 @@ export function stdMarkOf(useTerms: ReadonlySet<string>, ctx: CheckCtxInput): (l
     const parts = decomposeName(n, ctx, []).parts;
     return !parts.some((p) => p.unknown) && parts.every((p) => p.ok) ? 'comb' : 'unreg';
   };
+}
+
+/**
+ * 표준 판정 준비 — 논리명 가운데 사용 용어인 것 · 단어 분해 입력(사전 단어 + 결재 중 신규 단어). DDL 리버스 점검과 가져온 속성의 표준 상태(std-est loadImportStd)가 함께 쓴다.
+ * 사전은 ‘기관 공통 + system 전용’만(TP5G6F6-02 · 사전 목업 dictionary.html 241줄 scopeOk) — 다른 시스템 전용 용어 · 단어 · 신청으로 ok · comb가 되지 않는다
+ */
+export async function loadStdMark(db: Db | DbTx, names: readonly string[], system: string): Promise<(logical: string) => StdMark> {
+  const uniq = [...new Set(names)];
+  if (!uniq.length) return () => 'ok';
+  const T = schema.terms;
+  // 이름 배열은 매개변수 하나(text[]) — 고유명마다 바인드하면 65,535개 한도를 넘는다(TPG6F19-02)
+  const used = await db.select({ name: T.name }).from(T)
+    .where(and(sql`${T.name} = any(${sql.param(uniq)}::text[])`, eq(T.status, 'active'), or(eq(T.scope, 'common'), eq(T.targetSystem, system))));
+  const j = judgeDictOf(await readJudgeDictRows(db, { attrs: [], entities: [], docs: [], termIds: [], system }));
+  return stdMarkOf(new Set(used.map((u) => u.name)), { dict: j.dict.entries, open: j.dict.open ?? [] });
 }
 
 export interface DdlReadDto { dialect: DdlDialect; notes: DdlNote[]; stats: DdlParseStats; reverse: DdlReverseCheck }
@@ -169,7 +183,7 @@ export class DdlUploadService {
         if (res) {
           await tx.insert(D).values({ batchId: id, draftVer: check.draft.ver, draft: { ...check.draft, sheets: [] } as unknown as Record<string, unknown>, plan: res.plan as unknown as Record<string, unknown>, planSeq: ctx.target?.seq ?? 0 });
         }
-        const reverse = ddlReverseCheck(parsed.tables, { typeNames: ctx.typeNames, std: await this.stdJudge(tx, parsed.tables.flatMap((x) => x.columns.map(ddlLogical))) });
+        const reverse = ddlReverseCheck(parsed.tables, { typeNames: ctx.typeNames, std: await loadStdMark(tx, parsed.tables.flatMap((x) => x.columns.map(ddlLogical)), code) });
         await audit(tx, actor, origin, {
           act: '모델 DDL 올리기', target: `${inp.fileName} (${id})`, sysCode: code,
           why: `${t.target === 'new_area' ? `새 업무 영역 ‘${t.areaName}’` : `기존 업무 영역 ${t.areaId} · 추가만`} · ${dialect} · ${inp.bytes}바이트 · 테이블 ${parsed.stats.tables} · 경고 ${parsed.stats.warnings} · 오류 ${parsed.stats.errors} · sha256 ${inp.sha256.slice(0, 12)}`,
@@ -191,15 +205,6 @@ export class DdlUploadService {
     }
   }
 
-  /** 표준 판정 준비 — 논리명 가운데 사용 용어인 것 · 단어 분해 입력(사전 단어 + 결재 중 신규 단어) */
-  private async stdJudge(db: Parameters<Parameters<Db['transaction']>[0]>[0], names: string[]): Promise<(logical: string) => StdMark> {
-    const uniq = [...new Set(names)];
-    if (!uniq.length) return () => 'ok';
-    const T = schema.terms;
-    const used = await db.select({ name: T.name }).from(T).where(and(sql`${T.name} = any(${sql.param(uniq)}::text[])`, eq(T.status, 'active')));
-    const j = await loadStdJudgeInput(db, { entities: [], relations: [] } as never);
-    return stdMarkOf(new Set(used.map((u) => u.name)), { dict: j.dict.entries, open: j.dict.open ?? [] });
-  }
 }
 
 /** 대상 시스템 사용 중지 · 삭제(보관) — 409 CONFLICT_STATE(목업 import.html SYS_OFF 배너, W-6) */

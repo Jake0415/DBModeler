@@ -45,6 +45,12 @@ export interface ImportSourceEntity {
   id: string; phys: string; name: string; desc: string;
   /** sec · codeId(T-P3-802) — 확정본에서 되살릴 때 같은 id 속성에 옮긴다(호출자가 본문 값을 그대로 넘기고 여기서 domain 파서로 읽는다) */
   attrs: ReadonlyArray<{ id: string; phys: string; name: string; type: string | null; len: number | null; scale: number | null; pk: boolean; nn: boolean; desc: string; sec?: unknown; codeId?: unknown }>;
+  /**
+   * 확정본 엔터티의 분류 · 전체(all) · 물리(phys) 보기 위치(TP5G6F6-01 — 목업 import.html 276줄 확정본 복사). 확정본에서 되살릴 때만 쓴다:
+   * 분류가 비었으면 물리명 접미사(importCls), 전체 보기 위치가 없으면 FK 깊이별 배치(목업 289줄 x == null)
+   */
+  cls?: string | null;
+  pos?: { all?: { x: number; y: number } | null; phys?: { x: number; y: number } | null } | null;
 }
 
 export interface ImportInput {
@@ -151,7 +157,6 @@ export function buildImport(doc: Y.Doc, input: ImportInput): BuiltImport {
   const delGrp = new Map<string, string>();
   /** 배치할 엔터티(목업 fresh — 새로 만든 것 · 전체 보기 위치가 없는 되살린 것 · 참조 사본) — 초안 순서 */
   const fresh: string[] = [];
-  const allPos = viewPos(doc, 'all');
   doc.transact(() => {
     for (const t of tables) {
       const p = want.get(importLowName(t.phys))!;
@@ -163,7 +168,7 @@ export function buildImport(doc: Y.Doc, input: ImportInput): BuiltImport {
         attrsOf(doc, id)!.forEach((a, aid) => { if (isLive(a)) attrs.set(importLowName(String(a.get('phys') ?? '')), aid); });
         created.push(id, ...attrs.values());
         placed.set(importLowName(t.phys), { id, attrs, t });
-        if (!allPos?.has(id)) fresh.push(id);
+        if (!viewPos(doc, 'all')?.has(id)) fresh.push(id); // 지운 항목 = 남은 위치 · 확정본 = 확정본 위치(TP5G6F6-01)
         revived += 1;
         continue;
       }
@@ -263,18 +268,37 @@ function placeByDepth(doc: Y.Doc, fresh: readonly string[]): void {
   relationsMap(doc).forEach((r) => {
     if (!live(r)) return;
     const f = String(r.get('from')), t = String(r.get('to'));
-    if (f !== t) parents.set(t, [...(parents.get(t) ?? []), f]);
+    if (f === t) return;
+    const ps = parents.get(t);
+    if (ps) ps.push(f); else parents.set(t, [f]);
   });
   const lvl = new Map<string, number>();
-  const depth = (id: string, seen: Set<string>): number => {
-    const had = lvl.get(id);
+  /**
+   * 목업 depth(id, seen)와 같은 값을 명시적 스택으로(TP5G6F6-03 — 긴 FK 사슬에서 재귀가 스택을 넘지 않게): 부모를 순서대로 보고,
+   * 기억한 깊이가 있으면 그 값 · 지나는 길(seen)에 있으면 0(기억하지 않음) · 아니면 내려간다. 끝난 노드 = 부모가 없으면 0, 있으면 1 + 최댓값
+   */
+  const depth = (root: string): number => {
+    const had = lvl.get(root);
     if (had !== undefined) return had;
-    if (seen.has(id)) return 0;
-    seen.add(id);
-    const ps = parents.get(id) ?? [];
-    const d = ps.length ? 1 + Math.max(...ps.map((p) => depth(p, seen))) : 0;
-    lvl.set(id, d);
-    return d;
+    const seen = new Set<string>([root]);
+    const stack: Array<{ id: string; ps: readonly string[]; i: number; best: number }> = [{ id: root, ps: parents.get(root) ?? [], i: 0, best: 0 }];
+    let out = 0;
+    while (stack.length > 0) {
+      const f = stack[stack.length - 1]!;
+      if (f.i < f.ps.length) {
+        const p = f.ps[f.i++]!;
+        const h = lvl.get(p);
+        if (h !== undefined) f.best = Math.max(f.best, h);
+        else if (!seen.has(p)) { seen.add(p); stack.push({ id: p, ps: parents.get(p) ?? [], i: 0, best: 0 }); }
+        continue;
+      }
+      const d = f.ps.length ? 1 + f.best : 0;
+      lvl.set(f.id, d);
+      stack.pop();
+      const up = stack[stack.length - 1];
+      if (up) up.best = Math.max(up.best, d); else out = d;
+    }
+    return out;
   };
   const freshSet = new Set(fresh);
   const all = viewPos(doc, 'all');
@@ -287,7 +311,7 @@ function placeByDepth(doc: Y.Doc, fresh: readonly string[]): void {
   const allPos = reservedPos(doc, 'all'), physPos = reservedPos(doc, 'phys');
   const cnt = new Map<number, number>();
   for (const id of fresh) {
-    const d = depth(id, new Set());
+    const d = depth(id);
     const k = (cnt.get(d) ?? 0) + 1;
     cnt.set(d, k);
     const y = y0 + d * L.dy;
@@ -386,8 +410,21 @@ function reviveConfirmed(doc: Y.Doc, src: ImportSourceEntity, t: ImportTable, in
     // 개인정보 직접 지정 · 코드 그룹 연결(T-P3-802)은 엑셀에 없는 값 — 지운 항목에서 되살릴 때처럼 그 속성의 값을 지킨다
     return { ...attrInput(c, keep.id, input.batchId, i + 1, input.std), sec: attrSecurityFrom(keep.sec), codeId: attrCodeIdOf(keep) };
   });
-  return addEntity(doc, { id: src.id, name: t.logical, phys: t.phys, desc: t.desc ?? '', cls: importCls(t.phys), imp: input.batchId, attrs: inputs, xDiff: xDiffOf(t) });
+  // 목업 276 · 280줄 — 확정본 엔터티를 복사하므로 분류 · 위치는 확정본 값, 분류가 비었을 때만 물리명 접미사(TP5G6F6-01)
+  const cls = typeof src.cls === 'string' && src.cls.trim() ? src.cls : importCls(t.phys);
+  const id = addEntity(doc, { id: src.id, name: t.logical, phys: t.phys, desc: t.desc ?? '', cls, imp: input.batchId, attrs: inputs, xDiff: xDiffOf(t) });
+  const all = xyOf(src.pos?.all), phys = xyOf(src.pos?.phys);
+  if (all) reservedPos(doc, 'all').set(id, all);
+  if (phys) reservedPos(doc, 'phys').set(id, phys);
+  return id;
 }
+
+/** 위치 값 — x · y가 유한한 수일 때만(계약 밖 본문 값은 버린다) */
+const xyOf = (p: unknown): { x: number; y: number } | null => {
+  if (!p || typeof p !== 'object') return null;
+  const { x, y } = p as { x?: unknown; y?: unknown };
+  return typeof x === 'number' && Number.isFinite(x) && typeof y === 'number' && Number.isFinite(y) ? { x, y } : null;
+};
 
 function fitColumns(doc: Y.Doc, id: string, t: ImportTable, input: ImportInput, nid: () => string, trashExtra: boolean): void {
   const e = entitiesMap(doc).get(id)!;

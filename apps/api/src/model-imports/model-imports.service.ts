@@ -313,7 +313,7 @@ export class ModelImportsService {
         if (b.target === 'existing_area' && !this.applyPort) throw stateErr('가져오', 'collab_apply_pending');
         const r = await this.planForCommit(tx, b, d);
         if (r.kind === 'changed') return r;
-        if (b.target === 'existing_area') return { kind: 'send', send: this.importSend(actor, origin, b, d, r.plan, r.ctx, r.base!, await loadImportStd(tx, d.draft as unknown as ModelDefDraft, r.plan)) };
+        if (b.target === 'existing_area') return { kind: 'send', send: this.importSend(actor, origin, b, d, r.plan, r.ctx, r.base!, await loadImportStd(tx, d.draft as unknown as ModelDefDraft, r.plan, b.systemCode)) };
         return { kind: 'done', result: await this.applyNewArea(tx, actor, origin, b, d, r.plan, r.ctx) };
       });
     } catch (e) {
@@ -401,7 +401,7 @@ export class ModelImportsService {
         if (!d) throw stateErr('가져오', b.status);
         const r = await this.planForCommit(tx, b, d, review);
         if (r.kind === 'changed') return r;
-        return { kind: 'send', send: this.importSend(actor, origin, b, d, r.plan, r.ctx, r.base!, await loadImportStd(tx, d.draft as unknown as ModelDefDraft, r.plan)) };
+        return { kind: 'send', send: this.importSend(actor, origin, b, d, r.plan, r.ctx, r.base!, await loadImportStd(tx, d.draft as unknown as ModelDefDraft, r.plan, b.systemCode)) };
       });
       if (next.kind === 'changed') throw fail('IMPORT_PLAN_CHANGED', undefined, { detail: next.detail });
       return this.sendImport(actor, origin, b0, next.send, true);
@@ -419,7 +419,7 @@ export class ModelImportsService {
     // 참조 엔터티로 옮길 원본 — 올린 사람이 열람할 수 있는 영역 확정본만(TP2302-04 — 계획도 못 보는 부모는 take하지 않는다)
     for (const a of ctx.areas) if (a.visible) for (const e of a.confirmed?.entities ?? []) others.set(`${a.areaId}/${e.id}`, e);
     const { sheets: _s, ...draft } = d.draft as unknown as StoredDraft;
-    const built = buildNewAreaDoc({ systemCode: b.systemCode, areaId, ver, batchId: b.id, draft: draft as ModelDefDraft, plan, otherEntities: others, std: await loadImportStd(tx, draft as ModelDefDraft, plan) });
+    const built = buildNewAreaDoc({ systemCode: b.systemCode, areaId, ver, batchId: b.id, draft: draft as ModelDefDraft, plan, otherEntities: others, std: await loadImportStd(tx, draft as ModelDefDraft, plan, b.systemCode) });
     const changeBatchId = randomUUID();
     await tx.insert(CB).values({ id: changeBatchId, areaId, ver, kind: IMPORT_CHANGE_BATCH_KIND[b.kind], by: actor.id, seqFrom: 1, seqTo: 1, createdIds: built.built.createdIds, linkedRelIds: built.built.linkedRelIds, fileHash: b.fileSha256 });
     await tx.insert(CP).values({ areaId, ver, seq: 0, kind: 'before_import', label: importCheckpointLabel(b.kind, b.fileName), by: actor.id, state: Buffer.from(built.before), schemaVer: SCHEMA_VER });
