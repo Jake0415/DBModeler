@@ -1719,9 +1719,13 @@
 | F-1718 | [T-P5-G6F3 리뷰 1 · TP5G6F3-01] p4-204-mypage.spec.ts:205 BH-mypage-040 제목 접두사만 비교 — 켬 알림 전체 제목 '역할 변경 요청 거절 — DA 추가' · 링크 /mypage를 따로 단언, 고유 사유로 끔 0 · 켬 1 | 중간 | QA | P6 |
 | F-1719 | [D-178 · UX] docs/impl/trace/behaviors/import.json BH-import-021 기대 문구 ‘3열 격자 배치’가 목업(import.html:305 ~ 307 — FK 깊이별 줄, x=60+(k−1)·380, y=60+L·300)과 다름 — 문구를 목업 배치로 고친다(UX · 추적표, 제품 동작 변화 없음) | 낮음 | P6 | 열림 |
 | F-1720 | [T-P5-G6F4 리뷰 1 · TP5G6F4-02] apps/web/src/pages/standardize/pn33.tsx:40 placeholderData가 이전 엔터티 판정을 넘김 — 속성 ID가 겹치면 둘째 엔터티에 첫 엔터티 판정이 잠깐 보임. 영역 · 버전 · 엔터티가 같을 때만 이전 응답 유지 | 중간 | P6 | 열림 |
-| F-1721 | [T-P5-G6F4 리뷰 1 · TP5G6F4-03] pn33.tsx:27 sig 없는 판정 행을 늘 신선한 것으로 봄 — 트리(objTreeRows.ts:62)처럼 이름 비교로 낡음 판정 · 재조회 | 중간 | P6 | 열림 |
+| F-1721 | [T-P5-G6F4 리뷰 1 · TP5G6F4-03] pn33.tsx:27 sig 없는 판정 행을 늘 신선한 것으로 봄 — 트리(objTreeRows.ts:62)처럼 이름 비교로 낡음 판정 · 재조회 | 중간 | P6 | 닫음(G6F4 수정 1 e9dc66d0 — 재리뷰 1 확인) |
 | F-1722 | [T-P5-G6F2 리뷰 1 · TP5G6F2-02] scripts/states-gen.mjs:123 MS-db-catalog-7 · 8 기준 모델 선택값(conf · work)을 단언하지 않음 — 문구만 확인 | 중간 | P6 | 열림 |
 | F-1723 | [T-P5-G6F2 리뷰 1 · TP5G6F2-03] states-gen.mjs:131 MS-db-catalog-12 기관 담당자에게 선택 체크박스 · [모델로 가져오기] 숨김을 단언하지 않음(C3 계약 §1) | 중간 | P6 | 열림 |
 | F-1724 | [T-P5-G6F2 리뷰 1 · TP5G6F2-04] e2e/states/mockup-states.spec.ts:27 MS-db-catalog-13 · 14 보관 원천 · 판 준비 없이 빈 화면에서도 통과, 모델러에게 원천 · 탭 숨김 미단언(C3 계약 §4) | 중간 | P6 | 열림 |
 | F-1725 | [T-P5-G6F2 리뷰 1 · TP5G6F2-05] mockup-states.spec.ts:60 MS-import-1 DDL 탭 선택 · 입력란 편집 가능 · 미리보기 안내를 단언하지 않음(import.html:29) | 중간 | P6 | 열림 |
 | F-1726 | [속도] [T-P5-952 재리뷰 2 · TP5952-RR2-01 · D-179] e2e/fixtures/legacy-seed.ts:42 seedLegacyUnder에 owner를 직접 넘기면 legacyOwnerUrl DB 일치 검사를 건너뜀 — owner도 실행 전 대상 일치 검사 + owner만 다를 때 실행기가 뜨지 않는 회귀 시험 | 높음 | P6 | 열림 |
+| F-1727 | [T-P5-G6F6 리뷰 1 · TP5G6F6-04] apps/api/src/model-imports/std-est.ts:62 가져오기 표준 상태(stdMarkOf)와 worker 재판정(packages/rules std-judge.ts:195)이 다를 수 있음 — 예: REG_DT 가져오기 unreg vs worker na(비대상), 결재 중 용어 worker req. 두 경로 맞춤 규칙 명시 + 같은 입력 비교 시험 | 중간 | P6 | 열림 |
+| F-1728 | [T-P5-G6F6 리뷰 1 · TP5G6F6-05] std-est.ts:65 커밋 트랜잭션 안에서 고유 논리명마다 decomposeName이 단어 맵을 다시 만들고 정렬(단어 5,000 · 이름 10,000에 약 4.8초) — 사전 맵 · 정렬을 한 번 준비해 재사용 | 중간 | P6 | 열림 |
+| F-1729 | [T-P5-G6F6 리뷰 1 · TP5G6F6-06] packages/model-doc/src/batch-protocol.ts:331 ImportExcelPayload.std가 ex · req · na도 받음 — std가 있을 때 ok · comb · unreg만 허용 | 중간 | P6 | 열림 |
+| F-1730 | [T-P5-G6F6 리뷰 1 · TP5G6F6-07] apps/collab/src/batch/kinds/import-excel.ts:87 DB 카탈로그 가져오기 엔터티에도 공용 빌더가 cls를 써서 모델 화면 분류 자리에 글자가 생김 — DB 카탈로그 경로의 기존 분류 동작 보존 + 격자 · 분류 함께 검증 | 중간 | P6 | 열림 |
