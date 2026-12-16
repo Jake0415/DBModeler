@@ -1724,3 +1724,4 @@
 | F-1723 | [T-P5-G6F2 리뷰 1 · TP5G6F2-03] states-gen.mjs:131 MS-db-catalog-12 기관 담당자에게 선택 체크박스 · [모델로 가져오기] 숨김을 단언하지 않음(C3 계약 §1) | 중간 | P6 | 열림 |
 | F-1724 | [T-P5-G6F2 리뷰 1 · TP5G6F2-04] e2e/states/mockup-states.spec.ts:27 MS-db-catalog-13 · 14 보관 원천 · 판 준비 없이 빈 화면에서도 통과, 모델러에게 원천 · 탭 숨김 미단언(C3 계약 §4) | 중간 | P6 | 열림 |
 | F-1725 | [T-P5-G6F2 리뷰 1 · TP5G6F2-05] mockup-states.spec.ts:60 MS-import-1 DDL 탭 선택 · 입력란 편집 가능 · 미리보기 안내를 단언하지 않음(import.html:29) | 중간 | P6 | 열림 |
+| F-1726 | [속도] [T-P5-952 재리뷰 2 · TP5952-RR2-01 · D-179] e2e/fixtures/legacy-seed.ts:42 seedLegacyUnder에 owner를 직접 넘기면 legacyOwnerUrl DB 일치 검사를 건너뜀 — owner도 실행 전 대상 일치 검사 + owner만 다를 때 실행기가 뜨지 않는 회귀 시험 | 높음 | P6 | 열림 |

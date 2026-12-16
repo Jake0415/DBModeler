@@ -181,6 +181,7 @@
 | [D-176](decisions/D-176-p5-g6-run1.md) | P5 G6 1회차 실패(통합 3 · Playwright 9 · P5 상태 시험 fixme 16) — 수정 작업 4개(G6F1 ~ F4) 뒤 2회차 | 사후 검토 |
 | [D-177](decisions/D-177-p5-f1539-exclusions.md) | F-1539 남은 행 — 마지막 Admin 3행 E2E 제외(단위 시험) · BH-settings-051 새 시험으로 대체 · BH-import-021 화면 단언(G6F2) | 사후 검토 |
 | [D-178](decisions/D-178-p5-import-build-mockup.md) | BH-import-021 제품 결함 — DDL 가져오기가 분류 · 속성 표준 상태 · FK 깊이별 배치를 목업대로 쓰지 않음 → T-P5-G6F6(공동 편집)로 고침, E2E 배치 단언은 목업 공식으로 | 사후 검토 |
+| [D-179](decisions/D-179-p5-952-tool-adopt.md) | T-P5-952 수정 2 뒤 남은 높음 1건(legacy 시드 owner 인자 대상 검사 우회) — 도구 작업 수정 2회 끝이라 채택 · 병합, F-1726 [속도] P6 | 사후 검토 |
 | (자진 보고) | 조정자가 G4 실행 중 main 트리에 문서를 씀(2026-12-16 17:0x G6F5 지시서 · 17:4x 952 수정 2 지시서 · D-178 · 952 리뷰 기록) — 알아차린 즉시 scratch로 옮기고 G4 뒤 다시 넣음. G4 결과에는 영향 없음(문서만) | 사후 검토 |
 | [D-168](decisions/D-168-p5-208-g4-209-path.md) | 208 병합 뒤 G4 실패(api 계약 대조 6건) — 209 첫 커밋으로 고쳐 먼저 병합(dbcat 계약 시험 비교를 C1 · C2로 잠시 좁힘, F-1651) · 209 가져오기는 collab import_ddl 종류로(F-1650) | 사후 검토 |
 | [D-167](decisions/D-167-p5-208-207-r1.md) | 208 · 207 리뷰 1 판정 — C3 오류 코드는 기존 코드 유지(대응표), DDL 판 fmt 'ddl', BH-settings-154 실제 서버 E2E는 209 뒤(F-1646) | 사후 검토 |
