@@ -86,10 +86,10 @@ async function mineOf(c: APIRequestContext): Promise<Array<{ id: string; step: s
   expect(r.status()).toBe(200);
   return ((await r.json()) as { items: Array<{ id: string; step: string; title: string; createdAt: string }> }).items;
 }
-async function noticesOf(c: APIRequestContext): Promise<Array<{ title: string; href: string }>> {
+async function noticesOf(c: APIRequestContext): Promise<Array<{ title: string; body: string; href: string }>> {
   const r = await c.get('/api/v1/notifications');
   expect(r.status(), await r.text()).toBe(200);
-  return ((await r.json()) as { items: Array<{ title: string; href: string }> }).items;
+  return ((await r.json()) as { items: Array<{ title: string; body: string; href: string }> }).items;
 }
 
 /* ───────────── 내 신청 ───────────── */
@@ -176,16 +176,18 @@ test('[BH-mypage-038][BH-mypage-039][MS-mypage-3] 알림 설정 — 종류별 �
 });
 
 test('[BH-mypage-040] 앱 알림을 끈 종류(내 신청 결과)는 새 알림이 오지 않는다 — 다시 켜면 온다', async ({ browser, baseURL }) => {
-  // ‘내 신청 결과’ 알림 = 내 역할 변경 요청을 Admin이 거절할 때(서버 orgNotify kind res — href /approvals?box=confirm&ar=<번호>)
+  // ‘내 신청 결과’ 알림 = 내 역할 변경 요청을 Admin이 거절할 때(서버 orgNotify kind res). 지금 사양(T-P5-002 · BH-settings-122 · 목업 settings.html 772줄):
+  // 제목 ‘역할 변경 요청 거절 — {역할}’ · href /mypage · 본문 = 요청 제목 · 거절 사유. 두 요청은 거절 사유(본문 끝)로 구분한다(T-P5-G6F3)
   const me = await api(baseURL!, 'tmodin');
   const adm = await api(baseURL!, 'tadm');
   const requestAndReject = async (why: string): Promise<string> => {
     const r = await me.post('/api/v1/me/role-request', { headers: { 'Idempotency-Key': randomUUID() }, data: { want: 'role', role: 'da', why } });
     expect(r.status(), `역할 변경 요청 — ${await r.text()}`).toBe(201);
     const req = ((await r.json()) as { request: { id: string; no: string; rev: number } }).request;
-    const x = await adm.post(`/api/v1/admin-requests/${req.id}/reject`, { headers: { 'If-Match': String(req.rev) }, data: { why: 'T-P4-204 거절 시험' } });
+    const rejectWhy = `T-P4-204 거절 시험 ${req.no} ${randomUUID().slice(0, 8)}`;
+    const x = await adm.post(`/api/v1/admin-requests/${req.id}/reject`, { headers: { 'If-Match': String(req.rev) }, data: { why: rejectWhy } });
     expect(x.status(), `${req.no} 거절 — ${await x.text()}`).toBe(200);
-    return req.no;
+    return rejectWhy;
   };
   const p = await as(browser, baseURL!, 'tmodin', '/mypage#notify');
   const res = p.getByRole('checkbox', { name: '내 신청 결과 (승인·반려·회수) 앱 알림' });
@@ -198,9 +200,13 @@ test('[BH-mypage-040] 앱 알림을 끈 종류(내 신청 결과)는 새 알림�
   await p.locator('#sb-save').click();
   await expect(p.locator('#nt-state')).toHaveText('모든 앱 알림 받음');
   const on = await requestAndReject('알림 켬 동안의 요청');
-  const hrefOf = (no: string) => `/approvals?box=confirm&ar=${encodeURIComponent(no)}`;
-  await expect.poll(async () => (await noticesOf(me)).some((x) => x.href === hrefOf(on)), { timeout: 30_000 }).toBe(true);
-  expect((await noticesOf(me)).some((x) => x.href === hrefOf(off)), '끈 동안 거절된 요청의 알림은 없다').toBe(false);
+  // 거절 알림 한 건 = 제목 접두 · href /mypage · 본문이 그 거절 사유로 끝남
+  const rejectedOf = (list: Array<{ title: string; body: string; href: string }>, why: string) =>
+    list.filter((x) => x.title.startsWith('역할 변경 요청 거절 — ') && x.href === '/mypage' && x.body.endsWith(` · ${why}`));
+  await expect.poll(async () => rejectedOf(await noticesOf(me), on).length, { timeout: 30_000 }).toBe(1);
+  expect(rejectedOf(await noticesOf(me), off), '끈 동안 거절된 요청의 알림은 없다').toEqual([]);
+  // 끈 동안의 요청 사유 · 거절 사유가 어떤 알림에도 없다(다른 모양으로 와도 잡는다)
+  expect((await noticesOf(me)).filter((x) => x.body.includes(off)), '끈 동안 거절 사유가 담긴 알림 없음').toEqual([]);
 });
 
 test('[BH-mypage-035] 감사 로그를 볼 수 있는 사람(tda)의 설정 · 관리 기록 — 내가 한 것만 · [열기] = 감사 로그', async ({ browser, baseURL }) => {
