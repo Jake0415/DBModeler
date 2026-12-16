@@ -4,13 +4,14 @@
 // 수정 5(TP113-10): 시험이 띄우는 자식 명령은 모두 표시 파일만 쓰는 무해한 node 명령이다 — 실제 초기화 스크립트 · 실제 worktree DB 를 쓰지 않는다
 //   (대상 DB 는 시험용 이름 — 존재하지 않는 DB 라 잘못 실행돼도 바꿀 것이 없다).
 import { randomUUID } from 'node:crypto';
-import { existsSync } from 'node:fs';
+import { existsSync, mkdtempSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { expect, test } from '@playwright/test';
 import pg from 'pg';
 import { acquireDbLock, adminUrl, LOCK_LOST, LOCK_MISMATCH, PARALLEL_RESET, type DbLock } from './db-lock';
 import { databaseUrl, dbName, readSeedUnder, resetDbUnder, urlForDb, type SeedState } from './scenario-db';
+import { seedLegacyUnder } from './legacy-seed';
 import { checkSeedAtEnd, TEARDOWN_BUSY } from './seed-teardown';
 
 const url = databaseUrl();
@@ -207,6 +208,50 @@ test('[TP113-06] 자식 명령은 IPC 채널을 붙여 띄운다 — 초기화 �
   const r = await l.run('채널 확인', process.execPath, ['-e', 'process.stdout.write(process.channel ? "ipc" : "none"); process.disconnect?.()'], { targetDb: db });
   expect(r.code).toBe(0);
   expect(r.stdout).toBe('ipc');
+});
+
+// ── TP5952-RR1-01: 선택 시드 legacy 실행기도 같은 잠금의 run 으로만 돈다(T-P5-952 수정 2) ──
+// 실제 시드 도구 대신 표시 파일만 쓰는 대체 시드 모듈을 실행기 인자로 넘긴다 — 대상 DB 는 시험용 이름(없는 DB)이라 DB 에 쓰지 않는다.
+function fakeSeedModule(): { mod: string; started: string; committed: string } {
+  const dir = mkdtempSync(join(tmpdir(), 'neodb-legacy-lock-'));
+  const started = join(dir, 'started');
+  const committed = join(dir, 'committed');
+  const mod = join(dir, 'fake-seed.mjs');
+  writeFileSync(
+    mod,
+    `import { writeFileSync } from 'node:fs';\nexport async function seedFixtures() { writeFileSync(${JSON.stringify(started)}, 'ok'); await new Promise((r) => setTimeout(r, 3000)); writeFileSync(${JSON.stringify(committed)}, 'ok'); return ['legacy']; }\n`,
+  );
+  return { mod, started, committed };
+}
+const LEGACY_RUNNER = join(__dirname, 'legacy-seed-run.mjs');
+
+test('[TP5952-RR1-01] 선택 시드 중 잠금 접속이 끊기면 실행기는 프로세스 트리째 끝나고(커밋 자리 표시 없음) LOCK_LOST 로 던진다', async () => {
+  const db = testDb();
+  const l = await take(db, '선택 시드 작업자');
+  const f = fakeSeedModule();
+  let childPid = 0;
+  const target = urlForDb(url, db);
+  const outcome = seedLegacyUnder(l, { url: target, owner: target, args: [LEGACY_RUNNER, f.mod], onSpawn: (pid) => (childPid = pid) }).then(
+    () => '끝까지 실행',
+    (e: Error) => e,
+  );
+  await expect.poll(() => existsSync(f.started), { timeout: 10_000, message: '시드 시작' }).toBe(true);
+  await terminate(l.pid);
+  const out = await outcome;
+  expect(out, '실행 중 시드가 잠금 유실 오류로 끝난다').toBeInstanceOf(Error);
+  expect(String((out as Error).message)).toContain(LOCK_LOST);
+  await expect.poll(() => alive(childPid), { timeout: 2_000, message: '실행기 프로세스가 죽었다' }).toBe(false);
+  await sleep(3_500);
+  expect(existsSync(f.committed), '중단된 시드는 커밋 자리 표시를 쓰지 못했다').toBe(false);
+});
+
+test('[TP5952-RR1-01] 선택 시드 대상 DB 가 잠근 DB 와 다르면 실행기를 띄우지 않고 LOCK_MISMATCH 로 던진다', async () => {
+  const l = await take(testDb(), '선택 시드 작업자');
+  const f = fakeSeedModule();
+  const other = urlForDb(url, testDb());
+  await expect(seedLegacyUnder(l, { url: other, owner: other, args: [LEGACY_RUNNER, f.mod] })).rejects.toThrow(LOCK_MISMATCH);
+  await sleep(500);
+  expect(existsSync(f.started), '시드를 시작하지 않았다').toBe(false);
 });
 
 // ── TP113-09: 실행 끝 시드 확인도 같은 DB 잠금을 잡고 읽는다 ──

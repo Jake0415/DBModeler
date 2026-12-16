@@ -42,11 +42,15 @@ export function urlForDb(url: string, db: string): string {
 // 예외 한 칸(D-014 통합 고침): 임시 비밀번호 계정(TEMP_PW_FP_ID)의 pw_temp_until — T-P1-13s 초기화가 복제마다 ‘지금 + 기한’으로 새로 고치는 열이라
 // 지문에서 뺀다(그 기한은 e2e/auth/temp-pw-template-expired.spec.ts 가 따로 검사). 다른 계정의 기한 · 그 계정의 다른 열은 그대로 든다.
 const TEMP_PW_FP_ID = 'tdatmp';
+// 선택 시드 흔적(T-P5-952 수정 2 · TP5952-RR1-01): 시험 중에만 넣는 선택 시드 legacy 의 시스템(@neodb/db LEGACY_FIXTURE.system) — 복원 없이 남으면
+// 종료 정리 · 실행 끝 확인(TEMPLATE 과 비교)이 지문 차이로 드러낸다. 기본 TEMPLATE 에는 없다.
+export const LEGACY_FP_SYSTEM = 'LEGACY';
 const FINGERPRINT_SQL = `
   SELECT md5(coalesce(string_agg(x, '|' ORDER BY x), '')) AS fp FROM (
     SELECT 'u' || CASE WHEN u.id = '${TEMP_PW_FP_ID}' THEN (row_to_json(u)::jsonb - 'pw_temp_until')::text ELSE row_to_json(u)::text END FROM iam.users u
     UNION ALL SELECT 'r' || row_to_json(r)::text FROM iam.user_roles r
     UNION ALL SELECT 's' || row_to_json(s)::text FROM iam.user_systems s
+    UNION ALL SELECT 'x' || code FROM catalog.systems WHERE code = '${LEGACY_FP_SYSTEM}'
   ) t(x)`;
 /** 이 접속(트랜잭션 안이면 그 안)에서 본 시드 계정 지문 */
 export async function seedFingerprint(c: pg.ClientBase): Promise<string> {
@@ -128,6 +132,8 @@ const heldLock = (): DbLock => {
   if (!lock) throw new Error('초기화 잠금 없이 DB 를 다시 만들지 않는다 — resetScenarioBeforeAll()을 먼저 등록한다');
   return lock;
 };
+/** 이 파일의 시작 훅이 잡은 초기화 잠금 — 시험 중 DB 를 바꾸는 준비 명령(선택 시드 legacy 등)을 그 잠금의 run 으로 돌릴 때(TP5952-RR1-01) */
+export const scenarioLock = (): DbLock => heldLock();
 
 /** 시드 상태로 되돌리고(TEMPLATE에서 다시 만들기) 시작 때 지문과 같은지 확인한다 — 다르면 던진다. 종료 정리와 시나리오 본문이 같이 쓴다. */
 export async function restoreSeed(): Promise<SeedState> {

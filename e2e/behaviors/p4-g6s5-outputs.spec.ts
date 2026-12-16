@@ -209,7 +209,7 @@ test('[BH-outputs-019] 양식 · 표지 — 기본은 ‘기관 양식’ · 표
 // 공용 TEMPLATE에는 넣지 않고(TP5952-03) 이 시험이 시작할 때 시드 도구를 불러 시나리오 DB에 넣는다 — 기본 TEMPLATE(legacy 없음)으로 시작하는 관문 · worktree · ci:e2e 모두 같은 준비(TP5952-01).
 // 파일 끝 종료 정리가 DB를 TEMPLATE에서 다시 만들므로 다음 파일에 남지 않는다.
 test('[BH-outputs-008] 기준 버전 — 결재 문서가 없는 이전 확정본(시드)은 버전마다 ‘vN 확정본 (공식) · 결재 문서 기록 없음’(최신순 · 다음 버전이 확정돼도 남음)이고 최신 확정본이 기본 · 이전 확정본도 고를 수 있음 (F-1275)', async ({ browser }) => {
-  ensureLegacySeed();
+  await ensureLegacySeed();
   const da = await apiAs('tda');
   const list = await da.get('/api/v1/systems/LEGACY/areas');
   expect(list.status(), `선택 시드 legacy 준비 뒤 시스템 LEGACY 영역 목록 — ${await list.text()}`).toBe(200);

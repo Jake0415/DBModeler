@@ -7,14 +7,15 @@
 export const PARENT_GONE_CODE = 75;
 
 /** 실행 의존성(exec)을 부모 종료 감지로 감싼다 — IPC 채널이 없으면 deps 를 그대로 돌려준다 */
-export function withParentWatch(deps, proc = process) {
+// label: 중단 문구의 실행 이름(기본 e2e:db:reset — 선택 시드 실행기 ./legacy-seed-run.mjs 도 같은 감시를 쓴다, T-P5-952 수정 2 · TP5952-RR1-01)
+export function withParentWatch(deps, proc = process, label = 'e2e:db:reset') {
   if (!proc.channel) return deps;
   const ppid = proc.ppid;
   // 채널이 자식의 종료를 붙잡지 않게 한다(할 일이 끝나면 그대로 끝난다)
   proc.channel.unref?.();
   const stop = (why) => {
     try {
-      proc.stderr.write(`e2e:db:reset 중단 — 부모(잠금을 쥔 작업자 pid ${ppid})가 끝났다(${why}). 다음 명령을 시작하지 않는다(D-013)\n`);
+      proc.stderr.write(`${label} 중단 —부모(잠금을 쥔 작업자 pid ${ppid})가 끝났다(${why}). 다음 명령을 시작하지 않는다(D-013)\n`);
     } catch {
       // 부모 쪽 파이프가 이미 닫혔을 수 있다
     }
