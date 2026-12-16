@@ -1,10 +1,21 @@
 // T-P2-G6E — 기본 E2E 실행의 collab 환경 변수(F-574 · F-621 · F-616). playwright.config.ts 가 부르는 도우미만 직접 시험한다(Playwright 를 띄우지 않음).
 import { mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
-import { tmpdir } from 'node:os';
+import { tmpdir, userInfo } from 'node:os';
+import { execFileSync } from 'node:child_process';
 import { join, resolve } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
 // @ts-expect-error — 스크립트(.mjs)는 타입 선언이 없다
-import { applyCollabEnv, collabEnvDefaults, ensureCollabSecret, serverEnv, viteDeniesFile } from '../playwright-reporters.mjs';
+import { applyCollabEnv, collabEnvDefaults, ensureCollabSecret, restrictToOwner, serverEnv, viteDeniesFile } from '../playwright-reporters.mjs';
+
+/** 소유 계정 밖에서 읽을 수 있는 주체 — Windows는 icacls ACL(상속 포함), 그 밖은 파일 모드의 그룹 · 기타 비트 */
+const othersCanRead = (file: string): string[] => {
+  if (process.platform !== 'win32') return (statSync(file).mode & 0o077) ? [`mode ${(statSync(file).mode & 0o777).toString(8)}`] : [];
+  const out = execFileSync('icacls', [file], { encoding: 'utf8' });
+  const me = userInfo().username.toLowerCase();
+  return out.split(/\r?\n/).map((l) => l.replace(file, '').trim()).filter((l) => /:\(/.test(l))
+    .map((l) => l.slice(0, l.indexOf(':(')))
+    .filter((who) => who.toLowerCase().split('\\').pop() !== me);
+};
 
 const dirs: string[] = [];
 const tmp = () => {
@@ -69,6 +80,30 @@ describe('ensureCollabSecret · applyCollabEnv', () => {
     writeFileSync(file, '\n');
     expect(ensureCollabSecret(file)).toBe(true);
     expect(readFileSync(file, 'utf8').trim()).toHaveLength(48);
+  });
+
+  it('[F-630][TP2G6E-02] 이미 있던 빈 파일을 채울 때도 비밀을 쓰기 전에 소유 계정만 읽게 좁힌다', () => {
+    const file = join(tmp(), 'wide.secret');
+    writeFileSync(file, '', { mode: 0o644 });
+    const order: string[] = [];
+    expect(ensureCollabSecret(file, { restrict: (f: string) => { order.push(`restrict:${readFileSync(f, 'utf8').length}`); restrictToOwner(f); } })).toBe(true);
+    // 좁힌 시점에는 아직 비밀이 없다(빈 파일)
+    expect(order).toEqual(['restrict:0']);
+    expect(readFileSync(file, 'utf8').trim()).toHaveLength(48);
+    expect(othersCanRead(file)).toEqual([]);
+  });
+
+  it('[F-630] 새로 만든 파일도 소유 계정만 읽는다', () => {
+    const file = join(tmp(), 'sub', 'new.secret');
+    expect(ensureCollabSecret(file)).toBe(true);
+    expect(othersCanRead(file)).toEqual([]);
+  });
+
+  it('[F-630] 권한을 좁히지 못하면 비밀을 쓰지 않고 멈춘다', () => {
+    const file = join(tmp(), 'fail.secret');
+    writeFileSync(file, '');
+    expect(() => ensureCollabSecret(file, { restrict: () => { throw new Error('icacls 실패'); } })).toThrow(/권한.*icacls 실패/);
+    expect(readFileSync(file, 'utf8')).toBe('');
   });
 
   it('env 를 채우고 비밀 파일을 준비한다 — 두 번째 호출은 아무것도 바꾸지 않는다(작업자 프로세스 재로딩)', () => {

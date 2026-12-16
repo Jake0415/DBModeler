@@ -1,10 +1,11 @@
 import { defineConfig } from 'vitest/config';
-import { fileURLToPath } from 'node:url';
-import { dirname, resolve } from 'node:path';
+import { resolve } from 'node:path';
+import { configCheckoutRoot } from './scripts/vitest-config-root.mjs';
 // 통합 시험(T4) — Testcontainers(Postgres)로 새 DB를 띄워 돌린다. `npm run test:integration`
 // Docker가 없으면 컨테이너 시작이 실패해 시험이 실패로 끝난다(건너뜀 없음 — 시험 계획 §0-2).
-// 설정 파일 폴더(= 체크아웃 루트) — import.meta.url이 file:이 아닌 환경(jsdom)에서도 깨지지 않게(vitest.config.ts 설명 참고)
-const configDir = import.meta.url.startsWith('file:') ? dirname(fileURLToPath(import.meta.url)) : process.cwd();
+// 설정 파일 폴더(= 체크아웃 루트) — import.meta.url이 file:이 아닌 환경(jsdom)에서도 cwd가 아니라 체크아웃 루트(F-1481, vitest.config.ts 설명 참고)
+// import.meta 를 통째로 넘기지 않는다 — Vite bundle 설정 로더(CommonJS)는 직접 읽는 import.meta.url · dirname 만 바꿔 넣는다(TP6601-01).
+const configDir = configCheckoutRoot({ url: import.meta.url, dirname: import.meta.dirname }, 'vitest.integration.config.ts');
 const src = (p: string) => resolve(configDir, 'packages', p, 'src', 'index.ts');
 export default defineConfig({
   resolve: { alias: { '@neodb/domain': src('domain'), '@neodb/rules': src('rules'), '@neodb/db': src('db'), '@neodb/model-doc': src('model-doc') } },

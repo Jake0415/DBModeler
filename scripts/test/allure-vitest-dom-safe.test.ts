@@ -89,6 +89,15 @@ describe('DOM 노드 직렬화(scripts/allure-vitest-dom-safe.mjs) — Allure �
     expect(serialize({ nested, el: nodes[0] })).toBe(JSON.stringify({ nested: inner, el: '<li#n0>' }));
   });
 
+  it('[F-853][TP3020-04] 사용자 toJSON이 node.toJSON()을 먼저 직접 불러도 같은 직렬화의 뒤 노드는 축약된다', () => {
+    const [a, b, c] = ['p0', 'p1', 'p2'].map((id) => Object.assign(document.createElement('li'), { id }));
+    // 사용자 코드가 직접 부른다(Array.map 틀을 거쳐 — 호출자가 Allure도 JSON.stringify도 아닌 틀)
+    const custom = { toJSON: () => [a].map((n) => n.toJSON())[0] };
+    expect(serialize({ custom, list: [b], el: c })).toBe('{"custom":"<li#p0>","list":["<li#p1>"],"el":"<li#p2>"}');
+    // 일반 직렬화에서 같은 사용자 toJSON — 설정 파일이 없을 때와 같다
+    expect(JSON.stringify({ list: [b] })).toBe(withoutToJSON(() => JSON.stringify({ list: [b] })));
+  });
+
   it('toJSON은 열거되지 않는다(요소의 키 목록에 끼지 않음)', () => {
     const d = Object.getOwnPropertyDescriptor(Node.prototype, 'toJSON')!;
     expect(d.enumerable).toBe(false);

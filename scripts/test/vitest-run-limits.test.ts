@@ -54,11 +54,18 @@ describe('[F-794][T-P3-020] VITEST_MAX_WORKERS — vitest 가 설정 파일을 �
     expect(vitestRunLimits({ VITEST_MAX_WORKERS: '3x', VITEST_MAX_FORKS: '2' }).maxWorkers).toBe(3);
   });
 
-  it('VITEST_MAX_WORKERS 가 비었거나 1 미만 · 숫자가 아니면 VITEST_MAX_FORKS → 기본 3 순서', () => {
-    for (const v of ['', '0', '-1', 'abc']) {
-      expect(vitestRunLimits({ VITEST_MAX_WORKERS: v, VITEST_MAX_FORKS: '2' }), v).toEqual({ maxWorkers: 2, testTimeout: 20_000, source: 'VITEST_MAX_FORKS', includeSlow: true });
-      expect(vitestRunLimits({ VITEST_MAX_WORKERS: v }).maxWorkers, v).toBe(3);
+  it('VITEST_MAX_WORKERS 가 비었으면(vitest 도 무시) VITEST_MAX_FORKS → 기본 3 순서', () => {
+    expect(vitestRunLimits({ VITEST_MAX_WORKERS: '', VITEST_MAX_FORKS: '2' })).toEqual({ maxWorkers: 2, testTimeout: 20_000, source: 'VITEST_MAX_FORKS', includeSlow: true });
+    expect(vitestRunLimits({ VITEST_MAX_WORKERS: '' }).maxWorkers).toBe(3);
+  });
+
+  it('[F-852][TP3020-03] VITEST_MAX_WORKERS 가 1 미만 · 숫자가 아니면 시작 전에 거부 — vitest 는 parseInt 값(0 · NaN)으로 설정을 덮어 기록과 실제가 갈린다', async () => {
+    for (const v of ['0', '-1', 'abc', ' ', '0x']) {
+      expect(() => vitestRunLimits({ VITEST_MAX_WORKERS: v, VITEST_MAX_FORKS: '2' }), v).toThrow(/VITEST_MAX_WORKERS.*1 이상 정수/);
+      expect(() => metaVitestLimits({ VITEST_MAX_WORKERS: v }), v).toThrow(/VITEST_MAX_WORKERS/);
     }
+    // 설정 파일을 불러오는 순간(= vitest 시작 전) 멈춘다
+    await expect(loadConfig('2', '0')).rejects.toThrow(/VITEST_MAX_WORKERS/);
   });
 
   it('설정 파일 값 · meta.json 기록이 같은 값(VITEST_MAX_WORKERS=5, VITEST_MAX_FORKS=2)', async () => {

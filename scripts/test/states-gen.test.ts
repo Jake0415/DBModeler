@@ -360,13 +360,29 @@ describe('P4 상태 영역 단언의 필수 값(F-1521 ~ F-1524)', () => {
     expect(duplicateStateKeys(src)).toEqual([]);
     // 겹치면 잡는다
     expect(duplicateStateKeys("const stateOptions = {\n  'MS-a-1': {},\n  'MS-a-1': { fixme: 'x' },\n};\n")).toEqual(['stateOptions: MS-a-1']);
+    // [F-1559][TP5008-03] CRLF로 체크아웃된 파일(Windows autocrlf)에서도 상태 표를 읽는다
+    expect(duplicateStateKeys("const stateOptions = {\r\n  'MS-a-1': {},\r\n  'MS-a-1': { fixme: 'x' },\r\n};\r\n")).toEqual(['stateOptions: MS-a-1']);
+    expect(duplicateStateKeys(src.replace(/\r?\n/g, '\r\n'))).toEqual([]);
+    // 상태 표를 하나도 못 읽으면(정규식이 빗나감) 빈 목록으로 통과하지 않게 — 덩어리 수를 센다
+    expect(stateTableCount(src.replace(/\r?\n/g, '\r\n'))).toBe(stateTableCount(src));
+    expect(stateTableCount(src)).toBeGreaterThan(0);
   });
 });
+
+/** `const 이름 = {` ~ 맨 앞 `};` 덩어리 수(`'MS-…':` 키가 있는 것만) */
+function stateTableCount(src: string): number {
+  return [...stateTables(src)].filter((m) => /'MS-[\w-]+'\s*:/.test(m[2])).length;
+}
+
+/** 개행을 \n으로 맞춘 뒤 `const 이름 = {` ~ 맨 앞 `};` 덩어리(F-1559 — CRLF에서 `\{\n`이 안 맞아 0개가 되던 문제) */
+function stateTables(src: string) {
+  return src.replace(/\r\n?/g, '\n').matchAll(/^(?:export )?const (\w+) = \{\n([\s\S]*?)^\};/gm);
+}
 
 /** `const 이름 = {` ~ 맨 앞 `};` 덩어리마다 `'MS-…':` 키가 두 번 이상이면 ‘이름: 키’ */
 function duplicateStateKeys(src: string): string[] {
   const out: string[] = [];
-  for (const m of src.matchAll(/^(?:export )?const (\w+) = \{\n([\s\S]*?)^\};/gm)) {
+  for (const m of stateTables(src)) {
     const seen = new Set<string>();
     for (const [, key] of m[2].matchAll(/'(MS-[\w-]+)'\s*:/g)) {
       if (seen.has(key)) out.push(`${m[1]}: ${key}`);
