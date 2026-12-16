@@ -221,7 +221,7 @@
       "roles": "임시 비밀번호 DA(tdatmp)",
       "refs": ["cand.decide", "RP-R04"],
       "states": ["candidates.html?as=lee"],
-      "verify": "e2e"
+      "verify": "unit"
     },
     {
       "id": "BH-candidates-023",

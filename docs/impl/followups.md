@@ -1277,8 +1277,8 @@
 | F-1270 | 산출물: 고를 수 있는 버전이 없을 때 조회 처리(G6F5-13) | 중간 | P5 G6 | T-P3-G6F5 리뷰 1 |
 | F-1271 | [속도] 엑셀 가져오기 적용 범위(applyScope) 미구현 — BH-excel-import-052, api 계약 필요 | 높음 | P5 G6 (T-P5-001 · T-P5-002 · T-P5-003) | T-P3-G6F4 보고 |
 | F-1272 | [속도] 엑셀 가져오기 올리기 전 기준(baseline) 조회 api 없음 — BH-excel-import-003 | 높음 | P5 G6 (T-P5-001 · T-P5-002 · T-P5-003) | T-P3-G6F4 보고 |
-| F-1273 | [속도] BH-excel-import-124 재현 경로 없음 — 제품 판단 필요 | 중간 | P5 G6 (T-P5-001 · T-P5-003) | T-P3-G6F4 보고 |
-| F-1274 | [속도] G6F4 시간 상한으로 E2E를 못 쓴 행: MD-08 · 09 · 27 · 37 · 38 · 42 · 43 · 56, BH-excel-import-033 · 075 · 076 · 077 · 078 · 087 · 088 · 123, BH-import-excel-015 · 017 · 089 · 100 | 높음 | P5 G6 | T-P3-G6F4 보고 |
+| F-1273 | [속도] BH-excel-import-124 재현 경로 없음 — 제품 판단 필요 | 중간 | P5 G6 (T-P5-001 · T-P5-003) | T-P3-G6F4 보고 · 닫음 — P5 G6 1회차 e2e/behaviors/p5-002-excel-overlap.spec.ts:56 · :98 [BH-excel-import-124][F-1273] 통과 |
+| F-1274 | [속도] G6F4 시간 상한으로 E2E를 못 쓴 행: MD-08 · 09 · 27 · 37 · 38 · 42 · 43 · 56, BH-excel-import-033 · 075 · 076 · 077 · 078 · 087 · 088 · 123, BH-import-excel-015 · 017 · 089 · 100 | 높음 | P5 G6 | T-P3-G6F4 보고 · 닫음 — P5 G6 1회차 전 행 E2E 통과(e2e/behaviors/p4-008-excel-import · p4-008-flow · p4-008-import-excel · p4-g6s6-notify-cand.spec.ts) |
 | F-1275 | [속도] BH-outputs-008 결재 문서 없는 이전 확정본 표시 · 선택 — 그런 확정본을 화면 · API로 만들 수 없어 E2E 없음(시드 또는 시험용 계약 필요) | 높음 | P5 G6 (T-P5-001 · T-P5-007) | T-P3-G6F5 재리뷰 1 |
 | F-1276 | BH-outputs-032 기호 정의: 논리명 · 물리명 · 기본값 칸의 기호 자료 · 단언 없음(G6F5-R1-12) | 중간 | P5 G6 | T-P3-G6F5 재리뷰 1 |
 | F-1277 | 사전 [복사해서 신규] E2E(dictionary-g6b08 755)가 분석 완료 전에 도메인을 확인 — 추천값과 다른 원본 도메인으로 분석 뒤 값을 단언(G6F5-R5-01) | 중간 | 처리(6a4cceb · T-P4-008) | T-P3-G6F5 재리뷰 5 |
@@ -1287,8 +1287,8 @@
 | F-1280 | [속도] BH-model-300 관계 패널 제목(#rp-title) 불일치 · BH-model-368 회수 창 [회수] 클릭 시간 초과(model-g6b04 1411 · g6b05 927) | 높음 | 처리(f908bf9 · T-P4-G6S2) | P3 G6 2회차([D-122](decisions/D-122-p3-g6-run2-close.md)) |
 | F-1281 | [속도] BH-system-076 시스템 홈 상태 열 ‘검토 중’ 완료일 표시 불일치(system-g6b12 518) | 높음 | 처리(f908bf9 · T-P4-G6S2) | P3 G6 2회차([D-122](decisions/D-122-p3-g6-run2-close.md)) |
 | F-1282 | [속도] BH-uploads-030 시험 준비 단계의 변경 신청이 409 CONFLICT_STALE_REVISION(uploads-p3 241) — 시험 자료 순서 또는 제품 rev | 높음 | 처리(f908bf9 · T-P4-G6S2) | P3 G6 2회차([D-122](decisions/D-122-p3-g6-run2-close.md)) |
-| F-1283 | [속도] fixme 13행: BH-_shell-089 · 103, BH-approvals-049 · 100 · 122 · 162 · 163, BH-excel-import-139, BH-uploads-011 · 024 · 025 · 036 · 037 | 높음 | P5 G6 (T-P5-105 · T-P5-405) | P3 G6 2회차([D-122](decisions/D-122-p3-g6-run2-close.md)) |
-| F-1284 | [속도] 단위만 · 시험 없음(새): BH-candidates-022 · BH-std-common-034 · BH-term-wizard-069(D-077 셸 공통 문구) · BH-excel-import-085(태그 뺌) · BH-outputs-014(F-1268) | 중간 | P5 G6 | P3 G6 2회차([D-122](decisions/D-122-p3-g6-run2-close.md)) |
+| F-1283 | [속도] fixme 13행: BH-_shell-089 · 103, BH-approvals-049 · 100 · 122 · 162 · 163, BH-excel-import-139, BH-uploads-011 · 024 · 025 · 036 · 037 | 높음 | P5 G6 (T-P5-105 · T-P5-405) | P3 G6 2회차([D-122](decisions/D-122-p3-g6-run2-close.md)) · 닫음 — P5 G6 1회차 13행 모두 E2E 통과(model-tree.spec.ts:311 · 644 · uploads-p3.spec.ts:277 · 308 · 364 · 375 · dictionary-p3cov-b · p4-003-excel-import) |
+| F-1284 | [속도] 단위만 · 시험 없음(새): BH-candidates-022 · BH-std-common-034 · BH-term-wizard-069(D-077 셸 공통 문구) · BH-excel-import-085(태그 뺌) · BH-outputs-014(F-1268) | 중간 | P5 G6 | P3 G6 2회차([D-122](decisions/D-122-p3-g6-run2-close.md)) · 닫음 — D-177(BH-candidates-022 verify unit · 단위 page.test.ts:97), 나머지 4행은 G6 1회차 통과 · 추적표 exempt · unit |
 | F-1285 | [속도] 태그 없는 시험 10개 통과 안 함: playwright.json에 결과가 있는데 ‘실행 사실 없음’으로 나온 6파일(dictionary-p3cov · -b, model-p3cov, shell-p3, system-p3cov · -b — trace 결과 연결 확인) · uploads-p3 354 건너뜀 등 | 중간 | 처리(f908bf9 · T-P4-G6S2) | P3 G6 2회차([D-122](decisions/D-122-p3-g6-run2-close.md)) |
 | F-1286 | [속도] 표 밀도 · 테마 · 시작 화면을 서버(사용자 환경 설정)에 저장 — W1은 브라우저 저장(D-123 ⑧, BH-_shell-077) | 낮음 | P6 | P4 시작([D-123](decisions/D-123-p4-start.md)) |
 | F-1287 | TP4010-05 model.html:1716 — 기존 속성을 FK로 연결할 때 보안 값이 부모와 달라도 자식의 기존 sec · enc를 복원한 뒤 ‘부모를 따른다’고 표시(BH-model-166 문구와 실제 동작 불일치) | 중간 | P5 G6 | T-P4-010 리뷰 1([리뷰](reviews/T-P4-010-review.md)) |
@@ -1497,7 +1497,7 @@
 | F-1496 | [951 권한 감사 P4A-1] 위험 조합 역할 부여에서 서버가 사유를 받지 않음(높은 역할은 두 사람 확인으로 가므로 권한 상승은 없음). 사유 입력 · 감사 기록 계약 보강(D-155) | 낮음 | 계약 · BE | P5 — 감사 몫 닫음(T-P5-951 p4-bypass R-03 · p5-bypass riskyWhy) |
 | F-1497 | [속도] [951 미실행] R-26 가져오기 취소의 잠금 재검사 — 모델 검증을 통과하는 가져오기 자료가 있어야 만들 수 있음. 자료 준비 뒤 편집 권한 · 시스템 범위 · 잠금 재검사 E2E(D-155) | 높음 | QA | 처리(e2cd925 · T-P4-G6S6) |
 | F-1498 | [속도] [951 미실행] SSO 비상 로그인 모드 권한 행 — infra/data/mock-idp 모의 IdP 인증서가 있어야 실행 가능. 인증서 준비 뒤 E2E(D-155) | 높음 | QA | 처리(4788938 · T-P4-G6S3) |
-| F-1499 | [속도] [951 미실행] tadm의 admin.confirm 칸 — 요청은 tadm만 만들 수 있어 ‘tadm이 다른 사람 요청을 확인’ 상황을 만들 수 없음. 두 번째 관리자 계정 시드 또는 칸 판정 근거를 정리(D-155) | 중간 | QA · 계약 | P5 G6 (T-P5-001 · T-P5-007) |
+| F-1499 | [속도] [951 미실행] tadm의 admin.confirm 칸 — 요청은 tadm만 만들 수 있어 ‘tadm이 다른 사람 요청을 확인’ 상황을 만들 수 없음. 두 번째 관리자 계정 시드 또는 칸 판정 근거를 정리(D-155) | 중간 | QA · 계약 | P5 G6 (T-P5-001 · T-P5-007) · 닫음 — T-P5-007 병합(c5343d05) · P5 G6 1회차 e2e/rbac/p4-matrix.spec.ts:251 [F-1499] 통과 |
 | F-1500 | [TP4G6S3-03] e2e/fixtures/mock-idp.ts:36 — MOCK_IDP_DATA_DIR를 바꾸면 API는 새 CA, 시험 IdP 제어 요청은 기본 폴더 CA를 읽어 TLS 실패 가능. MOCK_IDP_CA_FILE 우선 → API와 같은 데이터 폴더 | 중간 | QA | P5 |
 | F-1501 | [TP4G6S3-04] scripts/playwright-reporters.mjs:147 — 다른 드라이브 · UNC 경로에서 SSO 설정 주입이 조용히 생략. 실행 전 진단 · 같은 드라이브 경로 안내 | 중간 | QA | P5 |
 | F-1502 | [TP4G6S3-05] auth-sso.test.ts:542 — F-1452 기본값 고정 회귀 · F-1498 권한 · 감사 회귀 각각의 RED 기록 남기기 | 중간 | QA | P5 |
@@ -1505,15 +1505,15 @@
 | F-1504 | [TP4G6S3-R02] e2e/rbac/p4-bypass.spec.ts:878 — IPv6 주소가 기록되면 Admin 성공 검증에 도달 못 함. 관문 시험 API 접속을 IPv4로 고정 | 중간 | QA | P5 |
 | F-1505 | [TP4G6S4-10] p4-g6s4-settings-users.spec.ts:456 — 잠금 해제 · 재사용 · 중지 감사가 다른 계정 기록이어도 통과. 감사 target에 대상 계정 ID까지 단언 | 중간 | QA | P5 |
 | F-1506 | [TP4G6S4-11] p4-g6s4-settings-users.spec.ts:282 — BH-settings-139 마지막 Admin 분기(실행자 포함 Admin 수)를 삭제 화면 부재와 구분해 시험 | 중간 | QA | P5 |
-| F-1507 | [속도] BH-settings-118 · 137 계정 중지 사유 — 서버 칸이 없어 화면 · E2E 불가(D-157) | 높음 | 계약 · BE · FE | P5 |
-| F-1508 | [속도] 설정 화면 · 계약 없는 행 — BH-settings-029(운영 목표) · 121 ~ 123(역할 변경 요청 띠) · 128(사용 중지 시스템 안내) · 129(결재 담당자 없는 시스템 경고) · 130 · 138 ~ 140(계정 삭제) · 149(삭제된 시스템 꼬리표)(D-157) | 높음 | 계약 · BE · FE | P5 |
+| F-1507 | [속도] BH-settings-118 · 137 계정 중지 사유 — 서버 칸이 없어 화면 · E2E 불가(D-157) | 높음 | 계약 · BE · FE | P5 · 닫음 — T-P5-001 · 002 병합(466d1479 · 8e030c87) · P5 G6 1회차 p4-g6s4-settings-users.spec.ts:361 · 766 통과 |
+| F-1508 | [속도] 설정 화면 · 계약 없는 행 — BH-settings-029(운영 목표) · 121 ~ 123(역할 변경 요청 띠) · 128(사용 중지 시스템 안내) · 129(결재 담당자 없는 시스템 경고) · 130 · 138 ~ 140(계정 삭제) · 149(삭제된 시스템 꼬리표)(D-157) | 높음 | 계약 · BE · FE | P5 · 닫음 — T-P5-001 · 002 병합(466d1479 · 8e030c87) · P5 G6 1회차 p4-g6s4-settings-org.spec.ts:218 · settings-users.spec.ts:373 · 408 · 811 · 865 · 889 · 925 · 977 통과 |
 | F-1509 | 결재 이력 biz 단계 라벨 — domain apprActLabel ‘업무 검토 승인’ vs 목업 STEP_ROLE.biz ‘업무 담당자’ + ‘승인’. 계약 · 목업 중 기준 확인(D-157) | 중간 | 계약 · UX | P5 |
 | F-1510 | [TP4G6S5-09] e2e/behaviors/p4-g6s5-confirm.spec.ts:53 — town 재개 요청이 시드 복원 뒤 실행되고 응답도 검사 안 함. 시드 복원이 되돌리므로 중복 POST 제거 | 중간 | QA | P5 |
 | F-1511 | [TP4G6S1-04] apps/web/src/pages/settings/system/SystemTab.tsx:374 — 409 뒤 미확인 상태가 내부에만 있어 ‘서버 값 확인 못 함’이 화면에 안 보임. 컬럼 행에 연결 · 조회 성공 시 해제 | 중간 | FE | P5 |
 | F-1512 | [TP4G6S1-05] e2e/behaviors/req-g6b16-a.spec.ts:742 — MD-41 저장 알림이 ‘기관 정보 · 결재선’(목업 499는 결재선만). 알림 문구 차이 추적 | 중간 | FE · UX | P5 |
 | F-1513 | [TP4G6S1-06] e2e/scenarios/s04-self-approval.spec.ts:66 — 시작 정책이 목표값이면 저장을 건너뛰면서도 tadm 저장을 단언. 시작 정책을 명시적으로 준비 | 중간 | QA | P5 |
 | F-1514 | [TP4G6S2-01] e2e/behaviors/model-g6b04.spec.ts:1447 — 재귀 관계선이 안 보여 boundingBox()가 두 번 null이면 안정됐다고 판정 → h2.x에서 중단. 두 측정값 유효 · 클릭 지점이 r-ee에 닿을 때까지 대기 | 중간 | QA | P5 |
-| F-1515 | [속도] BH-settings-079 SSO Admin 저장 거절 — 사용자 등록 · 수정 API가 인증 유형을 받지 않아 E2E로 SSO 계정을 만들 수 없음(기존 SSO 시험은 DB UPDATE). 인증 유형 변경 API 또는 시험용 계약 필요(D-157) | 높음 | 계약 · BE · QA | P5 |
+| F-1515 | [속도] BH-settings-079 SSO Admin 저장 거절 — 사용자 등록 · 수정 API가 인증 유형을 받지 않아 E2E로 SSO 계정을 만들 수 없음(기존 SSO 시험은 DB UPDATE). 인증 유형 변경 API 또는 시험용 계약 필요(D-157) | 높음 | 계약 · BE · QA | P5 · 닫음 — T-P5-001 · 002 병합(466d1479 · 8e030c87) · P5 G6 1회차 p4-g6s4-settings-users.spec.ts:944 [BH-settings-079] 통과 |
 | F-1516 | [TP4G6S6-08] e2e/behaviors/p4-204-mypage.spec.ts:566 — 트리 강조가 최근 영역 저장 확인보다 앞설 수 있음. 두 파일에서 저장 완료 대기 · 첫 이동 경로와 area 함께 단언 | 중간 | QA | P5 |
 | F-1517 | [TP4G6S6-09] e2e/rbac/p4-bypass.spec.ts:763 — R-26 표준 맞추기를 미리보기 앞으로 옮기고, 잠금 거부 뒤 가져온 모델 내용까지 확인 | 중간 | QA | P5 |
 | F-1518 | BH-mypage-060 메일 wake 불안정 — 전체 실행 4번 중 2번 notify.mails 3줄이 90초 queued(worker 메일 깨우기 놓침 · 1분 cron 안전망도 안 돎으로 보임). 단독 · 관문은 통과(G6S6 보고) | 중간 | BE · QA | P5 |
@@ -1532,13 +1532,13 @@
 | F-1531 | [TP4G6S8-R03] apps/web/src/pages/home/useHome.ts:274 — 후보가 많으면 전체 상세 조회가 끝날 때까지 '내 후보'가 늦게 뜸. 목록 API에서 본인 참여 여부를 함께 조회(계약 · BE) | 중간 | FE · BE | P5 |
 | F-1532 | [TP4G6S8-R04] apps/web/src/pages/home/useHome.ts:166 — 첫 결재가 목록 조회 직후 회수되면 기본 조회가 작업본 준수율을 이전 '검토' 행에 붙임. 응답 판 검증 · 불일치 시 영역 목록 갱신 | 중간 | FE | P5 |
 | F-1533 | [TP4G6S8-R201] apps/web/test/home-g6s8.test.ts:369 — 관리자 단일 영역 시험에 BH-home-024(모델러 담당 시스템 필터) 태그가 붙어 잘못 집계될 수 있음. 태그 제거 | 낮음 | FE | P5 |
-| F-1534 | [속도] [P4 G6 2회차 D-158] e2e/behaviors/excel-import-p3.spec.ts:284 — 자동 수정 미리보기 흐름에서 `#map-ok`가 60초 안에 안 보임(BH-excel-import-057 · 095 · 097 ~ 100). 1회차는 통과 — G6 묶음 병합 뒤 회귀인지 부하인지 단독 실행으로 가르고 고침 | 높음 | FE · QA | P5 G6 |
+| F-1534 | [속도] [P4 G6 2회차 D-158] e2e/behaviors/excel-import-p3.spec.ts:284 — 자동 수정 미리보기 흐름에서 `#map-ok`가 60초 안에 안 보임(BH-excel-import-057 · 095 · 097 ~ 100). 1회차는 통과 — G6 묶음 병합 뒤 회귀인지 부하인지 단독 실행으로 가르고 고침 | 높음 | FE · QA | P5 G6 · 닫음 — 고침 d2412dea(같은 Idempotency-Key 재전송) · P5 G6 1회차 excel-import-p3.spec.ts:284 통과 |
 | F-1535 | [속도] [P4 G6 2회차 D-158] 홈 오늘 할 일 — e2e/behaviors/p4-107-home.spec.ts:75 행 목록 불일치 · p4-g6s5-confirm.spec.ts:108 확인 뒤에도 `#home`에 ‘확인공백…’이 남음(BH-home-009 · 014 · 015 · 016 · 053). G6S8 홈 구현과 G6S5 · 107 시험 기대 맞추기, 공유 관문 DB에서 다른 시험 자료가 섞이지 않게 | 높음 | FE · QA | P5 G6 |
-| F-1536 | [속도] [P4 G6 2회차 D-158] e2e/behaviors/settings-org.spec.ts:167 — 사업 목록 D-day 기대 D-10 · 실제 D-9(N-03 · BH-settings-006). KST 02시(UTC 전날)에 실행 — 화면 · 서버 · 시험 중 날짜를 UTC로 세는 곳 찾아 KST 기준으로 통일 | 높음 | FE · BE · QA | P5 G6 |
-| F-1537 | [속도] [P4 G6 2회차 D-158] e2e/rbac/p4-matrix.spec.ts:249 — 두 번째 관리자(tadm2…) 등록이 VALIDATION_REQUIRED_SELECT(systems)로 실패(N-05 · F-1499). 시험 자료에 담당 시스템을 넣어 admin.confirm 칸 판정 | 높음 | QA | P5 G6 |
-| F-1538 | [속도] [P4 G6 2회차 D-158] e2e/scenarios/s04-self-approval.spec.ts:56 — 결재 정책 저장 뒤 `[data-last="자기 승인"]` ‘마지막 변경: 이름 · 날짜’가 빈 값(S-04 · R-02). 저장 흐름(G6S1 · G6S7) 뒤 마지막 변경 표시 · 날짜 경계 확인 | 높음 | FE · QA | P5 G6 |
-| F-1539 | [속도] [P4 G6 2회차 D-158] P1 ~ P4 미완 행 — 건너뜀 · fixme 59 · 단위만 4 · 시험 없음 5(목록은 D-158 표). 이미 후속이 있는 행(F-1271 ~ 1273 · F-1232 · F-1245 · F-1507 · F-1508 등)을 뺀 나머지를 실제 시험으로 바꾸거나 제외 결정 | 중간 | QA · FE | P5 G6 |
-| F-1540 | [속도] [P4 G6 2회차 D-158] 태그 없는 시험 미통과 2 — e2e/behaviors/p4-107-home.spec.ts:307 [F-1364] 건너뜀(상단 바 기관명) · p4-matrix 249(= F-1537) | 낮음 | QA | P5 G6 |
+| F-1536 | [속도] [P4 G6 2회차 D-158] e2e/behaviors/settings-org.spec.ts:167 — 사업 목록 D-day 기대 D-10 · 실제 D-9(N-03 · BH-settings-006). KST 02시(UTC 전날)에 실행 — 화면 · 서버 · 시험 중 날짜를 UTC로 세는 곳 찾아 KST 기준으로 통일 | 높음 | FE · BE · QA | P5 G6 · 닫음 — T-P5-004 병합(0809ba27, 51446cd2 KST 배지) · P5 G6 1회차 settings-org.spec.ts:168 · 182 통과 |
+| F-1537 | [속도] [P4 G6 2회차 D-158] e2e/rbac/p4-matrix.spec.ts:249 — 두 번째 관리자(tadm2…) 등록이 VALIDATION_REQUIRED_SELECT(systems)로 실패(N-05 · F-1499). 시험 자료에 담당 시스템을 넣어 admin.confirm 칸 판정 | 높음 | QA | P5 G6 · 닫음 — T-P5-007 병합(c5343d05) · P5 G6 1회차 e2e/rbac/p4-matrix.spec.ts:251 통과 |
+| F-1538 | [속도] [P4 G6 2회차 D-158] e2e/scenarios/s04-self-approval.spec.ts:56 — 결재 정책 저장 뒤 `[data-last="자기 승인"]` ‘마지막 변경: 이름 · 날짜’가 빈 값(S-04 · R-02). 저장 흐름(G6S1 · G6S7) 뒤 마지막 변경 표시 · 날짜 경계 확인 | 높음 | FE · QA | P5 G6 · 닫음 — T-P5-004 병합(0809ba27) · P5 G6 1회차 s04-self-approval.spec.ts:56 통과 |
+| F-1539 | [속도] [P4 G6 2회차 D-158] P1 ~ P4 미완 행 — 건너뜀 · fixme 59 · 단위만 4 · 시험 없음 5(목록은 D-158 표). 이미 후속이 있는 행(F-1271 ~ 1273 · F-1232 · F-1245 · F-1507 · F-1508 등)을 뺀 나머지를 실제 시험으로 바꾸거나 제외 결정 | 중간 | QA · FE | P5 G6 · 닫음 — D-177(마지막 Admin 3행 E2E 제외 · 단위 시험, BH-settings-051은 p5-406:245 통과) |
+| F-1540 | [속도] [P4 G6 2회차 D-158] 태그 없는 시험 미통과 2 — e2e/behaviors/p4-107-home.spec.ts:307 [F-1364] 건너뜀(상단 바 기관명) · p4-matrix 249(= F-1537) | 낮음 | QA | P5 G6 · 닫음 — P5 G6 1회차 p4-107-home.spec.ts:309 [F-1364] · p4-matrix.spec.ts:251 통과 |
 | F-1541 | [TP5004-02] e2e/behaviors/p4-g6s5-confirm.spec.ts:145 — 확인 뒤 사용자 목록 조회가 실패해도 결재 공백 줄이 숨겨져 0건 단언이 통과(apps/web/src/pages/home/HomePage.tsx:447). 할 일 조회 성공 상태를 함께 단언 | 중간 | QA | P5 G6 |
 | F-1542 | [TP5201-09] docs/impl/trace/behaviors/db-catalog.json:831 — BH-db-catalog-059가 파서 오류(단위)와 미리보기 문구 · 저장 버튼 비활성화(화면)를 unit 한 행으로 묶음. 단위 · E2E 행으로 나누기 | 중간 | UX · QA | T-P5-210 전 |
 | F-1543 | [TP5201-10] docs/impl/trace/behaviors/db-catalog.json:1001 — BH-db-catalog-069가 감사 실패까지 403 · 409로 묶음, 계약 §1(선택 0건 409) ↔ §5(422) 불일치. 조건별 상태 일치 · 감사 실패 500과 되돌림 별도 검증 | 중간 | UX · QA | T-P5-210 전 |
@@ -1635,8 +1635,8 @@
 | F-1634 | [TP5211-03] apps/worker/src/dbcat/csv-count.ts:125 — api · worker가 잘라 버린 뒷부분의 C1(제어 문자)을 놓쳐 전체 바이트 검사가 빠짐 | 중간 | BE | P5 G6 전 |
 | F-1635 | [TP5211-04] apps/api/src/dbcat/dbcat-schema-spelling.ts:17 — 첫 원천 App의 실제 스키마가 비어 있으면 철자 비교 기준이 빠짐 | 중간 | BE | P5 G6 전 |
 | F-1636 | [TP5211-05] apps/api/test/integration/dbcat-dbms-csv.test.ts:90 — API 종료 · PG 연결 종료가 실패하면 DBMS 컨테이너가 남음(finally 정리) | 중간 | 도구 | P5 G6 전 |
-| F-1637 | [속도] [TP5103-12] apps/collab/src/batch/kinds/move.ts:207 — 연쇄 이동(A→B 참조 반영 전 B→C 끝남)에서 사라진 B를 가리키는 제3영역 참조가 refsFollowed에 들어감. 원래 심각도 높음(D-165) | 높음 | 공동 편집 · T-P5-103b | P5 G6 전 |
-| F-1638 | [속도] [TP5103-13] apps/collab/src/batch/move-follow.ts:39 — 참조 결과 감사 저장 실패 시 커밋한 변경이 남고 409. 되돌리고 500 SERVER_AUDIT_FAILED. 원래 심각도 높음(D-165) | 높음 | 공동 편집 · T-P5-103b | P5 G6 전 |
+| F-1637 | [속도] [TP5103-12] apps/collab/src/batch/kinds/move.ts:207 — 연쇄 이동(A→B 참조 반영 전 B→C 끝남)에서 사라진 B를 가리키는 제3영역 참조가 refsFollowed에 들어감. 원래 심각도 높음(D-165) | 높음 | 공동 편집 · T-P5-103b | P5 G6 전 · 닫음 — T-P5-103b 병합(8ba04438) · P5 G6 1회차 통합 apps/collab/test/integration/p5-103.move.test.ts:174 · 199 [TP5103-12] 통과 |
+| F-1638 | [속도] [TP5103-13] apps/collab/src/batch/move-follow.ts:39 — 참조 결과 감사 저장 실패 시 커밋한 변경이 남고 409. 되돌리고 500 SERVER_AUDIT_FAILED. 원래 심각도 높음(D-165) | 높음 | 공동 편집 · T-P5-103b | P5 G6 전 · 닫음 — T-P5-103b 병합(8ba04438) · P5 G6 1회차 통합 apps/collab/test/integration/p5-103.move.test.ts:221 [TP5103-13] 통과 |
 | F-1639 | [TP5103-14] apps/api/src/model-cross-area/collab-move.client.ts:36 — 503 + audit_failed 본문을 확정 실패로 분류. 503은 결과 불명(CollabApplyClient 선례) | 중간 | BE · T-P5-103b | P5 G6 전 |
 | F-1640 | [TP5103-16] apps/collab/src/batch/move-run.ts:110 — 이전 버전에서 대상 커밋 뒤 참조 결과 감사 전 중단된 이동은 같은 키 재시도로 참조 처리를 잇지 못함(D-163 미완료 기록 복구 경로) | 중간 | 공동 편집 | P5 G6 전 |
 | F-1641 | [T-P5-207] BH-settings-154 — 시스템 코드 [예약 풀기] 409 detail이 { code }뿐이라 목업 문구의 ‘원천 n개’ 수를 못 붙임. 서버 409 detail에 원천 수 추가(계약 · BE) 뒤 FE 문구에 수 표시 | 낮음 | 계약 · BE · FE | P5 G6 전 |
@@ -1644,11 +1644,11 @@
 | F-1643 | [TP5208-06] packages/rules/src/dbcat-ddl.ts:152 — 컬럼 중복 검사가 앞 컬럼 전부를 순회(제곱 비용). 테이블별 식별자 집합 | 중간 | 계약 | P5 G6 전 |
 | F-1644 | [TP5207-05] apps/web/src/pages/ddl/DbmsCmpPanel.tsx:87 — 판 조회 전 ALTER 버튼을 누르면 판 없는 시스템에서도 프리셋 변경(BH-ddl-030) | 중간 | FE | P5 G6 전 |
 | F-1645 | [TP5207-06] e2e/behaviors/p5-207-catalog-links.spec.ts:208 — 운영 원천 우선(C2X-12) · 원천 전환 E2E 없음 | 중간 | FE · QA | P5 G6 전 |
-| F-1646 | [속도] [TP5207-02] BH-settings-154 — 보관 원천이 걸린 시스템 코드 [예약 풀기] 409를 실제 서버 E2E로(지금 모의 409 · verify unit). 원래 심각도 높음(D-167) | 높음 | FE · QA | 209 병합 뒤 · P5 G6 전 |
+| F-1646 | [속도] [TP5207-02] BH-settings-154 — 보관 원천이 걸린 시스템 코드 [예약 풀기] 409를 실제 서버 E2E로(지금 모의 409 · verify unit). 원래 심각도 높음(D-167) | 높음 | FE · QA | 209 병합 뒤 · P5 G6 전 · 닫음 — T-P5-210 병합(76eae91b) · P5 G6 1회차 p5-210-db-catalog-c3.spec.ts:466 · s22-dbcat-perm-state.spec.ts:231 실제 서버 409 통과 |
 | F-1647 | [TP5006-08] e2e/behaviors/p4-g6s5-home.spec.ts:965 — 기존 대기 문서로 단계 평균이 이미 5일 이상이면 흐름에 고정 3일을 넘겨도 통과. 4일 시점 단계 평균을 3 ~ 5일로 맞추고 병목 없음 단언 | 낮음 | FE · QA | P5 G6 전 |
 | F-1648 | [TP5104-10] apps/web/src/pages/import/ImportPage.tsx:276 — 같은 멱등 키 처리 중 409(idempotency_in_progress)를 새 영역 이름 중복으로 표시. 구분해 재시도 안내 + 같은 키 단일 반영 시험 | 중간 | FE | P5 G6 전 |
 | F-1649 | [TP5104-11] e2e/behaviors/p5-104-import-ddl.spec.ts:225 — 서버 403 사유 화면 표시 경로를 실제 서버 E2E로(권한 바뀐 뒤 쓰기 거부) | 중간 | FE · QA | P5 G6 전 |
-| F-1650 | [속도] 209 DB 카탈로그 가져오기 — change_batches kind가 import_ddl · 시점 이름 'DDL 가져오기 전 — DB 카탈로그 <판>'(C3 계약은 import_dbcat · 'DB 카탈로그 가져오기 전 — …'). collab import_dbcat 종류(packages/model-doc · apps/collab) 작업으로 맞춘다(D-168). + TP5209-01 가져온 테이블 보기 생성(원래 높음, D-168 §4) — 둘 다 T-P5-214. 원래 심각도 중간 | 중간 | 공동 편집 · BE | 402 병합 뒤 · P5 G6 전 |
+| F-1650 | [속도] 209 DB 카탈로그 가져오기 — change_batches kind가 import_ddl · 시점 이름 'DDL 가져오기 전 — DB 카탈로그 <판>'(C3 계약은 import_dbcat · 'DB 카탈로그 가져오기 전 — …'). collab import_dbcat 종류(packages/model-doc · apps/collab) 작업으로 맞춘다(D-168). + TP5209-01 가져온 테이블 보기 생성(원래 높음, D-168 §4) — 둘 다 T-P5-214. 원래 심각도 중간 | 중간 | 공동 편집 · BE | 402 병합 뒤 · P5 G6 전 · 닫음 — T-P5-214 병합(db4e2db1) · P5 G6 1회차 s29-dbcat-c3.spec.ts:411 [TP5209-01][F-1650] 통과 |
 | F-1651 | ~~[속도] apps/api/test/dbcat/dbcat-contract.test.ts — 208 G4 실패로 비교를 C1 · C2 23개로 좁힘(D-168). 209 구현 뒤 C3 포함 전체 비교로 되돌림~~ **닫음** — T-P5-209 408ede82(OPS = ALL), 병합 때 G4 확인 | 높음 | BE | 209 병합 전 |
 | F-1652 | [TP5105-09] 자동 배치 선택 영역만 적용 — 지시서 T-P5-105 19행(DG-R02)에는 있으나 목업 model.html 2351 ~ 2363은 보기 전체 배치만. UX가 목업에 선택 영역 배치를 넣을지 결정 → 넣으면 FE | 중간 | UX · FE | P6 |
 | F-1653 | [TP5104-09 중간] apps/api import-build.ts:149 — BH-import-021 분류 · 3열 배치 · 표준 상태를 DDL 가져오기 때 서버가 저장하지 않음(E2E fixme). 서버 모델 생성 범위 | 중간 | BE | P5 G6 전 |
@@ -1712,3 +1712,4 @@
 | F-1711 | [T-P5-412 재리뷰 1 후속] COLLAB_CHECK_NEW_REFS 켬의 원본 내용 대조(packages/model-doc validate.ts:509)가 삭제 상태의 새 참조 사본을 제외 — 수정 전부터 있던 동작, D-175 같은 시스템 판정과 별개 | 중간 | 공동 편집 · 계약 | P6 |
 | F-1712 | [T-P5-413 리뷰 1 · TP5413-01] p5-203-dbcat.test.ts:618 타인 소유 미리보기 시험이 HTTP 404만 확인 — 없는 미리보기와 같은 NOT_FOUND 본문인지 단언 | 중간 | BE | P6 |
 | F-1713 | [T-P5-413 작업자 후속] 판 저장 지문 불일치 409 detail이 { preview, current }로 계약 예시 { fingerprint }와 다름(p5-203:439가 고정) — 계약 · 구현 중 한쪽으로 맞추기 | 낮음 | 계약 · BE | P6 |
+| F-1714 | [속도] [D-177] 낡은 fixme 정리 — p4-g6s4-settings-org.spec.ts:439 [BH-settings-051](목업 알림, p5-406:245로 대체) 지우기 · 403 [BH-settings-016] · p4-g6s4-settings-users.spec.ts:858 [BH-settings-125 · 134] fixme 사유에 D-177(E2E 제외) 적기 | 낮음 | QA | P6 |

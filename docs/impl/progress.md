@@ -179,6 +179,7 @@
 | [D-175](decisions/D-175-p5-951-cross-system-ref.md) | 참조 사본의 같은 시스템 판정은 설정과 상관없이 서버가 늘 한다(P5A-2) — 사후 검토 |
 | G4 전 push · G4 중 main 변경(2026-12-16 11:2x) | 조정자 규칙 위반 자진 기록 — 이전 회차 g4.res를 잘못 읽어 412 병합을 G4 전에 push, G4 중 413 병합. 412+413 main G4 다시 통과(11:38, 722 파일 · 12401 시험). 재발 방지: g4.res 시각 확인 |
 | [D-176](decisions/D-176-p5-g6-run1.md) | P5 G6 1회차 실패(통합 3 · Playwright 9 · P5 상태 시험 fixme 16) — 수정 작업 4개(G6F1 ~ F4) 뒤 2회차 | 사후 검토 |
+| [D-177](decisions/D-177-p5-f1539-exclusions.md) | F-1539 남은 행 — 마지막 Admin 3행 E2E 제외(단위 시험) · BH-settings-051 새 시험으로 대체 · BH-import-021 화면 단언(G6F2) | 사후 검토 |
 | [D-168](decisions/D-168-p5-208-g4-209-path.md) | 208 병합 뒤 G4 실패(api 계약 대조 6건) — 209 첫 커밋으로 고쳐 먼저 병합(dbcat 계약 시험 비교를 C1 · C2로 잠시 좁힘, F-1651) · 209 가져오기는 collab import_ddl 종류로(F-1650) | 사후 검토 |
 | [D-167](decisions/D-167-p5-208-207-r1.md) | 208 · 207 리뷰 1 판정 — C3 오류 코드는 기존 코드 유지(대응표), DDL 판 fmt 'ddl', BH-settings-154 실제 서버 E2E는 209 뒤(F-1646) | 사후 검토 |
 
