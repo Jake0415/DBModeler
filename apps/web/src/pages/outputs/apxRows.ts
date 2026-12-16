@@ -63,12 +63,13 @@ export function compPolicyOf(p: CheckPolicy | null, dbms: Dbms): CompliancePolic
 
 type Marks = Record<string, Record<string, unknown> & { term?: string }>;
 /**
- * 연결한 엔터티 용어 — apps/api outputs linkedEntityTerms와 같은 판정(TP5302-02): 지금 사전(dict-links entityTerms)에 그 용어가 없으면 열쇠 없음(삭제된 용어),
+ * 연결한 엔터티 용어 — apps/api outputs linkedEntityTerms와 같은 판정(TP5302-02): 지금 사전(dict-links entityTerms)에 그 용어가 없거나
+ * 사용 중이 아니면(active=false — rules entityTermActive, stdJudge entityTerms와 같다, F-1685) 열쇠 없음(삭제된 용어),
  * 물리명이 테이블명과 다르면(대소문자 · 앞뒤 공백 무시 — rules stdJudge entityTermRow) ‘≠ 물리명’, 같으면 테이블명 그대로. 엔터티마다 자기 id를 열쇠로 바꾼다
  */
 function linkedEntityTerms(model: DdlModel, dict: JudgeDict): { model: DdlModel; entityTerms: ComplianceEntityTerms } {
   const marks = (model.extra?.entities ?? {}) as Marks;
-  const phys = new Map(dict.entityTerms.map((t) => [t.id, t.phys.trim().toUpperCase()]));
+  const phys = new Map(dict.entityTerms.filter((t) => t.active).map((t) => [t.id, t.phys.trim().toUpperCase()]));
   const ents: Marks = Object.assign(Object.create(null), marks);
   const out = Object.create(null) as Record<string, { phys: string }>;
   for (const e of model.entities) {

@@ -41,10 +41,10 @@ describe('[BH-outputs-014] 작업본 미리보기 자료(readWorkModel)', () => 
 
   it('[BH-outputs-035] TP5302-02: 준수 판정용이면 지금 사전 연결 상태(dict-links — 삭제된 용어 · 엔터티 용어)를 같이 읽고, 못 읽으면 오류', async () => {
     vi.mocked(readWorkItems).mockResolvedValue({ entities: [], relations: [] } as never);
-    const call = vi.fn(async (op: string) => (op === 'modelVersionsGetDictLinks' ? { ok: true, data: { dictGen: 1, goneTerms: ['사원번호'], entityTerms: [{ id: 'et1', phys: 'EMP' }] } } : { ok: true, data: { items: [], nextCursor: null } }));
+    const call = vi.fn(async (op: string) => (op === 'modelVersionsGetDictLinks' ? { ok: true, data: { dictGen: 1, goneTerms: ['사원번호'], entityTerms: [{ id: 'et1', phys: 'EMP', active: false }] } } : { ok: true, data: { items: [], nextCursor: null } }));
     const m = await readWorkModel({ call } as unknown as ApiClient, area, new AbortController().signal, true);
     expect(call).toHaveBeenCalledWith('modelVersionsGetDictLinks', expect.objectContaining({ path: { areaId: 'a1', ver: 4 } }));
-    expect(m.dict).toEqual({ gone: ['사원번호'], entityTerms: [{ id: 'et1', phys: 'EMP' }] });
+    expect(m.dict).toEqual({ gone: ['사원번호'], entityTerms: [{ id: 'et1', phys: 'EMP', active: false }] });
     const fail = vi.fn(async (op: string) => (op === 'modelVersionsGetDictLinks' ? { ok: false, status: 500, error: { code: 'SERVER_INTERNAL', message: 'x' } } : { ok: true, data: { items: [], nextCursor: null } }));
     await expect(readWorkModel({ call: fail } as unknown as ApiClient, area, new AbortController().signal, true)).rejects.toThrow('x');
     // 준수 판정이 아니면 묻지 않는다

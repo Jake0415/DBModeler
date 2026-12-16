@@ -30,7 +30,8 @@ export interface PreviewModel {
 /** 판정에 쓰는 지금 사전 — 삭제된 용어 이름 · 연결한 엔터티 용어의 지금 물리명(dict-links 응답 그대로) */
 export interface JudgeDict {
   gone: readonly string[];
-  entityTerms: readonly { id: string; phys: string }[];
+  /** active = 준수 판정이 쓰는 용어인가(rules entityTermActive — 공표 · 사용 중). false(사용 중지)는 연결 끊김(F-1685) */
+  entityTerms: readonly { id: string; phys: string; active: boolean }[];
 }
 export interface PreviewRows {
   head: readonly string[];

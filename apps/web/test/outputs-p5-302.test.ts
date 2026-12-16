@@ -146,7 +146,7 @@ describe('리뷰 1 수정(TP5302-02 · 03 · 04) — 요약 · 상세 · 파일�
   /** 서버(apps/api complianceInput)와 같은 입력으로 센 미준수 — 삭제된 용어 = 연결 끊김, 엔터티 용어 물리명(대소문자 무시)이 다르거나 없으면 미준수 */
   it('[BH-outputs-035][TP5302-02] 작업본 — 사전에서 삭제된 용어 · 없어진 엔터티 용어를 미매핑 · 요약에 같이 넣는다(표 건수 = 요약 미준수 수)', () => {
     const base = compSumOf(WORK, pol);
-    const dict = { gone: ['사원번호'], entityTerms: [{ id: 'et1', phys: 'emp' }] };
+    const dict = { gone: ['사원번호'], entityTerms: [{ id: 'et1', phys: 'emp', active: true }] };
     const m: PreviewModel = { ...WORK, dict };
     const rows = unmappedRowsOf(m, pol);
     expect(rows).toEqual([
@@ -157,7 +157,7 @@ describe('리뷰 1 수정(TP5302-02 · 03 · 04) — 요약 · 상세 · 파일�
     expect(rows.length).toBe(s.bad);
     expect(s.bad).toBe(base.bad + 2);
     // 엔터티 용어 물리명이 테이블명과 다르면 미준수(사라짐이 아니라 미준수)
-    expect(unmappedRowsOf({ ...WORK, dict: { gone: [], entityTerms: [{ id: 'et1', phys: 'EMP' }, { id: 'et2', phys: 'DEPT_X' }] } }, pol)).toEqual([['부서 (엔터티)', 'DEPT', '미준수', '']]);
+    expect(unmappedRowsOf({ ...WORK, dict: { gone: [], entityTerms: [{ id: 'et1', phys: 'EMP', active: true }, { id: 'et2', phys: 'DEPT_X', active: true }] } }, pol)).toEqual([['부서 (엔터티)', 'DEPT', '미준수', '']]);
     // 엔터티별 행도 같은 입력
     expect(compEntRowsOf(m, pol).map((r) => r[2])).toEqual(['1', '1']);
   });

@@ -265,13 +265,14 @@ export function LibraryDialog({ ctx, focus, onClose }: { ctx: ModelCtx; focus: s
                       )}
                     </td>
                     <td>{o.areaName}</td>
-                    <td>{o.common ? <span className="faint">공통 영역 기준</span> : o.base ? `v${o.base}` : <span className="faint">없음</span>}</td>
+                    {/* D-173 · F-1689: 공통 행도 원본 영역 · 확정 판(vN) — 목업 model.html 라이브러리 표(T-P5-409) */}
+                    <td>{o.base ? `v${o.base}` : <span className="faint">없음</span>}</td>
                     <td className="caption">
                       {o.uses.length ? (
                         o.uses.map((u, i) => (
                           <div key={`${u.areaId}-${i}`}>
                             {u.areaName}
-                            {!u.common && <span className="mono"> v{u.ver}</span>}
+                            <span className="mono"> v{u.ver}</span>
                             {u.stale && (
                               <>
                                 {' '}

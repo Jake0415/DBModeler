@@ -20,7 +20,9 @@ const CAND = [
   { termId: 't-reg', term: '등록일시', name: 'REG_DT', domain: '일시', type: 'DATE', dup: true },
 ];
 
-function setup(o: { addFail?: boolean } = {}) {
+function setup(o: { addFail?: boolean; restoreFail?: 404 | 409 } = {}) {
+  /** 뺀 컬럼(원래 값 · 자리) — 서버가 빼기 감사 기록에서 읽어 되살리는 것과 같게(T-P5-408 · F-1690) */
+  const removed = new Map<string, { col: SystemColumns['cols'][number]; at: number }>();
   const f = fakeCatalog(meOf('tadm'), [ERP], [area({ id: 'a1', name: '인사관리' })]);
   const sent: Array<{ method: string; path: string; body: unknown; q: string }> = [];
   renderApp('/settings?sys=ERP#sys', async (url, init) => {
@@ -43,7 +45,24 @@ function setup(o: { addFail?: boolean } = {}) {
     const del = /^\/api\/v1\/system-columns\/cols\/([^/]+)$/.exec(u.pathname);
     if (del && method === 'DELETE') {
       sent.push({ method, path: u.pathname, body, q: '' });
-      f.cols = { ...f.cols, cols: f.cols.cols.filter((x) => x.name !== decodeURIComponent(del[1]!)), rev: f.cols.rev + 1 };
+      const name = decodeURIComponent(del[1]!);
+      const at = f.cols.cols.findIndex((x) => x.name === name);
+      if (at >= 0) removed.set(name, { col: f.cols.cols[at]!, at });
+      f.cols = { ...f.cols, cols: f.cols.cols.filter((x) => x.name !== name), rev: f.cols.rev + 1 };
+      return { status: 200, body: { ...f.cols, excl: f.cols.excl ?? [] } };
+    }
+    const back = /^\/api\/v1\/system-columns\/cols\/([^/]+)\/restore$/.exec(u.pathname);
+    if (back && method === 'POST') {
+      sent.push({ method, path: u.pathname, body, q: new Headers(init.headers).get('If-Match') ?? '' });
+      if (o.restoreFail === 409) {
+        f.cols = { ...f.cols, rev: f.cols.rev + 1 }; // 그사이 다른 사람이 바꿈 — 다시 읽으면 새 rev
+        return { status: 409, body: { code: 'CONFLICT_STALE_REVISION', message: '저장하지 않았습니다. 그사이 다른 사람이 먼저 바꿨습니다. 최신 상태를 다시 읽은 뒤 하세요' } };
+      }
+      const r = removed.get(decodeURIComponent(back[1]!));
+      if (o.restoreFail === 404 || !r) return { status: 404, body: { code: 'NOT_FOUND', message: '대상을 찾을 수 없습니다' } };
+      const cols = [...f.cols.cols];
+      cols.splice(Math.min(r.at, cols.length), 0, r.col);
+      f.cols = { ...f.cols, cols, rev: f.cols.rev + 1 };
       return { status: 200, body: { ...f.cols, excl: f.cols.excl ?? [] } };
     }
     return f.responder(url, init);
@@ -129,20 +148,53 @@ describe('[PH-R05][BH-settings-051][BH-settings-160] [용어로 추가]', () => 
 });
 
 describe('[PH-R05][BH-settings-161] 행 빼기', () => {
-  it('바로 저장 · 토스트 + [되돌리기](옛 기본 줄은 같은 이름의 사용 중 용어를 찾아 다시 더함) · 포커스 [용어로 추가]', async () => {
+  it('[F-1690] 바로 저장 · 토스트 + [되돌리기] = systemLifeRestoreColumn(If-Match rev · 본문 없음) → 원래 위치 · 원래 값(옛 기본 줄 termId 없음도 같은 경로) · 포커스 [용어로 추가]', async () => {
     const { f, sent } = setup();
     await waitFor(() => expect(rows().length).toBeGreaterThan(0));
+    const before = f.cols.cols.map((c) => ({ ...c }));
     const n = rows().length;
     fireEvent.click(screen.getByRole('button', { name: '등록일시 빼기' }));
     await waitFor(() => expect(rows()).toHaveLength(n - 1));
     expect(sent.find((x) => x.method === 'DELETE')!.path).toBe('/api/v1/system-columns/cols/REG_DT');
     expect(document.activeElement).toBe(document.querySelector('#sc-add'));
     expect(toasts()).toContain('시스템 컬럼 ‘등록일시’(REG_DT)을(를) 뺐습니다 — 모든 시스템의 물리 보기에서 바로 빠지고, 다음 DDL 만들기부터 DDL에서도 빠집니다 · 감사 로그에 기록');
+    const rev = f.cols.rev;
     fireEvent.click(screen.getByRole('button', { name: '되돌리기' }));
     await waitFor(() => expect(rows()).toHaveLength(n));
-    expect(sent.some((x) => x.path.endsWith('/candidates') && x.q === 'REG_DT')).toBe(true);
-    expect(sent.filter((x) => x.method === 'POST').at(-1)!.body).toEqual({ termId: 't-reg', req: true });
-    expect(f.cols.cols.at(-1)!.name).toBe('REG_DT');
+    const post = sent.filter((x) => x.method === 'POST');
+    expect(post.map((x) => x.path)).toEqual(['/api/v1/system-columns/cols/REG_DT/restore']);
+    expect(post[0]!.body).toBeUndefined();
+    expect(post[0]!.q).toBe(String(rev));
+    // 같은 용어 다시 더하기 · 후보 찾기를 하지 않는다
+    expect(sent.some((x) => x.path.endsWith('/candidates'))).toBe(false);
+    // 원래 위치(첫 행) · 원래 값 그대로
+    expect(f.cols.cols).toEqual(before);
+    expect(rows()[0]!.textContent).toContain('REG_DT');
+  });
+  it('[F-1690] 되돌리기가 409(낡은 rev)면 이유 토스트 + 최신 세트를 다시 읽는다', async () => {
+    const { f } = setup({ restoreFail: 409 });
+    await waitFor(() => expect(rows().length).toBeGreaterThan(0));
+    fireEvent.click(screen.getByRole('button', { name: '등록일시 빼기' }));
+    await waitFor(() => expect(toasts().some((t) => t.includes('뺐습니다'))).toBe(true));
+    const gets = () => sentOf(f, 'GET', '/api/v1/system-columns').length;
+    const g = gets();
+    fireEvent.click(screen.getByRole('button', { name: '되돌리기' }));
+    await waitFor(() => expect(toasts().some((t) => t.includes('그사이 다른 사람이 먼저 바꿨습니다'))).toBe(true));
+    await waitFor(() => expect(gets()).toBeGreaterThan(g));
+  });
+  it('[F-1690] 되돌릴 빼기 기록이 없으면(404) 이유 토스트 + 최신 세트를 다시 읽는다', async () => {
+    const { f } = setup({ restoreFail: 404 });
+    await waitFor(() => expect(rows().length).toBeGreaterThan(0));
+    fireEvent.click(screen.getByRole('button', { name: '등록일시 빼기' }));
+    await waitFor(() => expect(toasts().some((t) => t.includes('뺐습니다'))).toBe(true));
+    const gets = () => sentOf(f, 'GET', '/api/v1/system-columns').length;
+    const g = gets();
+    fireEvent.click(screen.getByRole('button', { name: '되돌리기' }));
+    await waitFor(() => expect(toasts().some((t) => !t.includes('뺐습니다'))).toBe(true), { timeout: 2000 }).catch(() => {
+      throw new Error(`토스트: ${JSON.stringify(toasts())}`);
+    });
+    expect(toasts().find((t) => !t.includes('뺐습니다'))).toContain('저장하지 않았습니다. 찾는 대상이 없습니다');
+    await waitFor(() => expect(gets()).toBeGreaterThan(g));
   });
 });
 
