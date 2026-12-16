@@ -600,7 +600,8 @@ export class DocCtl implements VersionGate {
   /** 문서에 반영된 갱신 — 동기로 대기열에 넣기만 한다(던지지 않는다 — 결론 13) */
   private onUpdate(update: Uint8Array, origin: unknown): void {
     try {
-      // 서버 묶음(T-P2-403b) — 묶음 트랜잭션이 이미 내구 저장했다. 대기열에 다시 넣지 않고 작업용 사본만 맞춘다(순번은 applyBatch가 앞당김)
+      // 서버 묶음(T-P2-403b) — 묶음 트랜잭션이 이미 내구 저장했다. 대기열에 다시 넣지 않고 작업용 사본만 맞춘다(순번은 applyBatch가 앞당김).
+      // 보안 감사도 묶음 거래가 이미 남겼다(batch/tx.ts — 수정 1 TP5407-02) — 여기 모은 lastSec은 버린다
       if (origin === ORIGIN.batch) {
         Y.applyUpdate(this.shadow, update, ORIGIN.mirror);
         this.baseline = null;

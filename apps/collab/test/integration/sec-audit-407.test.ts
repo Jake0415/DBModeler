@@ -1,14 +1,22 @@
 // T-P5-407 F-1688 통합 — 실제 collab 서버(포트 0) + @hocuspocus/provider + Testcontainers Postgres.
 // 편집자가 공동 편집으로 속성 보안 칸을 직접 지정 · 도메인으로 되돌리면 서버가 그 갱신 저장과 한 트랜잭션에 감사 행을 넣는다
 // (화면의 별도 요청 없음). 대상 · 이전 → 새 값 · 사유 · 반영 순번 · 행위자 · 시스템. 보안 칸이 아닌 갱신은 감사 없음.
+import { mkdtempSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import path from 'node:path';
+import { randomUUID } from 'node:crypto';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import * as Y from 'yjs';
-import { ATTR_SECURITY_AUDIT } from '@neodb/domain';
-import { SCHEMA_VER, addEntity, createDoc, docName, setAttr } from '@neodb/model-doc';
+import { ATTR_SECURITY_AUDIT, COLLAB_RPC_PREFIX } from '@neodb/domain';
+import {
+  SCHEMA_VER, addAttr, addEntity, batchPath, createDoc, docName, setAttr, transactAtomic, type BatchRequest, type CheckpointRestorePayload,
+} from '@neodb/model-doc';
+import { checkpointRestoreRequestKey } from '@neodb/rules';
 import { startCollab, type CollabServer } from '../../src/server.js';
 import { TestClient, waitFor } from './client.js';
 import { startWorld, type World } from './setup.js';
 
+const SECRET = 'sec-audit-407-secret';
 const SEC = { kind: 'sensitive' as const, enc: 'one' as const, basis: '개인정보 보호법 제23조', why: '건강 기록과 함께 쓴다' };
 type AuditRow = { act: string; target: string; why: string; actor_id: string; actor_name: string; sys_code: string; before: Record<string, unknown>; after: Record<string, unknown> };
 
@@ -22,7 +30,10 @@ describe('통합: 보안 속성 직접 지정 감사(T-P5-407)', () => {
 
   beforeAll(async () => {
     w = await startWorld();
-    srv = await startCollab(w.cfg({}), () => undefined);
+    // 수정 1: 서버 묶음(체크포인트 되돌림) 시험을 위해 내부 RPC도 연다
+    const secretFile = path.join(mkdtempSync(path.join(tmpdir(), 'collab-407-')), 'secret');
+    writeFileSync(secretFile, `${SECRET}\n`);
+    srv = await startCollab(w.cfg({ COLLAB_RPC_PORT: '0', COLLAB_RPC_HOST: '127.0.0.1', COLLAB_RPC_SECRET_FILE: secretFile, COLLAB_BATCH_TIMEOUT_MS: '5000' }), () => undefined);
   }, 300_000);
   afterAll(async () => {
     for (const c of clients) c.destroy();
@@ -62,5 +73,66 @@ describe('통합: 보안 속성 직접 지정 감사(T-P5-407)', () => {
     ]);
     // 감사 행의 순번은 그 갱신이 저장된 순번이다(같은 트랜잭션)
     expect(s).toHaveLength(4);
+  }, 60_000);
+
+  it('[BH-model-557] 수정 1 TP5407-01 — 오프라인에서 속성을 만들고 보안을 직접 지정한 뒤 재연결(두 편집이 한 갱신) — 저장과 함께 set 감사 행', async () => {
+    const areaId = await w.newArea('HR', '재연결관리');
+    const doc = createDoc({ systemCode: 'HR', area: areaId, ver: 1 });
+    addEntity(doc, { id: 'e1', name: '환자', phys: 'TB_PAT', attrs: [{ id: 'a1', name: '환자번호', phys: 'PAT_NO' }] });
+    await w.sql(`insert into model.ydoc_checkpoints (area_id, ver, seq, kind, state, schema_ver) values ($1, 1, 0, 'manual', $2, $3)`, [areaId, Buffer.from(Y.encodeStateAsUpdate(doc)), SCHEMA_VER]);
+    const c = await TestClient.open({ url: srv.url, name: docName(areaId, 1), cookie: w.tok.mod });
+    clients.push(c);
+    // 연결을 끊고(오프라인) 두 편집 — 속성 만들기 → 보안 직접 지정
+    c.destroy();
+    transactAtomic(c.doc, (wr) => addAttr(wr, 'e1', { id: 'a2', name: '병명', phys: 'DISEASE', ord: 2 }));
+    setAttr(c.doc, 'e1', 'a2', { sec: SEC });
+    // 재연결 — 같은 문서로 다시 열면 밀린 편집이 한 갱신으로 간다
+    const c2 = await TestClient.open({ url: srv.url, name: docName(areaId, 1), cookie: w.tok.mod, doc: c.doc });
+    clients.push(c2);
+    await waitFor(() => c2.acked > 0, 10_000, '재연결 저장');
+    expect(c2.of('reject')).toEqual([]);
+    const s = await seqs(areaId);
+    expect(s).toHaveLength(1); // 두 편집이 한 갱신(한 순번)으로 저장됨
+    const at = { areaId, ver: 1, entityId: 'e1', attrId: 'a2', column: 'DISEASE' };
+    expect(await audits(areaId)).toEqual([{
+      act: ATTR_SECURITY_AUDIT.set, target: '재연결관리 › 환자 › 병명(DISEASE)', why: SEC.why, actor_id: 'mod', actor_name: '시험 mod', sys_code: 'HR',
+      before: { ...at, sec: null }, after: { ...at, sec: SEC, seq: s[0] },
+    }]);
+  }, 60_000);
+
+  it('[BH-model-557] 수정 1 TP5407-02 — 체크포인트 전체 되돌리기가 기존 속성의 보안 값을 덮어쓰면 묶음 거래에 속성별 보안 감사(묶음 감사 행은 그대로)', async () => {
+    const areaId = await w.newArea('HR', '되돌림관리');
+    const doc = createDoc({ systemCode: 'HR', area: areaId, ver: 1 });
+    addEntity(doc, { id: 'e1', name: '회원', phys: 'TB_MBR', attrs: [{ id: 'a1', name: '휴대폰', phys: 'HP_NO', sec: SEC }, { id: 'a2', name: '가입일', phys: 'JOIN_DT' }] });
+    await w.sql(`insert into model.ydoc_checkpoints (area_id, ver, seq, kind, state, schema_ver) values ($1, 1, 0, 'manual', $2, $3)`, [areaId, Buffer.from(Y.encodeStateAsUpdate(doc)), SCHEMA_VER]);
+    const c = await TestClient.open({ url: srv.url, name: docName(areaId, 1), cookie: w.tok.mod });
+    clients.push(c);
+    // 사람이 보안 값을 도메인으로 되돌림(reset 감사 1행) → 시점 0으로 전체 되돌리기가 그 값을 다시 덮어씀
+    const before = c.acked;
+    setAttr(c.doc, 'e1', 'a1', { sec: null });
+    await waitFor(() => c.acked > before, 10_000, '되돌림 저장');
+    const sessRev = Number((await w.sql<{ sess_rev: string }>(`select sess_rev from iam.users where id = 'mod'`))[0]!.sess_rev);
+    const payload: CheckpointRestorePayload = { source: { kind: 'checkpoint', seq: 0, cpKind: 'manual' }, mode: 'all', keys: [], label: '작업본 전체 되돌리기 전' };
+    const req: BatchRequest = {
+      kind: 'checkpoint_restore', requestKey: checkpointRestoreRequestKey(areaId, 1, 'mod', randomUUID()), baseSeq: 1,
+      expect: { importBatchId: null, importBatchRev: null }, actor: { id: 'mod', name: '시험 mod', sessRev },
+      origin: { ip: '127.0.0.1', ua: null, requestId: null },
+      audit: { act: '작업본 전체 되돌리기', kind: 'work', target: `${areaId}:1`, why: '시점 l', sysCode: 'HR', after: { cpId: 'x' } },
+      payload,
+    };
+    const res = await fetch(`${srv.rpcUrl}${batchPath(COLLAB_RPC_PREFIX, areaId, 1)}`, {
+      method: 'POST', headers: { 'content-type': 'application/json', 'x-neodb-rpc-secret': SECRET }, body: JSON.stringify(req),
+    });
+    const body = await res.json() as { seqTo: number };
+    expect(res.status, JSON.stringify(body)).toBe(200);
+    const at = { areaId, ver: 1, entityId: 'e1', attrId: 'a1', column: 'HP_NO' };
+    const common = { target: '되돌림관리 › 회원 › 휴대폰(HP_NO)', actor_id: 'mod', actor_name: '시험 mod', sys_code: 'HR' };
+    expect(await audits(areaId)).toEqual([
+      { ...common, act: ATTR_SECURITY_AUDIT.reset, why: '', before: { ...at, sec: SEC }, after: { ...at, sec: null, seq: 1 } },
+      { ...common, act: ATTR_SECURITY_AUDIT.set, why: SEC.why, before: { ...at, sec: null }, after: { ...at, sec: SEC, seq: body.seqTo } },
+    ]);
+    // 묶음 감사 행(작업본 전체 되돌리기)도 같은 순번으로 그대로
+    const batchRows = await w.sql<{ act: string; seq: string }>(`select act, after->>'seqTo' as seq from audit.events where act = '작업본 전체 되돌리기' and target = $1`, [`${areaId}:1`]);
+    expect(batchRows).toEqual([{ act: '작업본 전체 되돌리기', seq: String(body.seqTo) }]);
   }, 60_000);
 });

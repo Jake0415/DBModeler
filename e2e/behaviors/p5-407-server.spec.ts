@@ -61,7 +61,8 @@ async function edit(area: string, fn: (d: import('yjs').Doc) => void): Promise<v
 async function mkArea(name: string): Promise<string> {
   return (await ok<{ id: string }>(await adm!.post('/api/v1/systems/ERP/areas', { headers: key(), data: { name } }), `영역 ${name}`, [201])).id;
 }
-type AuditItem = { act: string; target: string; why: string; actor: { id: string | null }; kind: string | null; category: string; result: string };
+type AuditSec = { kind: string | null; enc: string | null; basis: string | null; why: string };
+type AuditItem = { act: string; target: string; why: string; actor: { id: string | null }; kind: string | null; category: string; result: string; sec: { before: AuditSec | null; after: AuditSec | null } | null };
 async function audits(q = ''): Promise<AuditItem[]> {
   return (await ok<{ items: AuditItem[] }>(await adm!.get(`/api/v1/audit/events?limit=100${q}`), '감사 로그')).items;
 }
@@ -147,6 +148,13 @@ test('[LG-R10][BH-model-557][BH-model-558] 공동 편집으로 보안 칸 직접
     [ATTR_SECURITY_AUDIT.set, SEC.why, 'tmod', 'model', 'work', 'ok'],
     [ATTR_SECURITY_AUDIT.set, '조회 화면에 복호화가 필요함', 'tmod', 'model', 'work', 'ok'],
     [ATTR_SECURITY_AUDIT.reset, '', 'tmod', 'model', 'work', 'ok'],
+  ]);
+  // 수정 1 TP5407-03 — 감사 조회 응답에 이전 → 새 보안 값(개인정보 구분 · 암호화 · 법정 근거 · 사유)
+  const NEXT = { ...SEC, enc: 'two', why: '조회 화면에 복호화가 필요함' };
+  expect(rows.map((x) => x.sec)).toEqual([
+    { before: null, after: SEC },
+    { before: SEC, after: NEXT },
+    { before: NEXT, after: null },
   ]);
   // 감사 화면 ‘모델’ 종류 칩 질의에도 든다
   expect((await audits('&kind=model')).filter((x) => x.target === target)).toHaveLength(3);

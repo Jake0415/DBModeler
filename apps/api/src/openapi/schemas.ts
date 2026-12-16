@@ -1,4 +1,4 @@
-import { ACTOR_HEADER, ACTOR_ID_MAX, ACTOR_MISMATCH_CODE, ACTOR_MISMATCH_REASONS, APPR_STEPS, DICT_KINDS, ERROR_CODES, ROLES } from '@neodb/domain';
+import { ACTOR_HEADER, ACTOR_ID_MAX, ACTOR_MISMATCH_CODE, ACTOR_MISMATCH_REASONS, APPR_STEPS, DICT_KINDS, ENCRYPT_KINDS, ERROR_CODES, PRIVACY_KINDS, ROLES } from '@neodb/domain';
 import { AUDIT_LIST_KINDS } from '../audit/kinds.js';
 import { APPROVALS_SCHEMAS } from '../approvals/approvals-contract.js';
 import { CANDIDATES_SCHEMAS } from '../candidates/candidates-contract.js';
@@ -46,6 +46,17 @@ const U_ADD = IAM_USERS_SCHEMAS;
 const str = { type: 'string' } as const;
 const bool = { type: 'boolean' } as const;
 const strOrNull = { type: ['string', 'null'] } as const;
+/** 속성 보안 직접 지정 값(@neodb/domain AttrSecurity) — 감사 행 전후 값(T-P5-407 수정 1) */
+const AUDIT_ATTR_SECURITY = {
+  type: ['object', 'null'], required: ['kind', 'enc', 'basis', 'why'],
+  properties: {
+    kind: { type: ['string', 'null'], enum: [...PRIVACY_KINDS.filter((k) => k !== 'none'), null], description: '개인정보 구분 — null이면 도메인 값' },
+    enc: { type: ['string', 'null'], enum: [...ENCRYPT_KINDS.filter((k) => k !== 'none'), null], description: '암호화(two 양방향 · one 일방향) — null이면 도메인 값' },
+    basis: { type: ['string', 'null'], description: '법정 근거' },
+    why: { type: 'string', description: '사유' },
+  },
+  description: '보안 직접 지정 값 — null이면 도메인 상속',
+};
 /** 사용자 등록 · 수정의 계정 사업(TP4102-01 · D-135 ① — 목업 settings.html 620 · 682줄) */
 const PROJECT_ID_IN = {
   type: ['string', 'null'], pattern: '^PJ-\\d{2,}$',
@@ -153,6 +164,12 @@ export const SCHEMAS = {
           docId: { ...strOrNull, description: '근거 신청번호 — 없거나 보는 사람 범위 밖(감리: 승인 완료 · 담당 시스템 아님)이면 null' },
         },
         description: '영구 삭제 행이면 ‘(종류) 항목 영구 삭제 · 근거 REQ-…’ 자료(BH-audit-008), 아니면 null',
+      },
+      // T-P5-407 수정 1 TP5407-03 — 보안 속성 직접 지정 · 되돌림 행의 전후 값(BH-model-557)
+      sec: {
+        type: ['object', 'null'], required: ['before', 'after'],
+        properties: { before: AUDIT_ATTR_SECURITY, after: AUDIT_ATTR_SECURITY },
+        description: '보안 속성 직접 지정 · 도메인으로 되돌림 행이면 이전 → 새 보안 값(null = 도메인 상속), 그 밖의 행은 null — 다른 행의 전후 값은 싣지 않는다',
       },
     },
   },

@@ -4,7 +4,7 @@ import { describe, expect, it } from 'vitest';
 import * as Y from 'yjs';
 import { ATTR_SECURITY_AUDIT } from '@neodb/domain';
 import { addEntity, createDoc, setAttr, transactAtomic, addAttr } from '@neodb/model-doc';
-import { secAuditInputs, secChangesOfTransaction, type SecChange } from '../src/sec-audit.js';
+import { secAuditInputs, secChangesBetween, secChangesOfTransaction, type SecChange } from '../src/sec-audit.js';
 
 const AREA = '00000000-0000-4000-8000-000000000001';
 const SEC = { kind: 'sensitive' as const, enc: 'one' as const, basis: '개인정보 보호법 제23조', why: '건강 기록과 함께 쓴다' };
@@ -40,15 +40,50 @@ describe('보안 직접 지정 감사 — 갱신에서 바뀐 sec 칸 찾기', (
     expect(reset).toMatchObject([{ attrId: 'a1', before: next, after: null }]);
   });
 
-  it('[BH-model-558] sec가 아닌 칸 · 새 속성 · 같은 값 다시 쓰기는 감사 대상이 아니다', () => {
+  it('[BH-model-558] sec가 아닌 칸 · 보안 값 없는 새 속성 · 같은 값 다시 쓰기는 감사 대상이 아니다', () => {
     const d = base();
     expect(changesOf(d, (c) => setAttr(c, 'e1', 'a2', { name: '주문일' }))).toEqual([]);
-    // 새로 만든 속성(붙여 넣기 · 가져오기)에 함께 온 sec — 직접 지정 행위가 아님
-    expect(changesOf(d, (c) => transactAtomic(c, (w) => addAttr(w, 'e1', { id: 'a3', name: '주민번호', phys: 'RRN', sec: SEC, ord: 9 })))).toEqual([]);
+    // 새로 만든 속성이라도 보안 값이 없으면(도메인 상속) 직접 지정이 아님
+    expect(changesOf(d, (c) => transactAtomic(c, (w) => addAttr(w, 'e1', { id: 'a3', name: '비고', phys: 'RMK', ord: 9 })))).toEqual([]);
     changesOf(d, (c) => setAttr(c, 'e1', 'a1', { sec: SEC }));
     // 같은 뜻의 값을 다시 쓴 갱신(키 순서만 다름)
     const same = changesOf(d, (c) => (c.getMap('entities').get('e1') as Y.Map<Y.Map<Y.Map<unknown>>>).get('attrs')!.get('a1')!.set('sec', { why: SEC.why, basis: SEC.basis, enc: 'one', kind: 'sensitive' }));
     expect(same).toEqual([]);
+  });
+
+  it('[BH-model-557] 수정 1 TP5407-01 — 새로 생긴 속성 · 엔터티도 저장되는 보안 값이 도메인 상속이 아니면(직접 지정) set으로 찾는다(오프라인 두 편집이 한 갱신으로 합쳐져도)', () => {
+    const d = base();
+    // 오프라인: 속성 만들기 → 보안 직접 지정(편집자 쪽 두 트랜잭션) — 재연결 때 서버는 한 갱신으로 받는다
+    const merged = changesOf(d, (c) => {
+      transactAtomic(c, (w) => addAttr(w, 'e1', { id: 'a3', name: '주민번호', phys: 'RRN', ord: 9 }));
+      setAttr(c, 'e1', 'a3', { sec: SEC });
+    });
+    expect(merged).toEqual([{ entityId: 'e1', attrId: 'a3', entity: { name: '주문', phys: 'TB_ORD' }, attr: { name: '주민번호', phys: 'RRN' }, before: null, after: SEC }]);
+    // 속성을 만들며 보안 값을 함께 둔 갱신(붙여 넣기 등)도 직접 지정으로 남는다
+    const pasted = changesOf(d, (c) => transactAtomic(c, (w) => addAttr(w, 'e1', { id: 'a4', name: '여권번호', phys: 'PSPT', sec: SEC, ord: 10 })));
+    expect(pasted).toMatchObject([{ attrId: 'a4', before: null, after: SEC }]);
+    // 새 엔터티와 그 속성 — 보안 값이 있는 속성만
+    const ent = changesOf(d, (c) => addEntity(c, { id: 'e5', name: '환자', phys: 'TB_PAT', attrs: [{ id: 'p1', name: '병명', phys: 'DISEASE', sec: SEC }, { id: 'p2', name: '이름', phys: 'NM' }] }));
+    expect(ent).toEqual([{ entityId: 'e5', attrId: 'p1', entity: { name: '환자', phys: 'TB_PAT' }, attr: { name: '병명', phys: 'DISEASE' }, before: null, after: SEC }]);
+  });
+
+  it('[BH-model-557] 수정 1 TP5407-02 — 두 문서 상태 사이(서버 묶음 전후)의 보안 값 바뀜: 바뀐 · 되살아난 속성만, 지운 속성 · 같은 뜻은 빼고', () => {
+    const d = base();
+    setAttr(d, 'e1', 'a2', { sec: SEC });
+    const before = new Y.Doc();
+    Y.applyUpdate(before, Y.encodeStateAsUpdate(d));
+    setAttr(d, 'e1', 'a1', { sec: SEC }); // 없음 → 값
+    setAttr(d, 'e1', 'a2', { sec: null }); // 값 → 없음
+    addEntity(d, { id: 'e7', name: '고객', phys: 'TB_C', attrs: [{ id: 'c1', name: '메일', phys: 'MAIL', sec: { ...SEC, kind: 'general' } }] });
+    const got = secChangesBetween(before, d);
+    expect(got.map((x) => [x.entityId, x.attrId, x.before?.kind ?? null, x.after?.kind ?? null])).toEqual([['e1', 'a1', null, 'sensitive'], ['e1', 'a2', 'sensitive', null], ['e7', 'c1', null, 'general']]);
+    expect(got[0]).toEqual({ entityId: 'e1', attrId: 'a1', entity: { name: '주문', phys: 'TB_ORD' }, attr: { name: '전화번호', phys: 'TELNO' }, before: null, after: SEC });
+    // 지운 속성은 빼고, 같은 문서끼리는 바뀐 것 없음
+    const b2 = new Y.Doc();
+    Y.applyUpdate(b2, Y.encodeStateAsUpdate(d));
+    ((d.getMap('entities').get('e1') as Y.Map<Y.Map<Y.Map<unknown>>>).get('attrs')!.get('a1')!).set('del', { by: 'mod', at: '2026-12-16' });
+    expect(secChangesBetween(b2, d)).toEqual([]);
+    expect(secChangesBetween(b2, b2)).toEqual([]);
   });
 
   it('[BH-model-557] 한 갱신에 여러 속성 — 엔터티 · 속성 id 순, 지운 속성 · 지운 엔터티 · 속성 맵이 아닌 곳의 sec 키는 빼고, 이전 값이 없던 칸(add)도 찾는다', () => {

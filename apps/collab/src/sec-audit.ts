@@ -1,8 +1,10 @@
 // 보안 속성 직접 지정 · 도메인으로 되돌림 감사(T-P5-407 F-1688 — 33 §3-3 · @neodb/domain ATTR_SECURITY_AUDIT).
 // 화면이 따로 보내는 요청에 기대지 않고, 서버가 받은 공동 편집 갱신에서 바뀐 속성 `sec` 칸을 찾아 그 갱신의 저장(store.saveBatch)과
 // 한 트랜잭션에 감사 행을 넣는다 — 갱신이 저장되면 감사도 남고, 감사를 못 넣으면 갱신도 저장되지 않는다(다시 시도).
-//  · 대상: 이미 있던 속성의 `sec` 칸이 이 트랜잭션에서 바뀐 것만. 새로 만든 속성(붙여 넣기 · 가져오기)에 함께 온 값 · 같은 뜻의 값 다시 쓰기는 빼고,
-//    지운(del) 엔터티 · 속성도 뺀다. 서버 묶음(ORIGIN.batch — 체크포인트 되돌림 · 가져오기 등)은 그 묶음이 자기 감사를 남기므로 부르는 쪽이 넣지 않는다.
+//  · 대상: 이미 있던 속성의 `sec` 칸이 이 트랜잭션에서 바뀐 것 + 이 트랜잭션에서 새로 생긴 속성(엔터티)의 저장되는 보안 값이 도메인 상속(없음)이 아닌 것
+//    (수정 1 TP5407-01 — 오프라인에서 만들고 지정한 두 편집이 재연결 때 한 갱신으로 합쳐져도 빠지지 않게. 붙여 넣기로 값과 함께 온 속성도 직접 지정으로 남긴다).
+//    같은 뜻의 값 다시 쓰기는 빼고, 지운(del) 엔터티 · 속성도 뺀다.
+//  · 서버 묶음(ORIGIN.batch — 체크포인트 되돌림 · 가져오기 등)은 묶음 저장 거래(batch/tx.ts)가 묶음 전후 상태를 비교(secChangesBetween)해 같은 거래에 남긴다(TP5407-02).
 //  · 행위: 새 값이 있으면 set(‘보안 속성 직접 지정’), 없으면 reset(‘보안 속성 도메인으로 되돌림’). 사유 = 새 값의 사유(되돌림은 빈 글).
 import * as Y from 'yjs';
 import { ATTR_SECURITY_AUDIT, attrSecurityFrom, type AttrSecurity } from '@neodb/domain';
@@ -42,13 +44,48 @@ function attrPath(doc: Y.Doc, type: YType): { ent: Y.Map<unknown>; entityId: str
  * 순서: 엔터티 id · 속성 id.
  */
 export function secChangesOfTransaction(tr: Y.Transaction): SecChange[] {
-  const out: SecChange[] = [];
+  const out = new Map<string, SecChange>();
+  const ents = tr.doc.getMap('entities');
+  // 이 트랜잭션에서 만든 타입 — 그 안의 칸 바뀜은 changed에 따로 오지 않는다(부모 쪽 키로만, 수정 1 TP5407-01)
+  const isNew = (t: unknown): t is Y.Map<unknown> =>
+    t instanceof Y.Map && !!t._item && t._item.id.clock >= (tr.beforeState.get(t._item.id.client) ?? 0);
+  /** 새로 생긴 속성 — 저장되는 보안 값이 있으면(도메인 상속이 아니면) 직접 지정(이전 = 없음) */
+  const fresh = (ent: Y.Map<unknown>, entityId: string, attr: unknown, attrId: string): void => {
+    if (!(attr instanceof Y.Map) || !live(attr) || !live(ent)) return;
+    const after = attrSecurityFrom(attr.get('sec'));
+    if (after) out.set(`${entityId}\u0000${attrId}`, change(ent, entityId, attr, attrId, null, after));
+  };
+  const freshAll = (ent: Y.Map<unknown>, entityId: string, attrs: unknown): void => {
+    if (attrs instanceof Y.Map) attrs.forEach((a, aid) => fresh(ent, entityId, a, aid));
+  };
   for (const [type, subs] of tr.changed) {
+    const m: unknown = type;
+    // 새 엔터티(그 속성 전부)
+    if (m === ents) {
+      for (const eid of subs) if (eid !== null && isNew(ents.get(eid))) { const ent = ents.get(eid) as Y.Map<unknown>; freshAll(ent, eid, ent.get('attrs')); }
+      continue;
+    }
+    if (m instanceof Y.Map && m._item && m._item.parentSub !== null) {
+      // 이미 있던 엔터티의 속성 맵을 새로 둠
+      if (m._item.parent === ents && subs.has('attrs')) {
+        const attrs: unknown = m.get('attrs');
+        if (isNew(attrs)) freshAll(m, m._item.parentSub, attrs);
+      }
+      // 이미 있던 속성 맵에 새 속성
+      if (m._item.parentSub === 'attrs') {
+        const ent: unknown = m._item.parent;
+        if (ent instanceof Y.Map && ent._item?.parent === ents && ent._item.parentSub !== null) {
+          const entityId = ent._item.parentSub;
+          for (const aid of subs) if (aid !== null && isNew(m.get(aid))) fresh(ent, entityId, m.get(aid), aid);
+        }
+        continue;
+      }
+    }
     if (!subs.has('sec')) continue;
     const at = attrPath(tr.doc, type);
     if (!at) continue;
     const attr = type as unknown as Y.Map<unknown>;
-    // 이 트랜잭션에서 만든 속성은 changed에 따로 오지 않는다(부모 쪽 키로만) — 여기 온 것은 이미 있던 속성
+    // 여기 온 것은 이미 있던 속성(새 속성은 위에서)
     if (!live(attr) || !live(at.ent)) continue;
     const ev = new Y.YMapEvent(attr, tr, new Set(['sec']));
     const ch = ev.keys.get('sec');
@@ -56,14 +93,50 @@ export function secChangesOfTransaction(tr: Y.Transaction): SecChange[] {
     const before = attrSecurityFrom(ch.action === 'add' ? undefined : ch.oldValue);
     const after = attrSecurityFrom(attr.get('sec'));
     if (canonicalize(before) === canonicalize(after)) continue;
-    out.push({
-      entityId: at.entityId, attrId: at.attrId,
-      entity: { name: str(at.ent.get('name')), phys: str(at.ent.get('phys')) },
-      attr: { name: str(attr.get('name')), phys: str(attr.get('phys')) },
-      before, after,
-    });
+    out.set(`${at.entityId}\u0000${at.attrId}`, change(at.ent, at.entityId, attr, at.attrId, before, after));
   }
-  return out.sort((a, b) => (a.entityId === b.entityId ? (a.attrId < b.attrId ? -1 : a.attrId > b.attrId ? 1 : 0) : a.entityId < b.entityId ? -1 : 1));
+  return sortChanges([...out.values()]);
+}
+
+function change(ent: Y.Map<unknown>, entityId: string, attr: Y.Map<unknown>, attrId: string, before: AttrSecurity | null, after: AttrSecurity | null): SecChange {
+  return {
+    entityId, attrId,
+    entity: { name: str(ent.get('name')), phys: str(ent.get('phys')) },
+    attr: { name: str(attr.get('name')), phys: str(attr.get('phys')) },
+    before, after,
+  };
+}
+
+const sortChanges = (xs: SecChange[]): SecChange[] =>
+  xs.sort((a, b) => (a.entityId === b.entityId ? (a.attrId < b.attrId ? -1 : a.attrId > b.attrId ? 1 : 0) : a.entityId < b.entityId ? -1 : 1));
+
+/** 문서의 살아 있는 속성마다 보안 값 — 키 = 엔터티 id · 속성 id */
+function secIndex(doc: Y.Doc): Map<string, { ent: Y.Map<unknown>; entityId: string; attr: Y.Map<unknown>; attrId: string; sec: AttrSecurity | null }> {
+  const out = new Map<string, { ent: Y.Map<unknown>; entityId: string; attr: Y.Map<unknown>; attrId: string; sec: AttrSecurity | null }>();
+  doc.getMap('entities').forEach((ent, entityId) => {
+    if (!(ent instanceof Y.Map) || !live(ent)) return;
+    const attrs = ent.get('attrs');
+    if (!(attrs instanceof Y.Map)) return;
+    attrs.forEach((attr, attrId) => {
+      if (attr instanceof Y.Map && live(attr)) out.set(`${entityId}\u0000${attrId}`, { ent, entityId, attr, attrId, sec: attrSecurityFrom(attr.get('sec')) });
+    });
+  });
+  return out;
+}
+
+/**
+ * 두 문서 상태 사이의 보안 값 바뀜(수정 1 TP5407-02 — 서버 묶음: 체크포인트 되돌림 · 가져오기 등이 저장 거래에서 부른다).
+ * 뒤 상태에 살아 있는 속성만: 앞에서 살아 있지 않았으면 이전 = 없음(되살림 · 새 속성), 지운 속성은 뺀다. 같은 뜻은 뺀다.
+ */
+export function secChangesBetween(before: Y.Doc, after: Y.Doc): SecChange[] {
+  const b = secIndex(before);
+  const out: SecChange[] = [];
+  for (const [k, x] of secIndex(after)) {
+    const prev = b.get(k)?.sec ?? null;
+    if (canonicalize(prev) === canonicalize(x.sec)) continue;
+    out.push(change(x.ent, x.entityId, x.attr, x.attrId, prev, x.sec));
+  }
+  return sortChanges(out);
 }
 
 export interface SecAuditCtx {
