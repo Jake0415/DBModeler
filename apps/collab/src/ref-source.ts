@@ -39,6 +39,25 @@ export function refWants(base: StructureBaseline, after: Y.Doc, blocking: readon
 }
 
 /**
+ * D-175(951 P5A-2) 같은 시스템 판정 대상 — 기준선에 없던 참조 사본(ref 칸이 비어 있지 않음)과 그 원본 영역 id.
+ * 수정 1 TP5412-01: 지운 상태로 들어온 새 사본도 넣는다 — 저장되면 기준선에 들어가 뒤의 복원은 새 사본이 아니어서 검사를 건너뛰기 때문(첫 저장 때 판정).
+ * 영역 값은 편집자가 보낸 것이므로 uuid 형식이 아니면 area = null(조회하지 않고 거부). id 순.
+ */
+export function newRefAreas(base: StructureBaseline, after: Y.Doc): { id: string; area: string | null }[] {
+  const ents = after.getMap('entities');
+  const out: { id: string; area: string | null }[] = [];
+  for (const id of [...ents.keys()].sort()) {
+    const e = ents.get(id);
+    if (base.refs.has(id) || !(e instanceof Y.Map)) continue;
+    const ref = e.get('ref') as { area?: unknown } | null | undefined;
+    if (ref == null) continue;
+    const area = typeof ref === 'object' && typeof ref.area === 'string' && UUID.test(ref.area) ? ref.area : null;
+    out.push({ id, area });
+  }
+  return out;
+}
+
+/**
  * 확정본 본문의 엔터티 하나 → RefSource 내용. 원본도 참조 사본이면(제출본에 속성이 없음) · 모양이 틀리면 null.
  * 읽는 칸은 model-doc 사본 칸 목록(REF_COPY_ENTITY_KEYS · REF_COPY_ATTR_KEYS — 수정 1 TP5403-03, D-169 §3 확정본 엔터티 전체) — 복사 · 대조와 같은 목록.
  */

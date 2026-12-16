@@ -20,7 +20,7 @@ import type { CollabConfig } from './config.js';
 import { hasPending, incomplete } from './complete.js';
 import { RateGate } from './rate.js';
 import { moveTouchedEntities } from './move-hold.js';
-import { refWants, type RefWant } from './ref-source.js';
+import { newRefAreas, refWants, type RefWant } from './ref-source.js';
 import { WriteSection, type SectionStats } from './section.js';
 import { asContent } from './send-gate.js';
 import type { SecAuditOf, Store, UpdateRow } from './store.js';
@@ -111,7 +111,11 @@ export function connId(c: object): string {
 export type TrialResult =
   | { ok: true; changed: boolean; keys: string[]; fix: string[] }
   /** wants = 막는 문제가 모두 참조 사본의 원본 새 판 갱신이다 — 이 원본을 읽어 다시 판정하면 받을 수도 있다(T-P3-041) */
-  | { ok: false; reason: RejectReason; issues?: Issue[]; wants?: RefWant[]; detail?: RejectDetail };
+  | { ok: false; reason: RejectReason; issues?: Issue[]; wants?: RefWant[]; detail?: RejectDetail; areas?: string[] };
+// areas = D-175 새 참조 사본의 원본 영역 — 그 시스템을 읽어(Store.areaSystems) 다시 판정하라(같은 시스템 판정의 근거)
+
+/** D-175 같은 시스템이 아닌(또는 확인할 수 없는) 새 참조 사본 — 설정 켬의 새 참조 거부와 같은 코드(ref-modified) */
+const crossSystemIssue = (id: string): Issue => ({ code: 'ref-modified', path: `entities.${id}`, message: '참조 사본은 같은 시스템 영역의 엔터티만 가리킬 수 있습니다' });
 
 export class DocCtl implements VersionGate {
   state: DocState;
@@ -458,7 +462,7 @@ export class DocCtl implements VersionGate {
    * 받지 않으면 사본을 실제 문서에서 다시 만든다(실제 문서에는 손대지 않음).
    * refSources = 서버가 원본 확정본에서 읽은 원본(T-P3-041) — 이것과 같은 참조 사본 갱신만 통과. 없으면 거부하면서 읽을 원본(wants)을 알려 준다.
    */
-  trial(update: Uint8Array, refSources?: readonly RefSource[]): TrialResult {
+  trial(update: Uint8Array, refSources?: readonly RefSource[], areaSystems?: ReadonlyMap<string, string>): TrialResult {
     if (incomplete(this.document, update) !== null) return { ok: false, reason: 'incomplete' };
     const base = (this.baseline ??= structureBaseline(this.shadow));
     subtypeBaseline(base, this.shadow); // 수정 1 TP5403-06 — 갱신 전 서브타입 정의 문제(기준선마다 한 번)
@@ -486,6 +490,15 @@ export class DocCtl implements VersionGate {
     if (!changed) return { ok: true, changed, keys, fix: [] };
     // T-P5-103 영역 이동 중인 엔터티(속성 · 관계 포함)를 건드린 쓰기는 받지 않는다(move-hold.ts) — 항목 키 + 좌표 · 관계 끝의 엔터티(수정 1 TP5103-03)
     if (this.moveGuard?.(touched.length ? [...keys, ...touched] : keys)) { this.rebuildShadow(); return { ok: false, reason: 'moving' }; }
+    // D-175(951 P5A-2) 새 참조 사본의 원본 시스템 = 이 문서의 시스템 — 권한 규칙이라 설정(COLLAB_CHECK_NEW_REFS)과 상관없이 늘 본다.
+    // 근거(areaSystems = 원본 영역 → 시스템, 지운 영역 없음)가 없으면 읽을 영역을 알려 주고, 모르는 영역 · 형식이 틀린 영역은 같은 시스템이라 볼 수 없어 거부한다
+    const fresh = newRefAreas(base, this.shadow);
+    if (fresh.length > 0) {
+      const ask = [...new Set(fresh.flatMap((f) => (f.area === null ? [] : [f.area])))];
+      if (!areaSystems && ask.length > 0) { this.rebuildShadow(); return { ok: false, reason: 'ref-modified', areas: ask }; }
+      const cross = fresh.filter((f) => f.area === null || areaSystems?.get(f.area.toLowerCase()) !== this.systemCode);
+      if (cross.length > 0) { this.rebuildShadow(); return { ok: false, reason: 'ref-modified', issues: cross.map((f) => crossSystemIssue(f.id)) }; }
+    }
     // T-P5-103 새 참조 사본(참조 가져오기)은 서버가 읽은 원본 확정본과 같을 때만(newRefs — 설정 COLLAB_CHECK_NEW_REFS) — 근거는 wants → refSources로 다시 판정
     const issues = newIssuesSince(base, this.shadow, { refSources, newRefs: this.cfg.checkNewRefs === true });
     const fix = new Set<string>();

@@ -372,7 +372,7 @@ describe('통합: 작업본 시점으로 되돌리기(T-P2-406kc)', () => {
     const a = await open('mod', areaId);
     const rid = `ref-${areaId}`;
     a.doc.transact(() => {
-      addEntity(a.doc, { id: rid, name: '참조 사본', phys: 'REF_M', ref: { area: 'a-other', id: 'e-orig' }, attrs: [{ name: 'k', phys: 'K' }, { name: 'j', phys: 'J' }] });
+      addEntity(a.doc, { id: rid, name: '참조 사본', phys: 'REF_M', ref: { area: w.areas.hr2, id: 'e-orig' }, attrs: [{ name: 'k', phys: 'K' }, { name: 'j', phys: 'J' }] });
     });
     await waitFor(() => a.lastAckSeq === 1, 10_000, '저장');
     const r = await post(areaId, await restoreReq(areaId, { source: cpSource(0, 'manual'), mode: 'all', keys: [], label: 'l' }, { baseSeq: 1 }));

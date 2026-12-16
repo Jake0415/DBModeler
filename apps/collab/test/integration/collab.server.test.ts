@@ -122,7 +122,7 @@ describe('쓰기 판정(권한 영향 ③) · 검증 거부', () => {
     const a = (await connect('mod', name)).client;
     const b = (await connect('mod2', name)).client;
     addEntity(a.doc, { id: 'e-1', name: '고객' });
-    addEntity(a.doc, { id: 'e-ref', name: '참조', ref: { area: 'a-x', id: 'e-x' } });
+    addEntity(a.doc, { id: 'e-ref', name: '참조', ref: { area: w.areas.hr2, id: 'e-x' } }); // D-175 같은 시스템(HR) 영역
     await waitFor(() => a.acked >= 2 && b.doc.getMap('entities').has('e-ref'), 5000, '첫 쓰기');
     const before = await rows(area);
     const acked = a.acked;
@@ -158,7 +158,7 @@ describe('쓰기 판정(권한 영향 ③) · 검증 거부', () => {
     });
     addEntity(a.doc, { id: 'e-2', name: '주문', attrs: [{ id: 'a-2', name: '고객번호' }] });
     addRelation(a.doc, { id: 'r-1', from: 'e-1', to: 'e-2', kind: 'nonid', noFk: '이력 보관' });
-    addEntity(a.doc, { id: 'e-ref', name: '참조', ref: { area: 'a-x', id: 'e-x', ver: 2 } });
+    addEntity(a.doc, { id: 'e-ref', name: '참조', ref: { area: w.areas.hr2, id: 'e-x', ver: 2 } }); // D-175 같은 시스템(HR) 영역
     setAttrStd(a.doc, 'e-1', 'a-1b', { s: 'req', reqDoc: 'REQ-2' });
     setRelationMarks(a.doc, 'r-1', { xg: 'x1' });
     await waitFor(() => a.acked >= 7, 5000, '새 칸 쓰기 6건 저장'); // 첫 동기화 ACK 1 + 쓰기 6

@@ -534,6 +534,9 @@ export async function startCollab(cfg: CollabConfig, log: (msg: string) => void 
       // 참조 사본을 원본 새 판으로 바꾸는 갱신(T-P3-041)만 두 번 돈다 — 첫 판정이 알려 준 원본을 쓰기 구간 **밖에서** 읽고 처음부터 다시 판정한다.
       // 그동안 다른 연결의 쓰기는 지나가고, 이 연결의 뒤 메시지는 Hocuspocus가 이 메시지를 끝낼 때까지 기다린다(한 사람의 편집 차례는 그대로).
       let found: FoundSource[] | null = null;
+      // D-175 새 참조 사본의 원본 영역 → 시스템(한 번 읽음) · 원본을 읽는 동안 문서를 붙들었는가
+      let areaSys: Map<string, string> | undefined;
+      let held = false;
       // 서버 묶음 중이면 끝날 때까지 기다린다(T-P2-403b — 묶음 기한 안에 열린다). 기다린 뒤 문서가 내려갔으면 닫는다
       // 기다렸으면 세션 행을 다시 본다(알림 없는 로그아웃 — TP3013-02). 그 조회 동안 다음 묶음이 문을 닫았으면 다시 기다린다
       const waitGate = async (): Promise<void> => {
@@ -550,7 +553,8 @@ export async function startCollab(cfg: CollabConfig, log: (msg: string) => void 
           const entering = ctl.enter(c);
           const hold = entering instanceof Promise ? await entering : entering;
           today = todayStr();
-          let wants: RefWant[];
+          let wants: RefWant[] = [];
+          let areas: string[] | null = null;
           try {
             if (!ctl.keep(hold, document)) throw deny('load-failed', 4500);
             assertLive(ctl, c, ctx, today); // 마지막 기다림 뒤 — 여기부터 적용까지 기다림이 없다
@@ -566,14 +570,14 @@ export async function startCollab(cfg: CollabConfig, log: (msg: string) => void 
             // 2) 크기 상한
             if (payload.byteLength > cfg.maxUpdateBytes) return refuse('update-too-large');
             // 3) 빈도 상한 — 메시지마다 한 번(원본을 읽고 다시 도는 것은 세지 않는다)
-            if (found === null) {
+            if (!held) {
               const rate = ctl.rateOf(c).take();
               if (rate === 'close') { ctl.countReject('rate-limited'); throw deny('rate-limited', 4429); }
               if (rate === 'limited') return refuse('rate-limited');
             }
             // 4) 통째 반영 · 5) 쓰기 검증(작업용 사본) — 원본 영역을 지금 볼 수 있는 원본만 근거로 쓴다
-            // 새 참조 사본(참조 가져오기 — T-P5-103)도 같은 근거로 판정한다(같은 시스템 판정은 101 refImportJudge — 화면 · 서버 몫)
-            const t = ctl.trial(payload, found?.filter((f) => canView(ctx.actor, f.systemCode, today)).map((f) => f.source));
+            // 새 참조 사본(참조 가져오기 — T-P5-103)도 같은 근거로 판정한다. 같은 시스템 판정은 설정과 상관없이 collab도 늘 한다(D-175 — areaSys)
+            const t = ctl.trial(payload, found?.filter((f) => canView(ctx.actor, f.systemCode, today)).map((f) => f.source), areaSys);
             if (t.ok) {
               if (t.changed) ctl.markDailyFirst(today);
               if (t.fix.length > 0) ctl.stage(); // 사용자 갱신 + 보정을 한 저장으로(수정 1 TP2403-04)
@@ -583,15 +587,28 @@ export async function startCollab(cfg: CollabConfig, log: (msg: string) => void 
               hold.fix = t.fix;
               return;
             }
-            if (!t.wants) return refuse(t.reason, t.issues, t.detail); // detail = MODEL_SUBTYPE_INVALID { entityId, reason }(T-P5-403)
-            wants = t.wants;
+            if (t.areas) areas = t.areas; // D-175 새 참조 사본의 원본 영역 시스템을 읽고 처음부터 다시 판정
+            else if (!t.wants) return refuse(t.reason, t.issues, t.detail); // detail = MODEL_SUBTYPE_INVALID { entityId, reason }(T-P5-403)
+            else wants = t.wants;
           } catch (e) {
             ctl.leave(hold);
             throw e;
           }
-          if (found === null) document.addDirectConnection(); // 읽는 동안 문서를 붙든다(편집자가 나가도 내리지 않게)
-          found = [];
+          if (!held) { document.addDirectConnection(); held = true; } // 읽는 동안 문서를 붙든다(편집자가 나가도 내리지 않게)
           ctl.leave(hold);
+          if (areas !== null) {
+            // D-175 같은 시스템 판정 근거 — 영역 → 시스템 한 번 조회(본문 · 권한은 읽지 않음). 한 메시지에 한 번만(다음 판정은 areaSys로)
+            try {
+              areaSys = await store.areaSystems(areas);
+            } catch {
+              ctl.countReject('load-failed');
+              throw deny('load-failed', 4500);
+            }
+            // 수정 1 TP5412-02: 조회를 기다리는 동안 끝난 세션(폐기 · 강제 로그아웃 — 알림 없음)을 DB에서 다시 본다 — 끝났으면 저장 · ACK 없이 닫는다(TP3013-02)
+            if (await sessionGone()) throw goneDeny();
+            continue;
+          }
+          found = [];
           // 원본과 이 사람의 **지금** 권한을 한 스냅샷에서 읽는다(TP3041-01). 읽는 동안 서버 묶음이 문을 닫았으면 기다린 뒤 다시 읽는다 — 옛 권한으로 적용하지 않게
           do {
             await waitGate();
@@ -611,7 +628,7 @@ export async function startCollab(cfg: CollabConfig, log: (msg: string) => void 
           } while (ctl.writeGate !== null);
         }
       } finally {
-        if (found !== null) {
+        if (held) {
           document.removeDirectConnection();
           setImmediate(() => unloadIfUnused(document)); // 적용이 끝난 뒤 — 쓰는 연결이 없으면 내린다
         }
