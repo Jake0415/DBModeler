@@ -102,7 +102,8 @@ async function mkArea(name: string): Promise<string> {
   return ((await r.json()) as { id: string }).id;
 }
 async function openModel(p: Page, area: string, focus: string): Promise<void> {
-  await p.goto(`/model?area=${area}&view=all&focus=${focus}`);
+  // 주소에 보기가 없으면 마지막 보기(앞 시험의 물리)를 타입 매핑을 읽은 뒤 복원한다(BH-model-012) — 논리 단추 확인 뒤 물리로 바뀌는 경합을 막으려 주소로 논리를 준다(T-P5-G6F4)
+  await p.goto(`/model?area=${area}&view=all&mode=L&focus=${focus}`);
   const L = p.locator('#lp [data-v="L"]');
   await expect(L).toBeVisible({ timeout: 30_000 });
   await expect

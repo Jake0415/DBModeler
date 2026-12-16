@@ -89,7 +89,9 @@ function sampleEntities(): EntityInput[] {
     { id: 'e-cust', name: '고객', phys: 'CUST', cls: 'M', uks:[['a-cnm']], attrs: [
       A('a-cno', '고객번호', 'CUST_NO', 'V', 10, { pk: true, nn: true }),
       A('a-cnm', '고객명', 'CUST_NM', 'V', 100, { s: 'unreg' }),
-      A('a-amt', '누적금액', 'ACC_AMT', 'N', 15, { scale: 2, cand: true }),
+      // 후보 표시 속성 = 단어가 후보일 뿐이라 아직 미등록(목업 model.html 468 ~ 470 a.s === 'unreg' && a.cand) — 시드 사전에 없는 단어 ‘마일’(T-P5-G6F4:
+      // ‘누적금액’은 시드 단어 누적 · 금액의 조합 가능(T-COMB) 판정이라 판정이 오면 ‘· 후보’가 없다 — 판정이 늦을 때만 통과하던 경합)
+      A('a-amt', '마일금액', 'MILE_AMT', 'N', 15, { scale: 2, cand: true }),
     ] },
     { id: 'e-ord', name: '주문', phys: 'ORD', attrs: [
       A('a-ono', '주문번호', 'ORD_NO', 'V', 12, { pk: true, nn: true }),
@@ -721,7 +723,7 @@ test.describe('엔터티 패널 · 속성 표 — 표시', () => {
     await expect(det(p).locator('.ag-h')).toContainText('고객명');
     await row(p, 'a-cnm').press('ArrowDown');
     await expect(row(p, 'a-amt')).toHaveClass(/hl/);
-    await expect(det(p).locator('.ag-h')).toContainText('누적금액');
+    await expect(det(p).locator('.ag-h')).toContainText('마일금액');
     await row(p, 'a-amt').press('Home');
     await expect(row(p, 'a-cno')).toHaveClass(/hl/);
     await row(p, 'a-cno').press('End');
@@ -897,13 +899,13 @@ test.describe('속성 편집 표 — 편집', () => {
     const m = await mkModel(browser, 'PK켜기255');
     const p = await pageOf(browser, 'tmod');
     await open(p, m, '&mode=L&focus=e-cust', '고객');
-    await row(p, 'a-amt').getByRole('checkbox', { name: '누적금액 식별자(PK)' }).check();
-    const t = toasts(p).locator('.toast').filter({ hasText: '‘누적금액’을 식별자(PK)로 지정했습니다' }).last();
-    await expect(t).toContainText(/‘누적금액’을 식별자\(PK\)로 지정했습니다 — 필수가 켜졌습니다 · 자식 엔터티 FK 1개 추가/);
+    await row(p, 'a-amt').getByRole('checkbox', { name: '마일금액 식별자(PK)' }).check();
+    const t = toasts(p).locator('.toast').filter({ hasText: '‘마일금액’을 식별자(PK)로 지정했습니다' }).last();
+    await expect(t).toContainText(/‘마일금액’을 식별자\(PK\)로 지정했습니다 — 필수가 켜졌습니다 · 자식 엔터티 FK 1개 추가/);
     await expect(t.getByRole('button', { name: '실행 취소' })).toBeVisible();
     expect(await p.locator('#rpp-attrs tbody tr[data-a]').evaluateAll((r) => r.map((x) => x.getAttribute('data-a')))).toEqual(['a-cno', 'a-amt', 'a-cnm']);
-    await expect(row(p, 'a-amt').getByRole('checkbox', { name: '누적금액 필수' })).toBeChecked();
-    await serverPoll(browser, m, (d) => ({ pk: attrOf(d, 'e-cust', 'a-amt')?.pk, nn: attrOf(d, 'e-cust', 'a-amt')?.nn, child: ent(d, 'e-ord')?.attrs.some((a) => a.name === '누적금액') }), { pk: true, nn: true, child: true }, 'PK · 필수 · 자식 FK');
+    await expect(row(p, 'a-amt').getByRole('checkbox', { name: '마일금액 필수' })).toBeChecked();
+    await serverPoll(browser, m, (d) => ({ pk: attrOf(d, 'e-cust', 'a-amt')?.pk, nn: attrOf(d, 'e-cust', 'a-amt')?.nn, child: ent(d, 'e-ord')?.attrs.some((a) => a.name === '마일금액') }), { pk: true, nn: true, child: true }, 'PK · 필수 · 자식 FK');
   });
 
   test('[BH-model-256] PK 끄기(이 PK를 받은 자식 FK 없음) = PK에서 빠지고 토스트 ‘‘<속성>’을 식별자에서 뺐습니다’', async ({ browser }) => {
@@ -1098,7 +1100,7 @@ test.describe('속성 편집 표 — 편집', () => {
     // 상세 [삭제]
     await row(p, 'a-amt').click();
     await det(p).getByRole('button', { name: '삭제' }).click();
-    await expect(toasts(p)).toContainText('‘누적금액’을 삭제했습니다');
+    await expect(toasts(p)).toContainText('‘마일금액’을 삭제했습니다');
     await serverPoll(browser, m, (d) => !!attrOf(d, 'e-cust', 'a-amt'), false, '[삭제]');
   });
 

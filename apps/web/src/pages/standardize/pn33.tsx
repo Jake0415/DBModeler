@@ -13,21 +13,69 @@ import { useToast } from '../../shell/Toast';
 import { useArea } from '../ddl/AreaHead';
 import { judgeNames, listStd, type StdAlignJudgeRow, type StdAlignRow } from './port';
 import { ST_LOOK } from './rules';
+import { judgedFresh, judgeWaits, type Judged } from '../../shell/objTreeRows';
 
 export const JUDGE_DELAY_MS = 500;
 
 /** 열린 엔터티의 판정 행(속성 · 테이블명) — itemId → 행. 투영이 없거나 실패하면 빈 표 */
-export function useEntityJudge(areaId: string, ver: number, entityId: string | null): ReadonlyMap<string, StdAlignRow> {
+/**
+ * sigs = 지금 문서 속성의 판정 입력 지문(grid docSigs). 행의 지문이 그와 다르면(worker가 아직 못 따라온 옛 판정) 그 행은 쓰지 않고(호출 쪽은 문서 표시로),
+ * 따라올 때까지 3초마다 다시 읽는다 — 같은 입력으로 최대 5번(표 보기 · 트리와 같은 규칙 — F-769 · TPG6F36-01 · T-P5-G6F4). 지문이 바뀌면 다시 센다.
+ */
+const ENTITY_JUDGE_POLL_MS = 3_000;
+const ENTITY_JUDGE_TRIES = 5;
+const rowSig = (r: StdAlignRow): string | undefined => (r as { sig?: string }).sig;
+const staleRow = (r: StdAlignRow, sigs: ReadonlyMap<string, string> | null | undefined): boolean => {
+  const s = rowSig(r), now = sigs?.get(r.itemId);
+  return s !== undefined && now !== undefined && s !== now;
+};
+/** 판정 행 → 트리와 같은 판정 모양(상태 · 판정 입력 지문 · 판정한 이름) */
+const judgedOf = (r: StdAlignRow): Judged => {
+  const sig = rowSig(r);
+  return { s: r.s, name: r.name, ...(sig !== undefined ? { sig } : {}) };
+};
+type JudgeAttr = { id: string; name: string };
+/** 쓸 수 있는 행인가 — 지금 속성을 알면 트리와 같은 규칙(지문, 없으면 이름 — TP5G6F4-03), 모르면 지문만 */
+const freshRow = (r: StdAlignRow, sigs: ReadonlyMap<string, string> | null | undefined, byId: ReadonlyMap<string, JudgeAttr> | null): boolean => {
+  const a = byId?.get(r.itemId);
+  return a ? judgedFresh(a, judgedOf(r), sigs) : !staleRow(r, sigs);
+};
+/**
+ * 아직 기다리는가 — attrs(판정이 있어야 할 지금 엔터티 속성)를 알면 행이 빠졌거나 입력이 다른 속성이 있을 때(트리 judgedWaiting과 같은 judgeWaits — TP5G6F4-01),
+ * 모르면 지문이 다른 행이 있을 때
+ */
+export function entityJudgeWaits(rows: readonly StdAlignRow[], sigs: ReadonlyMap<string, string> | null | undefined, attrs: readonly JudgeAttr[] | null | undefined): boolean {
+  if (!attrs) return rows.some((r) => staleRow(r, sigs));
+  const byItem = new Map(rows.map((r) => [r.itemId, judgedOf(r)]));
+  return attrs.some((a) => judgeWaits(a, byItem.get(a.id), sigs));
+}
+export function useEntityJudge(areaId: string, ver: number, entityId: string | null, sigs?: ReadonlyMap<string, string> | null, attrs?: readonly JudgeAttr[] | null): ReadonlyMap<string, StdAlignRow> {
   const api = useApi();
-  const q = useQuery({
-    queryKey: ['std-align', 'entity', areaId, ver, entityId ?? ''],
+  const sigRef = useRef(sigs);
+  sigRef.current = sigs;
+  const attrRef = useRef(attrs);
+  attrRef.current = attrs;
+  const sigKey = sigs ? [...sigs].map(([k, v]) => `${k}:${v}`).sort().join('|') : '';
+  // 판정 입력(속성 id · 이름)이 바뀌면 새 열쇠 — 재조회 상한도 다시 센다(트리 열쇠와 같은 방식)
+  const attrKey = attrs ? attrs.map((a) => `${a.id}/${a.name}`).join('|') : '';
+  const q = useQuery<StdAlignRow[]>({
+    queryKey: ['std-align', 'entity', areaId, ver, entityId ?? '', sigKey, attrKey],
     enabled: !!entityId,
+    // 지문이 바뀌어 새 열쇠를 읽는 동안 앞 판정을 그대로 둔다(옛 행은 아래에서 거른다)
+    placeholderData: (prev) => prev,
+    // 행이 없거나 입력이 지금과 다른 속성이 있으면 3초마다 — 실패한 조회도 세어 상한에서 멈춘다
+    refetchInterval: (qq) => {
+      const st = qq.state;
+      if (!st.data || st.dataUpdateCount + st.errorUpdateCount >= ENTITY_JUDGE_TRIES) return false;
+      return entityJudgeWaits(st.data, sigRef.current, attrRef.current) ? ENTITY_JUDGE_POLL_MS : false;
+    },
     queryFn: async ({ signal }) => {
       const r = await listStd(api, areaId, ver, { entityId: entityId!, limit: 500 }, signal);
       return r.ok ? r.data.items : [];
     },
   });
-  return new Map((q.data ?? []).map((r) => [r.itemId, r]));
+  const byId = attrs ? new Map(attrs.map((a) => [a.id, a])) : null;
+  return new Map((q.data ?? []).filter((r) => freshRow(r, sigs, byId)).map((r) => [r.itemId, r]));
 }
 
 /** 속성 상태 점 — 서버 판정 상태(없으면 빈 칸) */

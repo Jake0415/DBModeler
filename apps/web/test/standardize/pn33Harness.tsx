@@ -7,10 +7,11 @@ import { createApiClient } from '@neodb/api-client';
 import { AppProviders } from '../../src/App';
 import { ToastProvider, Toasts } from '../../src/shell/Toast';
 import { JudgeLine, StdDot, useEntityJudge, useNameJudge, useStdReturnNote } from '../../src/pages/standardize/pn33';
+import type { StdAlignRow } from '../../src/pages/standardize/port';
 import { A1, BASIS, ROWS, countsOf } from './stdServer';
 
 type Sent = { method: string; path: string; body: unknown };
-export function harness(ui: ReactNode, o: { areaState?: 'edit' | 'review'; path?: string; state?: unknown } = {}) {
+export function harness(ui: ReactNode, o: { areaState?: 'edit' | 'review'; path?: string; state?: unknown; /** 판정 목록 행(부를 때마다 — 재판정 흉내) */ rows?: () => StdAlignRow[] } = {}) {
   const sent: Sent[] = [];
   const api = createApiClient({
     fetch: async (input, init = {}) => {
@@ -21,7 +22,7 @@ export function harness(ui: ReactNode, o: { areaState?: 'edit' | 'review'; path?
           ? { ...A1, version: { ...A1.version, state: o.areaState ?? 'edit' } }
           : u.pathname.endsWith('/std-align/judge')
             ? { basis: BASIS, items: [{ name: '고객번호', st: 'okapply', code: 'T-HAVE', reason: 'term_unset', cand: null, proposal: { termId: 'T-1', name: '고객번호', phys: 'CUST_NO', domainId: 'D-7' } }] }
-            : { head: { state: 'fresh', basis: BASIS, counts: countsOf(ROWS), builtAt: null, stale: false }, items: ROWS.filter((r) => r.entityId === 'E1'), nextCursor: null, import: null };
+            : { head: { state: 'fresh', basis: BASIS, counts: countsOf(ROWS), builtAt: null, stale: false }, items: (o.rows ? o.rows() : ROWS).filter((r) => r.entityId === 'E1'), nextCursor: null, import: null };
       return new Response(JSON.stringify(body), { status: 200, headers: { 'content-type': 'application/json' } });
     },
   });
@@ -47,7 +48,13 @@ export function DotProbe() {
   const m = useEntityJudge('a1', 4, 'E1');
   return <div data-testid="d">{[...m.values()].map((r) => <StdDot key={r.itemId} row={r} />)}</div>;
 }
-
+/** 지문을 주고 받은 판정 — itemId:s (지금 문서와 지문이 다른 행은 빠진다 — T-P5-G6F4) */
+export function SigProbe({ sigs, attrs }: { sigs: ReadonlyMap<string, string>; attrs?: readonly { id: string; name: string }[] }) {
+  const m = useEntityJudge('a1', 4, 'E1', sigs, attrs);
+  return <div data-testid="sig">{[...m.values()].map((r) => `${r.itemId}:${r.s}`).sort().join(',') || '없음'}</div>;
+}
+/** attrs = 판정이 있어야 할 지금 엔터티 속성(id · 이름) — 행이 빠졌거나 이름이 다르면 대기(TP5G6F4-01 · 03) */
+export const sigUi = (sigs: ReadonlyMap<string, string>, attrs?: readonly { id: string; name: string }[]) => <SigProbe sigs={sigs} {...(attrs ? { attrs } : {})} />;
 
 function ReturnProbe({ label }: { label?: string }) {
   useStdReturnNote('a1');

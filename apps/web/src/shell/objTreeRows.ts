@@ -65,15 +65,15 @@ export function judgedFresh(a: { id: string; name: string }, j: Judged | undefin
   return true;
 }
 
+/** 이 속성이 판정을 기다리는가 — 판정 행이 없거나 입력이 지금과 다름(트리 · 엔터티 패널 재조회 공통 규칙 — TPG6F36-01 · TP5G6F4-01) */
+export const judgeWaits = (a: { id: string; name: string }, j: Judged | undefined, sigs?: ReadonlyMap<string, string> | null): boolean => j === undefined || !judgedFresh(a, j, sigs);
+
 /** 판정을 기다리는 자기 영역 속성 수 — 판정이 없거나 입력이 지금과 다른 속성(트리 재조회 여부 — TPG6F36-01) */
 export function judgedWaiting(ents: readonly EntitySnap[], judged: ReadonlyMap<string, Judged> | null | undefined, sigs?: ReadonlyMap<string, string> | null): number {
   let n = 0;
   for (const e of ents) {
     if (e.ref) continue;
-    for (const a of e.attrs) {
-      const j = judged?.get(judgedKey(e.id, a.id));
-      if (j === undefined || !judgedFresh(a, j, sigs)) n += 1;
-    }
+    for (const a of e.attrs) if (judgeWaits(a, judged?.get(judgedKey(e.id, a.id)), sigs)) n += 1;
   }
   return n;
 }
