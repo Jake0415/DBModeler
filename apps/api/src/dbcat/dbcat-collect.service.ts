@@ -279,8 +279,10 @@ export class DbcatCollectService {
       await writeRecheck(tx, actor, origin, { action: 'collect', pid: 'dbcat.collect', code: r.systemCode, sourceStatus: statusOf(r.status), label: '판을 저장' });
       // 미리보기 행 잠금(TP5203-06) — 버리기와 직렬화. 버리기가 먼저 지웠으면 404
       const p = await this.myPreview(tx, actor, previewId, true);
-      if (p.sourceId !== r.id) throw notFound();
       const cur = dbcatFingerprint({ id: r.id, schemas: r.schemas });
+      // 내 미리보기가 다른 원천의 것 — 계약대로 409 DBCAT_PREVIEW_CHANGED(T-P5-413 · 951 P5A-4). detail은 지금 원천 지문만(미리보기 쪽 원천을 드러내지 않음).
+      // 남의 미리보기는 위 myPreview가 이미 404로 막는다
+      if (p.sourceId !== r.id) throw fail('DBCAT_PREVIEW_CHANGED', undefined, { detail: { fingerprint: cur } });
       if (p.fingerprint !== cur || fingerprint !== cur) throw fail('DBCAT_PREVIEW_CHANGED', undefined, { detail: { preview: p.fingerprint, current: cur } });
       const res = p.result as PreviewResult | null;
       if (p.status !== 'ready' || !res || !p.data) throw fail('DBCAT_PREVIEW_NOT_READY', undefined, { detail: { status: p.status } });

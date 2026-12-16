@@ -591,6 +591,37 @@ describe('통합: DB 카탈로그 C1 API(T-P5-203)', () => {
     });
   });
 
+  describe('T-P5-413 — 판 저장의 미리보기 원천 불일치(951 P5A-4 · F-1710)', () => {
+    it('같은 계정이 다른 원천에서 만든 미리보기로 저장하면 409 DBCAT_PREVIEW_CHANGED(detail = 지금 지문만) · 판 없음, 남의 미리보기는 404 유지', async () => {
+      const src2 = await req('POST', '/systems/RQMS/dbcat/sources', { who: 'tadm', body: { env: '검증', schemas: ['RQMS'] }, idem: 'k-413' });
+      expect(src2.status, JSON.stringify(src2.body)).toBe(201);
+      const SRC2 = String(src2.body.id);
+      const p = await upload('tda', three(), 'u-413', SRC2);
+      expect(p.status, JSON.stringify(p.body)).toBe(201);
+      expect(p.body).toMatchObject({ sourceId: SRC2, status: 'ready', ok: true });
+      const n0 = await snapCount();
+      const a0 = await audits('DB 카탈로그 판 저장');
+      const schemas = ((await req('GET', '/systems/RQMS/dbcat/sources', { who: 'tadm' })).body.items as J[]).find((x) => x.id === SRC)!.schemas as string[];
+      const cur = [SRC, ...schemas].join('|');
+      // 요청 지문을 지금 원천 지문에 맞춰도 미리보기의 원천이 다르면 막는다
+      const s = await req('POST', `/dbcat/sources/${SRC}/snapshots`, { who: 'tda', body: { previewId: p.body.id, fingerprint: cur }, idem: 's-413' });
+      expect(s.status, JSON.stringify(s.body)).toBe(409);
+      expect(s.body).toMatchObject({ code: 'DBCAT_PREVIEW_CHANGED', detail: { fingerprint: cur } });
+      // detail은 미리보기 쪽 원천을 드러내지 않는다
+      expect(JSON.stringify(s.body)).not.toContain(SRC2);
+      expect(await snapCount()).toBe(n0);
+      expect(await audits('DB 카탈로그 판 저장')).toBe(a0);
+      // 미리보기는 그대로 남아 제 원천에는 저장할 수 있다
+      expect((await req('GET', `/dbcat/previews/${p.body.id}`, { who: 'tda' })).body).toMatchObject({ id: p.body.id, status: 'ready' });
+      // 남의 미리보기는 원천이 같든 다르든 404(존재를 드러내지 않음)
+      const other = await req('POST', `/dbcat/sources/${SRC}/snapshots`, { who: 'tadm', body: { previewId: p.body.id, fingerprint: cur }, idem: 's-413-o' });
+      expect(other.status, JSON.stringify(other.body)).toBe(404);
+      const other2 = await req('POST', `/dbcat/sources/${SRC2}/snapshots`, { who: 'tadm', body: { previewId: p.body.id, fingerprint: p.body.fingerprint }, idem: 's-413-o2' });
+      expect(other2.status, JSON.stringify(other2.body)).toBe(404);
+      expect(await snapCount()).toBe(n0);
+    });
+  });
+
   describe('CAT-9 — 코드 예약 해제', () => {
     it('그 코드의 원천이 보관되어 있으면 예약을 풀지 않는다(409 DBCAT_CODE_HELD), 원천이 없는 코드는 풀린다', async () => {
       await O("insert into dbcat.sources (id, system_code, env, dbms, schemas) values ('SRC-OLDX-OP', 'OLDX', 'OP', 'Oracle', '{OLDX}')");
