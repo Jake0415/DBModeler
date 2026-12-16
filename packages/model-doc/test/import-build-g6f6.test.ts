@@ -145,7 +145,7 @@ describe('[BH-import-021] 가져오기 빌더 — FK 깊이별 배치(목업 305
     expect(posOf(doc, 'all', 'PRJ_M')).toBeUndefined();
   });
 
-  it('[BH-import-021] 지운 엔터티를 되살릴 때 전체 보기 위치가 남아 있으면 그대로 — 없을 때만 놓는다(목업 x == null)', () => {
+  it('[BH-import-021][TP5G6F6-RR2-01] 지운 엔터티를 되살릴 때 전체 보기 위치가 남아 있으면 물리 보기에도 새로 놓지 않는다(목업 x == null)', () => {
     const doc = createDoc(META);
     addEntity(doc, { id: 'k1', name: '프로젝트기본', phys: 'PRJ_M', attrs: [{ id: 'k1a', name: '프로젝트ID', phys: 'PRJ_ID', pk: true }] });
     setPositions(doc, 'all', new Map([['k1', { x: 900, y: 900 }]]));
@@ -153,8 +153,10 @@ describe('[BH-import-021] 가져오기 빌더 — FK 깊이별 배치(목업 305
     const inp = input();
     buildImport(doc, { ...inp, plan: { ...inp.plan, tables: inp.plan.tables.map((t) => (t.phys === 'PRJ_M' ? { phys: 'PRJ_M', action: 'revive' as const, revive: { source: 'deleted' as const, entityId: 'k1' } } : t)) } });
     expect(posOf(doc, 'all', 'PRJ_M')).toMatchObject({ x: 900, y: 900 });
+    expect.soft(posOf(doc, 'phys', 'PRJ_M')).toBeUndefined();
     // 나머지 새 엔터티 — 위치 있는 기존(되살린 k1 900 + 260 + 40 = 1200)의 아래, PRJ_M은 놓지 않으므로 깊이 0의 첫째는 TMP_LOG
     expect(posOf(doc, 'all', 'TMP_LOG')).toMatchObject({ x: 60, y: 1200 });
+    expect(posOf(doc, 'phys', 'TMP_LOG')).toMatchObject({ x: 60, y: 1200 });
     expect(posOf(doc, 'all', 'RQRM_D')).toMatchObject({ x: 60, y: 1500 });
   });
 
