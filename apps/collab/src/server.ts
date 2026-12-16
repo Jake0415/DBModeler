@@ -604,6 +604,8 @@ export async function startCollab(cfg: CollabConfig, log: (msg: string) => void 
               ctl.countReject('load-failed');
               throw deny('load-failed', 4500);
             }
+            // 수정 1 TP5412-02: 조회를 기다리는 동안 끝난 세션(폐기 · 강제 로그아웃 — 알림 없음)을 DB에서 다시 본다 — 끝났으면 저장 · ACK 없이 닫는다(TP3013-02)
+            if (await sessionGone()) throw goneDeny();
             continue;
           }
           found = [];

@@ -39,7 +39,8 @@ export function refWants(base: StructureBaseline, after: Y.Doc, blocking: readon
 }
 
 /**
- * D-175(951 P5A-2) 같은 시스템 판정 대상 — 기준선에 없던 살아 있는 참조 사본(model-doc newRefs와 같은 기준: ref 칸이 비어 있지 않음)과 그 원본 영역 id.
+ * D-175(951 P5A-2) 같은 시스템 판정 대상 — 기준선에 없던 참조 사본(ref 칸이 비어 있지 않음)과 그 원본 영역 id.
+ * 수정 1 TP5412-01: 지운 상태로 들어온 새 사본도 넣는다 — 저장되면 기준선에 들어가 뒤의 복원은 새 사본이 아니어서 검사를 건너뛰기 때문(첫 저장 때 판정).
  * 영역 값은 편집자가 보낸 것이므로 uuid 형식이 아니면 area = null(조회하지 않고 거부). id 순.
  */
 export function newRefAreas(base: StructureBaseline, after: Y.Doc): { id: string; area: string | null }[] {
@@ -47,7 +48,7 @@ export function newRefAreas(base: StructureBaseline, after: Y.Doc): { id: string
   const out: { id: string; area: string | null }[] = [];
   for (const id of [...ents.keys()].sort()) {
     const e = ents.get(id);
-    if (base.refs.has(id) || !(e instanceof Y.Map) || e.get('del') != null) continue;
+    if (base.refs.has(id) || !(e instanceof Y.Map)) continue;
     const ref = e.get('ref') as { area?: unknown } | null | undefined;
     if (ref == null) continue;
     const area = typeof ref === 'object' && typeof ref.area === 'string' && UUID.test(ref.area) ? ref.area : null;
