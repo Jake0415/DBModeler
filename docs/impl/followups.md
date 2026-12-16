@@ -259,7 +259,7 @@
 | F-252 | T-P1-13 통합 리뷰(TP113I-01 중간 · 02 낮음) | 2026-12-06 | 중간(시험) | e2e/fixtures/scenario-db-fingerprint.spec.ts:11 · playwright.config.ts:54 | ① 지문 회귀 시험이 DATABASE_URL 대상 검증 없이 UPDATE(롤백) — 다른 DB를 가리키면 그 DB 행을 잠금 ② 전역 워커 수 미지정 주석이 workers: 1 설정과 모순 | 다음 e2e 작업: UPDATE 전에 시험 DB 대상 검증(기존 가드) 재사용 · 주석 정리 | 열림 |
 | F-253 | T-P1-18b 리뷰(TP118B-04 · 05 중간) | 2026-12-06 | 중간(도구) | scripts/scan-verdict-lib.mjs:35 · scripts/scan-images.mjs:72 | [속도] ① Date.parse가 2027-02-29 같은 없는 날짜를 다음 달로 보정해 만료일 검사를 통과 ② 엄격 모드도 예외 파일을 파싱해 YAML 오류로 실패할 수 있음 | P6(속도 규칙 ③ — W1 밖 도구 강화, 원래 제안: 다음 infra 작업: 날짜 되돌림 비교 · 엄격 모드에서 예외 읽기 생략) | 열림 |
 | F-254 | T-P1-18b 재리뷰 2(TP118B-10 중간) | 2026-12-06 | 중간(도구) | scripts/scan-verdict-lib.mjs:221 · scripts/test/scan-verdict.test.ts:129 | [속도] makeExceptions를 직접 호출할 때 expected를 생략하면 받은 결과로 대상 목록을 만들어 누락을 못 잡는다(운영 CLI는 검증된 결과만 넘김) | P6(속도 규칙 ③ — W1 밖 도구 강화, 원래 제안: 다음 infra 작업: 직접 호출에도 선언 대상 목록 필수) | 열림 |
-| F-255 | T-P1-20 리뷰(TP120-05 중간) | 2026-12-06 | 중간(도구) | scripts/trace-test.mjs:38 | [속도] git check-ignore가 비정상 종료해도 stdout을 써서 변경 후보를 뺀다 | P6(속도 규칙 ③ — W1 밖 도구 강화, 원래 제안: 다음 도구 작업: 종료 0 · 1만 쓰고, 오류면 후보 전체를 남김) | 열림 |
+| F-255 | T-P1-20 리뷰(TP120-05 중간) | 2026-12-06 | 중간(도구) | scripts/trace-test.mjs:38 | [속도] git check-ignore가 비정상 종료해도 stdout을 써서 변경 후보를 뺀다 | P6(속도 규칙 ③ — W1 밖 도구 강화, 원래 제안: 다음 도구 작업: 종료 0 · 1만 쓰고, 오류면 후보 전체를 남김) | 처리됨(T-P6-601) |
 | F-256 | T-P1-18b 수정 4 G1 | 2026-12-06 | 낮음(불안정) | packages/db audit-partition 시험 ‘동시 호출도 한 번만 만든다’ | 전체 통합 실행에서 1회 실패했고, 그 파일만 다시 돌리면 12/12 통과(부하 · 동시성 의심) | 다음 db 작업: 재현 조건 확인 · 잠금 대기 또는 시간 여유 | 열림 |
 | F-257 | T-P1-18b 재리뷰 4(TP118B-09 잔여 · 12 · 13) · D-024 | 2026-12-06 | 중간(도구) | scripts/scan-verdict-lib.mjs:140 · 146 · 215 | [속도] ① 한 보고서 안 출처 칸끼리(manifestDigest ↔ repoDigests · tags) 일관성 검사 없음 ② docker.io/library 저장소 이름 정규화 없음(거짓 거부) ③ 판정 함수 직접 호출 시 expected 대상 검증 없음 ④ source 없는 보고서를 미실행으로 할지 | P6(속도 규칙 ③ — W1 밖 도구 강화, 원래 제안: 다음 infra 작업: 출처 칸 일관성 · 이름 정규화 · 직접 호출 검증 · source 필수 여부(F-254 · F-253과 묶음)) | 열림 |
 | F-258 | T-P1-18b 병합 뒤 main CI | 2026-12-06 | 낮음(불안정) | apps/web/test/login.test.ts:144 [BH-login-010] | 전체 CI 1회차에서 틀린 비밀번호 뒤 포커스 단언(document.activeElement = pwBox)이 실패. 그 파일만 3번 46/46 통과, CI 재실행 통과(부하 · 포커스 시점 의심) | 다음 web 작업: 포커스를 waitFor로 기다리기 | 열림 |
@@ -635,10 +635,10 @@
 | F-627 | 중간 · [속도] | T-P2-504r 리뷰 TP2504r-04 — e2e/behaviors/standardize.spec.ts:100 hasStdApi가 200에서만 참이라 목록 API 403 · 500도 ‘미병합’으로 보고 칩 · 빈 목록 검사를 건너뜀(503b 병합됐으므로 200 단언으로) — 시험 계획 §0-2 건너뜀 = 관문 실패 | 닫힘 — T-P2-G6E 989d27e · 처리 시점 = P2 G6 전(관문 판정에 영향) |
 | F-628 | 중간 · [속도] | T-P2-406r2 재리뷰 1 TP2406r2-R1-05 — keep.ts:243 부분 ACK로 확인된 항목도 다른 편집 ACK가 남으면 touched에 남아, 동료가 그 항목을 고치면 복구 비교에 되돌릴 후보로 보일 수 있음. ACK 이후 미확인 편집 키만 | 열림 · 처리 시점 = 406r2 수정 2(자연 정리 시 닫음) 또는 G6 전 → 처리 시점 P3([속도] · D-069) |
 | F-629 | 중간 · [속도] | T-P2-406s 리뷰 TP2406s-02 — checkpoint.restore 통합 시험이 같은 seq 재알림 때 첫 알림 시점 상태를 덮어써(at.set) 빠진 저장분을 놓칠 수 있음 · 늦게 접속한 C는 순번 값만 확인. 수정 1에서 함께 고칠 수 있으면 닫음 | 닫음 — 517c32e (G6 전 감사 12-09) |
-| F-630 | 중간 · [속도] | T-P2-G6E 리뷰 TP2G6E-02 — scripts/playwright-reporters.mjs 71 기존 빈 비밀 파일을 채울 때 읽기 권한이 그대로 남음(writeFileSync mode는 새 파일만 · Windows는 ACL 아님). 기록 전 소유 계정으로 제한 | 열림 · 처리 시점 = P6 |
+| F-630 | 중간 · [속도] | T-P2-G6E 리뷰 TP2G6E-02 — scripts/playwright-reporters.mjs 71 기존 빈 비밀 파일을 채울 때 읽기 권한이 그대로 남음(writeFileSync mode는 새 파일만 · Windows는 ACL 아님). 기록 전 소유 계정으로 제한 | 처리됨(T-P6-601) |
 | F-631 | 낮음 · [속도] | T-P2-406r2 재리뷰 3 TP2406r2-R3-01 — checkpointPort.ts 197 W: 덮기 행 서명이 보관값 원문(JSON.stringify)이라 유니코드 표현만 바뀌어도 이전 선택이 풀림(allItems는 canonicalize NFC). 같은 정규화 적용 | 열림 · 처리 시점 = T-P2-406r3 또는 P6 → 처리 시점 P3([속도] · D-069) |
 | F-632 | 낮음 · [속도] | T-P2-505 보고 — npm run typecheck · lint가 e2e/ 를 보지 않음(시나리오 파일 형 오류 · 린트가 G1 · G4에서 안 잡힘). e2e용 tsconfig · lint 범위 추가 | 열림 · 처리 시점 = P6 |
-| F-633 | 낮음 · [속도] | T-P2-G6E 수정 1 보고 — e2e/scenarios/collab-server.ts(407 startCollab)의 임시 비밀 파일이 .txt 이름이라 Vite 개발 서버 /@fs로 읽힐 여지(실행마다 무작위 · 시험 전용). .key 이름으로 | 열림 · 처리 시점 = P6 |
+| F-633 | 낮음 · [속도] | T-P2-G6E 수정 1 보고 — e2e/scenarios/collab-server.ts(407 startCollab)의 임시 비밀 파일이 .txt 이름이라 Vite 개발 서버 /@fs로 읽힐 여지(실행마다 무작위 · 시험 전용). .key 이름으로 | 열림 · 처리 시점 = P6 — 602로(T-P6-601 보고) |
 | F-634 | 중간 · [속도] | 불안정 시험 — apps/web/test/dict-history-page.test.ts [BH-dict-history-015](칩 × · 모두 지우기 · 포커스 · Esc, 약 3.5초)가 G4 전체 실행 3번 중 2번 · 단독 실행에서도 가끔 실패(시점 의존). waitFor/findBy 보강 · 시간 여유 | 닫음 — 03be7ec (G6 전 감사 12-09) |
 | F-635 | 낮음 · [속도] | 계약 StdAlignImport · 쿼리 importId 설명이 아직 ‘change_batches 묶음’ — 동작은 model_imports(가져오기) id(T-P2-505b). 목업 standardize.html 121줄 ‘경고 n’ 칸도 계약에 없음 | 닫음 — T-P2-FC1 aefb7ce (G6 전 감사 12-09) |
 | F-636 | 중간 · [속도] | std-align 목록 W-UNREG 행에 미등록 단어(cand = rules stdJudge의 w)가 없어 화면이 이름 전체를 보임(목업은 미등록 단어만) — rules stdJudge가 W-UNREG에도 cand를 채우고 JUDGE_RULES_VER 올림(T-P2-505w 요청) | 닫음 — T-P2-FC1 aefb7ce (G6 전 감사 12-09) |
@@ -655,7 +655,7 @@
 | F-647 | 중간 · [속도] | scripts/worktree-env.ps1 COLLAB_PORT = API_PORT+2000이 Fetch 금지 포트(6665 ~ 6669 등)에 걸리면 시험의 Node WebSocket(undici)이 접속 거부 — 금지 포트를 건너뛰게(T-P2-604 재실행 보고, API_PORT 4665 ~ 4669 worktree) | 닫음 — d6b2590 (G6 전 감사 12-09) |
 | F-648 | 높음 · [속도] | 가져오기 취소 확인 요약 숫자 — 기대 ‘지울 것 2(테이블) · 고친 0 · 함께 지워지는 관계 2’(26 §8-1 186줄 · 목업 import-excel 733줄 pick.size · goes), 실제 dryRun remove 9 · relations 0 → ‘지울 것 9 · 관계 0’(T-P2-707 ③). BE model-imports undo dryRun 셈(+ Done.tsx · ImportUndo.tsx 표시 확인) | 닫음 — T-P2-707g(66ec5c4) |
 | F-649 | 낮음 · [속도] | collab restore 재검토 why 'new-relation'이 기존 관계를 고친 경우에도 같은 이유로 보임(F-501 ④ 남김) — whyOf가 기준 순번 앞 존재를 알려면 item_changes 조회 필요(tx.ts · types.ts). 확정본 되살리기(source=confirmed) 관계 id를 확정본 관계 id로 잇기도 함께 | 열림 · 처리 시점 P3 |
-| F-650 | 낮음 · [속도] | 시드 멱등성 — worktree-env.ps1 -Seed를 이미 시드된 worktree DB에 다시 돌리면 공통 판(2025.11) 중복 키로 실패(-TestAccounts는 통과, T-P2-TL1 보고). 금지 포트 worktree 3개(t-p2-604 · 706 · 103b)는 다음 실행 때 다시 배정됨 | 열림 · 처리 시점 P6 |
+| F-650 | 낮음 · [속도] | 시드 멱등성 — worktree-env.ps1 -Seed를 이미 시드된 worktree DB에 다시 돌리면 공통 판(2025.11) 중복 키로 실패(-TestAccounts는 통과, T-P2-TL1 보고). 금지 포트 worktree 3개(t-p2-604 · 706 · 103b)는 다음 실행 때 다시 배정됨 | 처리됨(T-P6-601) |
 | F-651 | 낮음 · [속도] | S-06 시나리오 ① 기대(역할 없는 tview에 #ban-view 띠)가 목업과 다름 — 목업 model.css 106 · model.html 2869 ~ 2872는 조회 역할에 띠 없음(머리에서 한 번). ④ ‘v1는’은 목업 josa 출력(T-P2-FB1 보고). s06 시험 기대를 목업대로 고치고 다시 판정 | 닫음 — T-P2-SQ1 |
 | F-652 | 중간 · [속도] | 토스트 appPath가 첫 파싱 출처만 확인 — 정규화 · 디코딩 뒤 경로(프로토콜 상대 · 인코딩 역슬래시 · 제어 문자) 재검사 필요, returnTo.ts 검사 재사용(TPFB1-02, 목업 app.js 3929) | FE | P2 G6 전 FE 묶음 다음 회 → 처리 시점 P3([속도] · D-069) |
 | F-653 | 중간 · [속도] | 토스트 포인터 · 초점이 겹칠 때 하나만 벗어나도 타이머 재개 · 중복 등록 가능 — 둘 다 벗어났을 때 타이머 하나만(TPFB1-03, app.js 3732 E7) | FE | P2 G6 전 FE 묶음 다음 회 → 처리 시점 P3([속도] · D-069) |
@@ -857,8 +857,8 @@
 | F-849 | 낮음 | [속도] T-P3-019 리뷰 [TP3019-10] docs/ux/03-erd-editor.md:54 미니맵 자동 접힘 본문 760px ↔ 변경 기록 · BH-model-237 900px — 본문 900px로 · BH-model-237 재배정 검토(D-091 E2E 제외 행) | T-P3-019 리뷰 | P3(UX 정정 묶음 2) |
 | F-850 | 낮음 | [속도] T-P3-019 수정 1 작업자 — 목업: 테이블명은 있으나 용어 연결 안 된 엔터티는 stdJudge에 엔터티 행이 없어 표준 맞추기 목록에 안 나옴 | T-P3-019 | P3(UX 정정 묶음 2 · FE 018 전) |
 | F-851 | 낮음 | [속도] T-P3-023 작업자 — 결재 모델 문서 ‘표준 예외 (사유 기록)’ 행(목업 approvals.html 467 끝)은 계약 칸이 없어 화면에 없음 | T-P3-023 | P3(T-P3-004 계약 · 006 FE) |
-| F-852 | 중간 | [속도] T-P3-020 리뷰 [TP3020-03] scripts/vitest-run-limits.mjs:19 — VITEST_MAX_WORKERS=0 · abc면 meta엔 폴백 값, vitest는 parseInt로 0 · NaN 덮음. 시작 전 잘못된 값 거부 | T-P3-020 리뷰 | P6(도구) |
-| F-853 | 중간 | [속도] T-P3-020 리뷰 [TP3020-04] scripts/allure-vitest-dom-safe.mjs:67 — 사용자 toJSON이 node.toJSON()을 먼저 직접 부르면 판정이 캐시돼 뒤 DOM 노드 축약을 건너뜀 | T-P3-020 리뷰 | P6(도구) |
+| F-852 | 중간 | [속도] T-P3-020 리뷰 [TP3020-03] scripts/vitest-run-limits.mjs:19 — VITEST_MAX_WORKERS=0 · abc면 meta엔 폴백 값, vitest는 parseInt로 0 · NaN 덮음. 시작 전 잘못된 값 거부 | T-P3-020 리뷰 | 처리됨(T-P6-601) |
+| F-853 | 중간 | [속도] T-P3-020 리뷰 [TP3020-04] scripts/allure-vitest-dom-safe.mjs:67 — 사용자 toJSON이 node.toJSON()을 먼저 직접 부르면 판정이 캐시돼 뒤 DOM 노드 축약을 건너뜀 | T-P3-020 리뷰 | 처리됨(T-P6-601) |
 | F-854 | 중간 | [속도] T-P3-020 리뷰 [TP3020-05] apps/collab/test/integration/collab.durability.test.ts:16 — 20초 제한이 DB 조회 반환 뒤에만 검사, 조회가 멈추면 300초 쿼리 제한이 시험 제한 120초보다 김 | T-P3-020 리뷰 | P6(도구) |
 | F-855 | 중간 | [속도] T-P3-020 리뷰 [TP3020-06] apps/web/test/dict-grid-fix2.test.ts:228 — 501행 500/501 경합 원인 미확인(진단 메시지만). 마지막 검사 응답을 제어해 담기 시점 · 누락 검증 — F-761 · F-830 이어서 | T-P3-020 리뷰 | P3 G6 전(재발 시) · **해결**(T-P3-048 0f302e20 — 바구니 행 키 겹침으로 실제로 행을 잃던 결함) |
 | F-856 | 높음 | [속도] T-P3-025 분류 — BH-system-076 시스템 홈 상태 열 검토 중 영역에 결재 문서 번호 없음(system.html 146줄). apps/web/src/pages/system/areaRules.ts 4줄 ‘영역 응답에 칸이 없음’ → API 영역 응답 칸 + FE | T-P3-025 | P3(T-P3-004 계약 · 005 BE · 006 FE) |
@@ -1475,11 +1475,11 @@
 | F-1474 | [204 재리뷰 4 R401] apps/web/test/mypage-204-work.test.ts:318 — ‘처음 로딩 끝’ 안내 단언이 후보 조회 끝나기 전에 검사될 수 있음. 후보 쿼리 idle 뒤 단언 | 중간 | FE(시험) | P4 G6 전 **처리: T-P4-G6R(31340508)** |
 | F-1475 | [105b 재리뷰 3 R303] apps/web/src/pages/settings/system/SystemTab.tsx:239 — 실제 409에서 낡은 캐시와 값이 같으면 마지막 입력을 지움. 최신 서버 값 확인 때까지 보존 | 중간 | FE | P4 G6 전 **처리: T-P4-FEG7(3a928d83) — 재조회 성공 경로만, 남은 가장자리 F-1492 ~ 1494** |
 | F-1476 | [105b 재리뷰 3 R304] apps/api/test/integration/system-life.test.ts:394 — 정기 작업 뒤 stale 요청 알림 중복 미확인. 작업 전후 알림 비교 | 중간 | BE(시험) | P4 G6 전 **처리: T-P4-G6R(31340508)** |
-| F-1477 | [G4F8 리뷰 01] vitest.config.ts:13 — 원인 설명(캐시 키에 루트 · 모듈 ID 포함) 재확인 · 설명 고침 | 중간 | 도구 | P6 |
-| F-1478 | [G4F8 리뷰 02] spikes/collab-pin/vitest.config.ts:6 — 독립 실행 시 공용 node_modules/.vitest-cache 사용. 체크아웃 내부 캐시 경로 지정 | 중간 | 도구 | P6 |
-| F-1479 | [G4F8 리뷰 03] scripts/test/vitest-module-cache.test.ts:20 — 드라이브가 다르면 relative()가 절대 경로라 단언이 통과. 기대 경로와 직접 비교 | 낮음 | 도구 | P6 **처리: T-P4-G4F8 수정 1(543f6c1a)** |
+| F-1477 | [G4F8 리뷰 01] vitest.config.ts:13 — 원인 설명(캐시 키에 루트 · 모듈 ID 포함) 재확인 · 설명 고침 | 중간 | 도구 | 처리됨(T-P6-601) |
+| F-1478 | [G4F8 리뷰 02] spikes/collab-pin/vitest.config.ts:6 — 독립 실행 시 공용 node_modules/.vitest-cache 사용. 체크아웃 내부 캐시 경로 지정 | 중간 | 도구 | 처리됨(T-P6-601) |
+| F-1479 | [G4F8 리뷰 03] scripts/test/vitest-module-cache.test.ts:20 — 드라이브가 다르면 relative()가 절대 경로라 단언이 통과. 기대 경로와 직접 비교 | 낮음 | 도구 | 처리됨(T-P6-601) |
 | F-1480 | [XLSP 수정 1 보고] 엑셀 가져오기 문제 목록의 SYSTEM_TABLE_TAKEN · ENTITY_NAME_OTHER_AREA where(올린 사람 권한으로 영역명 › 엔터티명) · REF_OTHER_UNAVAILABLE · REF_* why(다른 영역 이름)도 조회자 권한 재검사 없음 — issueForViewer와 같은 방식으로 조회자 기준 가림(구조화된 영역 id 필요) | 높음 | 계약(rules) + BE | P4 G6 전 **처리: T-P4-XLSR(f448f892)** |
-| F-1481 | [G4F8 수정 1 재리뷰 1 R101] vitest.config.ts:15 · vitest.integration.config.ts:7 — file: 아닌 URL 분기에서도 설정 파일이 속한 체크아웃 루트 기준으로(지금은 cwd라 scripts/에서 돌리면 scripts/ 기준) | 중간 | QA | P6 |
+| F-1481 | [G4F8 수정 1 재리뷰 1 R101] vitest.config.ts:15 · vitest.integration.config.ts:7 — file: 아닌 URL 분기에서도 설정 파일이 속한 체크아웃 루트 기준으로(지금은 cwd라 scripts/에서 돌리면 scripts/ 기준) | 중간 | QA | 처리됨(T-P6-601) |
 | F-1482 | [207b 리뷰 1 TP4207b-01 — 조정자 비차단] iam-me 계약 설명 state scheduled = ‘시작 전’ → 목업 mypage 302(열린 비활성 위임 = 예약, 기간 지난 것 포함)에 맞게 설명 고침 · 만료 작업이 지난 위임 행을 닫을지 결정 | 중간 | 계약 · BE | P5 G6 |
 | F-1483 | [AUDF 리뷰 1 TP4AUDF-02] apps/web/src/pages/audit/AuditPage.tsx:176 무한 스크롤 감시 콜백이 렌더 전에 두 번 오면 같은 커서 재요청 — 해제 뒤 늦은 콜백 무효화 · cancelRefetch:false | 중간 | FE | P4 G6 전 **처리: T-P4-FEG7(3a928d83)** |
 | F-1484 | [AUDF 재리뷰 1 R01] e2e/behaviors/p4-206-audit-scope.spec.ts:615 loadAll — 두 번 행 수 읽는 사이 마지막 쪽이 붙으면 더 늘기를 기다리다 시간 초과. 반복마다 한 번 읽어 종료 · 증가 판정 | 중간 | QA | P4 G6 전 **처리: T-P4-G6R(31340508)** |
@@ -1557,7 +1557,7 @@
 | F-1556 | [TP5202-07] dbcat.openapi.json:1915 — 파일 합계가 정확히 100MB여도 멀티파트 헤더 때문에 Content-Length가 100MB를 넘어 413(03-c1 §3, R-08). 요청 전체 크기 상한과 파일 합계 상한을 구분하고 정확히 100MB 경우 시험 | 중간 | BE | T-P5-203 |
 | F-1557 | [TP5008-01] scripts/playwright-reporters.mjs:160 — `/\srv\share\idp` 같은 혼합 구분자 UNC 경로가 경고 없이 API로 넘어가 거부됨. 구분자 통일 뒤 UNC 판별 + 시험 | 중간 | QA | P5 G6 |
 | F-1558 | [TP5008-02] e2e/behaviors/system-p3cov-b.spec.ts:82 — 두 번째 BH-login-038이 트리 강조 뒤 저장 완료를 기다리지 않음(F-1516과 같은 문제) | 중간 | QA | P5 G6 |
-| F-1559 | [TP5008-03] scripts/test/states-gen.test.ts:358 — CRLF에서 중복 검사 정규식이 상태 표를 못 읽어 중복 키도 통과. 개행 정규화 + CRLF 사례 | 낮음 | QA | P6 |
+| F-1559 | [TP5008-03] scripts/test/states-gen.test.ts:358 — CRLF에서 중복 검사 정규식이 상태 표를 못 읽어 중복 키도 통과. 개행 정규화 + CRLF 사례 | 낮음 | QA | 처리됨(T-P6-601) |
 | F-1560 | [T-P5-008 보고] e2e/behaviors/model-g6b04 BH-model-251(632줄 근처) — 전체 실행에서 a-amt ‘· 후보’ 없음으로 간헐 실패(008 판 4번 중 3번, main 판 2번 통과). 리뷰어는 008 변경의 영향 경로 없음으로 판단 — 데이터 · 시간 의존 불안정 의심 | 중간 | QA | P5 G6 |
 | F-1561 | [TP5202-10] packages/domain/src/dbcat-match.ts:118 — 응답 타입의 name · label이 선택값으로 완화됐지만 계약에서는 필수 | 중간 | 계약 | T-P5-203 전 |
 | F-1562 | [TP5401-08] docs/ux/mockups/outputs.html:226 — BH-outputs-038 완료 토스트가 시작 때 고른 부록 대신 1.2초 뒤 화면 선택을 읽음. 클릭 시 부록 옵션을 형식과 함께 확정 | 중간 | UX | T-P5-302 전 |
@@ -1720,8 +1720,8 @@
 | F-1719 | [D-178 · UX] docs/impl/trace/behaviors/import.json BH-import-021 기대 문구 ‘3열 격자 배치’가 목업(import.html:305 ~ 307 — FK 깊이별 줄, x=60+(k−1)·380, y=60+L·300)과 다름 — 문구를 목업 배치로 고친다(UX · 추적표, 제품 동작 변화 없음) | 낮음 | P6 | 열림 |
 | F-1720 | [T-P5-G6F4 리뷰 1 · TP5G6F4-02] apps/web/src/pages/standardize/pn33.tsx:40 placeholderData가 이전 엔터티 판정을 넘김 — 속성 ID가 겹치면 둘째 엔터티에 첫 엔터티 판정이 잠깐 보임. 영역 · 버전 · 엔터티가 같을 때만 이전 응답 유지 | 중간 | P6 | 열림 |
 | F-1721 | [T-P5-G6F4 리뷰 1 · TP5G6F4-03] pn33.tsx:27 sig 없는 판정 행을 늘 신선한 것으로 봄 — 트리(objTreeRows.ts:62)처럼 이름 비교로 낡음 판정 · 재조회 | 중간 | P6 | 닫음(G6F4 수정 1 e9dc66d0 — 재리뷰 1 확인) |
-| F-1722 | [T-P5-G6F2 리뷰 1 · TP5G6F2-02] scripts/states-gen.mjs:123 MS-db-catalog-7 · 8 기준 모델 선택값(conf · work)을 단언하지 않음 — 문구만 확인 | 중간 | P6 | 열림 |
-| F-1723 | [T-P5-G6F2 리뷰 1 · TP5G6F2-03] states-gen.mjs:131 MS-db-catalog-12 기관 담당자에게 선택 체크박스 · [모델로 가져오기] 숨김을 단언하지 않음(C3 계약 §1) | 중간 | P6 | 열림 |
+| F-1722 | [T-P5-G6F2 리뷰 1 · TP5G6F2-02] scripts/states-gen.mjs:123 MS-db-catalog-7 · 8 기준 모델 선택값(conf · work)을 단언하지 않음 — 문구만 확인 | 중간 | P6 | 열림 — 602로(T-P6-601 보고) |
+| F-1723 | [T-P5-G6F2 리뷰 1 · TP5G6F2-03] states-gen.mjs:131 MS-db-catalog-12 기관 담당자에게 선택 체크박스 · [모델로 가져오기] 숨김을 단언하지 않음(C3 계약 §1) | 중간 | P6 | 열림 — 602로(T-P6-601 보고) |
 | F-1724 | [T-P5-G6F2 리뷰 1 · TP5G6F2-04] e2e/states/mockup-states.spec.ts:27 MS-db-catalog-13 · 14 보관 원천 · 판 준비 없이 빈 화면에서도 통과, 모델러에게 원천 · 탭 숨김 미단언(C3 계약 §4) | 중간 | P6 | 열림 |
 | F-1725 | [T-P5-G6F2 리뷰 1 · TP5G6F2-05] mockup-states.spec.ts:60 MS-import-1 DDL 탭 선택 · 입력란 편집 가능 · 미리보기 안내를 단언하지 않음(import.html:29) | 중간 | P6 | 열림 |
 | F-1726 | [속도] [T-P5-952 재리뷰 2 · TP5952-RR2-01 · D-179] e2e/fixtures/legacy-seed.ts:42 seedLegacyUnder에 owner를 직접 넘기면 legacyOwnerUrl DB 일치 검사를 건너뜀 — owner도 실행 전 대상 일치 검사 + owner만 다를 때 실행기가 뜨지 않는 회귀 시험 | 높음 | P6 | 열림 |
@@ -1739,3 +1739,5 @@
 | F-1738 | [T-P6-R04 리뷰 1 · TP6R04-01] apps/web/src/pages/model/recover/CompareDialog.tsx:128 시점 비교 — 새 엔터티를 빼면 그 엔터티가 놓인 새 보기 선택도 풀리지만 보기 체크 칸이 활성으로 남음. 목업 model.html:2739(UX3-01)처럼 필수 행이 빠지면 비활성 + 행별 이유(need · checkpointPick) 표시 | 중간 | P6(403 또는 402) | 열림 |
 | F-1739 | [T-P6-601 리뷰 1 · TP6601-02] scripts/playwright-reporters.mjs:110 ensureCollabSecret — Windows `icacls /inheritance:r /grant:r`은 기존 빈 파일의 다른 주체 명시적 읽기 ACE를 남김. 비밀 쓰기 전 DACL을 현재 계정만으로 설정하고 다른 ACE가 있는 빈 파일로 시험 | 중간 | P6(602 또는 601 수정) | 열림 |
 | F-1740 | [T-P6-601 리뷰 1 · TP6601-03] scripts/allure-vitest-dom-safe.mjs:63 — 일반 JSON.stringify도 호출마다 스택 캡처(10만 번), F-800 시험의 stackCheckCount는 판별 횟수만 세어 비용 회귀를 못 잡음. Allure 직렬화 진입점에 호출 문맥 표시 · 실제 캡처 횟수 검증 | 중간 | P6 | 열림 |
+| F-1741 | [T-P6-601 재리뷰 1 · TP6601-RR1-01] scripts/test/vitest-config-loader.test.ts:39 — 로더 반환 경로를 부모 프로세스에서 resolve()해 상대 경로도 통과할 수 있음. 절대 경로인지 먼저 확인 또는 기대 절대 경로와 직접 비교 | 중간 | P6(602) | 열림 |
+| F-1742 | [T-P6-601 재리뷰 1 · TP6601-RR1-02] scripts/test/vitest-config-loader.test.ts:31 — 추적 ID가 describe 제목에만, 각 it 제목에 [F-1481][TP6601-01] | 낮음 | P6(602) | 열림 |

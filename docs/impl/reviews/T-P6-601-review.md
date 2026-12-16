@@ -25,3 +25,15 @@
 
 읽기 전용으로 설정 로드와 개별 동작을 확인했다. 전체 Vitest·Playwright·G6 및 Windows ACL 실동작 시험은 실행하지 않았다.
 - 조정자 판정: 높음 1(TP6601-01) → 수정 1(도구 작업 — 수정 2회까지). 중간 02 · 03 → F-1739 · F-1740.
+
+## 재리뷰 1 (gpt-6.2-sol · medium, 커밋 8157424c) — 통과(막는 지적 없음)
+
+치명 0 · 높음 0 · 중간 1 · 낮음 1
+
+**TP6601-01 해결.** 두 설정 파일이 `import.meta.url`과 `import.meta.dirname`을 직접 읽어 전달합니다. 메인 체크아웃을 작업 디렉터리로 두고 실제 Vite `bundle` 로더로 두 설정을 불러온 결과, 캐시와 패키지 별칭이 모두 `t-p3-108`을 가리켰습니다. 두 위치 정보가 모두 없을 때 오류가 발생하는 것도 확인했습니다.
+
+- **[TP6601-RR1-01] 중간 · 후속 · [scripts/test/vitest-config-loader.test.ts:39](C:/Users/ysh/orca/workspaces/DBModeler/t-p3-108/scripts/test/vitest-config-loader.test.ts:39)** 회귀 시험은 로더가 반환한 경로를 부모 프로세스에서 `resolve()`합니다. 부모 프로세스가 체크아웃 루트에서 실행되면 `.vitest-cache` 같은 상대 경로도 기대값과 일치해 시험을 통과할 수 있습니다. 반환값이 절대 경로인지 먼저 확인하거나, 반환값을 기대 절대 경로와 직접 비교하세요.
+- **[TP6601-RR1-02] 낮음 · 후속 · [scripts/test/vitest-config-loader.test.ts:31](C:/Users/ysh/orca/workspaces/DBModeler/t-p3-108/scripts/test/vitest-config-loader.test.ts:31)** 로더 회귀 시험의 추적 ID가 `describe` 제목에만 있습니다. 프로젝트의 추적 규칙에 맞춰 각 `it` 제목에 `[F-1481][TP6601-01]`을 넣으세요. [작업 에이전트 공통 규칙](C:/Users/ysh/orca/workspaces/DBModeler/t-p3-108/docs/impl/roles/_common.md:25)
+
+`bf78b6eb...8157424c` 범위의 `git diff --check`가 통과했습니다. Vitest 스위트는 직접 재실행하지 않았습니다.
+- 조정자 판정: 통과 · 중간 1 · 낮음 1 → F-1741 · F-1742. 병합.
