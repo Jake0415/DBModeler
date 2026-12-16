@@ -12,7 +12,8 @@ const runLimits = { maxWorkers, testTimeout };
 const includeSlow = includeSlowTests();
 // 설정 파일 폴더(= 체크아웃 루트) — jsdom 환경 시험이 이 파일을 불러오면 import.meta.url이 file:이 아닐 수 있다(G4 7회째, allure-vitest-dom-safe).
 // 그때도 실행 위치(cwd)가 아니라 이 설정 파일이 속한 체크아웃 루트를 쓴다(F-1481 — scripts/vitest-config-root.mjs).
-const configDir = configCheckoutRoot(import.meta, process.cwd(), 'vitest.config.ts');
+// import.meta 를 통째로 넘기지 않는다 — Vite bundle 설정 로더(CommonJS)는 직접 읽는 import.meta.url · dirname 만 바꿔 넣는다(TP6601-01).
+const configDir = configCheckoutRoot({ url: import.meta.url, dirname: import.meta.dirname }, 'vitest.config.ts');
 const src = (p: string) => resolve(configDir, 'packages', p, 'src', 'index.ts');
 // 변환 모듈 캐시(fsModuleCache)는 체크아웃마다 따로(T-P4-G4F8). .gitignore에 .vitest-cache/.
 // 왜(F-1477 — 원인 설명 고침): 기본 위치 node_modules/.vitest-cache 는 worktree들이 junction으로 같이 쓰는 main의 node_modules 안이다.

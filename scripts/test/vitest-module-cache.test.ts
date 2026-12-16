@@ -3,8 +3,7 @@
 // 다른 worktree에서 변환된 모듈(import가 그 worktree 절대 경로로 풀림)을 main이 그대로 써서
 // @neodb/api-client를 다른 worktree의 낡은 dist에서 불러왔다(main G4 6회째 — mypage 시험 34건 실패).
 import { describe, expect, it } from 'vitest';
-import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
-import { tmpdir } from 'node:os';
+import { readFileSync } from 'node:fs';
 import { dirname, join, resolve, sep } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 // @ts-expect-error — .mjs 도구 스크립트(타입 선언 없음)
@@ -42,26 +41,15 @@ describe('Vitest 모듈 캐시 위치 — 체크아웃마다 따로(T-P4-G4F8)',
 
 describe('[F-1481][TP4G4F8-R101] 설정 파일 기준 체크아웃 루트 — import.meta.url 이 file: 이 아니어도 실행 위치(cwd)에 기대지 않는다', () => {
   it('file: URL 이면 그 파일의 폴더', () => {
-    expect(configCheckoutRoot({ url: pathToFileURL(join(root, 'vitest.config.ts')).href }, join(root, 'scripts'))).toBe(root);
+    expect(configCheckoutRoot({ url: pathToFileURL(join(root, 'vitest.config.ts')).href })).toBe(root);
   });
 
-  it('file: 가 아니면 import.meta.dirname(있으면) — scripts/ 에서 돌려도 루트', () => {
-    expect(configCheckoutRoot({ url: 'http://localhost:3000/vitest.config.ts', dirname: root }, join(root, 'scripts'))).toBe(root);
+  it('file: 가 아니면 import.meta.dirname(있으면)', () => {
+    expect(configCheckoutRoot({ url: 'http://localhost:3000/vitest.config.ts', dirname: root })).toBe(root);
   });
 
-  it('file: 도 dirname 도 없으면 실행 위치에서 위로 올라가 설정 파일이 있는 체크아웃 루트', () => {
-    for (const cwd of [join(root, 'scripts'), join(root, 'scripts', 'test'), root]) {
-      expect(configCheckoutRoot({ url: '/@fs/vitest.config.ts' }, cwd, 'vitest.config.ts'), cwd).toBe(root);
-      expect(configCheckoutRoot({ url: 'about:blank' }, cwd, 'vitest.integration.config.ts'), cwd).toBe(root);
-    }
-  });
-
-  it('위로 올라가도 못 찾으면 조용히 cwd 를 쓰지 않고 원인을 말하며 멈춘다', () => {
-    const outside = mkdtempSync(join(tmpdir(), 'neodb-cfgroot-'));
-    try {
-      expect(() => configCheckoutRoot({ url: 'about:blank' }, outside, 'vitest.config.ts')).toThrow(/체크아웃 루트.*vitest\.config\.ts/);
-    } finally {
-      rmSync(outside, { recursive: true, force: true });
-    }
+  it('[TP6601-01] file: 도 dirname 도 없으면(통째로 넘긴 import.meta 가 {} 로 바뀐 경우 포함) 조용히 cwd 를 쓰지 않고 원인을 말하며 멈춘다', () => {
+    expect(() => configCheckoutRoot({ url: 'about:blank' }, 'vitest.config.ts')).toThrow(/vitest\.config\.ts.*체크아웃 루트/);
+    expect(() => configCheckoutRoot({}, 'vitest.integration.config.ts')).toThrow(/vitest\.integration\.config\.ts.*체크아웃 루트/);
   });
 });
