@@ -35,13 +35,17 @@ function upTo(last: number): string {
   return dir;
 }
 
-/** 견줄 표 — 0030이 더하는 칸은 빼고 본다 */
+/**
+ * 견줄 표 — 비교 칸은 0029 시점(올리기 전)에 있던 칸으로 고정한다(information_schema로 읽음 — T-P5-G6F1).
+ * 뒤 마이그레이션이 칸을 더해도(예: 0045 appr.doc_items.applied_seq — T-P5-402) 낡지 않고, 0029 칸이 하나라도 없어지거나 값이 바뀌면 실패한다.
+ * added = 0029 뒤에 더해진 칸(기록용) — 올리기 전에는 없고 올린 뒤에는 있어야 한다.
+ */
 const TABLES: Record<string, { order: string; added: string[] }> = {
   'dict.domain_groups': { order: 'id', added: ['rev'] },
   'dict.domain_classes': { order: 'id', added: ['description', 'ver', 'format_word'] },
   'dict.words': { order: 'id', added: [] },
   'appr.documents': { order: 'id', added: ['common_batch_id'] }, // 0034(T-P3-601)
-  'appr.doc_items': { order: 'doc_id, key', added: ['why'] },
+  'appr.doc_items': { order: 'doc_id, key', added: ['why', 'applied_seq'] }, // applied_seq = 0045(T-P5-402)
   'appr.doc_history': { order: 'id', added: [] },
   'dict.item_reservations': { order: 'id', added: [] },
   'model.snapshots': { order: 'id', added: [] },
@@ -57,12 +61,24 @@ describe('0029 → 0030 업그레이드 — 쓰던 사전 · 결재 · 검사 �
   const q = async (s: string, v: unknown[] = []) => (await app.pool.query(s, v)).rows as Array<Record<string, unknown>>;
   const dump = async () => {
     const out: Record<string, unknown[]> = {};
-    for (const [t, { order, added }] of Object.entries(TABLES)) {
-      const drop = added.map((c) => ` - '${c}'`).join('');
-      out[t] = (await owner.pool.query(`select to_jsonb(x)${drop} as r from ${t} x order by ${order}`)).rows.map((x: { r: unknown }) => x.r);
+    for (const [t, { order }] of Object.entries(TABLES)) {
+      const keep = cols0029[t]!;
+      // 0029 칸만 — 없어진 칸은 '<없음>'으로 남겨 toEqual이 undefined를 못 본 체하지 않게 한다
+      out[t] = (await owner.pool.query(`select to_jsonb(x) as r from ${t} x order by ${order}`)).rows
+        .map((x: { r: Record<string, unknown> }) => Object.fromEntries(keep.map((c) => [c, c in x.r ? x.r[c] : '<없음>'])));
     }
     return out;
   };
+  /** 표마다 지금 있는 칸 이름(정렬) */
+  const columnsOf = async (): Promise<Record<string, string[]>> => {
+    const out: Record<string, string[]> = {};
+    for (const t of Object.keys(TABLES)) {
+      const [schema, table] = t.split('.');
+      out[t] = (await owner.pool.query('select column_name c from information_schema.columns where table_schema = $1 and table_name = $2 order by column_name', [schema, table])).rows.map((r: { c: string }) => r.c);
+    }
+    return out;
+  };
+  let cols0029: Record<string, string[]> = {}, colsNow: Record<string, string[]> = {};
   const applied = async () => Number((await owner.pool.query('select count(*)::int n from drizzle.__drizzle_migrations')).rows[0].n);
 
   beforeAll(async () => {
@@ -99,8 +115,10 @@ describe('0029 → 0030 업그레이드 — 쓰던 사전 · 결재 · 검사 �
     await batch('UP-2026-0001', 'reading', null);
     await batch('UP-2026-0002', 'ready', 3);
     gens = await readJudgeGens(app.db);
+    cols0029 = await columnsOf();
     before = await dump();
     await migrate(owner.db, { migrationsFolder: migrations });
+    colsNow = await columnsOf();
     after = await dump();
   });
   afterAll(async () => {
@@ -114,6 +132,12 @@ describe('0029 → 0030 업그레이드 — 쓰던 사전 · 결재 · 검사 �
   });
 
   it.each(Object.keys(TABLES))('%s — 행도 값도 그대로', (t) => expect(after[t]).toEqual(before[t]));
+
+  it.each(Object.keys(TABLES))('%s — 0029 칸은 모두 남고, 더한 칸(added)은 올리기 전에 없었다', (t) => {
+    expect(cols0029[t]!.length, t).toBeGreaterThan(0);
+    expect(colsNow[t]).toEqual(expect.arrayContaining([...cols0029[t]!, ...TABLES[t]!.added]));
+    for (const c of TABLES[t]!.added) expect(cols0029[t], `${t}.${c}`).not.toContain(c);
+  });
 
   it('검사 기록의 판 — 없음(null) · 검증 전(0) · 기본 판(3)이 섞인 채 남는다', async () => {
     expect((await q('select id, check_ver from appr.documents order by id')).map((r) => r.check_ver)).toEqual([null, 3]);
