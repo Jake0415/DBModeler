@@ -1734,5 +1734,6 @@
 | F-1733 | [속도] [P5 G6 2회차 · D-180] dictionary-p3cov(-b) · rbac/p4-bypass:744 · outputs-p3:234 · outputs-p5-302:490 · model-g6b06:466 — 가져온 속성이 이름 기준 표준 상태(s)를 갖게 된 뒤(G6F6, 목업과 같음) 준비 도우미 alignArea · ‘사전에 있음’ 칩 대기가 실패(8건) → T-P6-R01 | 높음 | P6 G6 | 열림 |
 | F-1734 | [속도] [P5 G6 2회차 · D-180] req-g6b16-b · req-g6b16-c 12건(applyDictRows · confirmedArea 준비, PH-R04 도메인 잠금, MD-52 기대 okapply, LG-R04 관계 토스트 불명) → T-P6-R02 | 높음 | P6 G6 | 열림 |
 | F-1735 | [속도] [P5 G6 2회차 · D-180] std-import-g6b14-a/b 5건 · term-wizard:178 · term-wizard-g6f5:218 · 시나리오 s08:315(GB-STD-NONCOMP 경고) · s16:230 · s18:389 · s27:146 → T-P6-R03 | 높음 | P6 G6 | 열림 |
-| F-1736 | [속도] [P5 G6 2회차 · D-180] apps/collab/test/integration/checkpoint.restore.test.ts:101 [ARCH-13.1][W-5] — 가져오기가 보기 위치를 쓰게 되어 defaultPick 기대 2 · 실제 4(EMP 위치 행) → T-P6-R04 | 높음 | P6 G6 | 열림 |
+| F-1736 | [속도] [P5 G6 2회차 · D-180] apps/collab/test/integration/checkpoint.restore.test.ts:101 [ARCH-13.1][W-5] — 가져오기가 보기 위치를 쓰게 되어 defaultPick 기대 2 · 실제 4(EMP 위치 행) → T-P6-R04 | 높음 | P6 G6 | 처리됨(T-P6-R04 90d0376f — 제품 쪽: 시점 뒤 생긴 보기 종속 규칙) |
 | F-1737 | [D-180 · UX 검토] 이름은 사전 용어와 같고 물리명이 사전과 다른 가져온 속성(예: 주문일자 ORDR_DT ↔ 사전 ORDR_YMD)도 목업 stdOf가 표준(ok)으로 봄 — 02-flows ‘② 표준 입히기’ 예와 다름. 목업 · 흐름 문서 중 어느 쪽을 맞출지 UX 결정 | 중간 | P6 | 열림 |
+| F-1738 | [T-P6-R04 리뷰 1 · TP6R04-01] apps/web/src/pages/model/recover/CompareDialog.tsx:128 시점 비교 — 새 엔터티를 빼면 그 엔터티가 놓인 새 보기 선택도 풀리지만 보기 체크 칸이 활성으로 남음. 목업 model.html:2739(UX3-01)처럼 필수 행이 빠지면 비활성 + 행별 이유(need · checkpointPick) 표시 | 중간 | P6(403 또는 402) | 열림 |
