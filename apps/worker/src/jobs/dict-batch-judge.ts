@@ -252,10 +252,13 @@ export class DictJudgeStream {
     return j;
   }
 
-  /** 기준본 범위에서 파일에 없는 항목 — ‘파일에서 빠짐’(순번 이어서 · 파일 행 번호 없음) */
-  missing(): DictRowJudgement[] {
+  /**
+   * 기준본 범위에서 파일에 없는 항목 — ‘파일에서 빠짐’(순번 이어서 · 파일 행 번호 없음).
+   * after = 판정하지 않고 순번만 쓴 파일 행(좁힌 기준본 범위 밖 st out)까지 센 마지막 순번 — 빠짐 행은 그 뒤에서 이어 순번이 겹치지 않는다(F-1271)
+   */
+  missing(after = 0): DictRowJudgement[] {
     const out: DictRowJudgement[] = [];
-    let n = this.maxN;
+    let n = Math.max(this.maxN, after);
     for (const b of this.ctx.baseline ?? []) {
       if (this.seen.has(b.itemId)) continue;
       out.push({ ...baseJ({ kind: 'term', n: ++n, r: null, values: b.values, itemId: b.itemId, itemVer: b.ver }), curVer: b.curVer ?? b.ver, st: 'missing', why: '기준본에 있었는데 파일에 없음' });

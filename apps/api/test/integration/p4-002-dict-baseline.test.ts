@@ -171,6 +171,33 @@ describe('통합: 엑셀 가져오기 기준본 · 범위(T-P4-002)', () => {
     const saved = await pg.db.select({ st: RW.st, itemId: RW.itemId }).from(RW).where(and(eq(RW.batchId, id)));
     expect(saved.filter((r) => r.st === 'out')).toEqual([]);
     expect(saved.filter((r) => r.st === 'missing').map((r) => r.itemId).sort()).toEqual(['W-A', 'W-C']);
-    expect((await req('GET', `/dict-batches/${id}`)).body.batch).toMatchObject({ outOfScope: 0, baseline: { id: bl, narrowed: false, scopeLabel: '단어 · 기관 사전 전체' } });
+    expect((await req('GET', `/dict-batches/${id}`)).body.batch).toMatchObject({ outOfScope: 0, baseline: { id: bl, narrowed: false,scopeLabel: '단어 · 기관 사전 전체' } });
+  });
+
+  it('[BH-excel-import-052][F-1271] 범위 밖 행 + 범위 안 빠짐 행이 함께여도 순번이 겹치지 않는다 — 빠짐 행은 파일 행(범위 밖 포함) 뒤 순번, 묶음은 ready', async () => {
+    // 이 시험만의 단어(앞 시험의 기관 사전 전체 빠짐 목록을 바꾸지 않게 맨 끝에 둔다)
+    await pg.owner.db.insert(schema.words).values([
+      { id: 'W-SA', src: 'org', name: '범위갑', abbr: 'SCPA', chosung: '' },
+      { id: 'W-SB', src: 'org', name: '범위을', abbr: 'SCPB', chosung: '' },
+    ] as never);
+    const bl = await exportWords({ scope: 'org', q: '범위' });
+    // 갑: 범위 안 변경 · 을: 지움(범위 안 빠짐) · 고객: 넓은 파일에서 옮겨 온 범위 밖 행(파일 끝)
+    const sheet = editSheet('word', [
+      { values: { name: '범위갑', abbr: 'SCPA', eng: '', desc: '범위 안 고침' }, id: 'W-SA', ver: await ver('W-SA') },
+      { values: { name: '고객', abbr: 'CUST', eng: 'customer', desc: '범위 밖 고침' }, id: 'W-A', ver: await ver('W-A') },
+    ], bl);
+    const id = await upload('tmod', { kind: 'word', baselineId: bl }, { name: '단어_범위_빠짐.xlsx', data: writeXlsx([sheet]) });
+    expect(await runDictBatch({ db: pg.db as never, filesDir: files, sigKey: 'it-sig-key' }, id)).toBe('ready');
+    const saved = await pg.db.select({ n: RW.n, r: RW.r, st: RW.st, itemId: RW.itemId }).from(RW).where(eq(RW.batchId, id)).orderBy(RW.n);
+    expect(saved.map((x) => [x.n, x.st, x.itemId])).toEqual([[1, 'chg', 'W-SA'], [2, 'out', 'W-A'], [3, 'missing', 'W-SB']]);
+    expect(saved[2]!.r).toBeNull();
+    const [b] = await pg.db.select({ total: BT.rowsTotal, done: BT.rowsDone, counts: BT.counts, err: BT.errorCode }).from(BT).where(eq(BT.id, id));
+    expect(b).toMatchObject({ total: 3, done: 3, err: null });
+    expect(b!.counts).toMatchObject({ chg: 1, missing: 1 });
+    const got = await req('GET', `/dict-batches/${id}`);
+    expect(got.body.batch).toMatchObject({ status: 'ready', outOfScope: 1, baseline: { id: bl, narrowed: true, itemsN: 2 } });
+    const rows = await req('GET', `/dict-batches/${id}/rows`);
+    expect((rows.body.items as J[]).map((r) => [r.n, r.itemId])).toEqual([[1, 'W-SA'], [3, 'W-SB']]);
+    expect(rows.body.total).toBe(2);
   });
 });

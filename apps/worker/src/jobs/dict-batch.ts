@@ -381,7 +381,8 @@ export async function runDictBatch(deps: DictBatchDeps, batchId: string, o: { si
           take(stream.judge(input));
           await flush(false);
         });
-        for (const j of stream.missing()) take(j);
+        // 빠짐 행 순번은 파일 데이터 행 전부(범위 밖 행 포함 — n) 뒤에서(F-1271 — 범위 밖 행과 같은 순번이면 묶음 INSERT가 실패)
+        for (const j of stream.missing(n)) take(j);
       }
       n = total;
       await flush(true);
