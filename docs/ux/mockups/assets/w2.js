@@ -122,7 +122,9 @@
   // 라이브러리 = 원본 영역의 **최신 확정본**에서 [공통 엔터티로 등록]된 엔터티 + 다른 영역이 참조 중인 엔터티. 사용처의 refVer < 원본 최신 확정본이면 ‘갱신 필요’(변경 알림 대상)
   // 작업본에서만 등록(또는 해제)한 것은 확정 전이라 다른 영역에 아직 열리지 않는다 — pending ‘확정 대기’(가져오기 없음) · unreg ‘해제 대기’(확정 전까지는 가져올 수 있음)
   // readBase(k, m) = 그 영역의 최신 확정본(m.base, 없으면 null) · readWork(k, m) = 작업본(사용처 · 확정 대기를 읽는다)
-  // 시스템 ERD ‘공통’ 묶음(model.html __importRef)의 공통 엔터티 — 공통 영역 기준이라 판 번호가 없다
+  // 시스템 ERD ‘공통’ 묶음(model.html __importRef)의 공통 엔터티 — D-173: 별도 원천 없이 ‘공통’ 업무 영역 최신 확정본의 라이브러리 등록으로 오른다(판 번호 있음).
+  // 목업은 ‘공통’ 영역을 모델 목록에 따로 두지 않아 이름 · 확정 판 번호를 표본 값으로 둔다 — 다른 라이브러리 행과 같은 모양(원본 영역 · vN)
+  window.W2_COMMON_AREA = { name: '공통', ver: 2 };
   const COMMON = [{ id: 'dept', n: '부서기본', p: 'DEPT_M' }, { id: 'code', n: '공통코드기본', p: 'CMMN_CD_M' }];
   window.w2Library = (models, readBase, readWork) => {
     const lib = new Map(), key = (a, id) => a + '/' + id, rd = (f, k, m) => { try { return f(k, m) || null; } catch (er) { return null; } };
@@ -134,9 +136,9 @@
     R.forEach(([k, , B]) => (B && B.E || []).forEach(x => { if (x.lib && !x.ref) ent({}, x, k).reg = true; }));
     R.forEach(([k, , , W]) => (W && W.E || []).forEach(x => { if (x.ref) return; const o = lib.get(key(k, x.id)); if (x.lib && !o) ent({ pending: true }, x, k); else if (o && o.reg && !x.lib) o.unreg = true; }));
     R.forEach(([k, m, , W]) => (W && W.E || []).forEach(x => { if (!x.ref) return;
-      if (!x.refArea && COMMON.some(c => c.id === x.id)) { lib.get(key('_common', x.id)).uses.push({ area: k, name: m.name, ver: 0, common: 1 }); return; }   // 시스템 ERD ‘공통’ 묶음에서 가져온 참조(__importRef)
+      if (!x.refArea && COMMON.some(c => c.id === x.id)) { lib.get(key('_common', x.id)).uses.push({ area: k, name: m.name, ver: x.refVer || W2_COMMON_AREA.ver, common: 1 }); return; }   // 시스템 ERD ‘공통’ 묶음에서 가져온 참조(__importRef)
       if (x.refArea) ent({}, { id: x.refId || x.id, n: x.n, p: x.p }, x.refArea).uses.push({ area: k, name: m.name, ver: x.refVer || 0 }); }));
-    return [...lib.values()].map(o => { const src = models[o.area] || {}; const base = o.common ? 0 : src.base || 0; o.srcName = o.common ? '공통 영역' : src.name || o.area; o.base = base; o.uses.forEach(u => { u.stale = !u.common && base > u.ver; }); o.stale = o.uses.filter(u => u.stale).length; return o; })
+    return [...lib.values()].map(o => { const src = models[o.area] || {}; const base = o.common ? W2_COMMON_AREA.ver : src.base || 0; o.srcName = o.common ? W2_COMMON_AREA.name : src.name || o.area; o.base = base; o.uses.forEach(u => { u.stale = !u.common && base > u.ver; }); o.stale = o.uses.filter(u => u.stale).length; return o; })
       .sort((a, b) => b.uses.length - a.uses.length || String(a.n).localeCompare(String(b.n), 'ko'));
   };
 
