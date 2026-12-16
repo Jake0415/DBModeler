@@ -10,6 +10,7 @@ import { ATTR_SECURITY_AUDIT, SYSCOL_AUDIT } from '../../packages/domain/src/ind
 import { addEntity, entitiesMap, importRefCopies, refCopyContent, setAttr, transactAtomic, type AttrInput, type RefSource } from '../../packages/model-doc/src/index';
 import { apiLogin, ok } from '../fixtures/p3cov-data';
 import { resetScenarioBeforeAll } from '../fixtures/scenario-db';
+import { startImportWorker, stopImportWorkerAndWait } from '../fixtures/import-worker';
 import { makeUser } from '../fixtures/p4-307-data';
 import { confirmArea, submitArea } from '../fixtures/area-admin-data';
 import { C2_FILES, SCH } from '../behaviors/p5-206-db-catalog-c2-data';
@@ -29,9 +30,11 @@ const ctx: Record<string, APIRequestContext> = {};
 const as = async (id: string): Promise<APIRequestContext> => (ctx[id] ??= await apiLogin(base(), id));
 const src = { ERP: '', RQMS: '' };
 const snap = { ERP: '', RQMS: '' };
-/** 업무 영역: A · B · C = ERP(A 원본 · B 결재 중으로 · C 확정본으로), R = RQMS */
-const area = { A: '', B: '', C: '', R: '' };
-const areaName = { A: `권한A ${TAG}`, B: `권한B ${TAG}`, C: `권한C ${TAG}`, R: `요구권한R ${TAG}` };
+/** 업무 영역: A · B · C = ERP(A 원본 · B 결재 중으로 · C 확정본으로), R = RQMS(확정본으로), R2 = RQMS(편집 가능 — C3 담당 밖 실행의 계획 대상) */
+const area = { A: '', B: '', C: '', R: '', R2: '' };
+const areaName = { A: `권한A ${TAG}`, B: `권한B ${TAG}`, C: `권한C ${TAG}`, R: `요구권한R ${TAG}`, R2: `요구편집R2 ${TAG}` };
+/** R 확정 결재 문서 번호(알림 확인) */
+let docR = '';
 const EA = `ea-${TAG}`; // A의 엔터티(이동 · 라이브러리 · 보안 속성 대상)
 const EC = `ec-${TAG}`; // C(확정본)의 엔터티 — 라이브러리에 등록한 같은 시스템 확정 원본
 const ER = `er-${TAG}`; // R(RQMS 확정본)의 엔터티 — 다른 시스템 확정 원본
@@ -137,7 +140,7 @@ async function refSourceOf(viewer: string, a: string, ver: number, eid: string):
   }
 }
 /** 확정 신청 → 단계마다 정한 승인자 — RQMS처럼 시드 승인자(confirmArea)가 없는 시스템 */
-async function confirmWith(mod: string, a: string, title: string, by: Record<string, string>): Promise<void> {
+async function confirmWith(mod: string, a: string, title: string, by: Record<string, string>): Promise<string> {
   let doc = await submitArea(await as(mod), a, title);
   for (let i = 0; i < 4 && doc.step !== 'done'; i++) {
     const who = by[doc.step];
@@ -148,6 +151,7 @@ async function confirmWith(mod: string, a: string, title: string, by: Record<str
     doc = { ...doc, step: n.step, rev: n.rev };
   }
   expect(doc.step, `${title} 결재 끝`).toBe('done');
+  return doc.id;
 }
 type AuditEv = { act: string; target: string; why: string; actor: { id: string | null }; at: string };
 async function audits(q = ''): Promise<AuditEv[]> {
@@ -166,7 +170,7 @@ test.beforeAll('준비 — collab · ERP · RQMS 원천 · 판 · 업무 영역 
   snap.ERP = await saveFiles(adm, src.ERP, C2_FILES());
   src.RQMS = await mkSource(adm, 'RQMS', ['RQMS']);
   snap.RQMS = await saveFiles(adm, src.RQMS, filesFor('RQMS'));
-  for (const [k, sys] of [['A', 'ERP'], ['B', 'ERP'], ['C', 'ERP'], ['R', 'RQMS']] as const) {
+  for (const [k, sys] of [['A', 'ERP'], ['B', 'ERP'], ['C', 'ERP'], ['R', 'RQMS'], ['R2', 'RQMS']] as const) {
     area[k] = (await ok<{ id: string }>(await adm.post(`/api/v1/systems/${sys}/areas`, { headers: key(), data: { name: areaName[k] } }), `영역 ${k}`)).id;
   }
   // 판(ERP)의 DB에만 있는 테이블 두 개(시드 모델과 겹치지 않는 것) — F-1665 · C3 실행 대상
@@ -193,7 +197,7 @@ test.beforeAll('준비 — collab · ERP · RQMS 원천 · 판 · 업무 영역 
   await makeUser(base(), adm, { id: RQ.mod, name: '요구모델러', roles: ['modeler'], systems: ['RQMS'] }, { setPassword: true });
   await makeUser(base(), adm, { id: RQ.own, name: '요구기관담당', roles: ['owner'], systems: ['RQMS'] }, { confirmBy: 'town', setPassword: true });
   expect((await collabEdit(RQ.mod, area.R, (d) => transactAtomic(d, (w) => addEntity(w, ent(ER, NAME.ER, `${TAG}_RQ_M`))))).rejects).toBe(0);
-  await confirmWith(RQ.mod, area.R, TITLE.R, { da: 'tda2', final: RQ.own });
+  docR = await confirmWith(RQ.mod, area.R, TITLE.R, { da: 'tda2', final: RQ.own });
   confirmedVer.R = await confirmedOf(area.R);
   expect(confirmedVer.C * confirmedVer.R, '확정본 C · R 판').toBeGreaterThan(0);
 });
@@ -343,9 +347,22 @@ test('dbcat.import(C3) — 실제 판 테이블 · 유효한 계획으로: 역�
     const r = await run(id, 'ERP', body);
     expect.soft(pick(r), `${id} 실행: ${r.text}`).toEqual({ status: 403, code: 'DBCAT_IMPORT_FORBIDDEN' });
   }
-  // 담당 밖 판 — tmod가 RQMS 판을 RQMS 영역 R로(형식이 맞는 서명 · rev)
-  const outR = await run('tmod', 'RQMS', { ...body, areaId: area.R, tables: rqTables });
-  expect.soft(pick(outR), `tmod 실행 RQMS 판 → RQMS 영역: ${outR.text}`).toEqual({ status: 403, code: 'DBCAT_IMPORT_FORBIDDEN' });
+  // 담당 밖 판(TP5951-01) — RQMS 담당 모델러(RQ.mod)가 편집 가능한 RQMS 영역 R2로 받은 유효한 계획(같은 시스템 판 · 서명 · rev)을
+  // 담당 밖 tmod가 그대로 실행 → 403 DBCAT_IMPORT_FORBIDDEN · R2 그대로. 같은 계획으로 RQ.mod는 가져온다(본문 · 서명 오류로 통과할 여지 없음)
+  const rqKey = (await ok<{ items: Array<{ key: string; t: string; dup: string }> }>(await (await as(RQ.mod)).get(`/api/v1/dbcat/snapshots/${snap.RQMS}/import-candidates`), 'RQMS 가져오기 후보')).items.find((c) => c.t === tbl.ex.t && !c.dup)?.key;
+  expect(rqKey, `RQMS 판에 ${tbl.ex.t}`).toBeTruthy();
+  const rqPlan = await ok<{ sig: string; rev: number; tables: Array<{ key: string; verdict: string }> }>(await (await as(RQ.mod)).post(`/api/v1/dbcat/snapshots/${snap.RQMS}/import-preview`, { headers: key(), data: { areaId: area.R2, tables: [rqKey] } }), 'RQ.mod RQMS 계획');
+  expect(rqPlan.tables.map((t) => [t.key, t.verdict]), 'RQMS 계획 — 추가').toEqual([[rqKey, 'add']]);
+  expect(rqPlan.sig).toMatch(/^[0-9a-f]{64}$/);
+  const rqBody = { areaId: area.R2, tables: [rqKey], sig: rqPlan.sig, rev: rqPlan.rev };
+  const r2v0 = await verOf(await as('tadm'), area.R2);
+  const hasR2 = async () => Object.values(await entsOf(area.R2, RQ.mod)).some((e) => (e.phys ?? '').toUpperCase() === tbl.ex.t.toUpperCase());
+  const outR = await run('tmod', 'RQMS', rqBody);
+  expect.soft(pick(outR), `tmod 실행 — RQ.mod의 유효한 RQMS 계획(R2): ${outR.text}`).toEqual({ status: 403, code: 'DBCAT_IMPORT_FORBIDDEN' });
+  expect(await verOf(await as('tadm'), area.R2), 'R2 버전 · rev 그대로').toEqual(r2v0);
+  expect(await hasR2(), 'R2에 가져온 엔터티 없음').toBe(false);
+  await ok(await (await as(RQ.mod)).post(`/api/v1/dbcat/snapshots/${snap.RQMS}/import`, { headers: key(), data: rqBody }), 'RQ.mod 같은 계획으로 가져오기');
+  expect(await hasR2(), 'RQ.mod 가져오기 뒤 R2에 엔터티').toBe(true);
   // 다른 시스템 대상 — tmod가 ERP 판을 RQMS 영역 R로(유효한 계획의 서명 · rev)
   const misR = await run('tmod', 'ERP', { ...body, areaId: area.R });
   expect.soft({ status: misR.status, code: misR.code, field: misR.field }, `tmod 실행 ERP 판 → RQMS 영역: ${misR.text}`).toEqual({ status: 422, code: 'DBCAT_AREA_MISMATCH', field: 'areaId' });
@@ -560,22 +577,37 @@ test('위험 조합 사유(F-1496) — 사유 없이 위험한 겸임 저장 400
 
 test('새는 곳 — 감리(ERP) 감사 로그 · 모델러 알림 · 카탈로그 산출물에 RQMS 영역 · 원천 · 판 · 결재 사본이 없음(권한 있는 쪽에는 그 자료가 있음)', async () => {
   // RQMS 쪽 자료(이 실행에서 만든 것): 영역 R id · 이름, 원천 · 판 id, R 확정 결재 제목, R 엔터티(결재 사본) id · 이름
-  const rq = { 영역id: area.R, 영역이름: areaName.R, 원천: src.RQMS, 판: snap.RQMS, 결재제목: TITLE.R, 사본id: ER, 사본이름: NAME.ER };
+  const rq = { 영역id: area.R, 영역이름: areaName.R, 원천: src.RQMS, 판: snap.RQMS, 결재번호: docR, 결재제목: TITLE.R, 사본id: ER, 사본이름: NAME.ER };
   // 먼저 권한 있는 계정에는 보인다 — tadm 감사 로그에 R 영역 · 원천 · 확정 결재, RQMS 모델러 알림에 R 결재
   const admAud = await (await as('tadm')).get('/api/v1/audit/events?limit=200');
   const admText = await admAud.text();
   for (const k of ['영역이름', '원천', '결재제목'] as const) expect.soft(admText, `tadm 감사 로그에 RQMS ${k}`).toContain(rq[k]);
-  // 결재 알림은 worker가 outbox(appr.notify)에서 만든다 — 이 시험 환경에서는 worker를 띄워도 알림이 생기지 않아(수정 1 실행 기록) 알림 쪽은
-  // 권한 있는 쪽 확인을 못 한다. 그래서 알림 목록이 비었는지를 기록하고 보고에 ‘공허한 확인’으로 남긴다(단언은 그대로 — 알림이 생기면 그대로 판정).
-  note({ type: 'RQMS DA(tda2) 알림', description: (await (await (await as('tda2')).get('/api/v1/notifications?limit=100')).text()).slice(0, 300) });
+  // 결재 알림은 worker가 outbox(appr.notify)에서 만든다(apps/worker/src/jobs/index.ts 128 · notify/handlers.ts 47) — Playwright webServer에는 worker가 없어 여기서 띄운다.
+  // 차례 알림(DA tda2)은 전달 때 문서가 이미 그 단계가 아니면 만들지 않는다(packages/rules/src/notify.ts 115 · 124 — R은 준비에서 끝까지 승인돼 done).
+  // 그래서 권한 있는 쪽은 신청자(RQ.mod)의 결과 알림(‘<번호> DA 승인됨 …’ · ‘<번호> 최종 승인. vN 확정본’ — 본문 = 결재 제목)으로 확인한다.
+  const worker = await startImportWorker();
+  let ntText = '';
+  try {
+    const rqItems = async () => (await ok<{ items: Array<{ title: string; body: string }> }>(await (await as(RQ.mod)).get('/api/v1/notifications?limit=100'), 'RQ.mod 알림')).items.filter((x) => x.title.startsWith(`${docR} `));
+    let items = await rqItems();
+    for (const t0 = Date.now(); items.length < 2 && Date.now() - t0 < 60_000; items = await rqItems()) await new Promise((r) => setTimeout(r, 1000));
+    note({ type: 'RQMS 신청자(RQ.mod) 알림', description: JSON.stringify(items).slice(0, 400) });
+    expect(items.map((x) => x.title).sort(), '권한 있는 계정(RQ.mod)에 R 결재 알림 — DA 승인 · 최종 승인').toEqual([`${docR} DA 승인됨. 최종 승인 대기`, `${docR} 최종 승인. v${confirmedVer.R} 확정본`].sort());
+    expect(items.map((x) => x.body), '알림 본문 = R 결재 제목').toEqual([TITLE.R, TITLE.R]);
+    // 제한 계정(ERP 모델러 tmod)의 알림 — worker가 같은 outbox를 다 처리한 뒤에 읽는다
+    const nt = await (await as('tmod')).get('/api/v1/notifications?limit=100');
+    expect.soft(nt.status(), '알림 목록').toBe(200);
+    ntText = await nt.text();
+  } finally {
+    await stopImportWorkerAndWait(worker);
+  }
   // 제한 계정 — 감리(ERP) 감사 로그 · ERP 모델러 알림 · ERP 산출물
   const aud = await (await as('taud')).get('/api/v1/audit/events?limit=200');
   expect(aud.status()).toBe(200);
   const audText = await aud.text();
-  const nt = await (await as('tmod')).get('/api/v1/notifications?limit=100');
-  expect.soft(nt.status(), '알림 목록').toBe(200);
-  const ntText = await nt.text();
-  note({ type: 'ERP 모델러(tmod) 알림', description: ntText.slice(0, 400) });  const out = await (await as('tmod')).get('/api/v1/systems/ERP/dbcat/outputs');
+  note({ type: 'ERP 모델러(tmod) 알림', description: ntText.slice(0, 400) });
+  expect.soft(ntText, '모델러 알림에 RQMS 시스템 코드').not.toContain('RQMS');
+  const out = await (await as('tmod')).get('/api/v1/systems/ERP/dbcat/outputs');
   expect(out.status()).toBe(200);
   const outText = await out.text();
   for (const [k, v] of Object.entries(rq)) {
