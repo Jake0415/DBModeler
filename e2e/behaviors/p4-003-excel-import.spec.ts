@@ -1,13 +1,13 @@
 // T-P4-003 사전 엑셀 일괄 · ERD 엑셀 가져오기 남은 화면 — 화면 · API로만(DB 직접 넣기 없음).
-// 서버 계약이 T-P4-002 병합 뒤에 생기는 행(BH-std-common-004 ~ 008 · BH-excel-import-003 · 052)은 여기 없다 — 단위 시험(apps/web/test/p4-003-*)과 002 병합 뒤 E2E.
+// 서버 계약이 T-P4-002 병합 뒤에 생긴 행 중 BH-excel-import-003(F-1272) · 052(F-1271)는 파일 끝(T-P5-952). BH-std-common-004 ~ 008은 여기 없다 — 단위 시험(apps/web/test/p4-003-*).
 import type { ChildProcess } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
-import { expect, type Page } from '@playwright/test';
+import { expect, type APIRequestContext, type Page } from '@playwright/test';
 import { test } from '../fixtures/account-auth';
-import { M, readyBatch, submitApi } from '../fixtures/dict-batch-data';
-import { WORD_HEAD, smallXlsx } from '../fixtures/dict-batch-xlsx';
+import { M, getBatch, getRows, putFile, readyBatch, submitApi, toReview } from '../fixtures/dict-batch-data';
+import { WORD_HEAD, readXlsx, smallXlsx } from '../fixtures/dict-batch-xlsx';
 import { startImportWorker, stopImportWorker } from '../fixtures/import-worker';
-import { acct, apiLogin, makeSystem } from '../fixtures/p3cov-data';
+import { acct, apiLogin, makeSystem, ok, requestDict } from '../fixtures/p3cov-data';
 import { resetScenarioBeforeAll } from '../fixtures/scenario-db';
 
 test.use({ trace: 'off', screenshot: 'off', video: 'off', viewport: { width: 1920, height: 1080 } });
@@ -146,4 +146,125 @@ test('[BH-import-excel-100] model.edit 역할이 아예 없는 계정 — 끌어
   await page.goto('/import-excel?system=ERP');
   await expect(page.locator('#xi-drop')).toBeVisible();
   await expect(page.locator('#xi-ro')).toHaveCount(0);
+});
+
+/* ---------- 기준본(T-P5-952 — F-1272 · F-1271): 서버 계약(dict-baselines/latest · applyScope) 위 실제 화면 ---------- */
+
+/** 이 묶음 전용 단어 — 갑 · 을은 ‘{P}범위’ 검색(좁힌 기준본) 안, 병은 밖. 약어는 서로 · 공통표준과 앞 3 ~ 4자가 겹치지 않게 */
+const P = '구오이';
+const BW = {
+  a: { name: `${P}범위갑`, abbr: 'QZJA', description: '범위 안 단어 갑' },
+  b: { name: `${P}범위을`, abbr: 'XKVB', description: '범위 안 단어 을' },
+  c: { name: `${P}밖병`, abbr: 'JWQC', description: '범위 밖 단어 병' },
+} as const;
+const NARROW_Q = `${P}범위`;
+const NARROW_LABEL = `단어 · 검색 결과(${NARROW_Q})`;
+let bwReady = false;
+/** 기관 단어 3건 반영(한 번만 — 파일 안 시험이 직렬) */
+async function seedBaselineWords(baseURL: string): Promise<void> {
+  if (bwReady) return;
+  await requestDict(
+    baseURL,
+    `${P} 기준본 범위 단어`,
+    (['a', 'b', 'c'] as const).map((k) => ({ key: k, kind: 'word' as const, op: 'add' as const, name: BW[k].name, abbr: BW[k].abbr, after: { eng: `${BW[k].abbr.toLowerCase()} word`, description: BW[k].description } })),
+  );
+  bwReady = true;
+}
+/** 편집용 내려받기(API — 사전 화면 [내려받기 › 편집용 엑셀]과 같은 계약) → 기준본 ID · 단어 시트(숨김 열 포함) */
+async function exportWords(c: APIRequestContext, q: string): Promise<{ bl: string; sheet: string[][]; buf: Buffer }> {
+  const ex = await c.post('/api/v1/dict-exports', { data: { kind: 'word', scope: 'org', ...(q ? { q } : {}) } });
+  expect(ex.status(), ex.ok() ? '' : await ex.text()).toBe(200);
+  const bl = ex.headers()['x-baseline-id'] ?? '';
+  expect(bl).toMatch(/^BL-/);
+  const buf = await ex.body();
+  const sheet = (await readXlsx(buf))['단어'];
+  expect(sheet, '편집용 파일의 단어 시트').toBeTruthy();
+  return { bl, sheet: sheet!, buf };
+}
+const TAIL = ' 이 서버 기록으로 바뀐 것과 빠진 것을 판정합니다.';
+
+test('[BH-excel-import-003] 1단계 ‘편집용 파일 다시 올리기’(기본 선택) — 2단계 기준본 배너가 내가 내려받은 가장 최근 편집용 파일(‘기준본 {ID} — {시각} {이름}이 내려받은 편집용 파일 기준입니다(범위 · n건)’) · 내려받은 기록이 없으면 먼저 내려받으라는 안내 (F-1272)', async ({ page, accountAuth, baseURL }) => {
+  await seedBaselineWords(baseURL!);
+  const file = await smallXlsx(WORD_HEAD, [[`${P}배너`, 'QJXZ', 'banner', '배너 시험']]);
+  const toStep2 = async () => {
+    await page.goto(`/excel-import?kind=${encodeURIComponent('단어')}`);
+    const round = page.locator('.modecard[data-mode="round"]');
+    // 기본 선택 = 편집용 파일 다시 올리기
+    await expect(round).toHaveClass(/\bon\b/);
+    await expect(round.getByRole('radio', { name: '편집용 파일 다시 올리기' })).toBeChecked();
+    // 다른 방식을 골랐다가 카드를 눌러 되돌린다
+    await page.locator('.modecard[data-mode="new"]').click();
+    await expect(page.locator('#bl-t')).toHaveCount(0);
+    await round.click();
+    await expect(round.getByRole('radio', { name: '편집용 파일 다시 올리기' })).toBeChecked();
+    await page.locator('#next').click();
+    await putFile(page, '기준본배너.xlsx', file);
+    return page.locator('#bl-t');
+  };
+  await login(page, accountAuth, 'tmod');
+  // ① 내려받은 기준본 기록이 없음(204) — 먼저 내려받으라는 안내
+  await expect(await toStep2()).toHaveText('편집용 파일을 먼저 내려받으세요 — 내가 내려받은 이 종류의 기준본 기록이 없습니다. 올린 파일은 편집용 파일의 숨김 열(항목 ID·버전·기준본)로 내려받은 기준본을 찾아 판정합니다.');
+  // ② 기관 사전 전체 → 검색으로 좁혀 두 번 내려받으면 가장 최근(좁힌) 하나
+  const c = await apiLogin(baseURL!, 'tmod');
+  const whole = await exportWords(c, '');
+  const narrowed = await exportWords(c, NARROW_Q);
+  const latest = await ok<{ id: string; byName: string; itemsN: number; scopeLabel: string }>(await c.get('/api/v1/dict-baselines/latest?kind=word'), '최근 기준본');
+  await c.dispose();
+  expect(narrowed.bl).not.toBe(whole.bl);
+  expect(latest).toMatchObject({ id: narrowed.bl, itemsN: 2, scopeLabel: NARROW_LABEL });
+  expect(latest.byName).toBeTruthy();
+  const esc = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+  await expect(await toStep2()).toHaveText(new RegExp(`^${esc(`기준본 ${narrowed.bl} — `)}\\d{2}/\\d{2} \\d{2}:\\d{2} ${esc(`${latest.byName}이 내려받은 편집용 파일 기준입니다(${NARROW_LABEL} · 2건).${TAIL}`)}$`));
+  // ③ 다른 사람(tmodin)은 내 기준본을 보지 않는다 — 기록 없음 안내
+  await login(page, accountAuth, 'tmodin');
+  await expect(await toStep2()).toContainText('편집용 파일을 먼저 내려받으세요');
+});
+
+test('[BH-excel-import-052] 필터를 걸어 내려받은 기준본으로 올리면 5단계에 ‘기준본 {ID} 범위({범위}) 밖 n행은 비교·신청에서 뺐습니다’ — 범위 밖 행은 목록 · 집계 · 신청에서 빠지고 빠짐 판정은 범위 안에서만 (F-1271)', async ({ page, accountAuth, baseURL }) => {
+  await seedBaselineWords(baseURL!);
+  const c = await apiLogin(baseURL!, 'tmod');
+  // 범위 밖 행 = 다른(넓은) 편집용 파일에서 옮겨 온 행 — 먼저 넓게, 나중에 좁혀 내려받는다(파일 첫 행의 기준본 = 좁힌 기준본)
+  const wide = await exportWords(c, P);
+  const narrow = await exportWords(c, NARROW_Q);
+  const head = narrow.sheet[0]!;
+  expect(wide.sheet[0], '두 편집용 파일의 머리글(숨김 열 포함)이 같음').toEqual(head);
+  const descAt = head.indexOf('설명');
+  expect(descAt).toBeGreaterThan(-1);
+  const rowOf = (s: string[][], name: string) => {
+    const r = s.find((x) => x[0] === name);
+    expect(r, `${name} 행`).toBeTruthy();
+    return [...r!];
+  };
+  expect(narrow.sheet.slice(1).map((r) => r[0]).sort()).toEqual([BW.a.name, BW.b.name].sort());
+  // 갑: 설명을 고침(범위 안 변경) · 을: 지움(범위 안 빠짐) · 병: 넓은 파일에서 옮겨 와 고침(범위 밖)
+  const a = rowOf(narrow.sheet, BW.a.name);
+  a[descAt] = '범위 안 설명 고침';
+  const cOut = rowOf(wide.sheet, BW.c.name);
+  cOut[descAt] = '범위 밖 설명 고침';
+  await c.dispose();
+  await login(page, accountAuth, 'tmod');
+  const id = await toReview(page, '단어', '좁힌기준본.xlsx', await smallXlsx(head, [a, cOut]));
+  // 5단계 도구 줄 안내 — 좁힌 기준본 · 범위 이름 · 밖 행 수
+  await expect(page.locator('.scope-note')).toHaveText(`기준본 ${narrow.bl} 범위(${NARROW_LABEL}) 밖 1행은 비교·신청에서 뺐습니다`);
+  // 범위 밖 행(병)은 결과 목록에 없다
+  const grid = page.locator('#grid-body');
+  await expect(grid).toContainText(BW.a.name);
+  await expect(grid).not.toContainText(BW.c.name);
+  // 빠짐 판정은 범위 안에서만 — 을만 빠짐(기관 사전의 다른 단어 · 범위 밖 병은 빠짐이 아님)
+  await page.locator('#more-f').selectOption('missing');
+  const tr = page.locator('#grid-body tr[data-n]');
+  await expect(tr).toHaveCount(1);
+  await expect(tr).toContainText(BW.b.name);
+  // 서버 기록도 같은지 — 묶음 집계 · 행 목록 · 신청 계획
+  const c2 = await apiLogin(baseURL!, 'tmod');
+  const b = await getBatch(c2, id);
+  expect(b).toMatchObject({ outOfScope: 1, baseline: { id: narrow.bl, narrowed: true, scopeLabel: NARROW_LABEL, itemsN: 2 } });
+  expect(b.counts, JSON.stringify(b.counts)).toMatchObject({ chg: 1, missing: 1 });
+  expect(Object.values(b.counts ?? {}).reduce((x, y) => x + y, 0), JSON.stringify(b.counts)).toBe(2);
+  const rows = await getRows(c2, id);
+  expect(rows).toHaveLength(2);
+  expect(JSON.stringify(rows)).not.toContain(BW.c.name);
+  const plan = await ok<{ items: unknown[] }>(await c2.get(`/api/v1/dict-batches/${id}/plan`), '신청 계획');
+  expect(JSON.stringify(plan.items)).not.toContain(BW.c.name);
+  await c2.dispose();
 });

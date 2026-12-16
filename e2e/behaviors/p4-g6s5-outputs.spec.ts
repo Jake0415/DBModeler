@@ -1,5 +1,5 @@
 // T-P4-G6S5 — 산출물(SC-38) E2E 보강(P4 G6 1회차 수정 ⑤): BH-outputs-019(단위 시험만이던 양식 · 표지)를 실제 화면으로 덮고,
-// BH-outputs-008(결재 문서 없는 이전 확정본 — F-1275)은 만들 방법이 없어 fixme(사유) 그대로.
+// BH-outputs-008(결재 문서 없는 이전 확정본 — F-1275)은 화면 · API로 만들 수 없어 선택 시드 legacy(T-P5-001 · T-P5-952 — e2e:db:prepare)로 준비해 확인한다.
 // 기대 근거(목업 = 사양): docs/ux/mockups/outputs.html 72 ~ 73줄(o-tpl 기관 양식 (KDA 산출물 양식 v2) · 기본 양식, o-cover 표지 기본 켬) ·
 //   209줄(만들기 결과 토스트 꼬리 ‘ · {양식}’ + 표지면 ‘ · 표지 포함’) + docs/impl/trace/behaviors/outputs.json. 목업의 ‘시연’ 토스트는 제품에서 실제 만들기 결과 토스트다.
 // - 데이터는 화면 · API로만(DB 직접 쓰기 없음): 엑셀 정의서 가져오기 → 표준 맞추기 → 확정 신청 → 승인(v1 확정본). 파일 시작에 DB를 시드 TEMPLATE으로 되돌린다.
@@ -204,4 +204,25 @@ test('[BH-outputs-019] 양식 · 표지 — 기본은 ‘기관 양식’ · 표
   await p.context().close();
 });
 
-test.fixme('[BH-outputs-008] 기준 버전 — 결재 문서가 없는 이전 확정본(시드)은 ‘vN 확정본 (공식) · 결재 문서 기록 없음’으로 남음 — 만들 수 없음(F-1275): 확정본은 결재 완료(approvals model-effects)로만 생기고 시드 DB에도 없음 · 화면 · API로 만들 방법 없음(시드 또는 시험용 계약 필요)', () => {});
+// 결재 문서 없는 확정본은 화면 · API로 만들 수 없어 선택 시드 legacy(@neodb/db seedFixtures — 시스템 LEGACY · 영역 ‘이전 확정 영역’ v1 · v2 확정, 결재 문서 없음)로 준비한다.
+// 관문 DB는 e2e:db:prepare(GATE_SEED_FIXTURES), worktree는 SEED_FIXTURES=legacy 로 worktree-env.ps1 -Seed -TestAccounts 뒤 e2e:db:reset -- --snapshot.
+test('[BH-outputs-008] 기준 버전 — 결재 문서가 없는 이전 확정본(시드)은 버전마다 ‘vN 확정본 (공식) · 결재 문서 기록 없음’(최신순 · 다음 버전이 확정돼도 남음)이고 최신 확정본이 기본 · 이전 확정본도 고를 수 있음 (F-1275)', async ({ browser }) => {
+  const da = await apiAs('tda');
+  const list = await da.get('/api/v1/systems/LEGACY/areas');
+  expect(list.status(), `선택 시드 legacy가 없음(SEED_FIXTURES=legacy 로 시험 계정 시드) — ${await list.text()}`).toBe(200);
+  const legacy = ((await list.json()) as { items: Array<{ id: string; name: string }> }).items.find((x) => x.name === '이전 확정 영역');
+  expect(legacy, '선택 시드 legacy 영역 ‘이전 확정 영역’').toBeTruthy();
+  const vers = ((await (await da.get(`/api/v1/areas/${legacy!.id}/versions`)).json()) as { items: Array<{ ver: number; state: string; docId: string | null }> }).items;
+  await da.dispose();
+  expect(vers.filter((v) => v.state === 'confirmed').map((v) => [v.ver, v.docId ?? null]).sort()).toEqual([[1, null], [2, null]]);
+  const p = await openAs(browser, BASE, 'tda');
+  await p.goto(`/outputs?area=${legacy!.id}`);
+  await expect(p.locator('#o-title')).toBeVisible({ timeout: 30_000 });
+  const ver = p.locator('#o-ver');
+  await expect(ver.locator('option')).toHaveText(['v2 확정본 (공식) · 결재 문서 기록 없음', 'v1 확정본 (공식) · 결재 문서 기록 없음']);
+  await expect(ver.locator('option:checked')).toHaveText('v2 확정본 (공식) · 결재 문서 기록 없음');
+  await ver.selectOption({ label: 'v1 확정본 (공식) · 결재 문서 기록 없음' });
+  await expect(ver.locator('option:checked')).toHaveText('v1 확정본 (공식) · 결재 문서 기록 없음');
+  await expect(p.locator('#o-snap-err')).toHaveCount(0);
+  await p.context().close();
+});

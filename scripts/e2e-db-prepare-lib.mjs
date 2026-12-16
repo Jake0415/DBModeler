@@ -323,6 +323,8 @@ export function backupName(d) {
 }
 
 const q = (db) => `"${assertAllowedDb(db)}"`;
+/** 관문 TEMPLATE 시험 시드에 넣는 선택 시드(쉼표 구분 — @neodb/db SEED_FIXTURES 중). worktree는 worktree-env.ps1 실행 전 같은 값을 SEED_FIXTURES 환경 변수로 */
+export const GATE_SEED_FIXTURES = 'legacy';
 /** 할 일 목록 — 실행 · --dry-run 이 같은 목록을 쓴다. */
 export function buildSteps(tpl = GATE_TEMPLATE_DB, gate = GATE_DB) {
   return [
@@ -333,7 +335,8 @@ export function buildSteps(tpl = GATE_TEMPLATE_DB, gate = GATE_DB) {
     { id: 'db-sql-template', title: `${tpl} 에 infra/postgres/initdb/20-database.sql 적용(슈퍼유저 psql)`, kind: 'sql-file', db: tpl },
     { id: 'migrate', title: `npm run db:migrate (두 주소의 DB 이름 = ${tpl})`, kind: 'npm', script: 'db:migrate', db: tpl },
     { id: 'seed', title: `npm run db:seed (DB = ${tpl})`, kind: 'npm', script: 'db:seed', db: tpl },
-    { id: 'seed-test', title: `npm run db:seed:test (DB = ${tpl} — 시험 계정)`, kind: 'npm', script: 'db:seed:test', db: tpl },
+    // 선택 시드 legacy(F-1275 · BH-outputs-008 — 결재 문서 없는 확정본, packages/db test-accounts.ts seedFixtures) — E2E는 DB에 직접 쓰지 않으므로 TEMPLATE에 넣는다
+    { id: 'seed-test', title: `npm run db:seed:test (DB = ${tpl} — 시험 계정 + 선택 시드 SEED_FIXTURES=${GATE_SEED_FIXTURES})`, kind: 'npm', script: 'db:seed:test', db: tpl, env: { SEED_FIXTURES: GATE_SEED_FIXTURES } },
     { id: 'mark-template', title: `${tpl} 을 TEMPLATE 으로 표시(IS_TEMPLATE true)`, kind: 'sql', sql: `ALTER DATABASE ${q(tpl)} IS_TEMPLATE true` },
     { id: 'drop-gate', title: `관문 DB ${gate} 가 있으면 지운다`, kind: 'sql', sql: `DROP DATABASE IF EXISTS ${q(gate)} WITH (FORCE)` },
     { id: 'create-gate', title: `관문 DB ${gate} 를 ${tpl} 에서 복제`, kind: 'sql', sql: `CREATE DATABASE ${q(gate)} TEMPLATE ${q(tpl)} OWNER ${DB_OWNER}` },
@@ -442,7 +445,7 @@ export async function runPrepare(argv, deps) {
       if (r.code !== 0) return fail(s, r);
     } else {
       // npm 출력은 받아서 가린 뒤 보인다 — seed 의 최초 관리자 임시 비밀번호가 터미널 · 로그에 남지 않게(TP111A-03)
-      const r = exec('npm', ['run', s.script], { env: tplEnv });
+      const r = exec('npm', ['run', s.script], { env: s.env ? { ...tplEnv, ...s.env } : tplEnv });
       const out = redactSecrets(r.stdout).trimEnd();
       if (out) log(out);
       if (r.code !== 0) {
