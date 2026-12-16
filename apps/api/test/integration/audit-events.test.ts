@@ -240,6 +240,8 @@ describe('[T-P1-06] 감사 조회 API — 실제 파티션 표 · 앱 계정(neo
       why: '정책 100%_반영', kind: null, category: 'admin', result: 'ok', for: null, sysCode: 'ERP', ip: null, changed: ['days', 'note'],
       // T-P4-APL(F-1449 · F-1450) — 종류 칩 전부 · 결재 문서 · 완료 꼬리 · 영구 삭제 꼬리(결재 · 영구 삭제 기록이 아니면 빈 값)
       kinds: [], doc: null, docCompletes: false, purge: null,
+      // T-P5-407 수정 1 TP5407-03 — 보안 감사 행이 아니면 전후 값 없음
+      sec: null,
     });
     expect(JSON.stringify(page)).not.toContain('비밀 아님');
     expect(page.items.every((i) => typeof i.id === 'string')).toBe(true);

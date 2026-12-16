@@ -19,7 +19,7 @@ export const ENTITY_LIBRARY_SCHEMAS = {
     type: 'object', additionalProperties: false, required: ['areaId', 'areaName', 'entityId', 'name', 'phys', 'base', 'reg', 'uses', 'stale'],
     description: '@neodb/domain LibraryEntry',
     properties: {
-      areaId: { type: 'string', description: '원본 영역 id — 공통 묶음이면 COMMON_GROUP_AREA(_common)' },
+      areaId: { type: 'string', description: '원본 영역 id — 공통 묶음이면 COMMON_GROUP_AREA(_common). 서버는 공통 묶음 행을 싣지 않는다(D-173 — 호환을 위해 남긴 값)' },
       areaName: { type: 'string' },
       entityId: { type: 'string', minLength: 1 },
       name: { type: 'string' },

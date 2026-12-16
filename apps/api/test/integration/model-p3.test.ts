@@ -397,7 +397,8 @@ describe('통합: 모델 계약 보강(T-P3-014a)', () => {
       const r = await get('tview', a, 'dict-links');
       expect(r.status, r.raw).toBe(200);
       const gen = Number((await sql("select gen from model.judge_gens where kind = 'dict'")).rows[0]!.gen);
-      expect(r.body).toEqual({ dictGen: gen, goneTerms: ['삭제용어', '영구삭제용어'], entityTerms: [{ id: 'E14_OK', phys: 'EMP_M' }, { id: 'E14_STOP', phys: 'DEPT_M' }] });
+      // T-P5-407 F-1685 — active = 서버 준수율(rules stdJudge entityTerms)이 쓰는 용어인가(ver > 0 && 사용 중). 사용 중지(retired)는 목록에 남고 active false
+      expect(r.body).toEqual({ dictGen: gen, goneTerms: ['삭제용어', '영구삭제용어'], entityTerms: [{ id: 'E14_OK', phys: 'EMP_M', active: true }, { id: 'E14_STOP', phys: 'DEPT_M', active: false }] });
       const empty = await mkArea('빈연결영역');
       expect((await get('tview', empty, 'dict-links')).body).toEqual({ dictGen: gen, goneTerms: [], entityTerms: [] });
     });

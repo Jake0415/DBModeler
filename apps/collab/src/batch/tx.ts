@@ -17,6 +17,7 @@ import { putOutbox } from '../outbox.js';
 import { ITEM_CHUNK } from '../store.js';
 import { AuditFailedError, lockVersion, recordWork } from '../work.js';
 import { rowsOf } from './kinds/shared.js';
+import { secAuditInputs, type SecChange } from '../sec-audit.js';
 import { BatchError, CommitUnknownError, type BatchCtx, type BatchKindHandler, type BuildResult, type ExtraDocRef } from './types.js';
 
 /**
@@ -49,6 +50,8 @@ export interface BatchTxInput {
   update: Uint8Array;
   /** 갱신이 바꾼 항목 키(item_changes) */
   keys: readonly string[];
+  /** 묶음 전후로 보안 값이 바뀐 속성(수정 1 TP5407-02 — 속성마다 보안 감사) */
+  sec?: readonly SecChange[];
   /** 묶음 갱신의 순번(= 지금 마지막 순번 + 1) · 시점 체크포인트 순번(= 지금 마지막 순번) · 그 상태 */
   seq: number;
   cpSeq: number;
@@ -102,7 +105,7 @@ export async function runBatchTx(start: BatchTxInput | PendingMoveIn): Promise<B
     };
     await step();
     // 시스템 코드(잠금 전 읽기 — 잠글 행을 고르기 위해서만)
-    const [a0] = rowsOf<{ system_code: string }>(await tx.execute(sql`select system_code from catalog.areas where id = ${areaId}`));
+    const [a0] = rowsOf<{ system_code: string; name: string }>(await tx.execute(sql`select system_code, name from catalog.areas where id = ${areaId}`));
     if (!a0) throw new BatchError('not_found');
     await tx.execute(sql`select code from catalog.systems where code = ${a0.system_code} for no key update`);
     if (req.expect.importBatchId) {
@@ -213,6 +216,17 @@ export async function runBatchTx(start: BatchTxInput | PendingMoveIn): Promise<B
       throw new BatchError('audit_failed', {}, `감사 넣기 실패 — ${(e as Error).message}`);
     }
     left();
+    // 수정 1 TP5407-02 — 묶음이 보안 값을 바꾼 속성마다 보안 감사(F-1688 — 묶음 감사 행과 같은 거래 · 같은 실행자 · 묶음 순번)
+    if (o.sec && o.sec.length > 0) {
+      try {
+        for (const input of secAuditInputs(o.sec, { areaId, areaName: a0.name, ver, seq: o.seq, sysCode: a0.system_code, actor: { id: req.actor.id, name: req.actor.name } })) {
+          await insertAudit(tx, { ...input, ip: req.origin.ip });
+        }
+      } catch (e) {
+        throw new BatchError('audit_failed', {}, `보안 감사 넣기 실패 — ${(e as Error).message}`);
+      }
+      left();
+    }
     if (o.moveRefs) {
       await o.moveRefs.write(tx);
       left();

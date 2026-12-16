@@ -19,6 +19,7 @@ import type { RpcReply } from '../rpc/server.js';
 import type { Store } from '../store.js';
 import type { MoveHoldChange, MoveHolds } from '../move-hold.js';
 import { runBatchTx, type BatchTxInput } from './tx.js';
+import { secChangesBetween } from '../sec-audit.js';
 import { beginMoveIn, type MoveRefs } from './move-follow.js';
 import { BatchError, CommitUnknownError, type BatchKindHandler, type BatchWhere, type BuildResult, type ExtraDocRef } from './types.js';
 
@@ -401,6 +402,15 @@ export function planBatch(
     if (incomplete(ctl.document, update) !== null || hasPending(copy)) return fail('rejected', { issues: [{ code: 'incomplete', path: '' }] });
     const issues = newIssuesSince(base, copy, built.validate);
     if (issues.length > 0) return fail('rejected', { issues: issues.map((i) => ({ code: i.code, path: i.path })) });
+    // 수정 1 TP5407-02 — 묶음 전후 보안 값이 바뀐 속성(체크포인트 되돌림 등이 덮어쓴 sec) — 묶음 거래가 속성마다 보안 감사를 남긴다
+    const prior = new Y.Doc();
+    let sec;
+    try {
+      Y.applyUpdate(prior, before);
+      sec = secChangesBetween(prior, copy);
+    } finally {
+      prior.destroy();
+    }
     // ⑤ 한 DB 트랜잭션
     const cpSeq = ctl.lastSeq, seq = cpSeq + 1;
     const applied = (): RpcReply => {
@@ -410,7 +420,7 @@ export function planBatch(
       deps.log(`${tag} — 반영 순번 ${seq} · 묶음 ${changeBatchId}`);
       return ok({ seqFrom: seq, seqTo: seq, changeBatchId, createdIds: built.createdIds, linkedRelIds: built.linkedRelIds, replayed: false, ...(built.applied !== undefined ? { applied: built.applied } : {}), ...(built.skipped ? { review: built.skipped } : {}) });
     };
-    const input = { db: deps.store.db, areaId, ver, req, handler: h, ctx, built, update, keys: [...keys], seq, cpSeq, cpState: before, cpStats, editors: () => ctl.userIds(), deadline, now, signal: deps.signal, memFrozen: ctl.isFrozen };
+    const input = { db: deps.store.db, areaId, ver, req, handler: h, ctx, built, update, keys: [...keys], sec, seq, cpSeq, cpState: before, cpStats, editors: () => ctl.userIds(), deadline, now, signal: deps.signal, memFrozen: ctl.isFrozen };
     return { input, applied };
   } finally {
     copy.destroy();

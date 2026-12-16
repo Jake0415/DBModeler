@@ -1,4 +1,4 @@
-import { DICT_KIND_NAME, DICT_KINDS, apprActLabel, type DictKind } from '@neodb/domain';
+import { ATTR_SECURITY_AUDIT, DICT_KIND_NAME, DICT_KINDS, apprActLabel, type DictKind } from '@neodb/domain';
 
 /**
  * 감사 목록의 종류(kind 칩) — 목업 docs/ux/mockups/audit.html 29 ~ 31줄 `data-k` 값과 같은 순서.
@@ -75,6 +75,9 @@ export const ACT_KIND: Readonly<Record<string, AuditListKind>> = Object.freeze({
   // T-P2-406kb 작업본 되돌리기(@neodb/domain CHECKPOINT_AUDIT_ACTS — collab 묶음 트랜잭션이 api 문구로 쓴다)
   '작업본 되돌리기': 'model',
   '작업본 전체 되돌리기': 'model',
+  // T-P5-407 F-1688 보안 속성 직접 지정 · 도메인으로 되돌림(@neodb/domain ATTR_SECURITY_AUDIT — collab 저장이 같은 트랜잭션에 남긴다)
+  [ATTR_SECURITY_AUDIT.set]: 'model',
+  [ATTR_SECURITY_AUDIT.reset]: 'model',
   // T-P3-202b 사전 공표 · 영구 삭제(apps/api publications · dict) — 목업 audit.html: 공표 행 = dict, 영구 삭제 행 = purge.
   // 목업은 영구 삭제를 별도 삭제 로그(dbm-purge)에서 합쳐 감사의 같은 줄을 뺐지만, 제품은 감사 행 하나뿐이라 그 행이 purge로 나온다
   '사전 공표': 'dict',

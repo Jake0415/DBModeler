@@ -4,7 +4,7 @@ import * as Y from 'yjs';
 import { readJudgeDictRows, readJudgeGens, readPhysBasis, schema, type DbTx } from '@neodb/db';
 import type { Actor, PhysBasisInfo } from '@neodb/domain';
 import { entitiesMap, memosMap, relationsMap, toSnapshot, viewsMap, type DelMark } from '@neodb/model-doc';
-import { goneTermNames, judgeDictNames, judgeDictOf, type RulesCtx } from '@neodb/rules';
+import { entityTermActive, goneTermNames, judgeDictNames, judgeDictOf, type RulesCtx } from '@neodb/rules';
 import { InjectDb, type Db } from '../common/db.provider.js';
 import { fail } from '../common/errors.js';
 import { loadRulesCtx } from '../approvals/approvals.sql.js';
@@ -20,7 +20,7 @@ const MV = schema.modelVersions, CB = schema.changeBatches, U = schema.users;
 type Body = Record<string, unknown>;
 
 export interface PhysBasisDto { basis: PhysBasisInfo | null; model: { entities: unknown[]; relations: unknown[] } | null }
-export interface DictLinksDto { dictGen: number; goneTerms: string[]; entityTerms: Array<{ id: string; phys: string }> }
+export interface DictLinksDto { dictGen: number; goneTerms: string[]; entityTerms: Array<{ id: string; phys: string; active: boolean }> }
 export interface PeopleDto { items: Array<{ id: string; name: string }> }
 
 /** 글자 코드 순 — DB · 로케일과 상관없이 같은 순서 */
@@ -73,8 +73,9 @@ export class ModelReadService {
       return {
         dictGen,
         goneTerms: [...goneTermNames(input.dict)].filter((n) => attrNames.has(n)).sort(byCode),
-        // 삭제(보관 · 영구)된 엔터티 용어는 빠진다 — 사용 중지(retired)는 사전에 있다
-        entityTerms: input.terms.filter((t) => t.kind === 'entity-term' && t.status !== 'archived' && linked.has(t.id)).map((t) => ({ id: t.id, phys: t.abbr })).sort((a, b) => byCode(a.id, b.id)),
+        // 삭제(보관 · 영구)된 엔터티 용어는 빠진다 — 사용 중지(retired)는 사전에 있다(모델 화면이 쓴다).
+        // active = 준수율 · 표준 판정이 쓰는 용어인가(rules entityTermActive — stdJudge entityTerms와 같은 판정, T-P5-407 F-1685)
+        entityTerms: input.terms.filter((t) => t.kind === 'entity-term' && t.status !== 'archived' && linked.has(t.id)).map((t) => ({ id: t.id, phys: t.abbr, active: entityTermActive(t) })).sort((a, b) => byCode(a.id, b.id)),
       };
     });
   }

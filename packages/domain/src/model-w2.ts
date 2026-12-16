@@ -127,7 +127,7 @@ export const syscolSavedText = (op: 'add' | 'remove', term: string, colName: str
     ? `시스템 컬럼 ‘${term}’(${colName})을(를) 추가했습니다 — 모든 시스템의 물리 보기에 바로 붙고, 다음 DDL 만들기부터 DDL에도 붙습니다 · 감사 로그에 기록`
     : `시스템 컬럼 ‘${term}’(${colName})을(를) 뺐습니다 — 모든 시스템의 물리 보기에서 바로 빠지고, 다음 DDL 만들기부터 DDL에서도 빠집니다 · 감사 로그에 기록`;
 /** 감사 행위(BH-settings-160 · 161 · 162) — 추가 · 빼기는 바로 저장(저장 바 아님), 제외 유형 · 두 체크는 저장 바(기존 PUT) */
-export const SYSCOL_AUDIT = { add: '설정 변경 — 시스템 컬럼 추가', remove: '설정 변경 — 시스템 컬럼 빼기', update: '설정 변경 — 시스템 컬럼' } as const;
+export const SYSCOL_AUDIT = { add: '설정 변경 — 시스템 컬럼 추가', remove: '설정 변경 — 시스템 컬럼 빼기', restore: '설정 변경 — 시스템 컬럼 빼기 되돌림', update: '설정 변경 — 시스템 컬럼' } as const;
 /** 후보(사용 중인 표준 용어) 최대 수 · 화면 문구(BH-settings-051 · 159) */
 export const SYSCOL_CAND_LIMIT = 30;
 export const SYSCOL_TEXT = {
@@ -144,7 +144,8 @@ export const SYSCOL_DROP_WARN = '이 컬럼의 데이터가 지워집니다';
 /**
  * ‘공통 엔터티’ 판별 기준(계약 — T-P5-402, 105의 임시 판정 ‘이름에 공통이 든 같은 시스템 업무 영역의 최신 확정본’을 대신한다):
  *   원본 업무 영역의 **최신 확정본**(model_versions 확정 · 가장 큰 ver) 스냅샷에서 lib = true이고 참조(ref)가 아니며 지워지지 않은 엔터티.
- *   영역 이름 · 엔터티 이름의 ‘공통’ 글자는 보지 않는다. 범위는 같은 시스템의 업무 영역(조회 범위 안) — 시스템 ERD ‘공통’ 묶음(판 번호 없음)은 COMMON_GROUP_AREA로 함께 싣는다.
+ *   영역 이름 · 엔터티 이름의 ‘공통’ 글자는 보지 않는다. 범위는 같은 시스템의 업무 영역(조회 범위 안). 별도 공통 묶음 원천은 없다(D-173 · T-P5-407):
+ *   서버는 COMMON_GROUP_AREA 행을 싣지 않고, 여러 영역이 함께 쓰는 엔터티는 그 업무 영역(예: ‘공통’ 영역)에서 등록 · 확정한다(COMMON_GROUP_AREA · common 칸은 호환용).
  * 작업본에서만 등록한 엔터티는 pending(‘확정 대기’ — 가져오기 없음), 확정본에 등록됐는데 작업본에서 해제한 것은 unreg(‘해제 대기’ — 확정 전까지 가져올 수 있음).
  */
 export const LIBRARY_RULE = 'source-latest-confirmed-lib-flag' as const;

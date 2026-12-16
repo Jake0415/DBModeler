@@ -1,7 +1,7 @@
 import { HttpStatus, Injectable } from '@nestjs/common';
 import { and, desc, eq, gte, inArray, lt, or, sql, type SQL } from 'drizzle-orm';
 import { insertAudit, schema } from '@neodb/db';
-import { ROLE_NAME, apiError, type Actor } from '@neodb/domain';
+import { ATTR_SECURITY_AUDIT, ROLE_NAME, apiError, attrSecurityFrom, type Actor, type AttrSecurity } from '@neodb/domain';
 import { permOf } from '@neodb/rules';
 import { baseCtx } from '../auth/guards.js';
 import { InjectDb, type Db } from '../common/db.provider.js';
@@ -64,6 +64,11 @@ export interface AuditListItem {
   docCompletes: boolean;
   /** 영구 삭제 행이면 ‘(종류) 항목 영구 삭제 · 근거 REQ-…’ 자료(BH-audit-008). 근거 문서가 보는 사람 범위 밖이면 docId null */
   purge: AuditPurgeTail | null;
+  /**
+   * 보안 속성 직접 지정 · 되돌림 행(ATTR_SECURITY_AUDIT)이면 이전 → 새 보안 값(구분 · 암호화 · 법정 근거 · 사유 — 없음 = 도메인 상속), 아니면 null
+   * (T-P5-407 수정 1 TP5407-03 · BH-model-557 — 감사 화면이 전후 값을 보인다. 다른 행의 전후 값은 여전히 싣지 않는다)
+   */
+  sec: { before: AttrSecurity | null; after: AttrSecurity | null } | null;
 }
 
 export interface AuditDocRef {
@@ -165,7 +170,16 @@ function toItem(r: RawRow, scope: AuditScopeR): AuditListItem {
     kind: kindOfAct(r.act), category: r.kind, result: r.result, for: r.forId, sysCode: r.sysCode, ip: r.ip, changed: changedKeys(r.before, r.after),
     kinds: auditKindsOf(k), doc, docCompletes: auditDocCompletes(k),
     purge: purge && purge.docId && !purgeDocVisible(scope, asJson(r.purgeDoc)) ? { ...purge, docId: null } : purge,
+    sec: secOf(r),
   };
+}
+
+const SEC_ACTS: readonly string[] = [ATTR_SECURITY_AUDIT.set, ATTR_SECURITY_AUDIT.reset];
+/** 보안 감사 행의 전후 값 — before.sec · after.sec(collab sec-audit.ts가 쓴 모양)를 계약 모양으로 다시 읽는다 */
+function secOf(r: RawRow): AuditListItem['sec'] {
+  if (!SEC_ACTS.includes(r.act)) return null;
+  const pick = (v: object | null) => attrSecurityFrom(asJson<Record<string, unknown>>(v)?.sec);
+  return { before: pick(r.before), after: pick(r.after) };
 }
 
 /** CSV ‘내용 보충’ — 화면 꼬리와 같은 글(확정본 · 사전 반영 · ‘(종류) 항목 영구 삭제 · 근거 …’) */

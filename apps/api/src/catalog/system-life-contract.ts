@@ -178,4 +178,12 @@ export const SYSTEM_LIFE_OPS = {
       '감사 ‘설정 변경 — 시스템 컬럼 빼기’. 증분 DDL에서는 DROP COLUMN(데이터 손실 경고 — rules syscolsDdlDelta).',
     params: { name: { name: 'name', in: 'path', required: true, schema: { type: 'string', minLength: 1, maxLength: 30 }, description: '시스템 컬럼명(대소문자 무시)' }, 'If-Match': ifMatch },
   },
+  restoreColumn: {
+    summary: '시스템 컬럼 빼기 되돌리기 — 원래 위치 · 원래 값으로 되살림 · 바로 저장 · 감사(BH-settings-161)',
+    description:
+      '권한: settings(가드 + 실행 직전 재검사). 토스트 [되돌리기] — 본문 없음: 서버가 그 컬럼명의 가장 최근 ‘설정 변경 — 시스템 컬럼 빼기’ 감사 기록에서 원래 값(옛 기본 줄은 termId null 그대로) · 원래 위치를 읽어 그 자리에 되살린다(지금 세트가 짧으면 끝 — 화면이 값을 보내지 않아 사전 용어 규칙을 우회하지 못함). ' +
+      '판정 순서(F-1658과 같음 — 무변경이 먼저): 같은 컬럼명이 이미 있으면 If-Match와 상관없이 200 지금 세트, 빼기 기록이 없으면 404 NOT_FOUND, 되살릴 것이 있을 때만 If-Match를 보고 다르면 409 CONFLICT_STALE_REVISION, 규칙에 어긋나면 400 field cols. ' +
+      '감사 ‘설정 변경 — 시스템 컬럼 빼기 되돌림’(같은 트랜잭션, T-P5-407).',
+    params: { name: { name: 'name', in: 'path', required: true, schema: { type: 'string', minLength: 1, maxLength: 30 }, description: '시스템 컬럼명(대소문자 무시)' }, 'If-Match': ifMatch },
+  },
 } as const;

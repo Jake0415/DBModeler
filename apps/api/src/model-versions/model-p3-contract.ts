@@ -493,7 +493,8 @@ export const MODEL_P3_SCHEMAS = {
           "additionalProperties": false,
           "required": [
             "id",
-            "phys"
+            "phys",
+            "active"
           ],
           "properties": {
             "id": {
@@ -501,6 +502,10 @@ export const MODEL_P3_SCHEMAS = {
             },
             "phys": {
               "type": "string"
+            },
+            "active": {
+              "type": "boolean",
+              "description": "준수율 · 표준 판정이 쓰는 용어인가 — 공표된 판(ver > 0) · 사용 중(rules entityTermActive, stdJudge entityTerms와 같은 판정, T-P5-407). 사용 중지(retired)는 목록에 남고 false — 모델 화면 · 산출물 부록은 false를 ‘연결 끊김’으로 센다"
             }
           }
         }
