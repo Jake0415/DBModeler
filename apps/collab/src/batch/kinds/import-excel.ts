@@ -83,7 +83,11 @@ export const importExcelKind: BatchKindHandler = {
     const relsBefore = new Set(relationsMap(doc).keys());
     const attrsBefore = new Set<string>();
     ents.forEach((_e, id) => attrsOf(id)?.forEach((_a, aid) => attrsBefore.add(aid)));
-    const built = buildImport(doc, { batchId: p.batchId, draft: p.draft, plan: p.plan, otherEntities: p.otherEntities, reviveEntities: p.reviveEntities, by: req.actor.id });
+    // T-P5-G6F6(D-178): 분류 · 표준 상태(p.std — api 판정) · FK 깊이별 배치는 목업 import · import-excel build대로. DB 카탈로그(import_dbcat)는 가져온 테이블 보기 격자를 따로 쓰므로 배치하지 않는다
+    const built = buildImport(doc, {
+      batchId: p.batchId, draft: p.draft, plan: p.plan, otherEntities: p.otherEntities, reviveEntities: p.reviveEntities, by: req.actor.id,
+      ...(p.std ? { std: p.std } : {}), place: req.kind !== 'import_dbcat',
+    });
     // 기존 id를 다시 쓴 관계(지운 관계 되살림 · 칸 덮어쓰기 — F-501)도 동료 편집 보호 대상(§13.1 · TP2707f-02).
     // 함께 지운 관계와 같이 되살리는 기존 자식 FK 속성(keepBack — 되살린 엔터티 밖의 속성)도 지켜본다(TP2707f-R1-01)
     for (const id of built.createdIds) {

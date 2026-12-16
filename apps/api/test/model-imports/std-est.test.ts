@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import type { CheckCtxInput } from '@neodb/rules';
-import { stdEstColumns, stdEstOf } from '../../src/model-imports/std-est.js';
+import { importStdOf, stdEstColumns, stdEstOf } from '../../src/model-imports/std-est.js';
+import { stdMarkOf } from '../../src/model-imports/ddl-upload.service.js';
 
 const word = (name: string, abbr: string, status: 'active' | 'retired' = 'active') => ({ id: `W-${name}`, kind: 'word' as const, name, abbr, ver: 1, status, syn: [], forbid: [], isFormat: false });
 const ctx = (open: string[] = []): CheckCtxInput => ({
@@ -34,5 +35,19 @@ describe('stdEst — 사전 기준 표준 예상(F-735 ①)', () => {
     const tables = [{ phys: 'A', action: 'add' }];
     expect(stdEstColumns(draft, { tables, summary: { blocking: 0 } } as never)).toEqual(['고객명']);
     expect(stdEstColumns(draft, { tables, summary: { blocking: 1 } } as never)).toEqual([]);
+  });
+});
+
+describe('importStdOf — 가져온 속성의 표준 상태(T-P5-G6F6 · BH-import-021 · 목업 import.html 253줄 stdOf)', () => {
+  it('[BH-import-021] 사용 용어 = ok · 단어로 모두 나뉨 = comb · 그 밖 unreg — DDL 리버스 점검 stdMarkOf와 같은 규칙', () => {
+    const names = ['고객명', '부서코드', '빙글코드', '고객명'];
+    const r = importStdOf(names, new Set(['고객명']), ctx());
+    expect(r).toEqual({ 고객명: 'ok', 부서코드: 'comb', 빙글코드: 'unreg' });
+    const same = stdMarkOf(new Set(['고객명']), ctx());
+    for (const n of names) expect(r[n]).toBe(same(n));
+  });
+
+  it('[BH-import-021] 결재 중 신규 단어로만 나뉘면 unreg(아직 사용 단어 아님)', () => {
+    expect(importStdOf(['빙글코드'], new Set(), ctx(['빙글']))).toEqual({ 빙글코드: 'unreg' });
   });
 });

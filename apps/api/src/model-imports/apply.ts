@@ -5,7 +5,7 @@
  * ㉡ 기존 영역 · 항목 단위 취소: collab만 쓴다 → ModelApplyPort(403b 끝점 어댑터). 403b 전에는 포트가 없어 409 CONFLICT_STATE.
  */
 import * as Y from 'yjs';
-import type { ModelDefDraft, ModelDefPlan } from '@neodb/domain';
+import type { ModelDefDraft, ModelDefPlan, StdMark } from '@neodb/domain';
 import { buildImport, createDoc, type BatchFailure, type BatchReply, type BatchRequest } from '@neodb/model-doc';
 import type { PlanEntity } from '@neodb/rules';
 
@@ -40,11 +40,14 @@ export const MODEL_APPLY_PORT = Symbol('MODEL_APPLY_PORT');
 export function buildNewAreaDoc(o: {
   systemCode: string; areaId: string; ver: number; batchId: string;
   draft: ModelDefDraft; plan: ModelDefPlan; otherEntities: ReadonlyMap<string, PlanEntity>;
+  /** 속성 표준 상태(논리명 → s — std-est loadImportStd, T-P5-G6F6). 없으면 s를 쓰지 않는다 */
+  std?: Readonly<Record<string, StdMark>>;
 }): { before: Uint8Array; update: Uint8Array; built: BuiltImport } {
   const doc = createDoc({ systemCode: o.systemCode, area: o.areaId, ver: o.ver });
   const before = Y.encodeStateAsUpdate(doc);
   const sv = Y.encodeStateVector(doc);
-  const r = buildImport(doc, { batchId: o.batchId, draft: o.draft, plan: o.plan, otherEntities: o.otherEntities, reviveEntities: {} });
+  // 분류 · FK 깊이별 배치는 빌더가 목업 import · import-excel build대로 쓴다(T-P5-G6F6 · D-178)
+  const r = buildImport(doc, { batchId: o.batchId, draft: o.draft, plan: o.plan, otherEntities: o.otherEntities, reviveEntities: {}, ...(o.std ? { std: o.std } : {}) });
   if (r.review.length) throw new Error('새 영역 가져오기에 재검토 항목이 있습니다: ' + JSON.stringify(r.review));
   return { before, update: Y.encodeStateAsUpdate(doc, sv), built: { createdIds: r.createdIds, linkedRelIds: r.linkedRelIds, counts: r.counts } };
 }

@@ -106,7 +106,7 @@ async function apiImport(api: APIRequestContext, sql: string, dst: { target: 'ne
   const r = (await cm.json()) as { areaId: string; ver: number };
   return { batchId: b.id, areaId: r.areaId, ver: r.ver };
 }
-type CkSnap = { entities: Array<{ id: string; phys: string; cls?: string; attrs: Array<{ id: string; phys: string; pk: boolean; nn: boolean; s?: string }> }>; relations: Array<{ from: string; to: string; kind: string; name: string; fk: Array<{ child: string; parent: string }> }>; views: Array<{ pos: Array<{ entity: string; x: number; y: number }> }> };
+type CkSnap = { entities: Array<{ id: string; phys: string; cls?: string; attrs: Array<{ id: string; phys: string; pk: boolean; nn: boolean; s?: string }> }>; relations: Array<{ from: string; to: string; kind: string; name: string; fk: Array<{ child: string; parent: string }> }>; views: Array<{ id: string; pos: Array<{ entity: string; x: number; y: number }> }> };
 /** 작업 버전의 가져오기 직전(before_import) 시점 — 새 것부터 */
 const importPoints = async (api: APIRequestContext, area: string, ver: number) =>
   ((await (await api.get(`/api/v1/areas/${area}/versions/${ver}/checkpoints`)).json()) as { items: Array<{ id: string; kind: string }> }).items.filter((x) => x.kind === 'before_import');
@@ -664,10 +664,11 @@ test.describe('DDL 가져오기 — 가져오기 · 완료 · 이력 · 취소',
     await p.context().close();
   });
 
-  // BH-import-021의 나머지(분류 _M 기본 · _D 내역 · 그 밖 코드 계열, 3열 격자 배치, 표준 상태 표준 · 조합 가능 · 미등록) — D-177: 서버 작업본 저장이 아니라
+  // BH-import-021의 나머지(분류 _M 기본 · _D 내역 · 그 밖 코드 계열, FK 깊이별 배치, 표준 상태 표준 · 조합 가능 · 미등록) — D-177: 서버 작업본 저장이 아니라
   // 가져온 뒤 모델 화면에 보이는 값으로 단언한다(목업 import.html 143 stdOf · 155 cls · 290 E.push — 노드 머리 분류 글자(model.html nodeHTML .cls) · 속성 상태 점 · 배치).
-  // 영역 = 위 [BH-import-019] 시험이 화면으로 가져온 IMP019(PRJ_M · RQRM_D · TMP_LOG 3개).
-  test('[BH-import-021] 가져온 모델을 모델 화면에서 — 분류 _M 기본(M) · _D 내역(A) · 그 밖 코드 계열(K), 3열 격자 배치, 속성마다 표준 상태(표준 · 조합 가능 · 미등록)', async ({ browser }) => {
+  // 배치는 D-178(T-P5-G6F6): 목업 import.html 305 ~ 307줄 — FK 깊이 L의 k번째 = 전체 보기 (60 + (k−1)·380, 60 + L·300), 물리 보기 x = 60 + (k−1)·400.
+  // 영역 = 위 [BH-import-019] 시험이 화면으로 가져온 IMP019(PRJ_M · RQRM_D · TMP_LOG 3개 — RQRM_D.PRJ_ID → PRJ_M FK 하나: PRJ_M · TMP_LOG 깊이 0, RQRM_D 깊이 1).
+  test('[BH-import-021] 가져온 모델을 모델 화면에서 — 분류 _M 기본(M) · _D 내역(A) · 그 밖 코드 계열(K), FK 깊이별 배치, 속성마다 표준 상태(표준 · 조합 가능 · 미등록)', async ({ browser }) => {
     const a = (await areasOf(mod!)).find((x) => x.name === `IMP019 ${RUN}`)!;
     expect(a, 'IMP019 영역(BH-import-019 시험이 만듦)').toBeTruthy();
     const m = await modelNow(mod!, a.id, 1, pre());
@@ -680,10 +681,18 @@ test.describe('DDL 가져오기 — 가져오기 · 완료 · 이력 · 취소',
     await expect(node('PRJ_M').locator('.nh .cls'), 'PRJ_M = 기본(M)').toHaveText('M');
     await expect(node('RQRM_D').locator('.nh .cls'), 'RQRM_D = 내역(A)').toHaveText('A');
     await expect(node('TMP_LOG').locator('.nh .cls'), 'TMP_LOG = 코드 계열(K)').toHaveText('K');
-    // 3열 격자 — 3개 테이블은 한 줄 3열(같은 높이 · 서로 다른 열, 겹치지 않음)
-    const boxes = await Promise.all(['PRJ_M', 'RQRM_D', 'TMP_LOG'].map(async (s) => (await node(s).boundingBox())!));
-    expect(new Set(boxes.map((b) => Math.round(b.y))).size, '3개 = 한 줄').toBe(1);
-    expect(new Set(boxes.map((b) => Math.round(b.x))).size, '3개 = 서로 다른 3열').toBe(3);
+    // FK 깊이별 배치(목업 import.html 305 ~ 307줄) — 서버 작업본의 전체 · 물리 보기 위치가 공식 그대로
+    const posOf = (view: string, suffix: string) => m.views.find((v) => v.id === view)?.pos.find((x) => x.entity === ent(suffix).id);
+    expect(posOf('all', 'PRJ_M'), 'PRJ_M = 깊이 0의 1번째').toMatchObject({ x: 60, y: 60 });
+    expect(posOf('all', 'TMP_LOG'), 'TMP_LOG = 깊이 0의 2번째').toMatchObject({ x: 60 + 380, y: 60 });
+    expect(posOf('all', 'RQRM_D'), 'RQRM_D = 깊이 1의 1번째').toMatchObject({ x: 60, y: 60 + 300 });
+    expect(posOf('phys', 'TMP_LOG'), '물리 보기 x = 60 + (k−1)·400').toMatchObject({ x: 60 + 400, y: 60 });
+    // 화면 — PRJ_M · TMP_LOG는 한 줄(같은 높이, TMP_LOG가 오른쪽), RQRM_D는 PRJ_M 바로 아래 줄(같은 열)
+    const [bp, br, bt] = await Promise.all(['PRJ_M', 'RQRM_D', 'TMP_LOG'].map(async (s) => (await node(s).boundingBox())!));
+    expect(Math.abs(bp!.y - bt!.y), '깊이 0 = 한 줄').toBeLessThanOrEqual(1);
+    expect(bt!.x, 'TMP_LOG = 오른쪽 열').toBeGreaterThan(bp!.x + bp!.width);
+    expect(Math.abs(br!.x - bp!.x), 'RQRM_D = PRJ_M과 같은 열').toBeLessThanOrEqual(1);
+    expect(br!.y, 'RQRM_D = 아래 줄').toBeGreaterThan(bp!.y + bp!.height);
     // 표준 상태 — 속성마다 상태 점(표준 s-ok · 조합 가능 s-comb · 미등록 s-unreg)
     for (const s of ['PRJ_M', 'RQRM_D', 'TMP_LOG']) {
       for (const at of ent(s).attrs) {

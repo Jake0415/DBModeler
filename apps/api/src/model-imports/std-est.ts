@@ -7,11 +7,12 @@
  */
 import { and, eq, inArray, sql } from 'drizzle-orm';
 import { schema, type DbTx } from '@neodb/db';
-import { APPR_REVIEW_STEPS, IMPORT_STD_EST_WORDS_MAX, type Actor, type ImportStdEst, type ModelDefDraft, type ModelDefPlan } from '@neodb/domain';
+import { APPR_REVIEW_STEPS, IMPORT_STD_EST_WORDS_MAX, type Actor, type ImportStdEst, type ModelDefDraft, type ModelDefPlan, type StdMark } from '@neodb/domain';
 import { canUserSeeDoc, decomposeName, type CheckCtxInput } from '@neodb/rules';
 import type { Db } from '../common/db.provider.js';
 import { DOC_COLS, loadHist, loadRulesCtx, toApprovalDoc, type DocRow } from '../approvals/approvals.sql.js';
 import { loadStdJudgeInput } from '../model-versions/model-check.ctx.js';
+import { stdMarkOf } from './ddl-upload.service.js';
 
 type Q = Db | DbTx;
 
@@ -52,6 +53,27 @@ export async function visiblePendDocs(db: Q, actor: Actor): Promise<number> {
   if (!me) return 0;
   const hist = await loadHist(db, rows.map((r) => r.id));
   return rows.filter((r) => canUserSeeDoc(ctx, me, toApprovalDoc(r, hist.get(r.id) ?? []))).length;
+}
+
+/**
+ * 가져온 속성의 표준 상태(T-P5-G6F6 · D-178 · 목업 import.html 253줄 attrOf s: stdOf) — 논리명 → ok(사용 용어) · comb(사용 단어로 모두 나뉨) · unreg.
+ * 규칙은 DDL 리버스 점검의 stdMarkOf 그대로(같은 함수를 쓴다) — 빌더(@neodb/model-doc buildImport std)가 속성 s에 쓴다
+ */
+export function importStdOf(names: readonly string[], useTerms: ReadonlySet<string>, ctx: CheckCtxInput): Record<string, StdMark> {
+  const mark = stdMarkOf(useTerms, ctx);
+  const out: Record<string, StdMark> = {};
+  for (const n of names) if (!Object.prototype.hasOwnProperty.call(out, n)) out[n] = mark(n);
+  return out;
+}
+
+/** 적용 때 표준 상태 — 반영 가능한 테이블의 컬럼 논리명을 지금 사전(사용 용어 · 단어 · 결재 중 신규 단어)으로 판정 */
+export async function loadImportStd(db: Q, draft: Pick<ModelDefDraft, 'tables'>, plan: Pick<ModelDefPlan, 'tables' | 'summary'>): Promise<Record<string, StdMark>> {
+  const uniq = [...new Set(stdEstColumns(draft, plan))];
+  if (!uniq.length) return {};
+  const T = schema.terms;
+  const used = await db.select({ name: T.name }).from(T).where(and(sql`${T.name} = any(${sql.param(uniq)}::text[])`, eq(T.status, 'active')));
+  const j = await loadStdJudgeInput(db, { entities: [], relations: [] } as never);
+  return importStdOf(uniq, new Set(used.map((u) => u.name)), { dict: j.dict.entries, open: j.dict.open ?? [] });
 }
 
 /** 계획 응답의 stdEst — 사전(단어 전체 · 결재 중 신규 단어 · 이름이 같은 사용 용어)을 지금 읽어 계산 */
