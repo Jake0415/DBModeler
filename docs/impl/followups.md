@@ -1714,3 +1714,5 @@
 | F-1713 | [T-P5-413 작업자 후속] 판 저장 지문 불일치 409 detail이 { preview, current }로 계약 예시 { fingerprint }와 다름(p5-203:439가 고정) — 계약 · 구현 중 한쪽으로 맞추기 | 낮음 | 계약 · BE | P6 |
 | F-1714 | [속도] [D-177] 낡은 fixme 정리 — p4-g6s4-settings-org.spec.ts:439 [BH-settings-051](목업 알림, p5-406:245로 대체) 지우기 · 403 [BH-settings-016] · p4-g6s4-settings-users.spec.ts:858 [BH-settings-125 · 134] fixme 사유에 D-177(E2E 제외) 적기 | 낮음 | QA | P6 |
 | F-1715 | [T-P5-G6F1 리뷰 1 · TP5G6F1-01] p5-402-w2.integration.ts:69 처리기 등록을 소스 문자열로 확인 — 실제 productionOutboxHandlers 항목이 함수인지 worker 등록표 시험에서 확인하도록 | 중간 | BE | P6 |
+| F-1716 | [T-P5-952 리뷰 1 · TP5952-04] p4-003-excel-import.spec.ts:267 BH-excel-import-052 신청 계획이 범위 밖 이름 부재만 확인(items 빈 배열이어도 통과) — 범위 안 갑의 change 1건 단언 | 중간 | QA | P6 |
+| F-1717 | [T-P5-952 리뷰 1 · TP5952-05] p4-003-excel-import.spec.ts:214 BH-excel-import-003 배너 시각 · 이름을 형식 · 같은 API 값으로만 확인 — 기준본 at을 화면 형식으로 바꾸고 시험 계정 이름으로 비교 | 중간 | QA | P6 |
