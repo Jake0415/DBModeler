@@ -1705,3 +1705,5 @@
 | F-1704 | [T-P5-408 리뷰 1 · TP5408-02] apps/web/test/p5-408-dict-active.test.ts:19 BH-model-537 태그 잘못 붙음(작업본 산출물 미매핑 판정 — F-1685로만) → F-1696과 함께 태그 정리. | 중간 | FE | P6 |
 | F-1705 | [T-P5-951 P5A-1] dbcat 미리보기 올리기에서 파일 검사가 범위 판정보다 먼저 — 담당 밖 계정이 틀린 파일을 올리면 403 대신 400 DBCAT_FILE_TYPE(쓰기 없음). apps/api/src/dbcat/dbcat.controller.ts:234 DbcatUploadReceiver를 assertCollectScope 뒤로. | 낮음 | BE | P6 |
 | F-1706 | [T-P5-951 P5A-3] 계정 삭제 ‘이력’(UserHistory)에 모델 편집이 없어 모델만 편집한 계정은 삭제 가능(apps/api users.service.ts:453) — 모델 편집 이력을 삭제 판정에 넣을지 결정 · 구현. | 낮음 | BE | P6 |
+| F-1707 | [T-P5-951 리뷰 1 · TP5951-07] p5-bypass DDL · 영역 이동 거부 단언이 여러 상태를 허용 — DDL은 범위 거부 코드, 이동은 VALIDATION_FORMAT · `to` 필드로 좁히기 | 중간 | 역할 시나리오 QA · 권한 감사 | P5 G6 전(951 수정 회차에 함께 가능) |
+| F-1708 | [T-P5-951 리뷰 1 · TP5951-08] D-174 보고서의 거부 알림 1회를 시험이 단언하지 않음(rejects 기록만) — 단언하거나 보고서를 단언 범위에 맞추기 | 중간 | 권한 감사 | P5 G6 전(951 수정 회차에 함께 가능) |
