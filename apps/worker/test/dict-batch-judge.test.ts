@@ -183,6 +183,20 @@ describe('흘려 판정 = rules classifyDictRows', () => {
     const missing = out.filter((j) => j.st === 'missing');
     expect(missing.map((j) => [j.n, j.itemId, j.curVer])).toEqual([[16, 'T-2', 1], [17, 'T-9', 3]]);
   });
+
+  it('[BH-excel-import-052][F-1271] 빠짐 행 순번은 판정하지 않은 파일 행(범위 밖)까지 센 순번 뒤에서 이어진다 — 판정 행 최대보다 크면 그 뒤로', () => {
+    const d = collectDupIds();
+    const s = new DictJudgeStream(CTX, d.map);
+    for (const x of TERMS.slice(0, 3)) s.judge(x);
+    // 파일에 5행(4 · 5행은 범위 밖이라 판정하지 않음)
+    const after = s.missing(5);
+    expect(after.map((j) => j.n)).toEqual(after.map((_, i) => 6 + i));
+    expect(after.length).toBeGreaterThan(0);
+    // 넘긴 값이 판정 행 최대보다 작으면 판정 행 최대 뒤로(예전과 같다)
+    const s2 = new DictJudgeStream(CTX, d.map);
+    for (const x of TERMS.slice(0, 3)) s2.judge(x);
+    expect(s2.missing(0)[0]!.n).toBe(Math.max(...TERMS.slice(0, 3).map((x) => x.n)) + 1);
+  });
 });
 
 describe('사전 색인', () => {

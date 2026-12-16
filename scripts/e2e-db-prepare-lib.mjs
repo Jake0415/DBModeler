@@ -333,6 +333,7 @@ export function buildSteps(tpl = GATE_TEMPLATE_DB, gate = GATE_DB) {
     { id: 'db-sql-template', title: `${tpl} 에 infra/postgres/initdb/20-database.sql 적용(슈퍼유저 psql)`, kind: 'sql-file', db: tpl },
     { id: 'migrate', title: `npm run db:migrate (두 주소의 DB 이름 = ${tpl})`, kind: 'npm', script: 'db:migrate', db: tpl },
     { id: 'seed', title: `npm run db:seed (DB = ${tpl})`, kind: 'npm', script: 'db:seed', db: tpl },
+    // 선택 시드(SEED_FIXTURES)는 공용 TEMPLATE에 넣지 않는다(TP5952-03 — 빈 시스템 전제 · 호출자 지정 값을 덮음). 필요한 시험이 스스로 준비한다(e2e/fixtures/legacy-seed.ts)
     { id: 'seed-test', title: `npm run db:seed:test (DB = ${tpl} — 시험 계정)`, kind: 'npm', script: 'db:seed:test', db: tpl },
     { id: 'mark-template', title: `${tpl} 을 TEMPLATE 으로 표시(IS_TEMPLATE true)`, kind: 'sql', sql: `ALTER DATABASE ${q(tpl)} IS_TEMPLATE true` },
     { id: 'drop-gate', title: `관문 DB ${gate} 가 있으면 지운다`, kind: 'sql', sql: `DROP DATABASE IF EXISTS ${q(gate)} WITH (FORCE)` },

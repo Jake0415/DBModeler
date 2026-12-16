@@ -149,6 +149,18 @@ describe('e2e:db:prepare — 판정 함수', () => {
       'container', 'check-targets', 'drop-template', 'create-template', 'db-sql-template', 'migrate', 'seed', 'seed-test', 'mark-template', 'drop-gate', 'create-gate', 'db-sql-gate', 'refresh-temp-gate',
     ]);
   });
+
+  it('공용 TEMPLATE 시험 시드에 선택 시드(SEED_FIXTURES)를 넣지 않는다 — 빈 시스템 전제 · 호출자 값 보존(TP5952-03), 필요한 시험이 스스로 준비', async () => {
+    const step = buildSteps().find((s: { id: string }) => s.id === 'seed-test') as { env?: Record<string, string>; title: string };
+    expect(step.env).toBeUndefined();
+    expect(step.title).not.toMatch(/SEED_FIXTURES|legacy/);
+    const h = harness();
+    expect(await runPrepare([], { ...h.deps, env: { ...h.deps.env, SEED_FIXTURES: 'admin2' } })).toBe(0);
+    const seedTest = h.calls.find((c) => c.cmd === 'npm' && c.args.includes('db:seed:test'));
+    expect(seedTest, 'db:seed:test 호출').toBeTruthy();
+    // 호출자가 지정한 값을 덮지 않는다(legacy 로 바꾸지 않음)
+    expect(seedTest!.env?.SEED_FIXTURES).toBe('admin2');
+  });
 });
 
 describe('e2e:db:prepare — 실행(runPrepare)', () => {
