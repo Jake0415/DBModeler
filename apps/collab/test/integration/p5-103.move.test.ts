@@ -578,7 +578,11 @@ describe('통합: 엔터티 영역 이동 · 참조 가져오기 · 자동 배�
     beforeIn = () => bumpRev(1).then(() => undefined);
     revertFails = 3;
     try {
-      expect(await post(body)).toMatchObject({ status: 409, body: { code: 'stale', step: 'in', message: expect.stringMatching(/^not_moved_out/), reverted: false } });
+      // F-1700: 넣기(move_in)도 계획을 저장 트랜잭션 안에서 만든다(e8ec661f · TP5403-07) — 공통 순서(tx.ts: 실행자 재검사 → 버전 상태 → 계획 · check)대로
+      // 권한 회수(403 revoked)가 오래된 원본 문서의 not_moved_out(409)보다 먼저다. 되돌리기 3번 모두 503이라 미완료 복구로 남는다.
+      expect(await post(body)).toMatchObject({ status: 403, body: { code: 'revoked', message: 'revoked', step: 'in', reverted: false } });
+      expect(apply).toHaveBeenCalled(); // 빼기는 커밋됐지만 메모리 문서에는 반영되지 않았다
+      expect(await moveRows(src)).toBe(1); // 빼기 행만 = 미완료 복구 기록
       expect(ctl.lastSeq).toBeLessThan(await lastSeq(src));
       expect(srvLive(src)).toBe(true); // 메모리에 빼기가 빠졌다
       expect(await post(body)).toMatchObject({ status: 403, body: { code: 'revoked', reverted: true } });
