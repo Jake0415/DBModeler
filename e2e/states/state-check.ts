@@ -7,12 +7,18 @@ import { test as authTest } from '../fixtures/account-auth';
 import matrix from '../rbac/perm-matrix.json';
 import { prepareCatalogSnapshot, prepareCatalogSource, type CatalogSetup } from './catalog-setup';
 import { judgeBlocked, judgeCurrentStep, judgePrefix, type ButtonItem } from './judge';
-import { prepareMockData, startMockServers, stopMockServers, type MockIds, type MockServers } from './mock-data';
+import { ensureMockSystems, prepareMockData, startMockServers, stopMockServers, type MockIds, type MockServers } from './mock-data';
 import { XLSX_MIME, badRows, defXlsx } from '../fixtures/model-def-data';
 
 /** 상태 진입 전에 올리는 시험 파일 — 모델 엑셀 가져오기 #xi-file(BH-import-excel-007). bad-def = 막는 오류가 있는 정의서(정상 1 · 타입 빈 1 · 컬럼 겹침 1) */
 const UPLOADS = {
-  'bad-def': { selector: '#xi-file', name: 'MS오류예시.xlsx', file: () => defXlsx(badRows('MSXB')), ready: 'section[data-step="3"] #xi-sum' },
+  'bad-def': { selector: '#xi-file', name: 'MS오류예시.xlsx', mime: XLSX_MIME, file: () => defXlsx(badRows('MSXB')), ready: 'section[data-step="3"] #xi-sum' },
+  // DB 카탈로그 C3 — DDL 파일 수집 미리보기(MS-db-catalog-10, 목업 demo=ddl의 실제 경로: 수집 탭 #dc-file에 .sql)
+  'catalog-ddl': {
+    selector: '#dc-file', name: 'QA_MS_CATALOG.sql', mime: 'text/plain',
+    file: async () => Buffer.from('CREATE TABLE QA_MS_CATALOG.QA_DDL_M ( -- 시험기본\n  QA_ID VARCHAR2(10) NOT NULL, -- 시험ID\n  CONSTRAINT QA_DDL_M_PK PRIMARY KEY (QA_ID)\n);\n'),
+    ready: '#dc-prev',
+  },
 } as const;
 
 /** 목업 예시 데이터(T-P2-G6F13) — 처음 쓰는 시험에서 collab · worker를 띄우고 API로 만든 뒤, 작업자 프로세스가 끝날 때 끈다 */
@@ -56,6 +62,8 @@ type State = {
   entry: string[];
   /** 진입 버튼 전에 올릴 시험 파일(states-gen upload) — 목업 데모 예시 버튼 대신 실제 경로(D-091 덧붙임 21) */
   upload?: keyof typeof UPLOADS;
+  /** 진입 단추(entry) 전에 고를 체크 상자 이름 */
+  pick?: string[];
   actions: [permission: string, name: string, denied: 'hidden' | 'disabled', scope?: 'system'][];
   system: string;
   tab?: string;
@@ -317,11 +325,20 @@ export async function verifyState({ accountAuth, baseURL, browser, page, mockDat
     ({ url, values } = fillIds(url, state.ids, await mockData.get()));
   }
   if (state.setup) {
+    // 시드에는 시스템이 없다(D-043) — 영역 준비(state.ids)가 없는 카탈로그 상태도 원천을 만들 시스템(ERP)은 있어야 한다
+    await ensureMockSystems();
+    // 원천 만들기 · 판 저장(CSV 3개 올리기) 준비가 화면으로 돈다 — 그만큼 시간을 늘린다(기본 30초에서 전체 실행 때 넘침)
+    info.setTimeout(info.timeout + 60_000);
     const admin = TEST_ACCOUNTS.find(({ id }) => id === 'tadm')!;
     expect((await accountAuth.login(admin)).status(), '원천 준비 관리자 세션').toBe(200);
     const source = await prepareCatalogSource(page, url, state.setup);
-    await page.context().clearCookies();
     url = `${url}&src=${encodeURIComponent(source)}`;
+    // 판도 관리자가 준비한다(dbcat.collect adminAll) — 수집 권한이 없는 계정(기관 담당자 · 담당 밖 시스템)의 상태도 판이 있게
+    if (state.setup === 'catalog-with-snapshot') {
+      await page.goto(url);
+      await prepareCatalogSnapshot(page);
+    }
+    await page.context().clearCookies();
   }
   let storageState: Awaited<ReturnType<BrowserContext['storageState']>> = { cookies: [], origins: [] };
   if (!state.anonymous) {
@@ -353,11 +370,12 @@ export async function verifyState({ accountAuth, baseURL, browser, page, mockDat
 
       const heading = state.accountHeading ? account.name : state.heading;
       await expect(statePage.getByRole('heading', { name: heading, exact: true })).toBeVisible();
-      if (state.setup === 'catalog-with-snapshot') await prepareCatalogSnapshot(statePage);
       if (state.upload) {
         const u = UPLOADS[state.upload];
-        await statePage.locator(u.selector).setInputFiles({ name: u.name, mimeType: XLSX_MIME, buffer: await u.file() });
+        await statePage.locator(u.selector).setInputFiles({ name: u.name, mimeType: u.mime, buffer: await u.file() });
       }
+      // 진입 전에 고를 칸(체크 상자 — 모델 비교 ‘DB에만 있는 테이블’ 고르기 등)
+      for (const name of state.pick ?? []) await statePage.getByRole('checkbox', { name, exact: true }).check();
       // 진입 버튼은 나타나 누를 수 있을 때까지 기다린다(파일 읽기 뒤 ② 등 — 상태 기반)
       for (const name of state.entry) {
         const b = statePage.getByRole('button', { name, exact: true });

@@ -1,7 +1,7 @@
 import { readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
 import { PERMS } from '../../packages/rules/src/perms';
-import { MOCK, actions, activePhases, generateStates, mergedTasks, mockIds, phaseTasksMerged, renderStateSpec, stateCases } from '../states-gen.mjs';
+import { MOCK, actions, activePhases, generateStates, mergedTasks, mockIds, phaseTasksMerged, renderStateSpec, stateCases, taskGroups } from '../states-gen.mjs';
 import { testDecls } from '../trace-lib.mjs';
 
 const state = {
@@ -162,9 +162,12 @@ describe('목업 상태 시험 생성', () => {
       expect(p2).toContain('"ids":{}');
       expect(p2).toContain('mockData');
       expect(activePhases.has('P3')).toBe(false);
-      // 뒤 단계(P4) 상태는 배정 작업이 병합되기 전 fixme — MS-home은 T-P4-107(TP4107-05), MS-mypage는 T-P4-203 · 204(TP4G6S6-01)로 실행, MS-db-catalog는 아직 fixme
+      // 뒤 단계(P4) 상태는 배정 작업이 병합되기 전 fixme — MS-home은 T-P4-107(TP4107-05), MS-mypage는 T-P4-203 · 204(TP4G6S6-01)로 실행,
+      // MS-db-catalog · MS-import는 P5 묶음 작업이 모두 병합돼 실행(T-P5-G6F2), P6 배정 MS-ops-status는 아직 fixme
       expect(renderStateSpec(row('MS-mypage-1'), ['tmulti'])).toMatch(/^test\("/);
-      expect(renderStateSpec(row('MS-db-catalog-1'), ['tmulti'])).toMatch(/^test\.fixme\(/);
+      expect(renderStateSpec(row('MS-db-catalog-1'), ['tmulti'])).toMatch(/^test\("\[MS-db-catalog-1\]/);
+      expect(renderStateSpec(row('MS-import-1'), ['tmulti'])).toMatch(/^test\("\[MS-import-1\]/);
+      expect(renderStateSpec(row('MS-ops-status-1'), ['tadm'])).toMatch(/^test\.fixme\(/);
       // MS-settings-1 — 제품 결함(G6S6 해시 없는 /settings 기본 탭)이 고쳐져 stateOptions.fixme를 뺐다(T-P5-007) — 이제 실행한다
       expect(renderStateSpec(row('MS-settings-1'), ['tadm'])).toMatch(/^test\("\[MS-settings-1\]/);
       expect(renderStateSpec(row('MS-home-1'), ['tmulti'])).toMatch(/^test\("/);
@@ -188,6 +191,11 @@ describe('목업 상태 시험 생성', () => {
       expect(renderStateSpec(pending, ['tview'])).toMatch(/^test\.fixme\(.*T-P3-999/);
       // 그 단계 작업이 없으면(앞 단계 작업만) 병합으로 보지 않는다
       expect(phaseTasksMerged({ ...row('MS-dictionary-1'), tasks: ['T-P1-16'] })).toBe(false);
+      // 배정표가 묶음 이름('P5:DB 카탈로그')으로 둔 행은 taskGroups로 묶음 작업을 펴서 본다(T-P5-G6F2) — 모르는 묶음(P6)은 작업이 아니라 fixme
+      expect(taskGroups['P5:DB 카탈로그']?.every((t) => mergedTasks.has(t))).toBe(true);
+      expect(phaseTasksMerged({ id: 'x', phase: 'P5', tasks: ['P5:DB 카탈로그', 'T-P1-16'] })).toBe(true);
+      expect(phaseTasksMerged({ id: 'x', phase: 'P5', tasks: ['P5:DB 카탈로그', 'T-P5-999'] })).toBe(false);
+      expect(phaseTasksMerged({ id: 'x', phase: 'P6', tasks: ['P6:운영 상태', 'T-P1-16'] })).toBe(false);
       // F-238 — 두 영역을 준비해 실행(T-P3-054)
       for (const id of ['MS-term-wizard-1', 'MS-term-wizard-2']) expect(renderStateSpec(row(id), ['tmulti']), id).toMatch(/^test\("/);
       // T-P3-107 병합 — 편집용 내려받기 상태도 실행
@@ -257,7 +265,8 @@ describe('목업 상태 시험 생성', () => {
     // P1 9 + P2 23 + 병합된 P3 23(MS-dictionary-1 2 + T-P3-116에서 풀린 14 + T-P3-303 MS-domain-groups 2 + T-P3-304 MS-rules 2 + T-P3-403 MS-datatypes 3) 실행(T-P2-G6F13 · G6F34 · F-970), 나머지 뒤 단계 fixme
     // + T-P3-604 MS-std-common 1 + T-P3-603 MS-term-wizard 2(F-238 — T-P3-054) + T-P4-107 MS-home 3(TP4107-05)
     // + TP4G6S6-01 P4 병합 7(MS-audit-1 · login-3 · mypage-1 ~ 3 · settings-2 · 3) + settings-1(제품 결함 고쳐져 실행 — T-P5-007) 1
-    expect(activeCount).toBe(69);
+    // + T-P5-G6F2 P5 병합 16(MS-db-catalog-1 ~ 14 15 · MS-import-1 1)
+    expect(activeCount).toBe(85);
     expect(decls.filter(({ mods }: { mods: string[] }) => mods.includes('fixme'))).toHaveLength(90 - activeCount);
     for (const row of msRows) {
       for (const account of roles[row.id]) {

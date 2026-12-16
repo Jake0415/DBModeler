@@ -36,7 +36,7 @@ const screens = {
   candidates: ['후보 큐', [['상태는 연결된 결재 문서를 따릅니다'], ['상태는 연결된 결재 문서를 따릅니다']]],
   // 2 ~ 5는 문서 상세 패널 안에서 확인한다(stateOptions.scoped — TPG6B15-07)
   approvals: ['결재함', [['대기함'], [], [], [], []]],
-  'db-catalog': ['DB 카탈로그', [[['button', '추출 SQL 내려받기']], [], [], ['수집 원천 관리'], [], [], ['모델 비교', '확정본'], ['모델 비교', '작업본', '다름만'], [],
+  'db-catalog': ['DB 카탈로그', [[['button', '추출 SQL 내려받기']], [], [], ['수집 원천 관리'], [], [], ['모델 비교', '확정본'], ['모델 비교', '작업본'], [],
     // C3(12-c3-contract §6, T-P5-201 수정 1): 10 DDL 미리보기 · 11 모델로 가져오기 창 · 12 가져오기 숨김 · 13 보관 · 14 보관 권한 없음
     ['미리보기 — 아직 저장하지 않았습니다', 'DDL 파일'], [['heading', '모델로 가져오기'], '대상 업무 영역'],
     ['DB에만 있는 테이블', '모델로 가져오기는 이 시스템 업무 영역의 편집 권한이 있는 사람'], ['삭제한 시스템 보관 · 읽기 전용'], ['삭제한 시스템의 카탈로그 보관은 Admin · 감리만 봅니다']]],
@@ -115,11 +115,23 @@ const auditRow = (cells) => `#ab > tr${Object.entries(cells).map(([head, text]) 
 const NOTIFY_KINDS = ['결재 요청 (내 차례)', '내 신청 결과 (승인·반려·회수)', '참조', '후보 등록·처리 결과', '긴 작업 완료 (엑셀 검증·산출물)', '표준 재검토 가능 · 공동 편집 충돌'];
 const stateOptions = {
   'MS-db-catalog-1': { setup: 'catalog-with-snapshot', history: ['button', '테이블 보기'] },
-  'MS-db-catalog-2': { tab: '수집 이력' },
-  'MS-db-catalog-3': { tab: '테이블 · 컬럼' },
-  'MS-db-catalog-5': { tab: '수집' },
+  // T-P5-G6F2: 시드에는 원천 · 판이 없다 — 목업처럼 판이 있는 상태는 관리자가 원천 · 판을 준비한다(catalog-setup)
+  'MS-db-catalog-2': { setup: 'catalog-with-snapshot', tab: '수집 이력' },
+  'MS-db-catalog-3': { setup: 'catalog-with-snapshot', tab: '테이블 · 컬럼' },
+  'MS-db-catalog-5': { setup: 'catalog-without-snapshot', tab: '수집' },
   'MS-db-catalog-6': { setup: 'catalog-without-snapshot', history: '아직 수집한 판이 없습니다' },
-  'MS-db-catalog-9': { tab: '표준 준수' },
+  'MS-db-catalog-7': { setup: 'catalog-with-snapshot' },
+  // ‘다름만’은 목업 상태 이름(app.js 상태 목록) — 화면에서는 구분 필터의 [다름] 칩이 눌림(목업 db-catalog.html 212줄 MK.diff ‘다름’ · mf=diff)
+  'MS-db-catalog-8': { setup: 'catalog-with-snapshot', pressed: [['구분 필터', '다름']] },
+  'MS-db-catalog-9': { setup: 'catalog-with-snapshot', tab: '표준 준수' },
+  // C3 — 목업 demo=ddl(예시 DDL 채우기는 목업 데모, BH-db-catalog-057 제외)의 실제 경로: 원천에 .sql을 올려 미리보기
+  'MS-db-catalog-10': { setup: 'catalog-without-snapshot' },
+  // C3 — 목업 imp=RQMS.CD_M(주소로 창 열기)의 실제 경로: 판의 ‘DB에만 있는 테이블’에서 고르고 [모델로 가져오기]
+  'MS-db-catalog-11': { setup: 'catalog-with-snapshot', pick: ['QA_TABLE 고르기'] },
+  'MS-db-catalog-12': { setup: 'catalog-with-snapshot' },
+  // 보관 화면 제목(목업 db-catalog.html 89줄 ‘DB 카탈로그 보관’)
+  'MS-db-catalog-13': { heading: 'DB 카탈로그 보관' },
+  'MS-db-catalog-14': { heading: 'DB 카탈로그 보관' },
   // F-238 — 두 상태는 화면 경로의 영역 이름으로 가른다(준비한 두 영역 · 담당 ERP)
   'MS-term-wizard-1': { scoped: [['#crumb-area', [MOCK.rq]]] },
   'MS-term-wizard-2': { scoped: [['#crumb-area', [MOCK.hr]]] },
@@ -250,14 +262,17 @@ const entry = {
   // D-091 덧붙임 21: 목업 [오류가 있는 예시]는 데모 전용(BH-import-excel-013 exempt) — 실제 경로로 막는 오류가 있는 파일을 올린 뒤(upload) [다음]
   'MS-import-excel-2': ['다음: 검사 · 미리보기'],
   'MS-db-catalog-4': ['원천 관리'],
+  'MS-db-catalog-11': ['모델로 가져오기 (1)'],
 };
 
 // 진입 전에 올릴 시험 파일(e2e/states/state-check.ts UPLOADS) — 막는 오류가 있는 정의서(e2e/fixtures/model-def-data.ts badRows)
-const upload = { 'MS-import-excel-2': 'bad-def' };
+const upload = { 'MS-import-excel-2': 'bad-def', 'MS-db-catalog-10': 'catalog-ddl' };
 
 // 목업 RQMS 상태를 ERP로 바꿔 여는 행(모델 · 표준 맞추기는 mockIds가 준비한 같은 이름 영역을 연다 — TPG6B15-08)
 const erpEquivalent = new Set([
   'MS-db-catalog-1', 'MS-db-catalog-2', 'MS-db-catalog-3', 'MS-db-catalog-7', 'MS-db-catalog-8', 'MS-db-catalog-9',
+  // C3 수집 · 가져오기 상태 — 목업 RQMS는 시험 겸임(tmulti)의 담당 밖이라 수집 · 가져오기가 흐려진다 → 담당 ERP에서(T-P5-G6F2)
+  'MS-db-catalog-10', 'MS-db-catalog-11',
 ]);
 
 function appUrl(mockUrl, account, equivalent, ids) {
@@ -306,10 +321,21 @@ export const mergedTasks = new Set([
   'T-P4-107',
   // P4 — 감사 로그 · 로그인 SSO · 마이페이지 · 설정(TP4G6S6-01: a5dd62ac에서 손으로 푼 fixme를 생성기에 반영 — 모두 main 병합)
   'T-P4-103', 'T-P4-104', 'T-P4-105', 'T-P4-203', 'T-P4-204', 'T-P4-206', 'T-P4-304',
+  // P5 — DB 카탈로그 C1 ~ C3 · DDL 가져오기(T-P5-G6F2: G6 1회차 — 모두 main 병합)
+  'T-P5-101', 'T-P5-102', 'T-P5-104',
+  'T-P5-202', 'T-P5-203', 'T-P5-204', 'T-P5-205', 'T-P5-206', 'T-P5-208', 'T-P5-209', 'T-P5-210',
 ]);
+/**
+ * 배정표(docs/impl/trace/assign.json)가 아직 묶음 이름('P5:묶음')으로 둔 화면 → 그 묶음을 이룬 작업(단계 작업 목록 p5-task-list.md).
+ * 조정자가 assign.json의 묶음 이름을 작업 ID로 바꾸면 이 표는 필요 없다. 여기 없는 묶음(예: P6)은 작업으로 보지 않아 fixme 그대로.
+ */
+export const taskGroups = {
+  'P5:DB 카탈로그': ['T-P5-202', 'T-P5-203', 'T-P5-204', 'T-P5-205', 'T-P5-206', 'T-P5-208', 'T-P5-209', 'T-P5-210'],
+  'P5:DDL 가져오기': ['T-P5-101', 'T-P5-102', 'T-P5-104'],
+};
 /** 상태 행의 배정 단계 작업이 하나 이상 있고 모두 병합됐는가(앞 단계 작업 — 예: T-P1-16 — 은 이미 끝난 단계라 보지 않는다) */
 export function phaseTasksMerged(row) {
-  const own = row.tasks.filter((t) => t.startsWith(`T-${row.phase}-`));
+  const own = row.tasks.flatMap((t) => taskGroups[t] ?? [t]).filter((t) => t.startsWith(`T-${row.phase}-`));
   return own.length > 0 && own.every((t) => mergedTasks.has(t));
 }
 
@@ -331,17 +357,19 @@ export function stateCases(row, accounts, baseline) {
     ?? (url.searchParams.get('area') === 'e_hr' || url.searchParams.get('area') === 'risk' ? 'ERP' : 'RQMS'));
   const checks = states[ordinal - 1];
   if (!checks) throw new Error(`상태 확인 요소 미등록: ${row.id}`);
-  const { tab, setup, history, links, loginReturn, query, scoped, pressed, absent, blocked, currentStep, rows } = options;
+  const { tab, setup, history, links, loginReturn, query, scoped, pressed, absent, blocked, currentStep, rows, pick } = options;
   const catalogTab = url.searchParams.get('tab') ?? 'collect';
   // 수집 버튼은 수집 탭 안에 있고, 원천 관리는 탭 바깥에 있다.
-  const screenActions = (actions[screen] ?? []).filter(([perm]) => perm !== 'dbcat.collect' || catalogTab === 'collect');
+  // 보관 화면(?archive=1 — C3 §4)은 수집 탭이 없는 읽기 전용(목업 76줄 ‘수집 이력 · 테이블 · 컬럼 탭만’)
+  const archive = url.searchParams.has('archive');
+  const screenActions = (actions[screen] ?? []).filter(([perm]) => perm !== 'dbcat.collect' || (catalogTab === 'collect' && !archive));
 
   return [...accounts].sort().map((account) => ({
     account, anonymous, url: withQuery(appUrl(row.url, account, equivalent, ids), query), baseline,
     heading: options.heading ?? heading, accountHeading: screen === 'mypage', checks, error: screen === 'error' || forbidden, forbidden,
     login: screen === 'login', entry: entry[row.id] ?? [], upload: upload[row.id], actions: screenActions, system,
     tab, panel: tab && catalogPanels[tab], setup, history, links, loginReturn,
-    ids, scoped, pressed, absent, blocked, currentStep, rows,
+    ids, scoped, pressed, absent, blocked, currentStep, rows, pick,
   }));
 }
 

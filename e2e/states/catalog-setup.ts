@@ -10,13 +10,20 @@ export async function prepareCatalogSource(admin: Page, url: string, setup: Cata
   const sourceName = `${environment} · ${schema}`;
   await admin.goto(url);
   const source = admin.getByRole('combobox', { name: '수집 원천' });
+  // 원천 목록이 온 뒤에 판단한다 — 목록 전에는 선택 칸에 항목이 없다(원천이 하나도 없으면 ‘원천 없음’ 한 줄)
+  await expect(source.getByRole('option').first()).toBeAttached();
   if (!(await source.getByRole('option', { name: sourceName, exact: true }).count())) {
     await admin.getByRole('button', { name: '원천 관리', exact: true }).click();
-    const newSource = admin.getByRole('button', { name: '새 원천', exact: true });
+    const panel = admin.getByRole('complementary', { name: '상세' });
+    // 고른 원천이 있으면 패널이 ‘고치기’로 열린다 — [새 원천]으로 바꾼다
+    await expect(panel.getByRole('heading', { name: /^(새 원천|고치기 — )/ })).toBeVisible();
+    const newSource = panel.getByRole('button', { name: '새 원천', exact: true });
     if (await newSource.isVisible()) await newSource.click();
+    await expect(panel.getByRole('heading', { name: '새 원천', exact: true })).toBeVisible();
     await admin.getByLabel('환경', { exact: true }).selectOption({ label: environment });
     await admin.getByLabel(/^대상 스키마/).fill(schema);
-    await admin.getByRole('button', { name: '원천 만들기', exact: true }).click();
+    // 원천이 없으면 수집 탭 빈 상태에도 [원천 만들기](#dc-srcnew — 패널 열기)가 있다 — 저장은 원천 관리 패널(상세)의 단추
+    await admin.getByRole('complementary', { name: '상세' }).getByRole('button', { name: '원천 만들기', exact: true }).click();
   }
   const option = source.getByRole('option', { name: sourceName, exact: true });
   await expect(option).toHaveCount(1);

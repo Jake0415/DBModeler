@@ -323,7 +323,8 @@ test.describe('S-10 결재 위임 → 대리 승인 · 이력(town → town2)', 
 
   test('[S-10][R-08] ⑦ 거부: 재위임 — 대리인 town2가 다시 tda2에게 위임해도 tda2는 town 차례 문서를 처리할 수 없다', async ({ browser, baseURL }) => {
     // tda2에게 기관 담당자 역할(높은 역할 → town 확인) — town2의 대리인 후보가 되게
-    const u = await setUser(baseURL!, 'tda2', { roles: ['da', 'owner'], systems: ['RQMS'] });
+    // DA + 기관 담당자 = 위험한 겸임(rules riskyCombo) — 사유 필수(F-1496 · iam-users 조각 RiskyWhy)
+    const u = await setUser(baseURL!, 'tda2', { roles: ['da', 'owner'], systems: ['RQMS'], riskyWhy: 'S-10 재위임 거부 시험 — 대리인 후보' });
     expect(u.roles.sort()).toEqual(['da', 'owner']);
     const t2 = await api(baseURL!, 'town2');
     const set = await ok<{ current: Deleg | null }>(await t2.put('/api/v1/me/delegation', { headers: actor('town2'), data: { to: 'tda2', from: kst(), until: kst(2) } }), 'town2 → tda2 위임');

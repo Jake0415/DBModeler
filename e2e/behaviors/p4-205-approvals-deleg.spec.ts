@@ -345,7 +345,7 @@ test.describe('결재함 대리 · 감리(T-P4-205)', () => {
     // 대리인 town2가 1단계를 승인하고(DA) 사전을 신청하려면(모델러) 역할을 겸해야 한다 — tadm이 사용자 API로 더하고 기관 담당자 town이 확인(높은 역할 DA = 관리 변경 확인).
     const adm = await api(baseURL!, 'tadm');
     const saved = await ok<{ adminRequest: { id: string } | null }>(
-      await adm.patch('/api/v1/users/town2', { headers: { 'Idempotency-Key': randomUUID() }, data: { roles: ['owner', 'da', 'modeler'] } }),
+      await adm.patch('/api/v1/users/town2', { headers: { 'Idempotency-Key': randomUUID() }, data: { roles: ['owner', 'da', 'modeler'], riskyWhy: 'BH-approvals-033 위임 시험 — 대리인 겸임' } }),
       'town2 역할 더하기',
     );
     const town = await api(baseURL!, 'town');

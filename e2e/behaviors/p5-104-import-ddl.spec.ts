@@ -664,14 +664,33 @@ test.describe('DDL 가져오기 — 가져오기 · 완료 · 이력 · 취소',
     await p.context().close();
   });
 
-  // BH-import-021의 나머지(분류 _M 기본 · _D 내역 · 그 밖 코드 계열, 3열 격자 배치, 표준 상태 표준 · 조합 가능 · 미등록)는 서버가 가져올 때 저장하지 않는다
-  // (packages/model-doc import-build.ts addEntity — cls · 보기(views) 위치 · 속성 s 없음, 분류는 화면 entityCls가 이름으로 계산). 서버 작업본으로 단언할 수 없어 보류 — 조정자 보고(F 후속)
-  test.fixme('[BH-import-021] 가져온 모델의 분류(cls) · 3열 격자 배치 · 표준 상태(s)가 서버 작업본에 저장된다', async () => {
+  // BH-import-021의 나머지(분류 _M 기본 · _D 내역 · 그 밖 코드 계열, 3열 격자 배치, 표준 상태 표준 · 조합 가능 · 미등록) — D-177: 서버 작업본 저장이 아니라
+  // 가져온 뒤 모델 화면에 보이는 값으로 단언한다(목업 import.html 143 stdOf · 155 cls · 290 E.push — 노드 머리 분류 글자(model.html nodeHTML .cls) · 속성 상태 점 · 배치).
+  // 영역 = 위 [BH-import-019] 시험이 화면으로 가져온 IMP019(PRJ_M · RQRM_D · TMP_LOG 3개).
+  test('[BH-import-021] 가져온 모델을 모델 화면에서 — 분류 _M 기본(M) · _D 내역(A) · 그 밖 코드 계열(K), 3열 격자 배치, 속성마다 표준 상태(표준 · 조합 가능 · 미등록)', async ({ browser }) => {
     const a = (await areasOf(mod!)).find((x) => x.name === `IMP019 ${RUN}`)!;
+    expect(a, 'IMP019 영역(BH-import-019 시험이 만듦)').toBeTruthy();
     const m = await modelNow(mod!, a.id, 1, pre());
-    expect(m.entities.every((e) => !!e.cls)).toBe(true);
-    expect(m.views[0]?.pos.length).toBe(m.entities.length);
-    expect(m.entities.flatMap((e) => e.attrs).every((x) => !!x.s)).toBe(true);
+    const ent = (suffix: string) => m.entities.find((e) => e.phys.endsWith(suffix))!;
+    const p = await openAs(browser, BASEURL, 'tmod');
+    await p.goto(`/model?area=${encodeURIComponent(a.id)}`);
+    const node = (suffix: string) => p.locator(`.node[data-id="${ent(suffix).id}"]`);
+    await expect(node('PRJ_M')).toBeVisible({ timeout: 30_000 });
+    // 분류 — 노드 머리 글자(_M → 기본 M · _D → 내역 A · 그 밖 → 코드 계열 K)
+    await expect(node('PRJ_M').locator('.nh .cls'), 'PRJ_M = 기본(M)').toHaveText('M');
+    await expect(node('RQRM_D').locator('.nh .cls'), 'RQRM_D = 내역(A)').toHaveText('A');
+    await expect(node('TMP_LOG').locator('.nh .cls'), 'TMP_LOG = 코드 계열(K)').toHaveText('K');
+    // 3열 격자 — 3개 테이블은 한 줄 3열(같은 높이 · 서로 다른 열, 겹치지 않음)
+    const boxes = await Promise.all(['PRJ_M', 'RQRM_D', 'TMP_LOG'].map(async (s) => (await node(s).boundingBox())!));
+    expect(new Set(boxes.map((b) => Math.round(b.y))).size, '3개 = 한 줄').toBe(1);
+    expect(new Set(boxes.map((b) => Math.round(b.x))).size, '3개 = 서로 다른 3열').toBe(3);
+    // 표준 상태 — 속성마다 상태 점(표준 s-ok · 조합 가능 s-comb · 미등록 s-unreg)
+    for (const s of ['PRJ_M', 'RQRM_D', 'TMP_LOG']) {
+      for (const at of ent(s).attrs) {
+        await expect(node(s).locator(`.ar[data-a="${at.id}"] .dot-i`), `${s}.${at.phys} 표준 상태 점`).toHaveClass(/\bs-(ok|comb|unreg)\b/);
+      }
+    }
+    await p.context().close();
   });
 
   test('[BH-import-020][BH-import-025][BH-import-027][BH-import-024] 기존 영역에 추가 — 이미 있는 테이블은 ‘건너뜀 — 이미 있음’ 띠 · 다시 눌러 추가, [가져오기 취소] 뒤 같은 DDL은 ‘되살림 — 지운 테이블’(기본 되살림 · 새로 추가는 DROP/CREATE 주의)', async ({ browser }) => {
