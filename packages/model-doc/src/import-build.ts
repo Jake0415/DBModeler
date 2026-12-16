@@ -168,7 +168,8 @@ export function buildImport(doc: Y.Doc, input: ImportInput): BuiltImport {
         attrsOf(doc, id)!.forEach((a, aid) => { if (isLive(a)) attrs.set(importLowName(String(a.get('phys') ?? '')), aid); });
         created.push(id, ...attrs.values());
         placed.set(importLowName(t.phys), { id, attrs, t });
-        if (!viewPos(doc, 'all')?.has(id)) fresh.push(id); // 지운 항목 = 남은 위치 · 확정본 = 확정본 위치(TP5G6F6-01)
+        // 지운 항목 = 남은 위치 · 확정본 = 확정본 위치(TP5G6F6-01) — 보기별로 빈 보기만 placeByDepth가 채운다(TP5G6F6-RR1-01)
+        if (!viewPos(doc, 'all')?.has(id) || !viewPos(doc, 'phys')?.has(id)) fresh.push(id);
         revived += 1;
         continue;
       }
@@ -260,7 +261,7 @@ function reservedPos(doc: Y.Doc, viewId: 'all' | 'phys'): Y.Map<{ x: number; y: 
 
 /**
  * FK 깊이별 배치(목업 import.html 305 ~ 307줄): 깊이 = 살아 있는 관계(자기 참조 빼고)의 부모 쪽으로 가장 긴 사슬 길이(고리는 0에서 끊는다).
- * 맨 아래 = fresh 밖의 살아 있는 엔터티 가운데 전체 보기 위치가 있는 것의 y + h 최댓값. fresh의 전체 · 물리 보기 위치만 쓴다.
+ * 맨 아래 = 살아 있는 엔터티 가운데 전체 보기 위치가 있는 것의 y + h 최댓값. fresh의 전체 · 물리 보기 위치 중 빈 보기만 쓴다(TP5G6F6-RR1-01).
  */
 function placeByDepth(doc: Y.Doc, fresh: readonly string[]): void {
   const L = IMPORT_DEPTH_LAYOUT;
@@ -300,23 +301,25 @@ function placeByDepth(doc: Y.Doc, fresh: readonly string[]): void {
     }
     return out;
   };
-  const freshSet = new Set(fresh);
+  // 맨 아래 — 전체 보기 위치가 이미 있는 살아 있는 엔터티(물리 보기만 비어 fresh에 든 되살린 것 포함 — 그 전체 위치는 그대로 남는다)
   const all = viewPos(doc, 'all');
   let top = 0;
   entitiesMap(doc).forEach((e, id) => {
     const p = all?.get(id);
-    if (!freshSet.has(id) && live(e) && p && typeof p.y === 'number') top = Math.max(top, p.y + L.h);
+    if (live(e) && p && typeof p.y === 'number') top = Math.max(top, p.y + L.h);
   });
   const y0 = top ? top + L.gap : L.y0;
   const allPos = reservedPos(doc, 'all'), physPos = reservedPos(doc, 'phys');
-  const cnt = new Map<number, number>();
+  /** 보기별 깊이 L의 k 세기 — 빈 보기만 채우므로(TP5G6F6-RR1-01) 보기마다 따로 센다 */
+  const cntAll = new Map<number, number>(), cntPhys = new Map<number, number>();
+  const nextK = (cnt: Map<number, number>, d: number): number => { const k = (cnt.get(d) ?? 0) + 1; cnt.set(d, k); return k; };
   for (const id of fresh) {
+    const needAll = !allPos.has(id), needPhys = !physPos.has(id);
+    if (!needAll && !needPhys) continue;
     const d = depth(id);
-    const k = (cnt.get(d) ?? 0) + 1;
-    cnt.set(d, k);
     const y = y0 + d * L.dy;
-    allPos.set(id, { x: L.x0 + (k - 1) * L.dx, y });
-    physPos.set(id, { x: L.x0 + (k - 1) * L.pdx, y });
+    if (needAll) allPos.set(id, { x: L.x0 + (nextK(cntAll, d) - 1) * L.dx, y });
+    if (needPhys) physPos.set(id, { x: L.x0 + (nextK(cntPhys, d) - 1) * L.pdx, y });
   }
 }
 
