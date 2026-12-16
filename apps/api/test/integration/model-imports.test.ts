@@ -13,7 +13,8 @@ import { addEntity, createDoc, liveItems, SCHEMA_VER } from '@neodb/model-doc';
 import { seedCatalogDefaults } from '../../../../packages/db/src/catalog-seed.js';
 import { runReadModelDef } from '../../../worker/src/intake/read-model-def.js';
 import { uploadLimits } from '../../src/model-imports/upload.service.js';
-import { loadStdEst } from '../../src/model-imports/std-est.js';
+import { loadImportStd, loadStdEst } from '../../src/model-imports/std-est.js';
+import { loadStdMark } from '../../src/model-imports/ddl-upload.service.js';
 import { PW, addUser, appUrl, interleave, startApi, type Reply, type TestApi } from './api.js';
 import { startMigratedPg, type TestPg } from './pg.js';
 
@@ -804,6 +805,25 @@ describe('통합: 엑셀 정의서 가져오기 BE(T-P2-302)', () => {
     const r = await loadStdEst(pg.db as never, { id: me!.id } as never, draft, plan);
     expect([r.cols, r.term]).toEqual([N, 1]);
   }, 120_000);
+  it('[BH-import-021][TP5G6F6-02] 가져온 속성의 표준 상태 = 기관 공통 + 대상 시스템 전용 사전만(사전 목업 dictionary.html 241줄 범위) — 다른 시스템 전용 용어 · 단어로 ok · comb가 되지 않는다. DDL 리버스 점검도 같은 로더', async () => {
+    const W = schema.words, T = schema.terms, DM = schema.domains;
+    await pg.owner.db.insert(DM).values({ id: 'D-F6', src: 'org', name: '수량N10', chosung: '', dataType: 'N', length: 10 } as never).onConflictDoNothing();
+    await pg.owner.db.insert(W).values({ id: 'W-F6A', src: 'org', name: '빙과', abbr: 'ICE', chosung: '', scope: 'system', targetSystem: 'HR' } as never).onConflictDoNothing();
+    await pg.owner.db.insert(W).values({ id: 'W-F6B', src: 'org', name: '수량', abbr: 'QTY', chosung: '' } as never).onConflictDoNothing();
+    await pg.owner.db.insert(W).values({ id: 'W-F6C', src: 'org', name: '창고', abbr: 'WH', chosung: '' } as never).onConflictDoNothing();
+    await pg.owner.db.insert(T).values({ id: 'T-F6A', src: 'org', name: '빙과수량', abbr: 'ICE_QTY', chosung: '', domainId: 'D-F6', scope: 'system', targetSystem: 'HR' } as never).onConflictDoNothing();
+    await pg.owner.db.insert(T).values({ id: 'T-F6B', src: 'org', name: '창고수량', abbr: 'WH_QTY', chosung: '', domainId: 'D-F6' } as never).onConflictDoNothing();
+    const names = ['빙과수량', '창고수량', '수량창고'];
+    const draft = { tables: [{ phys: 'F6_M', columns: names.map((logical) => ({ logical })) }] } as never;
+    const plan = { tables: [{ phys: 'F6_M', action: 'add' }], summary: { blocking: 0 } } as never;
+    // ERP: HR 전용 용어 · 단어는 없는 것 — 빙과수량 = 미등록(빙과 모름) · 공통 용어 창고수량 = ok · 공통 단어로 나뉨 = comb
+    expect(await loadImportStd(pg.db as never, draft, plan, 'ERP')).toEqual({ 빙과수량: 'unreg', 창고수량: 'ok', 수량창고: 'comb' });
+    // HR: 그 시스템 전용이므로 ok
+    expect(await loadImportStd(pg.db as never, draft, plan, 'HR')).toEqual({ 빙과수량: 'ok', 창고수량: 'ok', 수량창고: 'comb' });
+    // DDL 리버스 점검 로더(같은 함수)
+    const mark = await loadStdMark(pg.db as never, names, 'ERP');
+    expect(names.map(mark)).toEqual(['unreg', 'ok', 'comb']);
+  });
   it('[BH-import-excel-056][F-740] 다른 영역 참조 — 부모가 확정본에 있어야 참조로 가져온다(목업 import-excel 371 ~ 372 Z-06): 작업본에만 있으면 asReference를 저장해도 take false · 확정되면 다시 계획해 take(만들 관계 +1) · 빼면 해제', async () => {
     const par = await createArea('G19 부모 영역');
     await seedDoc(par, [{ phys: 'G19P_DEPT_M', name: '부모부서', cols: [['DEPT_CD', true]] }]);

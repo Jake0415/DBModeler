@@ -43,8 +43,9 @@ function build() {
   Y.applyUpdate(doc, r.update);
   return { live: liveItems(doc), built: r.built };
 }
-const F417 = new Set(['defaultValue', 'fkCand', 'xDiff']);
-const strip = (v: unknown): unknown => (Array.isArray(v) ? v.map(strip) : v && typeof v === 'object' ? Object.fromEntries(Object.entries(v).filter(([k]) => !F417.has(k)).map(([k, x]) => [k, strip(x)])) : v);
+// 옮긴 뒤 새로 생긴 칸은 빼고 비교한다 — F-417(기본값 · FK 후보 · xDiff), T-P5-G6F6(분류 cls · 전체 · 물리 보기 배치 — 아래 시험이 따로 단언)
+const F417 = new Set(['defaultValue', 'fkCand', 'xDiff', 'cls']);
+const strip = (v: unknown): unknown => (Array.isArray(v) ? v.map(strip) : v && typeof v === 'object' ? Object.fromEntries(Object.entries(v).filter(([k]) => !F417.has(k)).map(([k, x]) => [k, k === 'views' ? [] : strip(x)])) : v);
 
 afterEach(() => { vi.restoreAllMocks(); });
 
@@ -64,5 +65,24 @@ describe('새 영역 빌더 — 공용 빌더로 옮긴 뒤 같은 결과(T-P2-4
     expect(emp.xDiff).toEqual({ n: ['직원'], d: [] });
     expect(emp.attrs.find((a) => a.phys === 'DEPT_CD')!.fkCand).toEqual({ table: 'DEPT_M', column: 'DEPT_CD' });
     expect(live.entities.find((e) => e.phys === 'DEPT_M')!.attrs.find((a) => a.phys === 'DEPT_NM')!.defaultValue).toBe("'미정'");
+  });
+
+  it('[BH-import-021] 새 영역에 분류(_M → M) · FK 깊이별 배치(목업 import.html 305 ~ 307줄 — 자기 참조 빼고, 다른 영역 부모 참조 사본은 깊이 0) · 표준 상태(std)', () => {
+    let n = 0;
+    vi.spyOn(globalThis.crypto, 'randomUUID').mockImplementation(() => `00000000-0000-4000-8000-${String(++n).padStart(12, '0')}` as `${string}-${string}-${string}-${string}-${string}`);
+    const r = buildNewAreaDoc({ systemCode: 'ERP', areaId: '11111111-1111-4111-8111-111111111111', ver: 1, batchId: 'b1', draft, plan, otherEntities: others, std: { 부서코드: 'ok', 사원번호: 'comb' } });
+    const doc = new Y.Doc();
+    Y.applyUpdate(doc, r.before);
+    Y.applyUpdate(doc, r.update);
+    const live = liveItems(doc);
+    const id = (phys: string) => live.entities.find((e) => e.phys === phys)!.id;
+    expect(live.entities.filter((e) => !e.ref).map((e) => [e.phys, e.cls])).toEqual(expect.arrayContaining([['DEPT_M', 'M'], ['EMP_M', 'M']]));
+    const pos = (v: string, phys: string) => live.views.find((x) => x.id === v)!.pos.find((p) => p.entity === id(phys));
+    expect([pos('all', 'DEPT_M'), pos('all', 'EXT_M'), pos('all', 'EMP_M')]).toEqual([
+      { entity: id('DEPT_M'), x: 60, y: 60 }, { entity: id('EXT_M'), x: 440, y: 60 }, { entity: id('EMP_M'), x: 60, y: 360 },
+    ]);
+    expect(pos('phys', 'EXT_M')).toEqual({ entity: id('EXT_M'), x: 460, y: 60 });
+    const s = (phys: string, col: string) => live.entities.find((e) => e.phys === phys)!.attrs.find((a) => a.phys === col)!.s;
+    expect([s('DEPT_M', 'DEPT_CD'), s('EMP_M', 'DEPT_CD'), s('EMP_M', 'EMP_NO')]).toEqual(['ok', 'ok', 'comb']);
   });
 });

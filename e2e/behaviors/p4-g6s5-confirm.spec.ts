@@ -71,7 +71,8 @@ test('[N-02] Admin + 기관 담당자 겸임이 바꾼 역할은 자기가 확�
   const adm = await api(baseURL!, 'tadm');
   const own = await api(baseURL!, 'town');
   // 준비: town2를 Admin + 기관 담당자 겸임(담당 전체 — 새 시스템의 최종 승인자도 되어 결재 공백의 원인이 DA 하나뿐이게)으로(높은 역할 — town 확인)
-  const g = await patchUser(adm, 'town2', { roles: ['owner', 'admin'], systems: ['전체'] });
+  // Admin + 기관 담당자 = 위험한 겸임(rules riskyCombo) — 사유 필수(F-1496 · iam-users 조각 RiskyWhy)
+  const g = await patchUser(adm, 'town2', { roles: ['owner', 'admin'], systems: ['전체'], riskyWhy: 'N-02 결재 공백 시험 — 겸임 확인자' });
   expect(g.adminRequest, 'Admin 부여는 기관 담당자 확인').not.toBeNull();
   const c0 = await confirm(own, g.adminRequest!.id);
   expect(c0.status(), await c0.text()).toBe(200);

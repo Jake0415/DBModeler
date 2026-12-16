@@ -4,10 +4,20 @@
 // 계획의 add 테이블 · revive 테이블 · new + take 관계만 쓴다. 살아 있는 기존 엔터티는 바꾸지 않는다(‘추가만’ — 목업 import-excel build M-4).
 import * as Y from 'yjs';
 import { attrCodeIdOf, attrSecurityFrom } from '@neodb/domain';
-import { addEntity, addRelation, attrsOf, entitiesMap, makeAttr, relationsMap, xDiffValue, type YMap } from './doc.js';
+import { addEntity, addRelation, addView, attrsOf, entitiesMap, makeAttr, relationsMap, viewsMap, xDiffValue, type YMap } from './doc.js';
 import { reviveEntity } from './deletion.js';
+import { RESERVED_VIEWS } from './edits.js';
 import { isLive } from './snapshot.js';
-import { newId as defaultNewId, type AttrInput, type DelMark, type FkCand, type RelKind } from './schema.js';
+import { isDocStdStatus, newId as defaultNewId, type AttrInput, type DelMark, type DocStdStatus, type FkCand, type RelKind } from './schema.js';
+
+/** 가져온 엔터티 분류 — 물리명 끝 _M → 기본(M) · _D → 내역(A) · _R → 관계(R) · 그 밖 → 코드 계열(K)(목업 import.html 155줄 · import-excel.html cls) */
+export const importCls = (phys: string): 'M' | 'A' | 'R' | 'K' => (/_M$/.test(phys) ? 'M' : /_D$/.test(phys) ? 'A' : /_R$/.test(phys) ? 'R' : 'K');
+
+/**
+ * 가져온 엔터티 배치 — FK 깊이별 줄(목업 import.html 305 ~ 307줄 · import-excel.html 같은 줄). 깊이 L의 k번째(1부터):
+ * 전체 보기 x = x0 + (k−1)·dx, y = (기존 맨 아래 + gap, 없으면 y0) + L·dy · 물리 보기 x = x0 + (k−1)·pdx, 같은 y. 기존 맨 아래 = 위치 있는 기존 엔터티 y + h의 최댓값
+ */
+export const IMPORT_DEPTH_LAYOUT = { x0: 60, y0: 60, dx: 380, dy: 300, pdx: 400, h: 260, gap: 40 } as const;
 
 /** 이름 비교 정규형 — NFC · 앞뒤 공백 빼기 · 소문자(@neodb/rules lowName과 같은 정의 — collab 시험이 대조한다) */
 export const importLowName = (s: string): string => s.normalize('NFC').trim().toLowerCase();
@@ -35,6 +45,12 @@ export interface ImportSourceEntity {
   id: string; phys: string; name: string; desc: string;
   /** sec · codeId(T-P3-802) — 확정본에서 되살릴 때 같은 id 속성에 옮긴다(호출자가 본문 값을 그대로 넘기고 여기서 domain 파서로 읽는다) */
   attrs: ReadonlyArray<{ id: string; phys: string; name: string; type: string | null; len: number | null; scale: number | null; pk: boolean; nn: boolean; desc: string; sec?: unknown; codeId?: unknown }>;
+  /**
+   * 확정본 엔터티의 분류 · 전체(all) · 물리(phys) 보기 위치(TP5G6F6-01 — 목업 import.html 276줄 확정본 복사). 확정본에서 되살릴 때만 쓴다:
+   * 분류가 비었으면 물리명 접미사(importCls), 전체 보기 위치가 없으면 FK 깊이별 배치(목업 289줄 x == null)
+   */
+  cls?: string | null;
+  pos?: { all?: { x: number; y: number } | null; phys?: { x: number; y: number } | null } | null;
 }
 
 export interface ImportInput {
@@ -51,6 +67,13 @@ export interface ImportInput {
   at?: string;
   /** id 발급기(시험이 정해진 id를 넣는다) */
   newId?: () => string;
+  /**
+   * 표준 상태 판정(논리명 → s — 목업 import.html 253줄 attrOf s: stdOf). 호출자(api)가 서버 판정 규칙으로 만든다. 판정이 없는 논리명은 s 칸을 쓰지 않는다.
+   * 모르는 값이 있으면 쓰기 전에 던진다(문서 그대로)
+   */
+  std?: Readonly<Record<string, DocStdStatus>>;
+  /** FK 깊이별 배치(IMPORT_DEPTH_LAYOUT)를 전체 · 물리 보기에 쓴다 — 기본 true. DB 카탈로그 가져오기는 가져온 테이블 보기 격자를 따로 쓰므로 false */
+  place?: boolean;
 }
 
 /** 재검토 항목(§13.1 316줄) — 계획을 만든 뒤 대상이 바뀌어 그대로 적용할 수 없는 것. batch-protocol BatchReviewItem과 같은 모양 */
@@ -71,10 +94,11 @@ const getOf = <T>(m: Readonly<Record<string, T>> | ReadonlyMap<string, T> | unde
   m === undefined ? undefined : m instanceof Map ? m.get(k) : Object.prototype.hasOwnProperty.call(m, k) ? (m as Readonly<Record<string, T>>)[k] : undefined; // TP3012-07 — 자체 키만(F-561)
 
 /** 초안 컬럼 → 속성 입력(F-417 — 기본값 · FK 후보 포함) */
-function attrInput(c: ImportColumn, id: string, imp: string, ord: number): AttrInput {
+function attrInput(c: ImportColumn, id: string, imp: string, ord: number, std?: ImportInput['std']): AttrInput {
+  const s = getOf(std, c.logical);
   return {
     id, name: c.logical, phys: c.phys, type: c.t || null, len: numOrNull(c.len), scale: numOrNull(c.scale), pk: c.pk, nn: c.required || c.pk,
-    desc: c.desc ?? '', imp, ord, defaultValue: c.defaultValue ?? null, fkCand: c.fkCand ?? null,
+    desc: c.desc ?? '', imp, ord, defaultValue: c.defaultValue ?? null, fkCand: c.fkCand ?? null, ...(s !== undefined ? { s } : {}),
   };
 }
 const xDiffOf = (t: ImportTable) => xDiffValue({ n: (t.logicalAlts ?? []).map((a) => a.value), d: (t.descAlts ?? []).map((a) => a.value) });
@@ -85,6 +109,7 @@ const xDiffOf = (t: ImportTable) => xDiffValue({ n: (t.logicalAlts ?? []).map((a
  */
 export function buildImport(doc: Y.Doc, input: ImportInput): BuiltImport {
   const nid = input.newId ?? defaultNewId;
+  for (const [n, s] of Object.entries(input.std ?? {})) if (!isDocStdStatus(s)) throw new Error(`모르는 표준 상태입니다: ${n} → ${String(s)}`);
   const created: string[] = [];
   const linked: string[] = [];
   const review = new Map<string, ImportReviewItem>();
@@ -130,6 +155,8 @@ export function buildImport(doc: Y.Doc, input: ImportInput): BuiltImport {
   let columns = 0, relations = 0, revived = 0;
   /** 지운 항목에서 되살린 엔터티 → 지울 때의 삭제 묶음(grp) — 함께 지운 관계 되살리기(keepBack) 판정용 */
   const delGrp = new Map<string, string>();
+  /** 배치할 엔터티(목업 fresh — 새로 만든 것 · 전체 보기 위치가 없는 되살린 것 · 참조 사본) — 초안 순서 */
+  const fresh: string[] = [];
   doc.transact(() => {
     for (const t of tables) {
       const p = want.get(importLowName(t.phys))!;
@@ -141,14 +168,17 @@ export function buildImport(doc: Y.Doc, input: ImportInput): BuiltImport {
         attrsOf(doc, id)!.forEach((a, aid) => { if (isLive(a)) attrs.set(importLowName(String(a.get('phys') ?? '')), aid); });
         created.push(id, ...attrs.values());
         placed.set(importLowName(t.phys), { id, attrs, t });
+        // 지운 항목은 전체 위치가 없을 때만 배치하고, 확정본은 보기별로 빈 위치를 채운다(TP5G6F6-RR2-01 · RR1-01)
+        if (!viewPos(doc, 'all')?.has(id) || (p.revive.source === 'confirmed' && !viewPos(doc, 'phys')?.has(id))) fresh.push(id);
         revived += 1;
         continue;
       }
       const attrs = new Map<string, string>();
-      const inputs = t.columns.map((c, i) => { const aid = nid(); attrs.set(importLowName(c.phys), aid); created.push(aid); return attrInput(c, aid, input.batchId, i + 1); });
-      const id = addEntity(doc, { id: nid(), name: t.logical, phys: t.phys, desc: t.desc ?? '', imp: input.batchId, attrs: inputs, xDiff: xDiffOf(t) });
+      const inputs = t.columns.map((c, i) => { const aid = nid(); attrs.set(importLowName(c.phys), aid); created.push(aid); return attrInput(c, aid, input.batchId, i + 1, input.std); });
+      const id = addEntity(doc, { id: nid(), name: t.logical, phys: t.phys, desc: t.desc ?? '', cls: importCls(t.phys), imp: input.batchId, attrs: inputs, xDiff: xDiffOf(t) });
       created.push(id);
       placed.set(importLowName(t.phys), { id, attrs, t });
+      fresh.push(id);
     }
     const refs = new Map<string, { id: string; attrs: Map<string, string> }>();
     const refOf = (r: ImportPlanRelation) => {
@@ -166,6 +196,7 @@ export function buildImport(doc: Y.Doc, input: ImportInput): BuiltImport {
       });
       const id = addEntity(doc, { id: nid(), name: src.name, phys: src.phys, desc: src.desc, ref: { area: r.parentAreaId, id: r.parentEntityId }, imp: input.batchId, attrs: inputs });
       created.push(id);
+      fresh.push(id);
       const ref = { id, attrs };
       refs.set(key, ref);
       return ref;
@@ -207,11 +238,90 @@ export function buildImport(doc: Y.Doc, input: ImportInput): BuiltImport {
       relations += 1;
     }
     if (delGrp.size > 0) keepBack(doc, delGrp, new Set([...placed.values()].map((x) => x.id)), reused, input.batchId, created, linked);
+    if (input.place !== false && fresh.length > 0) placeByDepth(doc, fresh);
   });
   return { createdIds: created, linkedRelIds: linked, counts: { tables: tables.length, columns, relations, revived }, review: [] };
 }
 
 const live = (m: unknown): boolean => isLive(m);
+
+/** 보기의 위치 맵 — 보기가 없으면 undefined */
+function viewPos(doc: Y.Doc, viewId: string): Y.Map<{ x: number; y: number }> | undefined {
+  const v = viewsMap(doc).get(viewId);
+  const m = v instanceof Y.Map ? v.get('pos') : undefined;
+  return m instanceof Y.Map ? (m as Y.Map<{ x: number; y: number }>) : undefined;
+}
+/** 예약 보기(전체 · 물리)의 위치 맵 — 없으면 만든다(edits posMap과 같은 규칙) */
+function reservedPos(doc: Y.Doc, viewId: 'all' | 'phys'): Y.Map<{ x: number; y: number }> {
+  const had = viewPos(doc, viewId);
+  if (had) return had;
+  addView(doc, { id: viewId, name: RESERVED_VIEWS[viewId]! });
+  return viewPos(doc, viewId)!;
+}
+
+/**
+ * FK 깊이별 배치(목업 import.html 305 ~ 307줄): 깊이 = 살아 있는 관계(자기 참조 빼고)의 부모 쪽으로 가장 긴 사슬 길이(고리는 0에서 끊는다).
+ * 맨 아래 = 살아 있는 엔터티 가운데 전체 보기 위치가 있는 것의 y + h 최댓값. fresh의 전체 · 물리 보기 위치 중 빈 보기만 쓴다(TP5G6F6-RR1-01).
+ */
+function placeByDepth(doc: Y.Doc, fresh: readonly string[]): void {
+  const L = IMPORT_DEPTH_LAYOUT;
+  const parents = new Map<string, string[]>();
+  relationsMap(doc).forEach((r) => {
+    if (!live(r)) return;
+    const f = String(r.get('from')), t = String(r.get('to'));
+    if (f === t) return;
+    const ps = parents.get(t);
+    if (ps) ps.push(f); else parents.set(t, [f]);
+  });
+  const lvl = new Map<string, number>();
+  /**
+   * 목업 depth(id, seen)와 같은 값을 명시적 스택으로(TP5G6F6-03 — 긴 FK 사슬에서 재귀가 스택을 넘지 않게): 부모를 순서대로 보고,
+   * 기억한 깊이가 있으면 그 값 · 지나는 길(seen)에 있으면 0(기억하지 않음) · 아니면 내려간다. 끝난 노드 = 부모가 없으면 0, 있으면 1 + 최댓값
+   */
+  const depth = (root: string): number => {
+    const had = lvl.get(root);
+    if (had !== undefined) return had;
+    const seen = new Set<string>([root]);
+    const stack: Array<{ id: string; ps: readonly string[]; i: number; best: number }> = [{ id: root, ps: parents.get(root) ?? [], i: 0, best: 0 }];
+    let out = 0;
+    while (stack.length > 0) {
+      const f = stack[stack.length - 1]!;
+      if (f.i < f.ps.length) {
+        const p = f.ps[f.i++]!;
+        const h = lvl.get(p);
+        if (h !== undefined) f.best = Math.max(f.best, h);
+        else if (!seen.has(p)) { seen.add(p); stack.push({ id: p, ps: parents.get(p) ?? [], i: 0, best: 0 }); }
+        continue;
+      }
+      const d = f.ps.length ? 1 + f.best : 0;
+      lvl.set(f.id, d);
+      stack.pop();
+      const up = stack[stack.length - 1];
+      if (up) up.best = Math.max(up.best, d); else out = d;
+    }
+    return out;
+  };
+  // 맨 아래 — 전체 보기 위치가 이미 있는 살아 있는 엔터티(물리 보기만 비어 fresh에 든 되살린 것 포함 — 그 전체 위치는 그대로 남는다)
+  const all = viewPos(doc, 'all');
+  let top = 0;
+  entitiesMap(doc).forEach((e, id) => {
+    const p = all?.get(id);
+    if (live(e) && p && typeof p.y === 'number') top = Math.max(top, p.y + L.h);
+  });
+  const y0 = top ? top + L.gap : L.y0;
+  const allPos = reservedPos(doc, 'all'), physPos = reservedPos(doc, 'phys');
+  /** 보기별 깊이 L의 k 세기 — 빈 보기만 채우므로(TP5G6F6-RR1-01) 보기마다 따로 센다 */
+  const cntAll = new Map<number, number>(), cntPhys = new Map<number, number>();
+  const nextK = (cnt: Map<number, number>, d: number): number => { const k = (cnt.get(d) ?? 0) + 1; cnt.set(d, k); return k; };
+  for (const id of fresh) {
+    const needAll = !allPos.has(id), needPhys = !physPos.has(id);
+    if (!needAll && !needPhys) continue;
+    const d = depth(id);
+    const y = y0 + d * L.dy;
+    if (needAll) allPos.set(id, { x: L.x0 + (nextK(cntAll, d) - 1) * L.dx, y });
+    if (needPhys) physPos.set(id, { x: L.x0 + (nextK(cntPhys, d) - 1) * L.pdx, y });
+  }
+}
 
 /** FK 짝 집합의 비교 열쇠(자식 속성 id>부모 속성 id, 정렬) */
 const fkKey = (pairs: Iterable<readonly [string, string]>): string => [...pairs].map(([c, p]) => `${c}>${p}`).sort().join('|');
@@ -287,6 +397,7 @@ function reviveDeleted(doc: Y.Doc, id: string, t: ImportTable, input: ImportInpu
   reviveEntity(doc, id);
   am.forEach((a: YMap) => { if (!live(a) && wanted.has(importLowName(String(a.get('phys') ?? '')))) a.delete('del'); });
   fitColumns(doc, id, t, input, nid, true);
+  if (!e.get('cls')) e.set('cls', importCls(t.phys)); // 목업 import.html 280줄 — 분류가 있으면 둔다
   return id;
 }
 
@@ -297,13 +408,26 @@ function reviveConfirmed(doc: Y.Doc, src: ImportSourceEntity, t: ImportTable, in
   const inputs = t.columns.map((c, i): AttrInput => {
     const k = importLowName(c.phys);
     const keep = byName.get(k);
-    if (keep === undefined || used.has(keep.id)) return attrInput(c, nid(), input.batchId, i + 1);
+    if (keep === undefined || used.has(keep.id)) return attrInput(c, nid(), input.batchId, i + 1, input.std);
     used.add(keep.id);
     // 개인정보 직접 지정 · 코드 그룹 연결(T-P3-802)은 엑셀에 없는 값 — 지운 항목에서 되살릴 때처럼 그 속성의 값을 지킨다
-    return { ...attrInput(c, keep.id, input.batchId, i + 1), sec: attrSecurityFrom(keep.sec), codeId: attrCodeIdOf(keep) };
+    return { ...attrInput(c, keep.id, input.batchId, i + 1, input.std), sec: attrSecurityFrom(keep.sec), codeId: attrCodeIdOf(keep) };
   });
-  return addEntity(doc, { id: src.id, name: t.logical, phys: t.phys, desc: t.desc ?? '', imp: input.batchId, attrs: inputs, xDiff: xDiffOf(t) });
+  // 목업 276 · 280줄 — 확정본 엔터티를 복사하므로 분류 · 위치는 확정본 값, 분류가 비었을 때만 물리명 접미사(TP5G6F6-01)
+  const cls = typeof src.cls === 'string' && src.cls.trim() ? src.cls : importCls(t.phys);
+  const id = addEntity(doc, { id: src.id, name: t.logical, phys: t.phys, desc: t.desc ?? '', cls, imp: input.batchId, attrs: inputs, xDiff: xDiffOf(t) });
+  const all = xyOf(src.pos?.all), phys = xyOf(src.pos?.phys);
+  if (all) reservedPos(doc, 'all').set(id, all);
+  if (phys) reservedPos(doc, 'phys').set(id, phys);
+  return id;
 }
+
+/** 위치 값 — x · y가 유한한 수일 때만(계약 밖 본문 값은 버린다) */
+const xyOf = (p: unknown): { x: number; y: number } | null => {
+  if (!p || typeof p !== 'object') return null;
+  const { x, y } = p as { x?: unknown; y?: unknown };
+  return typeof x === 'number' && Number.isFinite(x) && typeof y === 'number' && Number.isFinite(y) ? { x, y } : null;
+};
 
 function fitColumns(doc: Y.Doc, id: string, t: ImportTable, input: ImportInput, nid: () => string, trashExtra: boolean): void {
   const e = entitiesMap(doc).get(id)!;
@@ -314,8 +438,9 @@ function fitColumns(doc: Y.Doc, id: string, t: ImportTable, input: ImportInput, 
   t.columns.forEach((c, i) => {
     const k = importLowName(c.phys);
     const keep = live.get(k);
-    const v = attrInput(c, keep ?? nid(), input.batchId, i + 1);
+    const v = attrInput(c, keep ?? nid(), input.batchId, i + 1, input.std);
     if (keep !== undefined) {
+      if (v.s !== undefined) am.get(keep)!.set('s', v.s); // 목업 import.html 278줄 v.s = stdOf — 오늘 사전으로 다시(판정이 없으면 그대로)
       used.add(keep);
       const a = am.get(keep)!;
       // 문서에 붙기 전(prelim) Y.Map은 get이 값을 주지 않으므로 칸 값을 직접 만든다 — makeAttr과 같은 기본값

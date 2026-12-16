@@ -129,6 +129,17 @@ async function ensureSystem(adm: Ctx, code: string, name: string) {
   await body(await adm.post('/api/v1/systems', { headers: idem(), data: { code, name, dbms: 'Oracle', dbmsVersion: '19c', schema: code } }), `시스템 ${code} 만들기`);
 }
 
+/** 시스템만 준비(시드에는 시스템이 없다 — D-043) — 영역 · 문서가 필요 없는 상태(DB 카탈로그 원천 준비 — catalog-setup)가 쓴다(T-P5-G6F2) */
+export async function ensureMockSystems(): Promise<void> {
+  const adm = await apiAs('tadm');
+  try {
+    await ensureSystem(adm, 'ERP', '통합ERP');
+    await ensureSystem(adm, 'RQMS', '요구사항관리');
+  } finally {
+    await adm.dispose();
+  }
+}
+
 type Area = { id: string; name: string };
 async function ensureArea(adm: Ctx, name: string): Promise<string> {
   const list = await body<{ items?: Area[] } | Area[]>(await adm.get('/api/v1/systems/ERP/areas'), 'ERP 영역 목록');
