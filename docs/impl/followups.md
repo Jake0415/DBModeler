@@ -1697,3 +1697,5 @@
 | F-1696 | [T-P5-407 리뷰 1 · TP5407-04] e2e/behaviors/p5-407-server.spec.ts:206 BH-model-537 태그 시험이 작업본 entityTerms active만 확인 — 추적 행(확정본 · 제출 사본 표준 속성의 ‘당시 표준 · 지금 삭제됨’ 표시)은 기존 E2E로, 이 시험은 F-1685로 태그 정리. | 중간 | BE · QA | P6 |
 | F-1697 | [T-P5-407 리뷰 1 · TP5407-05] apps/api/src/entity-library/entity-library-contract.ts:62 앱 사본 modelListEntityLibrary 설명에 D-173(서버는 공통 묶음 행을 싣지 않음)이 빠짐 — 조각과 같게. | 중간 | 계약 담당 | P6 |
 | F-1698 | [T-P5-407 재리뷰 1 · TP5407-07] apps/api/src/openapi/schemas.ts:133 감사 조회 AuditListItem은 sec를 항상 돌려주지만 OpenAPI required에 sec 없음 — required에 더함. | 낮음 | 계약 담당 | P6 |
+| F-1699 | [D-174] COLLAB_CHECK_NEW_REFS 기본 꺼짐 → 참조 가져오기 승계 보안 값이 ‘직접 지정’으로 과기록. 켤지(새 참조 검증으로 편집 거부 영향) 운영 설정 검토. | 낮음 | 공동 편집 · 운영 | P6 |
+| F-1700 | [T-P5-407 수정 2 작업자 발견 · 기존 결함] 통합 apps/collab p5-103.move.test.ts ‘TP5103-09 권한 회수 뒤 오래된 원본’이 409를 기대하는데 403이 옴 — 407 src 변경을 치운 기준에서도 같음(2회 재현). 원인 확인 · 시험 또는 제품 수정. | 중간 | 공동 편집 · BE | P5 G6 전 |
