@@ -14,3 +14,6 @@
 
 ## 재리뷰 1 (gpt-6.2-sol medium) — 높음 1
 - 01 · 03 고쳐짐. 02 안 됨: 거부를 결재 문서 상세에서만 봄 → 사본 열람 경로 snapshot/items로 단언(수정 2, 지시서 T-P5-217-fix2.md).
+
+## 재리뷰 2 (gpt-6.2-sol medium) — 통과
+- 02 고쳐짐(snapshot/items tmod 200 · tbiz 404). 병합 80bcd2d1 · G4 build=0 tc=0 lint=0 vitest 714/12362 통과.

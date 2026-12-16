@@ -1694,3 +1694,5 @@
 | F-1693 | [TP5217-04] e2e/scenarios/s29-dbcat-c3.spec.ts:11 — 영역 off 상태는 스키마에 있으나 공개 API로 만들 수 없음(카탈로그 계약은 영역 중지 API를 W1 밖으로 둠). 주석에 그 근거와 기존 통합 시험이 off: true를 검증함을 적기. ⑦ ‘사용 중지 영역’ 제외 E2E는 영역 중지 API가 생기면 추가. | 낮음 | 시나리오 QA | P6 |
 | F-1694 | [D-173] 라이브러리 공통 묶음 행의 ‘판 번호 없음’ 표본(docs/ux/mockups/assets/w2.js:126 · model.html:1952 · 33-w2-mockup 132줄)이 D-173(공통 엔터티 = 업무 영역 확정본 등록 — 판 번호 있음)과 다름 → 목업 · 문서 고치고 변경 기록. | 낮음 | UX | P5 G6 전 |
 | F-1695 | [T-P5-217 수정 1] 변경 묶음 kind(import_dbcat · import_ddl)를 돌려주는 공개 API가 없음(std-align.service.ts:248은 둘 다 src ddl, model-imports access.ts:153 · checkpoints는 kind 미노출) → s29 ⑥이 읽기 전용 SELECT로 단언(p4-307 선례). 이력 · std-align 응답에 kind 노출 뒤 E2E를 API 단언으로. | 낮음 | BE · 시나리오 QA | P6 |
+| F-1696 | [T-P5-407 리뷰 1 · TP5407-04] e2e/behaviors/p5-407-server.spec.ts:206 BH-model-537 태그 시험이 작업본 entityTerms active만 확인 — 추적 행(확정본 · 제출 사본 표준 속성의 ‘당시 표준 · 지금 삭제됨’ 표시)은 기존 E2E로, 이 시험은 F-1685로 태그 정리. | 중간 | BE · QA | P6 |
+| F-1697 | [T-P5-407 리뷰 1 · TP5407-05] apps/api/src/entity-library/entity-library-contract.ts:62 앱 사본 modelListEntityLibrary 설명에 D-173(서버는 공통 묶음 행을 싣지 않음)이 빠짐 — 조각과 같게. | 중간 | 계약 담당 | P6 |
