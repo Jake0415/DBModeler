@@ -51,7 +51,7 @@
 | 11 | 목업 기준 스크린샷 · 상태 목록 | main에서 `node scripts/mockup-baseline.mjs --shots` | `e2e/baseline/mockups/*.png`(저장소 제외 — 조정자가 지시서에 절대 경로) · `screen-manifest.json` 갱신(추적 입력이라 **다음 줄보다 먼저**) |
 | 12 | 기본 검사 | main에서 `npm ci` → `npm run build` → `npm test` → `npm run trace:extract` → (바뀐 파일 커밋 · push) → `npm run trace:check -- --phase P1 --gate start` | 모두 통과 |
 | 12-1 | 저장소 스킬 · 브라우저 도구 | `npx playwright-cli --version` · `.claude/skills` · `.agents/skills`에 `tdd-workflow` · `playwright-cli` | 0.1.25 · 두 폴더에 같은 내용(playwright-cli를 올리면 `npx playwright-cli install --skills` · `--skills=agents`로 다시 만들고 커밋) |
-| 13 | 사용량 | Orca 사용량 표시 | 95% 미만(2026-12-16, 넘으면 새 배정 중지) |
+| 13 | 사용량 | Orca 사용량 표시 | 98% 미만(2026-12-16, 넘으면 새 배정 중지) |
 
 ## 3. 실행할 때마다
 0. **지시서가 main에 커밋 · push됐는지**: 새 worktree는 `origin/main`에서 만들어진다. `docs/impl/*`를 고쳤으면 먼저 커밋 · push(조정자도 시작할 때 확인한다).
@@ -78,7 +78,7 @@
 
 ## 4. 사람이 보는 것
 - **[progress.md](progress.md) 맨 위 ‘확인 필요’** — 자체 결정 · 보류. ‘응답’ 칸에 확인 / 뒤집기 / 방향 제시를 적고 조정자에게 “확인 필요 응답 반영하고 계속해”.
-- Orca 알림(작업 끝 · 입력 필요) · 사용량 표시(95%면 조정자가 새 배정을 멈춘다).
+- Orca 알림(작업 끝 · 입력 필요) · 사용량 표시(98%면 조정자가 새 배정을 멈춘다).
 - 작업 worktree의 브라우저로 화면을 직접 볼 수 있다. 역할별로 볼 때는 역할마다 브라우저 프로필.
 
 ## 5. 멈추기 · 이어 가기
@@ -130,7 +130,7 @@ orca worktree create --name try-be --no-parent --agent claude --model claude-opu
    - 등록: `schtasks /create /f /sc minute /mo 10 /tn NeoDB-ExtWatch /tr "conhost.exe --headless \"C:\Program Files\nodejs\node.exe\" D:\project\DBModeler\docs\impl\tools\ext-watch.js"` · 잠시 끄기: `$TEMP/neodb-sup.off` 파일(감독 · Stop 훅과 같이 꺼짐) 또는 `schtasks /change /tn NeoDB-ExtWatch /disable` · 지우기: `schtasks /delete /tn NeoDB-ExtWatch /f`. **구축을 다 마치면 지운다.**
 2. **Stop 훅 보강** — 조정자가 아닌 세션은 막지 않는다(Claude 데스크톱 앱 세션 · `NEODB_NO_GUARD=1`로 띄운 세션). 같은 턴 두 번째 시도라 그냥 보낼 때는 `$TEMP/neodb-sup.unguarded`를 남긴다 → 외부 감시가 10분이 아니라 2분만 보고 깨운다. 감독이 시작하면 이 표시를 지운다.
 3. **감독 보강** — 사건 두 가지 추가.
-   - E6 작업자 부족: 작업 중인 worktree가 `MIN_WORKERS`(기본 4 — 속도 규칙 4)보다 적은 채 15분(`SHORT_MIN`). 30분에 한 번만 낸다. 사용량 95% · 계약 잠금 등으로 **일부러 줄였으면 `MIN_WORKERS=0 node docs/impl/tools/sup.js 30`** 으로 띄운다.
+   - E6 작업자 부족: 작업 중인 worktree가 `MIN_WORKERS`(기본 4 — 속도 규칙 4)보다 적은 채 15분(`SHORT_MIN`). 30분에 한 번만 낸다. 사용량 98% · 계약 잠금 등으로 **일부러 줄였으면 `MIN_WORKERS=0 node docs/impl/tools/sup.js 30`** 으로 띄운다.
    - E7 한도 · 인증: 작업자 화면 끝 25줄에 사용량 한도 · 로그인 만료 · 폴더 신뢰 확인이 떠 있음.
    - Run ID는 `docs/impl/tools/RUN` 파일 한 곳(환경 변수 `NEODB_RUN`이 있으면 그것이 우선) — `sup.js` · `wd.sh` · `rv.sh`가 같이 읽는다. **Run을 새로 만들면 이 파일만 바꾼다.**
 
