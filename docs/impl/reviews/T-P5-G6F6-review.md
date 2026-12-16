@@ -48,3 +48,24 @@
 ## 조정자 판정
 - TP5G6F6-RR1-01(높음 — 01을 덜 고침: 물리 보기 좌표만 있는 확정본을 덮어씀) → 수정 2(Opus medium).
 - RR1-02(중간, 자기 참조 시험 보강)는 수정 2에서 같은 시험 파일이라 함께 해도 됨 — 안 하면 F-1731. loadStdEst 계획 미리 보기 시스템 범위 미적용(작업자 자진 · 리뷰 참고) → F-1732.
+
+
+## 재리뷰 2 — gpt-6.2-sol · medium · 23560412
+
+치명 0 · 높음 1 · 중간 0 · 낮음 0
+
+- **TP5G6F6-RR1-01 고침.** 확정본에서 되살릴 때 전체만 있음, 물리만 있음, 둘 다 있음, 둘 다 없음의 네 경우를 시험합니다. 기존 좌표를 보존하고 빈 보기만 FK 깊이 배치로 채웁니다. [회귀 시험](C:/Users/ysh/orca/workspaces/DBModeler/t-p3-107/packages/model-doc/test/import-build-g6f6.test.ts:178)
+- **TP5G6F6-RR1-02 고침.** 시험은 자기 참조 FK를 실제로 생성합니다. 깊이 계산에서 자기 참조 제외 조건을 빼면 `A_M`의 깊이가 0에서 1로 바뀌어 `y=60` 단언이 실패합니다. [회귀 시험](C:/Users/ysh/orca/workspaces/DBModeler/t-p3-107/packages/model-doc/test/import-build-g6f6.test.ts:204)
+
+**[TP5G6F6-RR2-01] 높음 · `packages/model-doc/src/import-build.ts:172`**
+
+- **문제**　지운 항목을 되살릴 때 전체 좌표만 남은 `PRJ_M`에도 물리 좌표 `(60, 1200)`을 새로 기록합니다. 그 결과 같은 깊이의 신규 `TMP_LOG`는 물리 보기에서 `x=60`에서 `x=460`으로 밀립니다. 목업 289줄은 되살린 항목의 전체 좌표 `x`가 있을 때 자동 배치 대상에서 제외합니다. 기존 시험은 이 사례에서 전체 보기만 확인합니다. [구현](C:/Users/ysh/orca/workspaces/DBModeler/t-p3-107/packages/model-doc/src/import-build.ts:172) · [목업](D:/project/DBModeler/docs/ux/mockups/import.html:289) · [기존 시험](C:/Users/ysh/orca/workspaces/DBModeler/t-p3-107/packages/model-doc/test/import-build-g6f6.test.ts:148)
+- **고칠 방향**　물리 좌표 누락만으로 자동 배치에 넣는 조건을 확정본 되살림에 한정합니다. 지운 항목을 되살리는 시험에 `PRJ_M`의 물리 좌표가 비어 있고 `TMP_LOG`가 물리 보기 첫 칸에 배치되는지 확인하는 단언을 추가합니다.
+
+확정본의 빈 보기를 채울 때 보기별 `k`는 각 보기의 배치 대상에 초안 순서대로 적용됩니다. ‘맨 아래’ 계산은 전체 좌표가 보존된 엔터티를 포함해 목업의 `y + 260` 기준을 유지합니다. [배치 구현](C:/Users/ysh/orca/workspaces/DBModeler/t-p3-107/packages/model-doc/src/import-build.ts:304) · [목업 배치식](D:/project/DBModeler/docs/ux/mockups/import.html:306)
+
+커밋 `23560412`에서 `git diff --check`를 통과했고, Vitest 스레드 풀로 대상 파일의 18개 시험을 통과했습니다. E2E는 이번 재리뷰에서 실행하지 않았습니다.
+
+## 조정자 판정
+- TP5G6F6-RR2-01(높음 — 이번 수정이 만든 회귀: 지운 항목 되살림에 물리 좌표를 새로 써서 신규 엔터티가 밀림, 목업 import.html:289와 다름) → 수정 3(Codex gpt-6.3-astra · high, 모델 규칙).
+- RR1-01 · 02 고침 → F-1731 닫음.

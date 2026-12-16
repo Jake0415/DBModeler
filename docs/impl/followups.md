@@ -1729,5 +1729,5 @@
 | F-1728 | [T-P5-G6F6 리뷰 1 · TP5G6F6-05] std-est.ts:65 커밋 트랜잭션 안에서 고유 논리명마다 decomposeName이 단어 맵을 다시 만들고 정렬(단어 5,000 · 이름 10,000에 약 4.8초) — 사전 맵 · 정렬을 한 번 준비해 재사용 | 중간 | P6 | 열림 |
 | F-1729 | [T-P5-G6F6 리뷰 1 · TP5G6F6-06] packages/model-doc/src/batch-protocol.ts:331 ImportExcelPayload.std가 ex · req · na도 받음 — std가 있을 때 ok · comb · unreg만 허용 | 중간 | P6 | 열림 |
 | F-1730 | [T-P5-G6F6 리뷰 1 · TP5G6F6-07] apps/collab/src/batch/kinds/import-excel.ts:87 DB 카탈로그 가져오기 엔터티에도 공용 빌더가 cls를 써서 모델 화면 분류 자리에 글자가 생김 — DB 카탈로그 경로의 기존 분류 동작 보존 + 격자 · 분류 함께 검증 | 중간 | P6 | 열림 |
-| F-1731 | [T-P5-G6F6 재리뷰 1 · TP5G6F6-RR1-02] packages/model-doc/test/import-build-g6f6.test.ts:193 자기 참조 제외 시험이 순환 관계 때문에 회귀를 못 잡음 — 자기 참조만 있는 엔터티 깊이 0을 검사(수정 2에서 하면 닫음) | 중간 | P6 | 열림 |
+| F-1731 | [T-P5-G6F6 재리뷰 1 · TP5G6F6-RR1-02] packages/model-doc/test/import-build-g6f6.test.ts:193 자기 참조 제외 시험이 순환 관계 때문에 회귀를 못 잡음 — 자기 참조만 있는 엔터티 깊이 0을 검사(수정 2에서 하면 닫음) | 중간 | P6 | 닫음(G6F6 수정 2 23560412 — 재리뷰 2 확인) |
 | F-1732 | [T-P5-G6F6 수정 1 자진 · 재리뷰 1 참고] apps/api model-imports loadStdEst(가져오기 계획 응답 stdEst 미리 보기)가 시스템 범위 없이 표준 상태를 계산 — 반영(loadStdMark)과 같은 로더 · 대상 시스템으로 | 중간 | P6 | 열림 |
