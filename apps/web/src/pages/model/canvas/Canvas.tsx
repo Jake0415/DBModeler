@@ -397,7 +397,8 @@ export const Canvas = forwardRef<CanvasHandle, CanvasProps>(function Canvas(p, r
             (lay === 'L' ? needL : needA)
               ? docEnts.map((d) => (
                   <div key={`${lay}:${d.entity.id}`}>
-                    <EntityBody measure d={{ ...d, layout: lay, sel: false, remote: null, rename: false, attrEdit: null, attrPk: false, tab: false, fresh: '' }} />
+                    {/* 시스템 컬럼 줄은 물리 · 통합만(목업 nodeHTML 624) — 논리 사본에 넣으면 논리 크기 · 배율 · 제자리가 어긋난다(T-P5-G6F4 · BH-model-099) */}
+                    <EntityBody measure d={{ ...d, layout: lay, sel: false, remote: null, rename: false, attrEdit: null, attrPk: false, tab: false, fresh: '', sysc: lay === 'L' ? '' : d.sysc }} />
                   </div>
                 ))
               : [],

@@ -8,11 +8,11 @@
  * - 상세 = 표준 상태 문장 · 미등록/조합 [표준 맞추기 · 용어 자동분석 · 예외로 유지](276 · 277) · 도메인 고르기(‘표준 도메인’ · ‘표준 외’ 두 묶음 — 278 · 279 · PH-R04)
  *   · 타입 등록 where/back(282) · 길이 · 소수점(dt/dd — 456) · 기본값(DDL DEFAULT — 289, rules normalizeDefault).
  */
-import { useEffect, useRef, useState, type KeyboardEvent } from 'react';
+import { useEffect, useMemo, useRef, useState, type KeyboardEvent } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import { Link } from 'react-router';
 import { canUser } from '@neodb/rules';
-import { liveItems, type AttrSnap, type EntitySnap, type LiveItems } from '@neodb/model-doc';
+import { liveItems, snapshotExtraOf, type AttrSnap, type EntitySnap, type LiveItems } from '@neodb/model-doc';
 import type { SystemTypeMap } from '@neodb/api-client';
 import { STD_JUDGE_LABEL, STD_REASON_LABEL } from '@neodb/domain';
 import { useApi, useToday } from '../../../context';
@@ -29,6 +29,7 @@ import { hooks, type ModelCtx } from '../registry';
 import { logicalOf } from '../dictPort';
 import { wizardHref } from '../dict/dictModel';
 import { stdUrl, useEntityJudge } from '../../standardize/pn33';
+import { docSigs } from '../grid/gridModel';
 import { AttrLock } from '../privacy/privacyView';
 import { AttrSecLine } from '../privacy/AttrSecLine';
 import type { StdAlignRow } from '../../standardize/port';
@@ -163,7 +164,10 @@ export function AttrTab({ ctx, entity: e }: { ctx: ModelCtx; entity: EntitySnap 
   const sysSet = useSysSet();
   const ro = ctx.access.state !== 'show' || !!e.ref;
   // PN-33 — 열린 엔터티의 서버 판정(속성 상태 점 · 상세의 표준 상태 · [표준 맞추기])
-  const jm = useEntityJudge(ctx.area.id, ctx.area.version.ver, e.ref ? null : e.id);
+  // 판정 입력 지문(표 보기 · 트리와 같은 함수) — worker가 아직 못 따라온 옛 판정은 쓰지 않고 문서 표시로(T-P5-G6F4 · 저장 직후 ‘비대상’ 등)
+  const allSigs = useMemo(() => (e.ref ? null : docSigs(ctx.items, snapshotExtraOf(ctx.doc))), [ctx.items, ctx.doc, e.ref]);
+  const sigs = useMemo(() => (allSigs ? new Map(e.attrs.flatMap((a) => { const s = allSigs.get(a.id); return s === undefined ? [] : [[a.id, s] as const]; })) : null), [allSigs, e.attrs]);
+  const jm = useEntityJudge(ctx.area.id, ctx.area.version.ver, e.ref ? null : e.id, sigs);
   const stOf = (a: AttrSnap): string | undefined => jm.get(a.id)?.s ?? a.s;
   /** 최신 서버 판정 — 조회를 기다린 뒤에는 이것으로 다시 본다(조회 시작 때 판정 jm은 옛 값일 수 있음 — F-759) */
   const jmNow = useRef(jm);

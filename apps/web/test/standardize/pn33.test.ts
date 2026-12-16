@@ -4,7 +4,7 @@
 import { afterEach, describe, expect, it } from 'vitest';
 import { act, cleanup, screen, waitFor } from '@testing-library/react';
 import { nextNote, stdUrl, JUDGE_DELAY_MS } from '../../src/pages/standardize/pn33';
-import { dotUi, harness, nameUi, returnUi } from './pn33Harness';
+import { dotUi, harness, nameUi, returnUi, sigUi } from './pn33Harness';
 import { row } from './stdServer';
 
 afterEach(() => cleanup());
@@ -58,6 +58,23 @@ describe('PN-33', () => {
     await act(async () => new Promise((r) => setTimeout(r, 30)));
     expect(screen.queryByText(/남은 할 일/)).toBeNull();
   });
+});
+
+describe('PN-33 열린 엔터티 판정 — 판정 입력 지문(T-P5-G6F4 · D-086 · TPG6F36-01과 같은 규칙)', () => {
+  it('[PN-33][BH-model-383] 지문이 지금 문서와 다른 행(worker가 아직 못 따라온 옛 판정)은 쓰지 않고, 재판정이 따라오면 다시 읽어 쓴다', async () => {
+    // 문서: at1을 방금 ‘비대상’으로 바꿈(지문 new) — 서버는 아직 옛 입력(old)으로 판정한 행을 준다
+    let sig = 'old';
+    const rows = () => [row({ itemId: 'at1', s: 'comb', st: 'comb', sig } as Parameters<typeof row>[0]), row({ itemId: 'at2', s: 'ok' })];
+    const { sent } = harness(sigUi(new Map([['at1', 'new'], ['at2', 'x']])), { rows });
+    // 옛 판정은 빠지고(문서 표시로), 지문 없는 행은 그대로
+    await waitFor(() => expect(screen.getByTestId('sig').textContent).toBe('at2:ok'));
+    const calls = () => sent.filter((s) => s.path.includes('std-align?entityId=E1')).length;
+    const n0 = calls();
+    // 재판정이 끝남 — 같은 지문의 행을 다시 읽어 쓴다(정해진 간격 · 횟수 안에서)
+    sig = 'new';
+    await waitFor(() => expect(screen.getByTestId('sig').textContent).toBe('at1:comb,at2:ok'), { timeout: 8_000 });
+    expect(calls()).toBeGreaterThan(n0);
+  }, 15_000);
 });
 
 it('[PN-33] 시험 행 검산', () => {

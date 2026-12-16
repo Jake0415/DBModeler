@@ -17,17 +17,38 @@ import { ST_LOOK } from './rules';
 export const JUDGE_DELAY_MS = 500;
 
 /** 열린 엔터티의 판정 행(속성 · 테이블명) — itemId → 행. 투영이 없거나 실패하면 빈 표 */
-export function useEntityJudge(areaId: string, ver: number, entityId: string | null): ReadonlyMap<string, StdAlignRow> {
+/**
+ * sigs = 지금 문서 속성의 판정 입력 지문(grid docSigs). 행의 지문이 그와 다르면(worker가 아직 못 따라온 옛 판정) 그 행은 쓰지 않고(호출 쪽은 문서 표시로),
+ * 따라올 때까지 3초마다 다시 읽는다 — 같은 입력으로 최대 5번(표 보기 · 트리와 같은 규칙 — F-769 · TPG6F36-01 · T-P5-G6F4). 지문이 바뀌면 다시 센다.
+ */
+const ENTITY_JUDGE_POLL_MS = 3_000;
+const ENTITY_JUDGE_TRIES = 5;
+const rowSig = (r: StdAlignRow): string | undefined => (r as { sig?: string }).sig;
+const staleRow = (r: StdAlignRow, sigs: ReadonlyMap<string, string> | null | undefined): boolean => {
+  const s = rowSig(r), now = sigs?.get(r.itemId);
+  return s !== undefined && now !== undefined && s !== now;
+};
+export function useEntityJudge(areaId: string, ver: number, entityId: string | null, sigs?: ReadonlyMap<string, string> | null): ReadonlyMap<string, StdAlignRow> {
   const api = useApi();
-  const q = useQuery({
-    queryKey: ['std-align', 'entity', areaId, ver, entityId ?? ''],
+  const sigRef = useRef(sigs);
+  sigRef.current = sigs;
+  const sigKey = sigs ? [...sigs].map(([k, v]) => `${k}:${v}`).sort().join('|') : '';
+  const q = useQuery<StdAlignRow[]>({
+    queryKey: ['std-align', 'entity', areaId, ver, entityId ?? '', sigKey],
     enabled: !!entityId,
+    // 지문이 바뀌어 새 열쇠를 읽는 동안 앞 판정을 그대로 둔다(옛 행은 아래에서 거른다)
+    placeholderData: (prev) => prev,
+    refetchInterval: (qq) => {
+      const st = qq.state;
+      if (!st.data || st.dataUpdateCount + st.errorUpdateCount >= ENTITY_JUDGE_TRIES) return false;
+      return st.data.some((r) => staleRow(r, sigRef.current)) ? ENTITY_JUDGE_POLL_MS : false;
+    },
     queryFn: async ({ signal }) => {
       const r = await listStd(api, areaId, ver, { entityId: entityId!, limit: 500 }, signal);
       return r.ok ? r.data.items : [];
     },
   });
-  return new Map((q.data ?? []).map((r) => [r.itemId, r]));
+  return new Map((q.data ?? []).filter((r) => !staleRow(r, sigs)).map((r) => [r.itemId, r]));
 }
 
 /** 속성 상태 점 — 서버 판정 상태(없으면 빈 칸) */
