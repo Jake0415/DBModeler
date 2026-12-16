@@ -49,11 +49,12 @@ export function DotProbe() {
   return <div data-testid="d">{[...m.values()].map((r) => <StdDot key={r.itemId} row={r} />)}</div>;
 }
 /** 지문을 주고 받은 판정 — itemId:s (지금 문서와 지문이 다른 행은 빠진다 — T-P5-G6F4) */
-export function SigProbe({ sigs }: { sigs: ReadonlyMap<string, string> }) {
-  const m = useEntityJudge('a1', 4, 'E1', sigs);
+export function SigProbe({ sigs, attrs }: { sigs: ReadonlyMap<string, string>; attrs?: readonly { id: string; name: string }[] }) {
+  const m = useEntityJudge('a1', 4, 'E1', sigs, attrs);
   return <div data-testid="sig">{[...m.values()].map((r) => `${r.itemId}:${r.s}`).sort().join(',') || '없음'}</div>;
 }
-export const sigUi = (sigs: ReadonlyMap<string, string>) => <SigProbe sigs={sigs} />;
+/** attrs = 판정이 있어야 할 지금 엔터티 속성(id · 이름) — 행이 빠졌거나 이름이 다르면 대기(TP5G6F4-01 · 03) */
+export const sigUi = (sigs: ReadonlyMap<string, string>, attrs?: readonly { id: string; name: string }[]) => <SigProbe sigs={sigs} {...(attrs ? { attrs } : {})} />;
 
 function ReturnProbe({ label }: { label?: string }) {
   useStdReturnNote('a1');

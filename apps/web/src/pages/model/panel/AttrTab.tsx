@@ -167,7 +167,9 @@ export function AttrTab({ ctx, entity: e }: { ctx: ModelCtx; entity: EntitySnap 
   // 판정 입력 지문(표 보기 · 트리와 같은 함수) — worker가 아직 못 따라온 옛 판정은 쓰지 않고 문서 표시로(T-P5-G6F4 · 저장 직후 ‘비대상’ 등)
   const allSigs = useMemo(() => (e.ref ? null : docSigs(ctx.items, snapshotExtraOf(ctx.doc))), [ctx.items, ctx.doc, e.ref]);
   const sigs = useMemo(() => (allSigs ? new Map(e.attrs.flatMap((a) => { const s = allSigs.get(a.id); return s === undefined ? [] : [[a.id, s] as const]; })) : null), [allSigs, e.attrs]);
-  const jm = useEntityJudge(ctx.area.id, ctx.area.version.ver, e.ref ? null : e.id, sigs);
+  // 판정이 있어야 할 속성(id · 이름) — 행이 아직 없거나(신규 직후) 이름이 다른 행도 기다린다(TP5G6F4-01 · 03)
+  const jAttrs = useMemo(() => e.attrs.map((a) => ({ id: a.id, name: a.name })), [e.attrs]);
+  const jm = useEntityJudge(ctx.area.id, ctx.area.version.ver, e.ref ? null : e.id, sigs, jAttrs);
   const stOf = (a: AttrSnap): string | undefined => jm.get(a.id)?.s ?? a.s;
   /** 최신 서버 판정 — 조회를 기다린 뒤에는 이것으로 다시 본다(조회 시작 때 판정 jm은 옛 값일 수 있음 — F-759) */
   const jmNow = useRef(jm);
