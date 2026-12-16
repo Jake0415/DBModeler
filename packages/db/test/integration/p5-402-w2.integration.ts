@@ -1,9 +1,11 @@
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { migrate } from 'drizzle-orm/node-postgres/migrator';
 import type { Pool } from 'pg';
 import { startRolePg, type RolePg } from '../../../../apps/api/test/integration/pg.js';
 import { createDb, type Db } from '../../src/index.js';
+import { OUTBOX_TOPICS_DB } from '../../src/schema-appr.js';
 
 // T-P5-402 — 0045: 반영 순번(applied_seq 트리거) · 시스템 컬럼 제외 유형 · outbox 토픽 model.lib_changed. 앱 계정으로 넣고 제약 · 트리거를 본다
 const migrations = fileURLToPath(new URL('../../migrations', import.meta.url));
@@ -60,8 +62,12 @@ describe('T-P5-402 0045 — 반영 순번 · 시스템 컬럼 제외 유형 · �
     expect(await pgErr(app.pool.query("update catalog.system_columns set excl_types = array[null]::text[]"))).toBe('23514 system_columns_excl_ck');
   });
 
-  it('[BH-model-552] outbox 토픽 model.lib_changed는 아직 쓸 수 없다 — 404가 발행 · 처리기와 함께 켠다(TP5402-01, 처리기 없는 토픽이 전달 완료로 사라지지 않게)', async () => {
-    expect(await pgErr(app.pool.query("insert into outbox.events (biz_key, topic, payload) values ('lib:a:2', 'model.lib_changed', '{}'::jsonb)"))).toBe('23514 events_topic_ck');
+  // 0045 시점에는 막았고(TP5402-01), 0046(T-P5-404 · 606c5fff)이 발행(api model-effects · entity-library/lib-changed) · worker 처리기(jobs/index · notify/handlers)와 함께 켰다
+  it('[BH-model-552] outbox 토픽 model.lib_changed — 0046(T-P5-404)이 발행 · 처리기와 함께 켰다(TP5402-01, 처리기 없는 토픽이 전달 완료로 사라지지 않게) · 모르는 토픽은 여전히 거부', async () => {
+    expect(OUTBOX_TOPICS_DB).toContain('model.lib_changed');
+    const jobs = readFileSync(fileURLToPath(new URL('../../../../apps/worker/src/jobs/index.ts', import.meta.url)), 'utf8');
+    expect(jobs).toContain("'model.lib_changed': notify['model.lib_changed']");
+    expect(await pgErr(app.pool.query("insert into outbox.events (biz_key, topic, payload) values ('lib:a:2', 'model.lib_changed', '{}'::jsonb)"))).toBe('ok');
     expect(await pgErr(app.pool.query("insert into outbox.events (biz_key, topic, payload) values ('x:1', 'model.nope', '{}'::jsonb)"))).toBe('23514 events_topic_ck');
   });
 });

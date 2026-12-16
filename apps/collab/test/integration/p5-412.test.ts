@@ -13,9 +13,11 @@ describe('통합: 새 참조 사본의 같은 시스템 판정(T-P5-412 · D-175
   let srv: CollabServer;
   const clients: TestClient[] = [];
   const rows = async (area: string) => Number((await w.sql<{ n: string }>(`select count(*) as n from model.ydoc_updates where area_id = $1`, [area]))[0]!.n);
-  const open = async (area: string) => {
-    const c = await TestClient.open({ url: srv.url, name: docName(area, 1), cookie: w.tok.mod });
+  const open = async (area: string, cookie = w.tok.mod) => {
+    const c = await TestClient.open({ url: srv.url, name: docName(area, 1), cookie });
     clients.push(c);
+    // 첫 동기화 ACK(내용 없음)까지 기다린다 — 접속 뒤 늦게 오면 쓰기 전 ACK 기준이 0으로 잡혀 저장으로 센다(T-P5-G6F1 · F-1180과 같은 경쟁)
+    await waitFor(() => c.acked === 1, 10_000, '첫 동기화 ACK');
     return c;
   };
 
@@ -86,8 +88,7 @@ describe('통합: 새 참조 사본의 같은 시스템 판정(T-P5-412 · D-175
   it('[TP5412-02] 영역 시스템을 읽는 동안 세션이 끝나면(행 삭제 — 알림 없음) 저장 · ACK 없이 닫는다', async () => {
     const area = await w.newArea('HR', '412 조회 중 세션 종료');
     const tok = await w.newSession('mod');
-    const c = await TestClient.open({ url: srv.url, name: docName(area, 1), cookie: tok });
-    clients.push(c);
+    const c = await open(area, tok);
     const acked = c.acked;
     const real = srv.store.areaSystems.bind(srv.store);
     let free!: () => void;
