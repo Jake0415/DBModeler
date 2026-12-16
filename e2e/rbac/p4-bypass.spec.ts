@@ -216,7 +216,8 @@ test('[R-03] 높은 역할 부여 · 담당 넓히기 — 사용자 수정 · �
   expect((await user('tmodin')).roles, '거절 뒤 그대로').toEqual(['modeler']);
 
   // ② 받는 사람이 확인 권한자 — town2에게 DA 더하기 → town2 확인 403 self_target
-  const t = await okCall('tadm', 'PATCH', '/users/town2', { roles: ['owner', 'da'], systems: ['ERP'] });
+  // 위험한 겸임(DA + 기관 담당자)은 P5부터 사유 필수(F-1496 · riskyWhy)
+  const t = await okCall('tadm', 'PATCH', '/users/town2', { roles: ['owner', 'da'], systems: ['ERP'], riskyWhy: '권한 감사 — 겸임 확인' });
   expect(t.adminRequest?.kind).toBe('role_grant');
   denied(await decide('town2', t.adminRequest.id, 'confirm'), '받는 사람 town2 확인', 403, 'FORBIDDEN', 'self_target');
   expect((await user('town2')).roles).toEqual(['owner']);
@@ -254,8 +255,8 @@ test('[R-03] 높은 역할 부여 · 담당 넓히기 — 사용자 수정 · �
 });
 
 test('[R-03] 위험한 겸임(DA + 기관 담당자)도 API로 바로 적용되지 않음(확인 대기) · 빼기와 낮은 역할은 바로', async () => {
-  // 겸임 경고 · 사유는 화면(목업 settings.html riskyCombo)에서 받는다 — API는 사유 없이도 받지만 높은 역할이라 확인 대기(발견 P4A-2 낮음)
-  const no = await okCall('tadm', 'PATCH', '/users/tda2', { roles: ['da', 'owner'], systems: ['RQMS'] });
+  // 겸임 사유는 P5부터 API도 필수(F-1496 · riskyWhy — 사유 없이 400은 p5-bypass ‘위험 조합 사유’) — 사유를 주어도 높은 역할이라 확인 대기
+  const no = await okCall('tadm', 'PATCH', '/users/tda2', { roles: ['da', 'owner'], systems: ['RQMS'], riskyWhy: '권한 감사 — 겸임 확인' });
   expect(no.adminRequest?.kind, '겸임 = 확인 요청').toBe('role_grant');
   expect((await user('tda2')).roles, '겸임 대기 중 그대로').toEqual(['da']);
   expect((await decide('town', no.adminRequest.id, 'reject')).status).toBe(200);
