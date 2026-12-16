@@ -168,8 +168,8 @@ export function buildImport(doc: Y.Doc, input: ImportInput): BuiltImport {
         attrsOf(doc, id)!.forEach((a, aid) => { if (isLive(a)) attrs.set(importLowName(String(a.get('phys') ?? '')), aid); });
         created.push(id, ...attrs.values());
         placed.set(importLowName(t.phys), { id, attrs, t });
-        // 지운 항목 = 남은 위치 · 확정본 = 확정본 위치(TP5G6F6-01) — 보기별로 빈 보기만 placeByDepth가 채운다(TP5G6F6-RR1-01)
-        if (!viewPos(doc, 'all')?.has(id) || !viewPos(doc, 'phys')?.has(id)) fresh.push(id);
+        // 지운 항목은 전체 위치가 없을 때만 배치하고, 확정본은 보기별로 빈 위치를 채운다(TP5G6F6-RR2-01 · RR1-01)
+        if (!viewPos(doc, 'all')?.has(id) || (p.revive.source === 'confirmed' && !viewPos(doc, 'phys')?.has(id))) fresh.push(id);
         revived += 1;
         continue;
       }
