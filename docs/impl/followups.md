@@ -1720,3 +1720,7 @@
 | F-1719 | [D-178 · UX] docs/impl/trace/behaviors/import.json BH-import-021 기대 문구 ‘3열 격자 배치’가 목업(import.html:305 ~ 307 — FK 깊이별 줄, x=60+(k−1)·380, y=60+L·300)과 다름 — 문구를 목업 배치로 고친다(UX · 추적표, 제품 동작 변화 없음) | 낮음 | P6 | 열림 |
 | F-1720 | [T-P5-G6F4 리뷰 1 · TP5G6F4-02] apps/web/src/pages/standardize/pn33.tsx:40 placeholderData가 이전 엔터티 판정을 넘김 — 속성 ID가 겹치면 둘째 엔터티에 첫 엔터티 판정이 잠깐 보임. 영역 · 버전 · 엔터티가 같을 때만 이전 응답 유지 | 중간 | P6 | 열림 |
 | F-1721 | [T-P5-G6F4 리뷰 1 · TP5G6F4-03] pn33.tsx:27 sig 없는 판정 행을 늘 신선한 것으로 봄 — 트리(objTreeRows.ts:62)처럼 이름 비교로 낡음 판정 · 재조회 | 중간 | P6 | 열림 |
+| F-1722 | [T-P5-G6F2 리뷰 1 · TP5G6F2-02] scripts/states-gen.mjs:123 MS-db-catalog-7 · 8 기준 모델 선택값(conf · work)을 단언하지 않음 — 문구만 확인 | 중간 | P6 | 열림 |
+| F-1723 | [T-P5-G6F2 리뷰 1 · TP5G6F2-03] states-gen.mjs:131 MS-db-catalog-12 기관 담당자에게 선택 체크박스 · [모델로 가져오기] 숨김을 단언하지 않음(C3 계약 §1) | 중간 | P6 | 열림 |
+| F-1724 | [T-P5-G6F2 리뷰 1 · TP5G6F2-04] e2e/states/mockup-states.spec.ts:27 MS-db-catalog-13 · 14 보관 원천 · 판 준비 없이 빈 화면에서도 통과, 모델러에게 원천 · 탭 숨김 미단언(C3 계약 §4) | 중간 | P6 | 열림 |
+| F-1725 | [T-P5-G6F2 리뷰 1 · TP5G6F2-05] mockup-states.spec.ts:60 MS-import-1 DDL 탭 선택 · 입력란 편집 가능 · 미리보기 안내를 단언하지 않음(import.html:29) | 중간 | P6 | 열림 |
