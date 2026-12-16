@@ -4,6 +4,7 @@
 // 볼 수 없는 시스템 · 영역 이름이 응답에 새는 곳.
 // 화면보다 API를 먼저 본다(화면 표시는 e2e/scenarios/s22 · s29 · behaviors가 덮는다). 거부 뒤에는 값이 그대로인지 다시 읽는다.
 // 자료: 시스템 · 원천 · 판 · 업무 영역은 Admin API, 엔터티는 공동 편집 접속(DB 직접 insert 없음). DB는 시나리오 훅이 시드 TEMPLATE에서 되돌린다.
+import type { ChildProcess } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
 import { expect, test, type APIRequestContext, type APIResponse } from '@playwright/test';
 import { ATTR_SECURITY_AUDIT, SYSCOL_AUDIT } from '../../packages/domain/src/index';
@@ -20,7 +21,16 @@ import { collabEnvProblem, startFixedCollab } from '../scenarios/support';
 
 test.use({ trace: 'off', screenshot: 'off', video: 'off' });
 test.describe.configure({ mode: 'serial', timeout: 240_000 });
-resetScenarioBeforeAll();
+
+// 준비 대기 중 시험이 시간 초과돼도 worker 종료를 확인한 뒤에만 DB를 되돌린다.
+let notificationWorker: ChildProcess | undefined;
+let closing = false;
+resetScenarioBeforeAll({
+  beforeRestore: async () => {
+    closing = true;
+    await stopImportWorkerAndWait(notificationWorker);
+  },
+});
 
 const TAG = `P5${Math.floor(Math.random() * 9000 + 1000)}`;
 const base = () => test.info().project.use.baseURL!;
@@ -585,22 +595,18 @@ test('새는 곳 — 감리(ERP) 감사 로그 · 모델러 알림 · 카탈로�
   // 결재 알림은 worker가 outbox(appr.notify)에서 만든다(apps/worker/src/jobs/index.ts 128 · notify/handlers.ts 47) — Playwright webServer에는 worker가 없어 여기서 띄운다.
   // 차례 알림(DA tda2)은 전달 때 문서가 이미 그 단계가 아니면 만들지 않는다(packages/rules/src/notify.ts 115 · 124 — R은 준비에서 끝까지 승인돼 done).
   // 그래서 권한 있는 쪽은 신청자(RQ.mod)의 결과 알림(‘<번호> DA 승인됨 …’ · ‘<번호> 최종 승인. vN 확정본’ — 본문 = 결재 제목)으로 확인한다.
-  const worker = await startImportWorker();
-  let ntText = '';
-  try {
-    const rqItems = async () => (await ok<{ items: Array<{ title: string; body: string }> }>(await (await as(RQ.mod)).get('/api/v1/notifications?limit=100'), 'RQ.mod 알림')).items.filter((x) => x.title.startsWith(`${docR} `));
-    let items = await rqItems();
-    for (const t0 = Date.now(); items.length < 2 && Date.now() - t0 < 60_000; items = await rqItems()) await new Promise((r) => setTimeout(r, 1000));
-    note({ type: 'RQMS 신청자(RQ.mod) 알림', description: JSON.stringify(items).slice(0, 400) });
-    expect(items.map((x) => x.title).sort(), '권한 있는 계정(RQ.mod)에 R 결재 알림 — DA 승인 · 최종 승인').toEqual([`${docR} DA 승인됨. 최종 승인 대기`, `${docR} 최종 승인. v${confirmedVer.R} 확정본`].sort());
-    expect(items.map((x) => x.body), '알림 본문 = R 결재 제목').toEqual([TITLE.R, TITLE.R]);
-    // 제한 계정(ERP 모델러 tmod)의 알림 — worker가 같은 outbox를 다 처리한 뒤에 읽는다
-    const nt = await (await as('tmod')).get('/api/v1/notifications?limit=100');
-    expect.soft(nt.status(), '알림 목록').toBe(200);
-    ntText = await nt.text();
-  } finally {
-    await stopImportWorkerAndWait(worker);
-  }
+  await startImportWorker(undefined, (worker) => { notificationWorker = worker; }, () => closing);
+  const rqItems = async () => (await ok<{ items: Array<{ title: string; body: string }> }>(await (await as(RQ.mod)).get('/api/v1/notifications?limit=100'), 'RQ.mod 알림')).items.filter((x) => x.title.startsWith(`${docR} `));
+  let items = await rqItems();
+  for (const t0 = Date.now(); items.length < 2 && Date.now() - t0 < 60_000; items = await rqItems()) await new Promise((r) => setTimeout(r, 1000));
+  note({ type: 'RQMS 신청자(RQ.mod) 알림', description: JSON.stringify(items).slice(0, 400) });
+  expect(items.map((x) => x.title).sort(), '권한 있는 계정(RQ.mod)에 R 결재 알림 — DA 승인 · 최종 승인').toEqual([`${docR} DA 승인됨. 최종 승인 대기`, `${docR} 최종 승인. v${confirmedVer.R} 확정본`].sort());
+  expect(items.map((x) => x.body), '알림 본문 = R 결재 제목').toEqual([TITLE.R, TITLE.R]);
+  // 제한 계정(ERP 모델러 tmod)의 알림 — worker가 같은 outbox를 다 처리한 뒤에 읽는다
+  const nt = await (await as('tmod')).get('/api/v1/notifications?limit=100');
+  expect.soft(nt.status(), '알림 목록').toBe(200);
+  const ntText = await nt.text();
+  await stopImportWorkerAndWait(notificationWorker);
   // 제한 계정 — 감리(ERP) 감사 로그 · ERP 모델러 알림 · ERP 산출물
   const aud = await (await as('taud')).get('/api/v1/audit/events?limit=200');
   expect(aud.status()).toBe(200);
