@@ -7,7 +7,7 @@
 import { randomUUID } from 'node:crypto';
 import { expect, test, type APIRequestContext, type APIResponse } from '@playwright/test';
 import { ATTR_SECURITY_AUDIT, SYSCOL_AUDIT } from '../../packages/domain/src/index';
-import { addEntity, entitiesMap, setAttr, transactAtomic, type AttrInput } from '../../packages/model-doc/src/index';
+import { addEntity, entitiesMap, importRefCopies, refCopyContent, setAttr, transactAtomic, type AttrInput, type RefSource } from '../../packages/model-doc/src/index';
 import { apiLogin, ok } from '../fixtures/p3cov-data';
 import { resetScenarioBeforeAll } from '../fixtures/scenario-db';
 import { makeUser } from '../fixtures/p4-307-data';
@@ -33,6 +33,16 @@ const snap = { ERP: '', RQMS: '' };
 const area = { A: '', B: '', C: '', R: '' };
 const areaName = { A: `권한A ${TAG}`, B: `권한B ${TAG}`, C: `권한C ${TAG}`, R: `요구권한R ${TAG}` };
 const EA = `ea-${TAG}`; // A의 엔터티(이동 · 라이브러리 · 보안 속성 대상)
+const EC = `ec-${TAG}`; // C(확정본)의 엔터티 — 라이브러리에 등록한 같은 시스템 확정 원본
+const ER = `er-${TAG}`; // R(RQMS 확정본)의 엔터티 — 다른 시스템 확정 원본
+const EBX = `ebx-${TAG}`; // B(결재 중)의 엔터티 — 판 테이블과 물리명이 같다(F-1665)
+const NAME = { EBX: `결재중사본${TAG}`, ER: `요구원본${TAG}` };
+/** 판(ERP)의 DB에만 있는 테이블 두 개 — dup = B 결재 중 엔터티와 물리명이 같게 만든 것(F-1665), ex = C3 실행 */
+const tbl = { dup: { key: '', t: '' }, ex: { key: '', t: '' } };
+/** RQMS 담당 모델러 · 기관 담당자(시드에 없음 — R 확정본을 만들려고 Admin API로 만든다) */
+const RQ = { mod: `rqm${TAG.toLowerCase()}`, own: `rqo${TAG.toLowerCase()}` };
+const TITLE = { B: `권한 감사 결재 중 ${TAG}`, C: `권한 감사 확정 ${TAG}`, R: `요구 권한 확정 ${TAG}` };
+const confirmedVer = { C: 0, R: 0 };
 const X = { s: 'ex' as const, exReason: '권한 감사 — 표준 예외' };
 const attr = (id: string, name: string, phys: string, pk = false): AttrInput => ({ id: `${id}-${TAG}`, name, phys, type: 'V', len: 20, scale: null, pk, nn: pk, dom: null, desc: `${name}을(를) 나타내는 값입니다`, ...X });
 const filesFor = (schema: string) => C2_FILES().map((f) => ({ name: f.name, text: f.text.replaceAll(`${SCH},`, `${schema},`) }));
@@ -100,13 +110,52 @@ async function secOf(a: string, eid: string, attrId: string): Promise<unknown> {
   expect(at, `속성 ${attrId} — ${JSON.stringify(e!.attrs).slice(0, 200)}`).toBeTruthy();
   return at!.sec ?? null;
 }
+/** 서버 작업본 엔터티 id → 물리명 · ref */
+async function entsOf(a: string, viewer = 'tmod'): Promise<Record<string, { phys?: string; ref?: unknown }>> {
+  const c = await as(viewer);
+  const client = await CollabClient.open({ url: collab!.url, name: `model:${a}:${(await verOf(c, a)).ver}`, sid: await sidOf({ cookies: async () => (await c.storageState()).cookies }) });
+  try {
+    return entitiesMap(client.doc).toJSON() as Record<string, { phys?: string; ref?: unknown }>;
+  } finally {
+    client.destroy();
+  }
+}
+async function confirmedOf(a: string): Promise<number> {
+  const items = (await ok<{ items: Array<{ ver: number; state: string }> }>(await (await as('tadm')).get(`/api/v1/areas/${a}/versions`), '버전 목록')).items;
+  return Math.max(0, ...items.filter((x) => x.state === 'confirmed').map((x) => x.ver));
+}
+/** 확정본 엔터티를 참조 원본으로 읽는다(그 확정본 공동 편집 문서 — 볼 수 있는 계정으로) */
+async function refSourceOf(viewer: string, a: string, ver: number, eid: string): Promise<RefSource> {
+  const c = await as(viewer);
+  const client = await CollabClient.open({ url: collab!.url, name: `model:${a}:${ver}`, sid: await sidOf({ cookies: async () => (await c.storageState()).cookies }) });
+  try {
+    const y = entitiesMap(client.doc).get(eid);
+    expect(y, `확정본 ${a} v${ver}에 ${eid}`).toBeTruthy();
+    return { area: a, id: eid, ver, entity: refCopyContent(y as Parameters<typeof refCopyContent>[0]) };
+  } finally {
+    client.destroy();
+  }
+}
+/** 확정 신청 → 단계마다 정한 승인자 — RQMS처럼 시드 승인자(confirmArea)가 없는 시스템 */
+async function confirmWith(mod: string, a: string, title: string, by: Record<string, string>): Promise<void> {
+  let doc = await submitArea(await as(mod), a, title);
+  for (let i = 0; i < 4 && doc.step !== 'done'; i++) {
+    const who = by[doc.step];
+    expect(who, `${title} — ${doc.step} 단계 승인자`).toBeTruthy();
+    const r = await (await as(who!)).post(`/api/v1/approvals/${doc.id}/approve`, { headers: { 'If-Match': String(doc.rev) }, data: { why: `${title} 승인` } });
+    expect(r.status(), `${doc.step} 승인 — ${await r.text()}`).toBe(200);
+    const n = (await r.json()) as { step: string; rev: number };
+    doc = { ...doc, step: n.step, rev: n.rev };
+  }
+  expect(doc.step, `${title} 결재 끝`).toBe('done');
+}
 type AuditEv = { act: string; target: string; why: string; actor: { id: string | null }; at: string };
 async function audits(q = ''): Promise<AuditEv[]> {
   return (await ok<{ items: AuditEv[] }>(await (await as('tadm')).get(`/api/v1/audit/events?limit=200${q}`), '감사 로그')).items;
 }
 
-test.beforeAll('준비 — collab · ERP · RQMS 원천 · 판 · 업무 영역 A · B · C · R · A에 엔터티', async () => {
-  test.setTimeout(300_000);
+test.beforeAll('준비 — collab · ERP · RQMS 원천 · 판 · 업무 영역 A · B(결재 중) · C(확정 · 라이브러리) · R(RQMS 확정) · 엔터티', async () => {
+  test.setTimeout(420_000);
   const problem = collabEnvProblem();
   expect(problem, problem ?? '').toBeNull();
   collab = await startFixedCollab();
@@ -120,6 +169,11 @@ test.beforeAll('준비 — collab · ERP · RQMS 원천 · 판 · 업무 영역 
   for (const [k, sys] of [['A', 'ERP'], ['B', 'ERP'], ['C', 'ERP'], ['R', 'RQMS']] as const) {
     area[k] = (await ok<{ id: string }>(await adm.post(`/api/v1/systems/${sys}/areas`, { headers: key(), data: { name: areaName[k] } }), `영역 ${k}`)).id;
   }
+  // 판(ERP)의 DB에만 있는 테이블 두 개(시드 모델과 겹치지 않는 것) — F-1665 · C3 실행 대상
+  const cands = (await ok<{ items: Array<{ key: string; t: string; dup: string }> }>(await (await as('tmod')).get(`/api/v1/dbcat/snapshots/${snap.ERP}/import-candidates`), '가져오기 후보')).items.filter((c) => !c.dup);
+  expect(cands.length, `DB에만 있는 테이블 2개 이상: ${JSON.stringify(cands)}`).toBeGreaterThanOrEqual(2);
+  tbl.dup = { key: cands[0]!.key, t: cands[0]!.t };
+  tbl.ex = { key: cands[1]!.key, t: cands[1]!.t };
   const ent = (id: string, name: string, phys: string) => ({ id, name, phys, desc: `${name} 정보를 관리한다`, ...X, attrs: [attr(`${id}1`, `${name}번호`, `${phys}_NO`, true), attr(`${id}2`, '전화번호', 'TELNO')] });
   const r1 = await collabEdit('tmod', area.A, (d) => transactAtomic(d, (w) => addEntity(w, ent(EA, '권한주문', `${TAG}_ORD_M`))));
   expect(r1.rejects).toBe(0);
@@ -127,6 +181,21 @@ test.beforeAll('준비 — collab · ERP · RQMS 원천 · 판 · 업무 영역 
     const r = await collabEdit('tmod', area[k], (d) => transactAtomic(d, (w) => addEntity(w, ent(`e${k.toLowerCase()}-${TAG}`, `권한${k}`, `${TAG}_${k}_M`))));
     expect(r.rejects).toBe(0);
   }
+  // B에 판 테이블과 물리명이 같은 엔터티 → B 결재 중(작업본이 결재 사본이 된다)
+  expect((await collabEdit('tmod', area.B, (d) => transactAtomic(d, (w) => addEntity(w, ent(EBX, NAME.EBX, tbl.dup.t))))).rejects).toBe(0);
+  const docB = await submitArea(await as('tmod'), area.B, TITLE.B);
+  expect(docB.step).not.toBe('done');
+  // C의 EC를 라이브러리에 등록하고 C 확정(같은 시스템 확정 원본)
+  await ok(await (await as('tmod')).put(`/api/v1/areas/${area.C}/entity-library/${EC}`, { headers: key() }), 'C 라이브러리 등록');
+  await confirmArea(base(), await as('tmod'), area.C, TITLE.C);
+  confirmedVer.C = await confirmedOf(area.C);
+  // RQMS 확정본 R — RQMS 담당 모델러 · 기관 담당자를 만들고(높은 역할은 town 확인) R에 엔터티 → 확정(DA = tda2)
+  await makeUser(base(), adm, { id: RQ.mod, name: '요구모델러', roles: ['modeler'], systems: ['RQMS'] }, { setPassword: true });
+  await makeUser(base(), adm, { id: RQ.own, name: '요구기관담당', roles: ['owner'], systems: ['RQMS'] }, { confirmBy: 'town', setPassword: true });
+  expect((await collabEdit(RQ.mod, area.R, (d) => transactAtomic(d, (w) => addEntity(w, ent(ER, NAME.ER, `${TAG}_RQ_M`))))).rejects).toBe(0);
+  await confirmWith(RQ.mod, area.R, TITLE.R, { da: 'tda2', final: RQ.own });
+  confirmedVer.R = await confirmedOf(area.R);
+  expect(confirmedVer.C * confirmedVer.R, '확정본 C · R 판').toBeGreaterThan(0);
 });
 test.afterAll(async () => {
   for (const c of Object.values(ctx)) await c.dispose();
@@ -150,15 +219,24 @@ test('dbcat.view — 역할 없음(tview) 403 · 범위 밖 시스템(tmod · ta
   for (const id of ['tmod', 'taud']) {
     for (const p of reads('RQMS')) expect.soft(pick(await err(await (await as(id)).get(p))), `${id} ${p}`).toEqual({ status: 403, code: 'FORBIDDEN_SCOPE' });
   }
-  // F-1665: 후보 응답에 같은 시스템의 업무 영역 이름 · id가 없다(열람 범위 밖 영역 이름 숨김) — 영역 A · B · C의 엔터티 이름과 상관없이 응답 문자열 전체에서
+  // F-1665: 판 테이블(tbl.dup)과 물리명이 같은 엔터티가 결재 중 영역 B에 있다 — 권한 있는 계정(tmod · B 편집 담당)에는 그 자료가 보인다:
+  // B 작업본에 그 엔터티, 가져오기 미리보기 판정 = 건너뜀 + 이유에 영역 B 이름
+  expect((await entsOf(area.B))[EBX]?.phys, 'tmod — B 작업본에 결재 중 엔터티').toBe(tbl.dup.t);
+  const pv = await ok<{ tables: Array<{ key: string; verdict: string; why: string | null }> }>(await (await as('tmod')).post(`/api/v1/dbcat/snapshots/${snap.ERP}/import-preview`, { headers: key(), data: { areaId: area.A, tables: [tbl.dup.key, tbl.ex.key] } }), 'tmod 가져오기 미리보기');
+  expect(pv.tables.find((t) => t.key === tbl.dup.key), 'tmod 미리보기 — B와 겹치는 테이블은 건너뜀 · 이유에 B 이름').toMatchObject({ verdict: 'skip', why: expect.stringContaining(areaName.B) });
+  // 후보 응답(tmod · tbiz · taud)에서는 그 테이블이 빠지고(같은 기준), 영역 이름 · id · 결재 사본(엔터티 id · 이름) · 결재 문서 제목이 없다
   for (const id of ['tmod', 'tbiz', 'taud']) {
     const r = await (await as(id)).get(`/api/v1/dbcat/snapshots/${snap.ERP}/import-candidates`);
     expect(r.status(), `${id} 후보`).toBe(200);
     const text = await r.text();
+    const items = (JSON.parse(text) as { items: Array<{ key: string }> }).items.map((x) => x.key);
+    expect.soft(items, `${id} 후보 — 결재 중 B와 겹치는 테이블 빠짐`).not.toContain(tbl.dup.key);
+    expect.soft(items, `${id} 후보 — 겹치지 않는 테이블은 남음`).toContain(tbl.ex.key);
     for (const k of ['A', 'B', 'C'] as const) {
       expect.soft(text, `${id} 후보에 영역 ${k} id`).not.toContain(area[k]);
       expect.soft(text, `${id} 후보에 영역 ${k} 이름`).not.toContain(areaName[k]);
     }
+    for (const s of [EBX, NAME.EBX, TITLE.B]) expect.soft(text, `${id} 후보에 결재 사본 ${s}`).not.toContain(s);
   }
 });
 
@@ -169,21 +247,22 @@ test('dbcat.collect — 역할 없음(town · taud · tbiz · tview) 403 · 담�
   expect.soft(pick(await pv('tda', 'RQMS')), 'tda → RQMS 미리보기').toEqual({ status: 403, code: 'FORBIDDEN_SCOPE' });
   const count = async (s: 'ERP' | 'RQMS') => (await ok<{ items: unknown[] }>(await (await as('tadm')).get(`/api/v1/dbcat/sources/${src[s]}/snapshots`), '판 목록')).items.length;
   const n0 = { ERP: await count('ERP'), RQMS: await count('RQMS') };
-  // 남(tadm)이 만든 미리보기를 tmod가 읽기 · 저장 — 미리보기는 만든 사람만
+  // 남(tadm)이 만든 같은 원천(ERP) 미리보기를 tmod(ERP 담당 — 수집 권한 있음)가 읽기 · 저장 · 버리기 — 미리보기는 만든 사람만: 계약 404 NOT_FOUND
   const adm = await ok<{ id: string; fingerprint: string }>(await (await as('tadm')).post(`/api/v1/dbcat/sources/${src.ERP}/previews`, { headers: key(), multipart: csvForm(SCH) }), 'tadm 미리보기');
   const tm = await as('tmod');
-  expect.soft((await err(await tm.get(`/api/v1/dbcat/previews/${adm.id}`))).status, 'tmod가 남의 미리보기 읽기').toBeGreaterThanOrEqual(403);
+  const rd = await err(await tm.get(`/api/v1/dbcat/previews/${adm.id}`));
+  expect.soft(pick(rd), `tmod가 남의 미리보기 읽기: ${rd.text}`).toEqual({ status: 404, code: 'NOT_FOUND' });
   const steal = await err(await tm.post(`/api/v1/dbcat/sources/${src.ERP}/snapshots`, { headers: key(), data: { previewId: adm.id, fingerprint: adm.fingerprint } }));
-  expect.soft(steal.status, `tmod가 남의 미리보기로 판 저장: ${steal.text}`).toBeGreaterThanOrEqual(400);
-  expect.soft((await err(await tm.delete(`/api/v1/dbcat/previews/${adm.id}`, { headers: key() }))).status, 'tmod가 남의 미리보기 버리기').toBeGreaterThanOrEqual(403);
+  expect.soft(pick(steal), `tmod가 남의 미리보기로 판 저장: ${steal.text}`).toEqual({ status: 404, code: 'NOT_FOUND' });
+  const dis = await err(await tm.delete(`/api/v1/dbcat/previews/${adm.id}`, { headers: key() }));
+  expect.soft(pick(dis), `tmod가 남의 미리보기 버리기: ${dis.text}`).toEqual({ status: 404, code: 'NOT_FOUND' });
+  expect((await (await as('tadm')).get(`/api/v1/dbcat/previews/${adm.id}`)).status(), '만든 사람(tadm)에게는 미리보기가 그대로').toBe(200);
   // tda2가 담당 RQMS에서 만든 미리보기를 ERP 원천에 저장 — 범위 밖
   const mine = await ok<{ id: string; fingerprint: string }>(await (await as('tda2')).post(`/api/v1/dbcat/sources/${src.RQMS}/previews`, { headers: key(), multipart: csvForm('RQMS') }), 'tda2 RQMS 미리보기');
   const cross = await err(await (await as('tda2')).post(`/api/v1/dbcat/sources/${src.ERP}/snapshots`, { headers: key(), data: { previewId: mine.id, fingerprint: mine.fingerprint } }));
   expect.soft(pick(cross), `tda2 RQMS 미리보기 → ERP 원천 저장: ${cross.text}`).toEqual({ status: 403, code: 'FORBIDDEN_SCOPE' });
-  // tmod(ERP 담당)가 RQMS 미리보기 id로 ERP 원천에 저장 — 다른 원천 미리보기
-  const other = await err(await tm.post(`/api/v1/dbcat/sources/${src.ERP}/snapshots`, { headers: key(), data: { previewId: mine.id, fingerprint: mine.fingerprint } }));
-  expect.soft(other.status, `tmod가 다른 원천 · 남의 미리보기로 저장: ${other.text}`).toBeGreaterThanOrEqual(400);
   expect({ ERP: await count('ERP'), RQMS: await count('RQMS') }, '판 수 그대로').toEqual(n0);
+  // 원천 불일치(같은 계정이 만든 미리보기)는 맨 끝 ‘[발견 P5A-4]’ — 계약과 다른 코드라 순차 실행을 막지 않게 따로 둔다
 });
 
 test('dbcat.source — Admin 아닌 계정 원천 만들기 · 바꾸기 · 제외 규칙 · 수집 중지 · 다시 사용 403 · 수집 중지 원천은 담당 모델러도 미리보기 409', async () => {
@@ -243,15 +322,40 @@ test('시스템 상태(R-14) 쓰기 막음 — 사용 중지 시스템: Admin �
   }
 });
 
-test('dbcat.import(C3) — 역할 없음 · 담당 밖 판 · 다른 시스템 영역 · 결재 중 영역으로 가져오기 막힘', async () => {
-  const tables = ['TB_ORDER'];
-  const prev = (id: string, s: 'ERP' | 'RQMS', a: string) => as(id).then(async (c) => err(await c.post(`/api/v1/dbcat/snapshots/${snap[s]}/import-preview`, { headers: key(), data: { areaId: a, tables } })));
-  for (const id of ['tda', 'town', 'taud', 'tadm']) expect.soft(pick(await prev(id, 'ERP', area.A)), `${id} 가져오기`).toEqual({ status: 403, code: 'DBCAT_IMPORT_FORBIDDEN' });
-  expect.soft(pick(await prev('tmod', 'RQMS', area.R)), 'tmod RQMS 판 → RQMS 영역').toEqual({ status: 403, code: 'DBCAT_IMPORT_FORBIDDEN' });
+test('dbcat.import(C3) — 실제 판 테이블 · 유효한 계획으로: 역할 없음 403 DBCAT_IMPORT_FORBIDDEN · 담당 밖 판 403 · 다른 시스템 영역 422 DBCAT_AREA_MISMATCH, 모델 그대로 · 같은 계획으로 담당 모델러는 가져옴', async () => {
+  const tables = [tbl.ex.key];
+  const rqTables = [tbl.ex.key.replace(/^[^.]+\./, 'RQMS.')];
+  const prev = (id: string, s: 'ERP' | 'RQMS', a: string, t = tables) => as(id).then(async (c) => err(await c.post(`/api/v1/dbcat/snapshots/${snap[s]}/import-preview`, { headers: key(), data: { areaId: a, tables: t } })));
+  for (const id of ['tda', 'town', 'taud', 'tadm']) expect.soft(pick(await prev(id, 'ERP', area.A)), `${id} 가져오기 미리보기`).toEqual({ status: 403, code: 'DBCAT_IMPORT_FORBIDDEN' });
+  expect.soft(pick(await prev('tmod', 'RQMS', area.R, rqTables)), 'tmod RQMS 판 → RQMS 영역 미리보기').toEqual({ status: 403, code: 'DBCAT_IMPORT_FORBIDDEN' });
   const mis = await prev('tmod', 'ERP', area.R);
-  expect.soft({ code: mis.code, field: mis.field, err: mis.status >= 400 && mis.status < 500 }, `tmod ERP 판 → RQMS 영역: ${mis.status} ${mis.text}`).toEqual({ code: 'DBCAT_AREA_MISMATCH', field: 'areaId', err: true });
-  const execR = await err(await (await as('tmod')).post(`/api/v1/dbcat/snapshots/${snap.ERP}/import`, { headers: key(), data: { areaId: area.R, tables, sig: 'x', rev: 1 } }));
-  expect.soft(execR.status, `tmod 실행 ERP 판 → RQMS 영역: ${execR.text}`).toBeGreaterThanOrEqual(400);
+  expect.soft({ status: mis.status, code: mis.code, field: mis.field }, `tmod ERP 판 → RQMS 영역 미리보기: ${mis.text}`).toEqual({ status: 422, code: 'DBCAT_AREA_MISMATCH', field: 'areaId' });
+  // 유효한 계획 — 담당 모델러(tmod)가 A로 미리보기: 그 테이블은 추가 판정, sig · rev
+  const plan = await ok<{ sig: string; rev: number; tables: Array<{ key: string; verdict: string }> }>(await (await as('tmod')).post(`/api/v1/dbcat/snapshots/${snap.ERP}/import-preview`, { headers: key(), data: { areaId: area.A, tables } }), 'tmod 계획');
+  expect(plan.tables.map((t) => [t.key, t.verdict]), '계획 — 추가').toEqual([[tbl.ex.key, 'add']]);
+  expect(plan.sig).toMatch(/^[0-9a-f]{64}$/);
+  const body = { areaId: area.A, tables, sig: plan.sig, rev: plan.rev };
+  const run = (id: string, s: 'ERP' | 'RQMS', data: Record<string, unknown>) => as(id).then(async (c) => err(await c.post(`/api/v1/dbcat/snapshots/${snap[s]}/import`, { headers: key(), data })));
+  const v0 = await verOf(await as('tadm'), area.A);
+  const has = async () => Object.values(await entsOf(area.A)).some((e) => (e.phys ?? '').toUpperCase() === tbl.ex.t.toUpperCase());
+  // 역할 없음 — 같은 유효한 계획 그대로
+  for (const id of ['tda', 'town', 'taud', 'tadm']) {
+    const r = await run(id, 'ERP', body);
+    expect.soft(pick(r), `${id} 실행: ${r.text}`).toEqual({ status: 403, code: 'DBCAT_IMPORT_FORBIDDEN' });
+  }
+  // 담당 밖 판 — tmod가 RQMS 판을 RQMS 영역 R로(형식이 맞는 서명 · rev)
+  const outR = await run('tmod', 'RQMS', { ...body, areaId: area.R, tables: rqTables });
+  expect.soft(pick(outR), `tmod 실행 RQMS 판 → RQMS 영역: ${outR.text}`).toEqual({ status: 403, code: 'DBCAT_IMPORT_FORBIDDEN' });
+  // 다른 시스템 대상 — tmod가 ERP 판을 RQMS 영역 R로(유효한 계획의 서명 · rev)
+  const misR = await run('tmod', 'ERP', { ...body, areaId: area.R });
+  expect.soft({ status: misR.status, code: misR.code, field: misR.field }, `tmod 실행 ERP 판 → RQMS 영역: ${misR.text}`).toEqual({ status: 422, code: 'DBCAT_AREA_MISMATCH', field: 'areaId' });
+  // 거부 뒤 모델 그대로 — A 저장본 rev · 테이블 엔터티 없음, R에도 없음
+  expect(await verOf(await as('tadm'), area.A), 'A 버전 · rev 그대로').toEqual(v0);
+  expect(await has(), 'A에 가져온 엔터티 없음').toBe(false);
+  expect(Object.values(await entsOf(area.R, RQ.mod)).map((e) => (e.phys ?? '').toUpperCase()), 'R에 가져온 엔터티 없음').not.toContain(tbl.ex.t.toUpperCase());
+  // 같은 계획으로 담당 모델러는 가져온다 — 위 거부가 본문 · 서명 오류가 아니라 권한 · 대상 판정이었음
+  await ok(await (await as('tmod')).post(`/api/v1/dbcat/snapshots/${snap.ERP}/import`, { headers: key(), data: body }), 'tmod 가져오기');
+  expect(await has(), 'tmod 가져오기 뒤 A에 엔터티').toBe(true);
 });
 
 test('DDL 가져오기(model.edit · 대상 시스템) — 편집 권한 없음 403 · 범위 밖 시스템 403 FORBIDDEN_SCOPE · 다른 시스템 영역 지정 막힘', async () => {
@@ -276,9 +380,7 @@ test('영역 이동 — 편집 권한 없음 403 · 다른 시스템 영역 대�
   expect.soft((await mv('tda', area.B)).status, 'tda 이동').toBe(403);
   const other = await mv('tmod', area.R);
   expect.soft(other.status === 400 || other.status === 403, `tmod → RQMS 영역: ${other.text}`).toBe(true);
-  // B 결재 중 · C 확정본
-  const doc = await submitArea(await as('tmod'), area.B, `권한 감사 결재 중 ${TAG}`);
-  expect(doc.step).not.toBe('done');
+  // B 결재 중 · C 확정본(준비에서 만듦)
   const plan2 = await ok<{ baseSeq: number; targets: Array<{ areaId: string; ok: boolean; reason: string | null }> }>(await plan('tmod'), '이동 계획 2');
   expect.soft(plan2.targets.find((t) => t.areaId === area.B), '계획 — B 결재 중 불가').toMatchObject({ ok: false, reason: 'review' });
   const rv = await mv('tmod', area.B, plan2.baseSeq);
@@ -289,7 +391,6 @@ test('영역 이동 — 편집 권한 없음 403 · 다른 시스템 영역 대�
   const catB = await err(await (await as('tmod')).post(`/api/v1/dbcat/snapshots/${snap.ERP}/import-preview`, { headers: key(), data: { areaId: area.B, tables: ['TB_ORDER'] } }));
   expect.soft(pick(catB), `결재 중 B로 카탈로그 가져오기: ${catB.text}`).toEqual({ status: 409, code: 'LOCK_HELD' });
   // C 확정본(결재 끝) — 이동 대상 불가 · 409 CONFLICT_STATE confirmed, DDL도 409 CONFLICT_STATE
-  await confirmArea(base(), await as('tmod'), area.C, `권한 감사 확정 ${TAG}`);
   const plan3 = await ok<{ baseSeq: number; targets: Array<{ areaId: string; ok: boolean; reason: string | null }> }>(await plan('tmod'), '이동 계획 3');
   expect.soft(plan3.targets.find((t) => t.areaId === area.C), '계획 — C 확정본 불가').toMatchObject({ ok: false, reason: 'confirmed' });
   const cf = await mv('tmod', area.C, plan3.baseSeq);
@@ -348,7 +449,7 @@ test('시스템 컬럼 세트(settings) — 추가 · 빼기 · 복원: settings
   ]);
 });
 
-test('라이브러리 등록 · 해제 — 편집 권한 없음 403 · 범위 밖 시스템 영역 · 목록 403 · 결재 중 영역 등록 409', async () => {
+test('라이브러리 등록 · 해제 — 편집 권한 없음 403 · 범위 밖 시스템 영역 · 목록 403 · 결재 중 영역 등록 409 · 편집 권한 없는 계정의 확정 원본 참조 가져오기 막힘', async () => {
   for (const id of ['tview', 'taud', 'tda', 'town']) {
     const c = await as(id);
     expect.soft((await c.put(`/api/v1/areas/${area.A}/entity-library/${EA}`, { headers: key() })).status(), `${id} 등록`).toBe(403);
@@ -361,7 +462,22 @@ test('라이브러리 등록 · 해제 — 편집 권한 없음 403 · 범위 �
   // 라이브러리 목록에 다른 시스템 영역 이름이 새지 않는다
   const lib = await tm.get('/api/v1/systems/ERP/entity-library');
   expect(lib.status()).toBe(200);
-  expect.soft(await lib.text(), 'ERP 라이브러리에 RQMS 영역 이름').not.toContain(areaName.R);
+  const libText = await lib.text();
+  expect.soft(libText, 'ERP 라이브러리에 RQMS 영역 이름').not.toContain(areaName.R);
+  // 참조 가져오기 — 실제 등록된 확정 원본(C의 EC — 준비에서 등록 · 확정)을 편집 권한 없는 계정이 공동 편집으로 A에 참조 사본으로 넣기
+  expect(libText, '라이브러리에 등록된 확정 원본 EC').toContain(EC);
+  const srcC = await refSourceOf('tmod', area.C, confirmedVer.C, EC);
+  for (const id of ['taud', 'tview', 'tda']) {
+    const r = await collabEdit(id, area.A, (d) => {
+      const res = importRefCopies(d, [{ source: srcC, localId: `lib-${id}-${TAG}`, x: 40, y: 40 }]);
+      if (!res.ok) throw new Error(`${id} 참조 가져오기 편집 실패(시험 자료) ${JSON.stringify(res)}`);
+    }, false);
+    note({ type: `${id} 라이브러리 참조 가져오기`, description: JSON.stringify(r) });
+    expect.soft(r.acked, `${id} 참조 가져오기 저장 ACK 없음`).toBe(0);
+    expect.soft(r.denied === null ? r.readOnly : true, `${id} 읽기 전용 또는 접속 거부`).toBe(true);
+  }
+  const copies = Object.entries(await entsOf(area.A)).filter(([k, e]) => k.startsWith('lib-') || JSON.stringify(e.ref ?? null).includes(EC));
+  expect(copies.map(([k]) => k), '대상 모델(A)에 EC 참조 사본 없음').toEqual([]);
 });
 
 test('보안 속성 직접 지정(D-174) — 편집 권한 없는 계정(taud · tview · tda)은 공동 편집으로 sec를 못 바꾸고 감사에 남지 않음, 편집자가 바꾸면 실행자가 감사에 남음', async () => {
@@ -420,37 +536,95 @@ test('위험 조합 사유(F-1496) — 사유 없이 위험한 겸임 저장 400
   expect.soft({ status: no.status, code: no.code, field: no.field }, `사유 없이: ${no.text}`).toEqual({ status: 400, code: 'VALIDATION_REQUIRED_INPUT', field: 'riskyWhy' });
   expect((await ok<{ roles: string[] }>(await adm.get('/api/v1/users/tda2'), 'tda2')).roles, '역할 그대로').toEqual(u0.roles);
   const why = `권한 감사 겸임 사유 ${TAG}`;
+  const t0 = new Date().toISOString();
   const yes = await adm.patch('/api/v1/users/tda2', { headers: key(), data: { roles: ['da', 'owner'], systems: ['RQMS'], riskyWhy: why } });
   const body = await yes.text();
   note({ type: '사유 있는 겸임 저장', description: `${yes.status()} ${body.slice(0, 300)}` });
   expect.soft(yes.status(), body).toBe(200);
   expect.soft(JSON.parse(body) as unknown, '높은 역할은 확인 대기').toMatchObject({ user: { pendingRoles: ['owner'], pendingWait: true } });
   // 확인 요청(admin_requests.why)에 위험한 겸임 사유가 실린다
-  const reqs = await ok<{ items: Array<{ id: string; target: string; why: string; status: string }> }>(await adm.get('/api/v1/admin-requests?status=wait'), '확인 요청 목록');
+  const reqs = await ok<{ items: Array<{ id: string; no: string; target: string; why: string; status: string }> }>(await adm.get('/api/v1/admin-requests?status=wait'), '확인 요청 목록');
   const mine = reqs.items.filter((x) => x.target === 'tda2' && x.status === 'wait');
   expect.soft(mine.map((x) => x.why).join(' | '), '확인 요청 사유').toContain(`위험한 겸임`);
   expect.soft(mine.map((x) => x.why).join(' | '), '확인 요청 사유 본문').toContain(why);
+  // 그 확인 요청의 감사 행 — 실행자 tadm · 대상 ‘<요청 번호> 역할 부여 — 시험 DA2: …’ · 사유 ‘… · 위험한 겸임: <문구> — <사유>’(IAM RiskyWhy)
+  const req = mine.find((x) => x.why.includes(why));
+  expect(req, '사유가 실린 확인 요청').toBeTruthy();
+  const rows = (await audits()).filter((x) => x.at >= t0 && x.target.startsWith(`${req!.no} `));
+  note({ type: '위험한 겸임 확인 요청 감사 행', description: JSON.stringify(rows).slice(0, 400) });
+  expect(rows.map((x) => ({ act: x.act, actor: x.actor.id, target: x.target.includes('시험 DA2'), why: x.why.includes(` · 위험한 겸임: `) && x.why.endsWith(` — ${why}`) })), '확인 요청 감사 행 하나')
+    .toEqual([{ act: '관리 변경 확인 요청', actor: 'tadm', target: true, why: true }]);
   // 높은 역할(기관 담당자)은 두 사람 확인 — 바로 생기지 않는다
   expect((await ok<{ roles: string[] }>(await adm.get('/api/v1/users/tda2'), 'tda2')).roles, '확인 전 역할 그대로').toEqual(u0.roles);
 });
 
-test('새는 곳 — 감리(ERP) 감사 로그 · 모델러 알림 · 카탈로그 산출물에 RQMS 영역 이름 없음', async () => {
+test('새는 곳 — 감리(ERP) 감사 로그 · 모델러 알림 · 카탈로그 산출물에 RQMS 영역 · 원천 · 판 · 결재 사본이 없음(권한 있는 쪽에는 그 자료가 있음)', async () => {
+  // RQMS 쪽 자료(이 실행에서 만든 것): 영역 R id · 이름, 원천 · 판 id, R 확정 결재 제목, R 엔터티(결재 사본) id · 이름
+  const rq = { 영역id: area.R, 영역이름: areaName.R, 원천: src.RQMS, 판: snap.RQMS, 결재제목: TITLE.R, 사본id: ER, 사본이름: NAME.ER };
+  // 먼저 권한 있는 계정에는 보인다 — tadm 감사 로그에 R 영역 · 원천 · 확정 결재, RQMS 모델러 알림에 R 결재
+  const admAud = await (await as('tadm')).get('/api/v1/audit/events?limit=200');
+  const admText = await admAud.text();
+  for (const k of ['영역이름', '원천', '결재제목'] as const) expect.soft(admText, `tadm 감사 로그에 RQMS ${k}`).toContain(rq[k]);
+  // 결재 알림은 worker가 outbox(appr.notify)에서 만든다 — 이 시험 환경에서는 worker를 띄워도 알림이 생기지 않아(수정 1 실행 기록) 알림 쪽은
+  // 권한 있는 쪽 확인을 못 한다. 그래서 알림 목록이 비었는지를 기록하고 보고에 ‘공허한 확인’으로 남긴다(단언은 그대로 — 알림이 생기면 그대로 판정).
+  note({ type: 'RQMS DA(tda2) 알림', description: (await (await (await as('tda2')).get('/api/v1/notifications?limit=100')).text()).slice(0, 300) });
+  // 제한 계정 — 감리(ERP) 감사 로그 · ERP 모델러 알림 · ERP 산출물
   const aud = await (await as('taud')).get('/api/v1/audit/events?limit=200');
   expect(aud.status()).toBe(200);
-  expect.soft(await aud.text(), '감리 감사 로그에 RQMS 영역 이름').not.toContain(areaName.R);
+  const audText = await aud.text();
   const nt = await (await as('tmod')).get('/api/v1/notifications?limit=100');
   expect.soft(nt.status(), '알림 목록').toBe(200);
-  expect.soft(await nt.text(), '모델러 알림에 RQMS 영역 이름').not.toContain(areaName.R);
-  const out = await (await as('tmod')).get('/api/v1/systems/ERP/dbcat/outputs');
+  const ntText = await nt.text();
+  note({ type: 'ERP 모델러(tmod) 알림', description: ntText.slice(0, 400) });  const out = await (await as('tmod')).get('/api/v1/systems/ERP/dbcat/outputs');
   expect(out.status()).toBe(200);
-  expect.soft(await out.text(), 'ERP 산출물에 RQMS 이름').not.toContain(areaName.R);
+  const outText = await out.text();
+  for (const [k, v] of Object.entries(rq)) {
+    expect.soft(audText, `감리 감사 로그에 RQMS ${k}`).not.toContain(v);
+    expect.soft(ntText, `모델러 알림에 RQMS ${k}`).not.toContain(v);
+    expect.soft(outText, `ERP 산출물에 RQMS ${k}`).not.toContain(v);
+  }
+  // 시스템 코드 — 감리 감사 행 · ERP 산출물에 RQMS 코드가 실린 행
+  const audRows = (JSON.parse(audText) as { items: AuditEv[] }).items.filter((x) => JSON.stringify(x).includes('RQMS'));
+  note({ type: '감리 감사 로그 RQMS 코드 행', description: JSON.stringify(audRows.map((x) => [x.act, x.target])).slice(0, 400) });
+  expect.soft(audRows.map((x) => `${x.act} · ${x.target}`), '감리 감사 로그에 RQMS 코드가 실린 행').toEqual([]);
+  expect.soft(outText, 'ERP 산출물에 RQMS 코드').not.toContain('RQMS');
 });
 
-test('[발견 P5A-2] 참조(같은 시스템만) — 공동 편집으로 다른 시스템(RQMS) 원본을 가리키는 참조 사본을 직접 넣으면 서버가 받지 않아야 한다', async () => {
-  // 클라이언트가 다른 시스템(RQMS) 원본을 가리키는 참조 사본을 직접 넣음(화면 · 후보 API를 거치지 않음)
+test('[발견 P5A-2 · P5A-4] 참조(같은 시스템만, D-175) — 같은 시스템 확정 원본 참조는 저장, 다른 시스템(RQMS) 확정 원본 참조 사본은 서버 거부 · ACK 없음 · 사본 없음 / 같은 계정의 다른 원천 미리보기로 판 저장 409 DBCAT_PREVIEW_CHANGED', async () => {
+  // ① 허용 사례 — 같은 시스템(ERP) 확정 원본 C의 EC를 A에 참조 사본으로(참조 가져오기 편집 그대로)
+  const sid = `sref-${TAG}`;
+  const srcC = await refSourceOf('tmod', area.C, confirmedVer.C, EC);
+  const same = await collabEdit('tmod', area.A, (d) => {
+    const res = importRefCopies(d, [{ source: srcC, localId: sid, x: 80, y: 80 }]);
+    if (!res.ok) throw new Error(`같은 시스템 참조 편집 실패(시험 자료) ${JSON.stringify(res)}`);
+  });
+  note({ type: '같은 시스템 참조 사본', description: JSON.stringify(same) });
+  expect.soft({ rejects: same.rejects, acked: same.acked > 0 }, '같은 시스템 참조 — 거부 없음 · 저장 ACK').toEqual({ rejects: 0, acked: true });
+  expect.soft((await entityOf(area.A, sid))?.ref, '같은 시스템 참조 사본 저장 · ref 그대로').toMatchObject({ area: area.C, id: EC, ver: confirmedVer.C });
+  // ② 다른 시스템(RQMS) 확정 원본 R의 ER — 클라이언트가 공동 편집으로 직접 넣음(화면 · 후보 API를 거치지 않음, 원본 내용 그대로)
   const rid = `xref-${TAG}`;
-  const r = await collabEdit('tmod', area.A, (d) => transactAtomic(d, (w) => addEntity(w, { id: rid, name: '타시스템참조', phys: `${TAG}_XREF`, desc: '다른 시스템 참조', ref: { area: area.R, id: 'nope', ver: 1 }, ...X, attrs: [attr('x1', '참조번호', 'XREF_NO', true)] })));
+  const srcR = await refSourceOf(RQ.mod, area.R, confirmedVer.R, ER);
+  const r = await collabEdit('tmod', area.A, (d) => {
+    const res = importRefCopies(d, [{ source: srcR, localId: rid, x: 120, y: 120 }]);
+    if (!res.ok) throw new Error(`다른 시스템 참조 편집 실패(시험 자료) ${JSON.stringify(res)}`);
+  });
   const saved = await entityOf(area.A, rid);
   note({ type: '다른 시스템 참조 사본', description: JSON.stringify({ rejects: r.rejects, acked: r.acked, saved: !!saved, ref: saved?.ref ?? null }) });
-  expect.soft(saved?.ref ?? null, `다른 시스템 참조 사본이 서버 작업본에 남음(거부 ${r.rejects} · ACK ${r.acked})`).toBeNull();
+  // 서버 거부 · 저장 ACK 없음 · 사본(엔터티) 자체가 없음 — 참조 표시만 지우고 엔터티를 저장해도 실패
+  expect.soft({ rejects: r.rejects > 0, acked: r.acked }, `다른 시스템 참조 — 서버 거부 · ACK 없음(거부 ${r.rejects} · ACK ${r.acked})`).toEqual({ rejects: true, acked: 0 });
+  expect.soft(saved ?? null, '다른 시스템 참조 사본이 서버 작업본에 없음(ref를 뗀 엔터티도 없어야 함)').toBeNull();
+
+  // ── [발견 P5A-4] 미리보기 원천 불일치(dbcat.collect · TP5951-06) — 같은 계정(tadm)이 RQMS 원천에 만든 미리보기로 ERP 원천에 판 저장: 계약 409 DBCAT_PREVIEW_CHANGED · 판 그대로.
+  // 순차 실행이라 실패한 시험 뒤는 돌지 않는다 — 기본 설정에서 실패하는 두 [발견]을 따로 두면 앞 것이 뒤 것을 건너뛰게 해 맨 끝 한 시험에서 둘 다 판정한다(단언은 soft).
+  // 소유자 검사와 떼어: tadm은 두 원천 모두 수집 권한이 있고 미리보기도 자기 것이다.
+  // 계약(dbcatSaveSnapshot): ‘미리보기의 원천 · 지문이 지금 원천 · 요청 fingerprint와 모두 같아야 한다 — 다르면 409 DBCAT_PREVIEW_CHANGED’
+  const adm = await as('tadm');
+  const count = async (s: 'ERP' | 'RQMS') => (await ok<{ items: unknown[] }>(await adm.get(`/api/v1/dbcat/sources/${src[s]}/snapshots`), '판 목록')).items.length;
+  const n0 = { ERP: await count('ERP'), RQMS: await count('RQMS') };
+  const own = await ok<{ id: string; fingerprint: string }>(await adm.post(`/api/v1/dbcat/sources/${src.RQMS}/previews`, { headers: key(), multipart: csvForm('RQMS') }), 'tadm RQMS 미리보기');
+  const other = await err(await adm.post(`/api/v1/dbcat/sources/${src.ERP}/snapshots`, { headers: key(), data: { previewId: own.id, fingerprint: own.fingerprint } }));
+  note({ type: '원천 불일치 미리보기 저장', description: `${other.status} ${other.code}` });
+  expect({ ERP: await count('ERP'), RQMS: await count('RQMS') }, '판 수 그대로').toEqual(n0);
+  expect((await adm.get(`/api/v1/dbcat/previews/${own.id}`)).status(), '자기 미리보기는 그대로(원천 판정이 소유자 판정이 아님)').toBe(200);
+  expect.soft(pick(other), `tadm 자기 RQMS 미리보기 → ERP 원천 저장: ${other.text}`).toEqual({ status: 409, code: 'DBCAT_PREVIEW_CHANGED' });
 });
