@@ -3,7 +3,7 @@
  * 자동 영구 삭제 · 옮기기 · 복제 미리보기 · 옮기기 · 복제 · 모두 옮기기 · 복제(계획 · 실행) · 모델러 정리 요청(W-7).
  * 목업: system.html 160 ~ 340줄 · assets/app.js 281 ~ 380 · 598 ~ 660줄. 설계 §13.1(30일 뒤 영구 삭제) — §13 우선.
  *
- * 순서(계약 X-04): 권한(가드 + 여기 실행 직전) → 트랜잭션: 영역 행 잠금 → 실행자 재검사(CatalogService.write — 세션 rev · 권한 회수) → If-Match →
+ * 순서(계약 X-04): 권한(가드 + 여기 실행 직전) → 트랜잭션: 대상 시스템(옮기기 · 복제) → 영역 행 잠금 → 실행자 재검사(CatalogService.write — 세션 rev · 권한 회수) → If-Match →
  * 이력 다시 모음(AreaUse) → rules areaLifeGate → 쓰기 → 감사(같은 트랜잭션 — 실패하면 전부 되돌림 · 500 SERVER_AUDIT_FAILED).
  * 권한은 PERMS 한 곳(@neodb/rules): area.manage(Admin) — 보관함 · 자동 영구 삭제는 model.view, 정리 요청은 model.edit + rules areaRequestGate.
  * 작업본을 고치는 옮기기 · 복제는 AREA_DOC_PORT(area-doc.port.ts · D-185) — 포트가 없으면 트랜잭션 전에 503 area_doc_pending.
@@ -82,12 +82,20 @@ export class AreaLifeService {
     return code!;
   }
 
+  // 공통 잠금 순서(TP6202-RR2-01): 시스템 → 영역 → 버전. 단건 · 일괄 모두 대상 시스템만 잠근다.
+  private async lockForWrite(tx: DbTx, id: string, targetCode?: string) {
+    const t = targetCode === undefined ? null : await this.system(tx, targetCode, true);
+    const a = await lockArea(tx, id);
+    return { a, t };
+  }
+
   /** area.manage 쓰기 — 권한 → 트랜잭션(영역 잠금 → 실행자 재검사) → fn. 이름 겹침 경합(areas_live_name_uq)은 dup으로 */
-  private manage<T>(actor: Actor, origin: WriteOrigin, action: string, rawId: string, fn: (tx: DbTx, a: LockedArea) => Promise<T>, dup?: () => AppError): Promise<T> {
+  private manage<T>(actor: Actor, origin: WriteOrigin, action: string, rawId: string, fn: (tx: DbTx, a: LockedArea, t: SysInfo | null) => Promise<T>, dup?: () => AppError, targetCode?: string): Promise<T> {
     this.manageGate(actor, action);
     const id = areaIdOrNull(rawId);
     if (!id) throw fail('NOT_FOUND');
-    return this.catalog.write(actor, origin, 'area.manage', async (tx) => ({ system: null, locked: await lockArea(tx, id) }), fn, dup ? () => dup() : undefined);
+    return this.catalog.write(actor, origin, 'area.manage', async (tx) => ({ system: null, locked: await this.lockForWrite(tx, id, targetCode) }),
+      (tx, { a, t }) => fn(tx, a, t), dup ? () => dup() : undefined);
   }
 
   private gateInput(a: LockedArea, use: AreaUse, extra: Partial<AreaLifeGateInput> = {}): AreaLifeGateInput {
@@ -342,20 +350,17 @@ export class AreaLifeService {
     };
   }
 
-  /** 대상 시스템 잠금 + 판정용 값 */
-  private async lockTarget(tx: DbTx, code: string, a: LockedArea): Promise<{ t: SysInfo | null; target: AreaLifeGateInput['target'] }> {
-    const t = await this.system(tx, code, true);
-    return { t, target: t ? { code: t.code, name: t.name, active: !t.off && !t.deletedAt, same: t.code === a.systemCode } : null };
+  private targetOf(t: SysInfo | null, a: LockedArea): AreaLifeGateInput['target'] {
+    return t ? { code: t.code, name: t.name, active: !t.off && !t.deletedAt, same: t.code === a.systemCode } : null;
   }
 
   /** 옮기기 한 건(트랜잭션 안) — 단건 · 모두 처리가 같이 쓴다 */
-  private async moveIn(tx: DbTx, actor: Actor, origin: WriteOrigin, a: LockedArea, targetCode: string, why?: string): Promise<AreaMoveResult & { needed: boolean }> {
-    const { t, target } = await this.lockTarget(tx, targetCode, a);
+  private async moveIn(tx: DbTx, actor: Actor, origin: WriteOrigin, a: LockedArea, t: SysInfo | null, why?: string): Promise<AreaMoveResult & { needed: boolean }> {
     await lockVersions(tx, a.id);
     const g = await refGraph(tx);
     const use = await areaUseOf(tx, a.id, g);
     const nameTaken = !!t && !!(await this.nameIn(tx, t.code, a.name, a.id));
-    this.check('move', this.gateInput(a, use, { target, nameTaken }));
+    this.check('move', this.gateInput(a, use, { target: this.targetOf(t, a), nameTaken }));
     const p = await this.movePlanOf(tx, a, g, t!);
     const needed = p.tp.changes.length > 0 || p.mv.relink.length > 0;
     if (needed && !this.port) throw docPending();
@@ -404,22 +409,21 @@ export class AreaLifeService {
     this.manageGate(actor, '업무 영역 옮기기');
     const id = areaIdOrNull(rawId);
     if (id && !this.port && (await this.moveNeedsDoc(id, p.target))) throw docPending();
-    return this.manage(actor, origin, '업무 영역 옮기기', rawId, async (tx, a) => {
+    return this.manage(actor, origin, '업무 영역 옮기기', rawId, async (tx, a, t) => {
       if (a.rev !== rev) throw fail('CONFLICT_STALE_REVISION');
-      const { needed: _n, ...r } = await this.moveIn(tx, actor, origin, a, p.target);
+      const { needed: _n, ...r } = await this.moveIn(tx, actor, origin, a, t);
       return r;
-    }, () => denyOf('name_taken_move'));
+    }, () => denyOf('name_taken_move'), p.target);
   }
 
   /** 복제 한 건(트랜잭션 안) */
-  private async cloneIn(tx: DbTx, actor: Actor, origin: WriteOrigin, a: LockedArea, targetCode: string, rawName: string, key: string, pending: ReadonlySet<string> = new Set()): Promise<AreaCloneResult> {
-    const { t, target } = await this.lockTarget(tx, targetCode, a);
+  private async cloneIn(tx: DbTx, actor: Actor, origin: WriteOrigin, a: LockedArea, t: SysInfo | null, rawName: string, key: string, pending: ReadonlySet<string> = new Set()): Promise<AreaCloneResult> {
     await lockVersions(tx, a.id);
     const g = await refGraph(tx);
     const use = await areaUseOf(tx, a.id, g);
     const name = rawName.trim();
     const nameTaken = !!t && !!name && !!(await this.nameIn(tx, t.code, name));
-    this.check('clone', this.gateInput(a, use, { target, cloneName: rawName, nameTaken }));
+    this.check('clone', this.gateInput(a, use, { target: this.targetOf(t, a), cloneName: rawName, nameTaken }));
     if (!this.port) throw docPending();
     const p = await this.movePlanOf(tx, a, g, t!, pending);
     const { ctx, users } = await loadRulesCtx(tx);
@@ -452,12 +456,12 @@ export class AreaLifeService {
     this.manageGate(actor, '업무 영역 복제');
     if (!this.port) throw docPending();
     const k = createHash('sha256').update(`${actor.id}:${key}`).digest('hex').slice(0, 32);
-    return this.manage(actor, origin, '업무 영역 복제', rawId, async (tx, a) => {
+    return this.manage(actor, origin, '업무 영역 복제', rawId, async (tx, a, t) => {
       if (a.rev !== rev) throw fail('CONFLICT_STALE_REVISION');
-      const r = await this.cloneIn(tx, actor, origin, a, p.target, p.name, k);
+      const r = await this.cloneIn(tx, actor, origin, a, t, p.name, k);
       if (done) await done(tx, r);
       return r;
-    }, () => denyOf('name_taken_clone', `같은 이름의 업무 영역이 대상 시스템에 있습니다`));
+    }, () => denyOf('name_taken_clone', `같은 이름의 업무 영역이 대상 시스템에 있습니다`), p.target);
   }
 
   // ---- 모두 옮기기 · 복제
@@ -533,16 +537,16 @@ export class AreaLifeService {
     const rows: AreaBulkResult['rows'] = [];
     // TP6202-03: 잠근 행이 계획 당시 그대로인지(원래 시스템 · rev) — 바뀌었으면 실행하지 않고 다시 계획할 대상으로 돌린다
     const lockPlanned = async (tx: DbTx, id: string) => {
-      const a = await lockArea(tx, id);
+      const { a, t } = await this.lockForWrite(tx, id, to.code);
       if (a.systemCode !== from.code || a.rev !== c.revs.get(id)) throw new BulkReplan();
-      return { system: null, locked: a };
+      return { system: null, locked: { a, t } };
     };
     for (const r of c.rows) {
       if (r.action === 'skip') { rows.push({ areaId: r.areaId, name: r.name, result: 'skip', text: `${r.name} — 건너뜀(${r.skipWhy ?? ''})`, openId: null }); continue; }
       try {
         if (r.action === 'clone') {
-          const out = await this.catalog.write(actor, origin, 'area.manage', (tx) => lockPlanned(tx, r.areaId), async (tx, a) => {
-            const cr = await this.cloneIn(tx, actor, origin, a, to.code, a.name, `${k}:${a.id}`, pending);
+          const out = await this.catalog.write(actor, origin, 'area.manage', (tx) => lockPlanned(tx, r.areaId), async (tx, { a, t }) => {
+            const cr = await this.cloneIn(tx, actor, origin, a, t, a.name, `${k}:${a.id}`, pending);
             let off = false;
             if (p.offOriginals) {
               const fresh = (await areaRow(tx, a.id, true))!;
@@ -559,7 +563,7 @@ export class AreaLifeService {
           map.set(r.areaId, out.cr.cloneId);
           rows.push({ areaId: r.areaId, name: r.name, result: 'ok', text: `${r.name} — 복제${out.cr.converted ? ` · 타입 ${out.cr.converted}` : ''}${out.cr.relinked ? ` · 참조 ${out.cr.relinked} 이음` : ''}${out.cr.dropped ? ` · 참조 ${out.cr.dropped} 빠짐` : ''}${out.off ? ' · 원본 사용 중지' : ''}`, openId: out.cr.cloneId });
         } else {
-          const out = await this.catalog.write(actor, origin, 'area.manage', (tx) => lockPlanned(tx, r.areaId), (tx, a) => this.moveIn(tx, actor, origin, a, to.code));
+          const out = await this.catalog.write(actor, origin, 'area.manage', (tx) => lockPlanned(tx, r.areaId), (tx, { a, t }) => this.moveIn(tx, actor, origin, a, t));
           map.set(r.areaId, r.areaId);
           rows.push({ areaId: r.areaId, name: r.name, result: 'ok', text: `${r.name} — 옮김${out.converted ? ` · 타입 ${out.converted}` : ''}${out.relinked ? ` · 참조 ${out.relinked} 이음` : ''}`, openId: r.areaId });
         }

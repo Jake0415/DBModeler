@@ -575,11 +575,13 @@ export class ModelImportsService {
       if (b.status !== 'applied' || !b.changeBatchId || !b.areaId) throw stateErr('취소하', b.status);
       const [cb] = await tx.select().from(CB).where(eq(CB.id, b.changeBatchId));
       if (!cb) throw stateErr('취소하', 'no_change_batch');
-      // 영역 행을 버전 행보다 먼저 잠근다(TP6202-RR1-01) — 업무 영역 정리 · 옮기기 · 복제 · 자동 영구 삭제(영역 행 → 버전 행)와 같은 순서라야
-      // 같은 영역의 정리와 가져오기 취소가 겹쳐도 교착(40P01)하지 않고 한쪽이 기다린다. 아래 영역째 삭제 판정은 이 잠근 행의 rev를 쓴다
+      // 확정본은 영역 잠금을 기다리지 않고 거절한다. 그 밖의 상태는 시스템 → 영역 → 버전 순으로 잠근 뒤 다시 확인한다(TP6202-RR2-01 · RR1-01).
+      const version = and(eq(MV.areaId, cb.areaId), eq(MV.ver, cb.ver));
+      const [before] = await tx.select({ state: MV.state }).from(MV).where(version);
+      if (before?.state === 'confirmed') throw stateErr('취소하', 'confirmed');
       const [area] = await tx.select({ rev: AREA.rev, name: AREA.name }).from(AREA).where(eq(AREA.id, cb.areaId)).for('update');
       // 버전 행: 새 영역(영역째 삭제 후보)만 FOR UPDATE — 그 경로는 collab을 부르지 않고 이 트랜잭션에서 끝난다. 그 밖은 FOR SHARE로 읽기만(F-422)
-      const vq = tx.select({ state: MV.state, rev: MV.rev }).from(MV).where(and(eq(MV.areaId, cb.areaId), eq(MV.ver, cb.ver)));
+      const vq = tx.select({ state: MV.state, rev: MV.rev }).from(MV).where(version);
       const [v] = b.target === 'new_area' ? await vq.for('update') : await vq.for('share');
       if (!v) throw notFound();
       if (v.state === 'review') throw fail('LOCK_HELD', undefined, { detail: { reason: 'review' } });

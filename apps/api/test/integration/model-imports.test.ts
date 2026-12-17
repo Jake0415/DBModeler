@@ -12,10 +12,11 @@ import { addEntity, createDoc, liveItems, SCHEMA_VER } from '@neodb/model-doc';
 // 운영 시드(기본 논리 타입 · DBMS 기본 매핑 · 기본 명명 판) — catalog.test.ts와 같이 파일에서 바로
 import { seedCatalogDefaults } from '../../../../packages/db/src/catalog-seed.js';
 import { runReadModelDef } from '../../../worker/src/intake/read-model-def.js';
+import { AREA_DOC_PORT, type AreaDocPortRef } from '../../src/area-life/area-doc.port.js';
 import { uploadLimits } from '../../src/model-imports/upload.service.js';
 import { loadImportStd, loadStdEst } from '../../src/model-imports/std-est.js';
 import { loadStdMark } from '../../src/model-imports/ddl-upload.service.js';
-import { PW, addUser, appUrl, interleave, startApi, type Reply, type TestApi } from './api.js';
+import { PW, addUser, appUrl, interleave, startApi, until, type Reply, type TestApi } from './api.js';
 import { startMigratedPg, type TestPg } from './pg.js';
 
 // T-P2-302 통합 — 엑셀 정의서 가져오기 BE를 실제 DB(Testcontainers · 앱 계정 neodb_app)로:
@@ -645,6 +646,47 @@ describe('통합: 엑셀 정의서 가져오기 BE(T-P2-302)', () => {
     expect(un.body).toMatchObject({ dryRun: true, areaDeleted: true });
     expect([c.status, c.body.code ?? null], c.raw).toEqual([200, null]);
     expect((await pg.db.select({ d: AREA.deletedAt }).from(AREA).where(eq(AREA.id, a.areaId)))[0]!.d).not.toBeNull();
+  });
+
+  it('[TP6202-RR2-01] 옮긴 확정본을 원래 시스템으로 복제하는 동안 가져오기 취소는 교착 없이 409, 복제는 201', async () => {
+    const a = await applied('복제경합', FILE.map((r) => r.map((x) => x.replace('EMP_M', 'CL_EMP_M').replace('DEPT_M', 'CL_DEPT_M'))));
+    const mv = schema.modelVersions;
+    const [area] = await pg.owner.db.update(AREA).set({ systemCode: 'HR', rev: 2 }).where(eq(AREA.id, a.areaId)).returning({ rev: AREA.rev });
+    const [snap] = await pg.owner.db.insert(schema.snapshots).values({ areaId: a.areaId, ver: a.cb.ver, hash: 'a'.repeat(64), body: {}, seq: 0, by: 'thr', origin: 'submit', checkVer: defaultCheckPolicy().ver } as never).returning({ id: schema.snapshots.id });
+    await pg.owner.db.update(mv).set({ state: 'review', snapshotId: snap!.id }).where(eq(mv.areaId, a.areaId));
+    await pg.owner.db.update(mv).set({ state: 'confirmed' }).where(eq(mv.areaId, a.areaId));
+    const undo = () => req('POST', `/model-imports/${a.id}/undo`, { who: 'tmod', body: { dryRun: false, seq: a.cb.seqTo }, ifMatch: a.rev, idem: randomUUID() });
+    const docs = api.app.get<AreaDocPortRef>(AREA_DOC_PORT, { strict: false });
+    docs.port = {
+      retype: async () => ({ converted: 0, relinked: 0 }),
+      cloneDoc: async () => ({ converted: 0, relinked: 0, dropped: 0 }),
+    };
+    let clone: Promise<Reply> | null = null;
+    let areaFree = false;
+    // 취소가 ERP를 잡은 채 복제를 시작한다. 복제는 영역을 선점하지 않고 ERP에서 기다려야 한다.
+    const hook = api.interleave('after', /"systems".*for no key update/i, async () => {
+      clone = req('POST', `/areas/${a.areaId}/clone`, { who: 'tadm', ifMatch: area!.rev, idem: randomUUID(), body: { target: 'ERP', name: '경합복제본' } });
+      await until(async () => (await pg.owner.pool.query('select 1 from pg_locks where not granted and cardinality(pg_blocking_pids(pid)) > 0')).rows.length > 0, '복제가 시스템 잠금 대기', 10_000);
+      areaFree = (await pg.owner.pool.query('select 1 from catalog.areas where id = $1 for update skip locked', [a.areaId])).rowCount === 1;
+    });
+    try {
+      const u = await undo();
+      const c = await clone!;
+      expect(hook.fired).toBe(true);
+      expect(u, u.raw).toMatchObject({ status: 409, body: { code: 'CONFLICT_STATE', detail: { reason: 'confirmed' } } });
+      expect(c.status, c.raw).toBe(201);
+      expect(areaFree).toBe(true);
+      expect((await pg.db.select().from(AREA).where(eq(AREA.id, c.body.cloneId as string)))[0]).toMatchObject({ systemCode: 'ERP', copiedFrom: a.areaId });
+    } finally {
+      hook.off();
+      docs.port = null;
+    }
+    // 다른 트랜잭션이 영역을 쥐고 있어도 확정본 거절은 잠금 해제보다 앞선다.
+    await pg.owner.db.transaction(async (tx) => {
+      await tx.select().from(AREA).where(eq(AREA.id, a.areaId)).for('update');
+      const early = await Promise.race([undo(), new Promise<null>((resolve) => setTimeout(() => resolve(null), 3000))]);
+      expect(early).toMatchObject({ status: 409, body: { code: 'CONFLICT_STATE', detail: { reason: 'confirmed' } } });
+    });
   });
 
   it('[F-648][T-P2-707g] 테이블 2 · 관계 2 가져오기 → 취소 미리 보기 요약 = 지울 것 2 · 고친 0 · 함께 지워지는 관계 2(26 §8-1 · 목업 import-excel 733줄) — 고친 테이블은 남기고 함께 지우기를 고르면 다시 2', async () => {

@@ -151,7 +151,7 @@ export async function areaUseOf(db: Q, areaId: string, g: RefGraph): Promise<Are
 /** 영역의 버전 행을 지우기 전에 버전 → 판정 머리 순서로 잠근다(F-575 — 짓기 · 알림(worker judge)과 같은 순서) */
 /**
  * 영역의 버전 행 잠금(TP6202-02) — 이력(결재 중)을 다시 모으기 전에. 확정 신청(model-versions commitSubmit)은 버전 행 FOR UPDATE → 영역 상태 다시 읽기,
- * 정리 · 옮기기 · 영구 삭제는 영역 행 → (대상 시스템) → 버전 행 → 이력 다시 모음이라 둘이 직렬화된다: 신청이 먼저 커밋하면 여기서 결재 중을 보고 막고,
+ * 정리 · 옮기기 · 복제 · 영구 삭제는 (대상 시스템) → 영역 행 → 버전 행 → 이력 다시 모음이라 둘이 직렬화된다: 신청이 먼저 커밋하면 여기서 결재 중을 보고 막고,
  * 정리가 먼저 커밋하면 신청이 사용 중지 · 삭제를 보고 막는다. 확정 신청은 영역 행을 잠그지 않으므로 교착이 없다
  */
 export async function lockVersions(tx: DbTx, areaId: string): Promise<void> {
