@@ -190,13 +190,15 @@ export async function touchIdempotency(db: IdempotencyDb, s: OwnedClaim): Promis
  * 만료 행 정리 — 한 번에 limit개까지(긴 잠금 없이 여러 번 나눠). 지운 수.
  * F-352: o.staleMs를 주면 처리 중 행은 만료 + 하트비트도 staleMs 이상 끊긴 것만 지운다(살아 있는 오래 걸리는 업무의 행을 지워
  * 같은 키 재시도가 업무를 한 번 더 실행하지 않게 — decideClaim과 같은 판정). 하트비트가 끊긴 처리 중 행(프로세스가 죽음)은 만료 뒤 정리된다.
- * staleMs를 주지 않으면 예전처럼 만료 행을 상태와 상관없이 지운다.
+ * TP6103-01: staleMs를 주지 않으면 만료된 끝난(done) 행만 지운다 — 처리 중 행은 하트비트 판정 없이 지우지 않는다(정리 주기 호출은
+ * 차지 판정과 같은 staleMs를 넘겨야 죽은 처리 중 행도 정리된다).
  */
 export async function purgeExpiredIdempotency(db: IdempotencyDb, limit = 1_000, o: { staleMs?: number } = {}): Promise<number> {
   const expired = lte(idempotencyKeys.expiresAt, sql`now()`);
+  const done = eq(idempotencyKeys.state, 'done');
   const cond = o.staleMs === undefined
-    ? expired
-    : and(expired, or(eq(idempotencyKeys.state, 'done'), lte(idempotencyKeys.claimedAt, sql`now() - ${`${Math.max(0, Math.floor(o.staleMs))} milliseconds`}::interval`)));
+    ? and(expired, done)
+    : and(expired, or(done, lte(idempotencyKeys.claimedAt, sql`now() - ${`${Math.max(0, Math.floor(o.staleMs))} milliseconds`}::interval`)));
   const victims = db
     .select({ ctid: sql`ctid` })
     .from(idempotencyKeys)

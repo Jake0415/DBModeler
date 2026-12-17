@@ -158,4 +158,44 @@ describe('T-P6-103 계약③', () => {
     if (sysCols > 0) expect(after['0045.excl_types']).toBe(before['0045.excl_types']! + 1);
     expect(after['0045.lib_changed_pending']).toBe(before['0045.lib_changed_pending']! + 1);
   });
+
+  it('[TP6103-02] 0045 되돌림 → 다시 올림 → 복원(rollback/0045-notes.md SQL 그대로) — 재적용 순번이 보존 순번과 뒤바뀌어도 23505 없이 끝나고, 되돌린 동안 반영된 항목은 NULL', async () => {
+    const notes = readFileSync(fileURLToPath(new URL('../../rollback/0045-notes.md', import.meta.url)), 'utf8');
+    const block = (heading: string) => {
+      const from = notes.indexOf(`## ${heading}\n`);
+      expect(from, heading).toBeGreaterThanOrEqual(0);
+      const m = /```sql\n([\s\S]*?)```/.exec(notes.slice(from));
+      expect(m, heading).not.toBeNull();
+      return m![1]!;
+    };
+    const c = await newDb('neodb_103_seq');
+    await migrate(c.db, { migrationsFolder: upTo(45) });
+    const q = (s: string, p: unknown[] = []) => c.pool.query(s, p);
+    const doc = (id: string, doneAgo: string) => q(`insert into appr.documents (id, type, line, req, key, why, step, done_at) values ($1, 'dict', '{da}', 'tmod', $2, '시험', 'done', now() - $3::interval)`, [id, `dict:${id}`, doneAgo]);
+    const item = (docId: string, key: string) => q("insert into appr.doc_items (doc_id, key, seq, kind, op, name, status) values ($1, $2, 1, 'word', 'add', $3, 'applied')", [docId, key, `단어${key}`]);
+    const seqs = async () => Object.fromEntries((await q('select key, applied_seq::int as s from appr.doc_items order by key')).rows.map((r: { key: string; s: number | null }) => [r.key, r.s]));
+    // 반영 순서: a(늦게 끝난 문서) → b(일찍 끝난 문서) — 0045 재적용은 끝난 시각 순으로 매기므로 둘의 순번이 뒤바뀐다
+    await doc('D-A', '0 seconds'); await item('D-A', 'a');
+    await doc('D-B', '1 day'); await item('D-B', 'b');
+    expect(await seqs()).toEqual({ a: 1, b: 2 });
+    const hasCol = (await q('select count(*)::int as n from catalog.system_columns')).rows[0].n > 0;
+    if (hasCol) await q("update catalog.system_columns set excl_types = '{virtual}' where id = (select id from catalog.system_columns order by id limit 1)");
+
+    await q(block('보존 · 지우기'));
+    expect(await journalCount(c)).toBe(45);
+    // 되돌린 동안 반영된 항목(순번 칸 없음) — 재적용하면 가장 이른 끝난 시각이라 1번을 받는다
+    await doc('D-C', '2 days'); await item('D-C', 'c');
+    expect(await pgErr(migrate(c.db, { migrationsFolder: upTo(45) }))).toBe('ok');
+    expect(await seqs()).toEqual({ a: 3, b: 2, c: 1 });
+
+    expect(await pgErr(q(block('복원')))).toBe('ok');
+    expect(await seqs()).toEqual({ a: 1, b: 2, c: null });
+    if (hasCol) expect((await q('select excl_types from catalog.system_columns order by id limit 1')).rows[0].excl_types).toEqual(['virtual']);
+    // 시퀀스 위치 — 다음 반영은 보존 당시 마지막 순번 · 지금 최대보다 뒤
+    await doc('D-D', '0 seconds'); await item('D-D', 'd');
+    expect((await seqs()).d).toBe(3);
+    // 트리거가 다시 켜졌다 — 반영을 되돌리면 순번이 비워진다
+    await q("update appr.doc_items set status = 'pending' where key = 'd'");
+    expect((await seqs()).d).toBeNull();
+  });
 });

@@ -87,3 +87,45 @@ describe('[F-425] typeOf 캐시 — NaN · Infinity · null 길이는 서로 다
     expect(colType(gateB(g), '빈길이')).toHaveLength(0);
   });
 });
+
+/**
+ * TP6103-03: MySQL은 타입 · 컬럼 주석을 바꿀 때 MODIFY COLUMN으로 정의 전체를 다시 쓴다 — 이때 NULL 허용 여부는 비교본(확정본) 값을 유지한다
+ * (F-410: NOT NULL · PK 변경은 확인 주석으로만 — 같은 출력에서 문장으로 바꾸지 않는다).
+ */
+describe('[TP6103-03] MySQL MODIFY COLUMN — 비교본 NULL 허용 여부 유지', () => {
+  type M = { entities: ReturnType<typeof E>[]; relations: never[] };
+  const my = (m: M, b: M) => input('MySQL', { model: m, base: b, opts: { preset: 'alter', comments: true, fk: true, scope: 'area' } });
+  const tbl = (c: ReturnType<typeof A>): M => ({ entities: [E('t', '표', 'T', [pk, c])], relations: [] });
+  const mods = (txt: string) => txt.split('\n').filter((l) => /MODIFY COLUMN/.test(l));
+  const notes = (txt: string) => txt.split('\n').filter((l) => l.startsWith('-- 확인:'));
+
+  it('[TP6103-03] 타입 변경 + NULL 허용 → NOT NULL — MODIFY에 새 NOT NULL 없음 · 확인 주석', () => {
+    const r = ddl(my(tbl(A('c', '이름', 'NM', 'V', 20, { nn: true })), tbl(A('c', '이름', 'NM', 'V', 10))));
+    expect(mods(r.text)).toHaveLength(1);
+    expect(mods(r.text)[0]).toMatch(/NM VARCHAR\(20\)/);
+    expect(mods(r.text)[0]).not.toMatch(/NOT NULL/);
+    expect(notes(r.text)).toEqual(['-- 확인: T.NM NOT NULL 변경(NULL 허용 → NOT NULL)은 ALTER에 넣지 않았습니다 — 운영 DB에 직접 반영하세요']);
+  });
+
+  it('[TP6103-03] 타입 변경 + NOT NULL → NULL 허용 — MODIFY가 기존 NOT NULL을 그대로 유지 · 확인 주석', () => {
+    const r = ddl(my(tbl(A('c', '이름', 'NM', 'V', 20)), tbl(A('c', '이름', 'NM', 'V', 10, { nn: true }))));
+    expect(mods(r.text)).toHaveLength(1);
+    expect(mods(r.text)[0]).toMatch(/NM VARCHAR\(20\) NOT NULL/);
+    expect(notes(r.text)).toHaveLength(1);
+    expect(notes(r.text)[0]).toMatch(/NOT NULL 변경\(NOT NULL → NULL 허용\)/);
+  });
+
+  it('[TP6103-03] 컬럼 주석만 변경 + NULL 변경 — MODIFY는 주석만 바꾸고 NULL 허용 여부는 비교본 그대로', () => {
+    const r = ddl(my(tbl(A('c', '고객명', 'NM', 'V', 10, { nn: true })), tbl(A('c', '이름', 'NM', 'V', 10))));
+    expect(mods(r.text)).toHaveLength(1);
+    expect(mods(r.text)[0]).toMatch(/COMMENT '고객명/);
+    expect(mods(r.text)[0]).not.toMatch(/NOT NULL/);
+    expect(notes(r.text)).toHaveLength(1);
+  });
+
+  it('[TP6103-03] 타입 변경 + PK로 바뀜 — MODIFY에 PK 때문에 생기는 NOT NULL도 없음(기본 키 변경은 확인 주석)', () => {
+    const r = ddl(my(tbl(A('c', '이름', 'NM', 'V', 20, { pk: true })), tbl(A('c', '이름', 'NM', 'V', 10))));
+    expect(mods(r.text)[0]).not.toMatch(/NOT NULL/);
+    expect(notes(r.text).some((l) => l.includes('기본 키 변경'))).toBe(true);
+  });
+});

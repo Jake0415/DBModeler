@@ -7,33 +7,55 @@
 ## 되돌리기 전 확인
 
 - 0045가 마지막 적용 마이그레이션이 아니면(0046 ~ 0049 …) 뒤의 것부터 차례로 되돌린다. 운영은 되돌리지 않고 스키마를 유지하는 것을 먼저 고른다(이전 앱은 두 칸을 읽지 않는다 — 기본값 `'{}'` · null).
-- `runPrechecks(pool, ROLLBACK_PRECHECKS)` 결과를 남긴다. 0건이 아닌 점검이 있으면 아래 ‘보존’을 먼저 한다.
+- `runPrechecks(pool, ROLLBACK_PRECHECKS)` 결과를 남긴다. 0건이 아닌 점검이 있으면 아래 ‘보존 · 지우기’의 보존 표를 반드시 만든다.
 
-## 보존
+## 보존 · 지우기
 
-칸을 지우기 전에 같은 트랜잭션에서 보존 표로 복사한다(지운 값은 다시 계산할 수 없다 — 반영 순번은 같은 반영 시각의 순서다):
+칸을 지우기 전에 같은 트랜잭션에서 보존 표로 복사한다(지운 값은 다시 계산할 수 없다 — 반영 순번은 같은 반영 시각의 순서다). 마지막 순번도 표로 남긴다(복원 때 시퀀스 위치).
+그다음 트리거 · 함수 · 시퀀스 · 제약 · 고유 인덱스 · 칸을 지우고, 적용 기록에서 0045 행만 뺀다(다시 올릴 수 있게). 소유 계정(`neodb_owner`)으로 한 트랜잭션에서
+(아래 SQL 블록은 통합 시험 `p6-103-hygiene.integration.ts`가 그대로 읽어 돌린다 — 고치면 시험도 함께 확인):
 
 ```sql
+begin;
+lock table appr.doc_items in exclusive mode;
 create table catalog.system_columns_0045_keep as select id, excl_types from catalog.system_columns where excl_types <> '{}'::text[];
 create table appr.doc_items_0045_keep as select doc_id, key, applied_seq from appr.doc_items where applied_seq is not null;
-select coalesce(max(applied_seq), 0) as last_seq from appr.doc_items;  -- 기록해 둔다(복원 때 시퀀스 위치)
+create table appr.dict_apply_seq_0045_keep as select coalesce(max(applied_seq), 0)::bigint as last_seq from appr.doc_items;
+drop trigger doc_items_apply_seq on appr.doc_items;
+drop function appr.doc_items_apply_seq();
+drop sequence appr.dict_apply_seq;
+alter table appr.doc_items drop constraint doc_items_applied_seq_ck;
+drop index appr.doc_items_applied_seq_uq;
+alter table catalog.system_columns drop constraint system_columns_excl_ck;
+alter table appr.doc_items drop column applied_seq;
+alter table catalog.system_columns drop column excl_types;
+delete from drizzle.__drizzle_migrations where created_at = 1797323449956;  -- 0045 행만(meta/_journal.json의 0045 when)
+commit;
 ```
-
-그다음 트리거 `doc_items_apply_seq` · 함수 `appr.doc_items_apply_seq` · 시퀀스 `appr.dict_apply_seq` · 제약(`doc_items_applied_seq_ck` · `doc_items_applied_seq_uq` · `system_columns_excl_ck`) · 칸(`applied_seq` · `excl_types`) 순으로 지운다.
 
 ## 복원
 
-0045를 다시 올린 뒤(칸 · 트리거가 다시 생김) 같은 트랜잭션에서:
+앱의 결재 반영(쓰기)을 멈춘 뒤 0045를 다시 올린다(`npm run db:migrate` — 칸 · 트리거가 다시 생긴다). 재적용은 **이미 반영된 모든 항목**(되돌린 동안 반영된
+항목 포함)에 끝난 시각 순으로 순번을 새로 매긴다 — 보존 순번과 순서가 다르면(같은 문서가 늦게 끝났는데 먼저 반영된 경우 등) 보존값을 그대로 덮을 때
+다른 행이 그 순번을 이미 갖고 있어 `doc_items_applied_seq_uq`(23505)에 걸린다. 그래서 소유 계정으로 쓰기를 막은 한 트랜잭션에서
+① 재적용이 채운 순번을 모두 비우고 ② 보존값을 복원하고(되돌린 동안 반영된 항목은 NULL 그대로) ③ 시퀀스 위치를 맞춘다:
 
 ```sql
+begin;
+lock table appr.doc_items in exclusive mode;
 alter table appr.doc_items disable trigger doc_items_apply_seq;
+update appr.doc_items set applied_seq = null where applied_seq is not null;
 update catalog.system_columns s set excl_types = k.excl_types from catalog.system_columns_0045_keep k where s.id = k.id;
 update appr.doc_items d set applied_seq = k.applied_seq from appr.doc_items_0045_keep k where d.doc_id = k.doc_id and d.key = k.key and d.status = 'applied';
-select setval('appr.dict_apply_seq', greatest((select coalesce(max(applied_seq), 0) from appr.doc_items), 1));
+select setval('appr.dict_apply_seq', greatest((select coalesce(max(applied_seq), 0) from appr.doc_items), (select last_seq from appr.dict_apply_seq_0045_keep), 1));
 alter table appr.doc_items enable trigger doc_items_apply_seq;
+commit;
 ```
 
-되돌린 동안 새로 applied가 된 항목은 순번이 없다(null) — 시점 비교(dictCompare)는 반영 시각만으로 본다. 보존 표는 복원 확인 뒤 지운다.
+- 트리거를 끈 것은 ①을 위해서다(켜 둔 트리거는 이미 매긴 순번을 지우는 갱신을 되돌린다). 트랜잭션이 실패하면 트리거 끄기도 함께 되돌아간다.
+- 되돌린 동안 새로 applied가 된 항목은 순번이 없다(null) — 시점 비교(dictCompare)는 반영 시각만으로 본다.
+- 보존 당시 applied였다가 지금은 아닌 항목은 복원하지 않는다(`doc_items_applied_seq_ck`).
+- 보존 표(`*_0045_keep` 셋)는 복원 확인 뒤 지운다.
 
 ## 새 토픽 행
 

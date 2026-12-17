@@ -640,7 +640,8 @@ export function buildDdl(i: DdlInput): DdlResult {
         const cmtCh = cm && !bad(a.phys) && (o.name !== a.name || (o.desc || '') !== (a.desc || ''));
         if (D.wholeColumnModify) {
           // TP2701-07: MODIFY COLUMN은 정의 전체를 바꾼다 — 주석 옵션을 껐으면 확정본 주석을 그대로 남긴다, 기본값만 바뀌면 ALTER COLUMN SET/DROP DEFAULT
-          if (typeCh || cmtCh) L(D.modifyWhole(SCH, T, colDef(a, cm ? commentOf(a) : commentOf(o))), e.id);
+          // TP6103-03: 정의 전체를 다시 쓸 때 NULL 허용 여부는 비교본(o) 값 그대로 — NOT NULL · PK 변경은 아래 F-410 확인 주석으로만
+          if (typeCh || cmtCh) L(D.modifyWhole(SCH, T, colDef({ ...a, nn: !!(o.nn || o.pk), pk: false }, cm ? commentOf(a) : commentOf(o))), e.id);
           else if (defCh) L(D.modifyDefault(SCH, T, a.phys, ad || null), e.id);
           continue;
         }
