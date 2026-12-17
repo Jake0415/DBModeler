@@ -101,7 +101,7 @@ export type ApiError = {
     /**
      * packages/domain ERROR_CODES 중 하나
      */
-    code: 'AUTH_REQUIRED' | 'AUTH_INVALID_CREDENTIALS' | 'AUTH_ACCOUNT_LOCKED' | 'AUTH_ACCOUNT_STOPPED' | 'AUTH_ACCOUNT_EXPIRED' | 'AUTH_SSO_ONLY' | 'AUTH_TEMP_PASSWORD_EXPIRED' | 'AUTH_PASSWORD_MISMATCH' | 'AUTH_PASSWORD_WEAK' | 'AUTH_PASSWORD_SAME' | 'SESSION_EXPIRED' | 'SESSION_REVOKED' | 'SESSION_PASSWORD_CHANGE_REQUIRED' | 'SESSION_PASSWORD_EXPIRED' | 'SESSION_ORIGIN_MISMATCH' | 'SESSION_ACTOR_MISMATCH' | 'FORBIDDEN' | 'FORBIDDEN_SCOPE' | 'FORBIDDEN_STALE_PERMISSION' | 'FORBIDDEN_SELF_ROLE_CHANGE' | 'VALIDATION_REQUIRED_INPUT' | 'VALIDATION_REQUIRED_SELECT' | 'VALIDATION_FORMAT' | 'VALIDATION_FILE_TYPE' | 'VALIDATION_FILE_TOO_LARGE' | 'VALIDATION_MALFORMED' | 'NOT_FOUND' | 'CONFLICT_STALE_REVISION' | 'CONFLICT_DUPLICATE' | 'CONFLICT_STATE' | 'IMPORT_PLAN_CHANGED' | 'IMPORT_BLOCKED' | 'CONFLICT_GATE_BLOCKED' | 'CONFLICT_FROZEN' | 'VALIDATION_MODEL_CHECK' | 'ALIGN_BASIS_CHANGED' | 'RESTORE_PLAN_CHANGED' | 'DICT_BATCH_CHANGED' | 'DBCAT_FILE_TOO_LARGE' | 'DBCAT_FILE_TYPE' | 'DBCAT_BLOCKED' | 'DBCAT_PREVIEW_CHANGED' | 'DBCAT_PREVIEW_NOT_READY' | 'DBCAT_WRITE_LOCKED' | 'DBCAT_CODE_HELD' | 'DBCAT_DDL_INVALID' | 'DBCAT_MIXED_FORMAT' | 'DBCAT_IMPORT_FORBIDDEN' | 'DBCAT_SNAPSHOT_NOT_LATEST' | 'DBCAT_IMPORT_STALE' | 'DBCAT_IMPORT_EMPTY' | 'DBCAT_AREA_MISMATCH' | 'DBCAT_ARCHIVE_FORBIDDEN' | 'LIBRARY_IN_USE' | 'MODEL_SUBTYPE_INVALID' | 'LOCK_HELD' | 'SERVER_INTERNAL' | 'SERVER_UNAVAILABLE' | 'SERVER_AUDIT_FAILED';
+    code: 'AUTH_REQUIRED' | 'AUTH_INVALID_CREDENTIALS' | 'AUTH_ACCOUNT_LOCKED' | 'AUTH_ACCOUNT_STOPPED' | 'AUTH_ACCOUNT_EXPIRED' | 'AUTH_SSO_ONLY' | 'AUTH_TEMP_PASSWORD_EXPIRED' | 'AUTH_PASSWORD_MISMATCH' | 'AUTH_PASSWORD_WEAK' | 'AUTH_PASSWORD_SAME' | 'SESSION_EXPIRED' | 'SESSION_REVOKED' | 'SESSION_PASSWORD_CHANGE_REQUIRED' | 'SESSION_PASSWORD_EXPIRED' | 'SESSION_ORIGIN_MISMATCH' | 'SESSION_ACTOR_MISMATCH' | 'FORBIDDEN' | 'FORBIDDEN_SCOPE' | 'FORBIDDEN_STALE_PERMISSION' | 'FORBIDDEN_SELF_ROLE_CHANGE' | 'VALIDATION_REQUIRED_INPUT' | 'VALIDATION_REQUIRED_SELECT' | 'VALIDATION_FORMAT' | 'VALIDATION_FILE_TYPE' | 'VALIDATION_FILE_TOO_LARGE' | 'VALIDATION_MALFORMED' | 'NOT_FOUND' | 'CONFLICT_STALE_REVISION' | 'CONFLICT_DUPLICATE' | 'CONFLICT_STATE' | 'IMPORT_PLAN_CHANGED' | 'IMPORT_BLOCKED' | 'CONFLICT_GATE_BLOCKED' | 'CONFLICT_FROZEN' | 'VALIDATION_MODEL_CHECK' | 'ALIGN_BASIS_CHANGED' | 'RESTORE_PLAN_CHANGED' | 'DICT_BATCH_CHANGED' | 'DBCAT_FILE_TOO_LARGE' | 'DBCAT_FILE_TYPE' | 'DBCAT_BLOCKED' | 'DBCAT_PREVIEW_CHANGED' | 'DBCAT_PREVIEW_NOT_READY' | 'DBCAT_WRITE_LOCKED' | 'DBCAT_CODE_HELD' | 'DBCAT_DDL_INVALID' | 'DBCAT_MIXED_FORMAT' | 'DBCAT_IMPORT_FORBIDDEN' | 'DBCAT_SNAPSHOT_NOT_LATEST' | 'DBCAT_IMPORT_STALE' | 'DBCAT_IMPORT_EMPTY' | 'DBCAT_AREA_MISMATCH' | 'DBCAT_ARCHIVE_FORBIDDEN' | 'LIBRARY_IN_USE' | 'MODEL_SUBTYPE_INVALID' | 'AUDIT_EXPORT_TOO_MANY' | 'LOCK_HELD' | 'SERVER_INTERNAL' | 'SERVER_UNAVAILABLE' | 'SERVER_AUDIT_FAILED';
     /**
      * 화면이 쓰는 추가 값(개인정보 · 내부 경로 금지)
      */
@@ -1169,6 +1169,9 @@ export type AreaUse = {
     review: boolean;
 };
 
+/**
+ * 감사 로그 한 쪽. scope(보는 사람의 감사 조회 범위)는 iam-me 조각 AuditViewScope가 x-adds-to로 더한다(T-P4-202 · F-003)
+ */
 export type AuditEventPage = {
     counts: {
         /**
@@ -1269,7 +1272,7 @@ export type AuditListItem = {
     /**
      * 보안 속성 직접 지정 · 도메인으로 되돌림 행이면 이전 → 새 보안 값(null = 도메인 상속), 그 밖의 행은 null — 다른 행의 전후 값은 싣지 않는다
      */
-    sec?: {
+    sec: {
         /**
          * 보안 직접 지정 값 — null이면 도메인 상속
          */
@@ -6880,7 +6883,7 @@ export type ModelImport = {
     fileSha256: string;
     id: string;
     /**
-     * domain INTAKE_BATCH_KINDS — model_def = 엑셀 정의서(.xlsx 올리기), ddl = DDL(T-P5-101 — 붙여넣기 · .sql 파일 본문) · dbcat = DB 카탈로그 판의 DB에만 있는 테이블 가져오기(T-P5-208 C3-5 — dbcat 조각 dbcatImport가 만든다, file_name ‘DB 카탈로그 <판>’)
+     * domain INTAKE_BATCH_KINDS — model_def = 엑셀 정의서(.xlsx 올리기), ddl = DDL(T-P5-101 — 붙여넣기 · .sql 파일 본문) · dbcat = DB 카탈로그 판의 DB에만 있는 테이블 가져오기(T-P5-208 C3-5 — dbcat 조각 dbcatImportSnapshot이 만든다, file_name ‘DB 카탈로그 <판>’)
      */
     kind: 'model_def' | 'ddl' | 'dbcat';
     progress: number;
@@ -6960,7 +6963,7 @@ export type ModelImportHistoryEntry = {
     fileName: string;
     id: string;
     /**
-     * 가져오기 종류(목업 import.html 이력 ‘종류’ 열 — 엑셀 정의서 · DDL) · dbcat = DB 카탈로그 판의 DB에만 있는 테이블 가져오기(T-P5-208 C3-5 — dbcat 조각 dbcatImport가 만든다, file_name ‘DB 카탈로그 <판>’)
+     * 가져오기 종류(목업 import.html 이력 ‘종류’ 열 — 엑셀 정의서 · DDL) · dbcat = DB 카탈로그 판의 DB에만 있는 테이블 가져오기(T-P5-208 C3-5 — dbcat 조각 dbcatImportSnapshot이 만든다, file_name ‘DB 카탈로그 <판>’)
      */
     kind: 'model_def' | 'ddl' | 'dbcat';
     status: 'applied' | 'undone';

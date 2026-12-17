@@ -95,5 +95,7 @@ export const auditItem = (over: Partial<AuditListItem> = {}): AuditListItem => (
   doc: null,
   docCompletes: false,
   purge: null,
+  // T-P6-102(F-1698) 계약 AuditListItem 필수 칸 sec — 보안 속성 직접 지정 행이 아니면 null(서버가 늘 싣는 값)
+  sec: null,
   ...over,
 });
