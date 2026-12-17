@@ -2,7 +2,7 @@ import { sql } from 'drizzle-orm';
 import { bigint, boolean, check, foreignKey, index, integer, jsonb, primaryKey, smallint, text, timestamp, uuid } from 'drizzle-orm/pg-core';
 import { intake } from './schema-intake-ns.js';
 import { users } from './schema.js';
-import { areas, systems } from './schema-catalog.js';
+import { areas } from './schema-catalog.js';
 import { changeBatches } from './schema-model-store.js';
 
 /**
@@ -68,7 +68,8 @@ export const intakeBatches = intake.table(
     dbms: text('dbms', { enum: DDL_DIALECTS_DB }),
   },
   (t) => [
-    foreignKey({ name: 'batches_system_fk', columns: [t.systemCode], foreignColumns: [systems.code] }),
+    // system_code → catalog.systems: 외래 키가 아니라 트리거 intake.batches_system_exists(넣거나 바꿀 때만 — 오류는 같은 23503 batches_system_fk).
+    // 시스템을 영구 삭제(30일 보관 뒤)해도 묶음은 원래 코드를 이력으로 남긴다(F-385 · T-P6-101 0047). 코드는 예약(reserved_system_codes)으로 다시 쓰이지 않는다
     foreignKey({ name: 'batches_area_fk', columns: [t.areaId], foreignColumns: [areas.id] }).onDelete('set null'),
     foreignKey({ name: 'batches_by_fk', columns: [t.by], foreignColumns: [users.id] }),
     foreignKey({ name: 'batches_change_batch_fk', columns: [t.changeBatchId], foreignColumns: [changeBatches.id] }).onDelete('set null'),

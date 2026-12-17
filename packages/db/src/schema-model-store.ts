@@ -13,7 +13,8 @@ const model = pgSchema('model');
  * 버전 행을 지우는 경우는 영역 영구 삭제(30일 보관 뒤 worker)뿐이고, 그때는 model_versions → areas와 같은 방식(cascade)으로 함께 지운다.
  * 값 목록은 @neodb/domain(MODEL_CHECKPOINT_KINDS · MODEL_BATCH_KINDS)과 같다 — worktree 접합 때문에 import 없이 *_DB로 두고 시험이 비교한다(schema-appr와 같은 이유).
  */
-export const MODEL_CHECKPOINT_KINDS_DB = ['before_import', 'before_bulk', 'before_restore', 'daily_first', 'manual', 'periodic', 'submit'] as const;
+/** before_move — 엔터티 영역 이동 직전(F-1608 · T-P6-101 0047) */
+export const MODEL_CHECKPOINT_KINDS_DB = ['before_import', 'before_bulk', 'before_restore', 'daily_first', 'manual', 'periodic', 'submit', 'before_move'] as const;
 /** import_dbcat — DB 카탈로그에서 모델로 가져오기(T-P5-208 C3-5 · 0044) */
 export const MODEL_BATCH_KINDS_DB = ['import_excel', 'import_ddl', 'bulk', 'restore', 'purge', 'move', 'import_dbcat'] as const;
 

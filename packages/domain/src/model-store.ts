@@ -7,8 +7,10 @@
  * 체크포인트(시점) 종류.
  * 자동 시점: before_import(가져오기 직전) · before_bulk(일괄 적용 직전) · before_restore(되돌리기 · 가져오기 취소 · 복구 적용 직전) · daily_first(하루 첫 저장).
  * 수동: manual(이름 붙이기 — W2, 칸만). 서버용: periodic(재시작 재생용 — 목록에 안 보임) · submit(제출 고정).
+ * before_move(엔터티 영역 이동 직전 — F-1608 · T-P6-101 0047): DB 값만 먼저 연다. 목록(MODEL_CHECKPOINT_LISTED) · 시점 id 패턴 · 이름표 · collab move.ts 전환은
+ * 한 묶음으로 뒤 작업(공동 편집 · BE) — 그 전까지 collab은 before_bulk를 쓴다(목록에 없는 종류로 쓰면 되돌리기 목록에서 사라진다).
  */
-export const MODEL_CHECKPOINT_KINDS = ['before_import', 'before_bulk', 'before_restore', 'daily_first', 'manual', 'periodic', 'submit'] as const;
+export const MODEL_CHECKPOINT_KINDS = ['before_import', 'before_bulk', 'before_restore', 'daily_first', 'manual', 'periodic', 'submit', 'before_move'] as const;
 export type ModelCheckpointKind = (typeof MODEL_CHECKPOINT_KINDS)[number];
 
 /** 시점 목록(되돌리기 화면)에 보이는 종류 — periodic · submit 제외 */
