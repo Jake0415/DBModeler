@@ -34,7 +34,7 @@ import { currentBasis } from './dict-batch-ctx.js';
 import { hiddenRows, shownRows } from './dict-batch-visible.js';
 import { badFormat, malformed, parseExport, required, DOWNLOAD_VARIANTS, type DownloadVariant, type ExportInput } from './dict-batch-input.js';
 import { nextBatchNo, queueRead } from './dict-batch.service.js';
-import { BL, BLI, BT, allRows, auditBatch, baselineDto, batchDto, batchFor, freshMe, freshWriter, latestBaselineDto, loadDocs, outRows, rowValues, type DictBatchDto, type WriteOrigin } from './dict-batch.sql.js';
+import { BL, BLI, BT, allRows, auditBatch, baselineDto, batchDto, batchFor, fileItemOf, freshMe, freshWriter, latestBaselineDto, loadDocs, outRows, rowValues, type DictBatchDto, type WriteOrigin } from './dict-batch.sql.js';
 import { XLSX_TYPE, attachment, writeXlsx, type XlsxSheet } from './xlsx-write.js';
 
 /* ---------- 받기 ---------- */
@@ -263,7 +263,8 @@ export class DictBatchFilesService {
       // 기준본 범위 밖 행(st 'out' — applyScope, BH-excel-import-052)은 비교 · 신청에서 뺐지만 보정본에는 파일 값 그대로 남기고 상태를 적는다
       const out = await outRows(this.db, b.id);
       const live = [...rows.filter((r) => r.r !== null), ...out].sort((x, y) => x.n - y.n);
-      const sheet = editSheet(b.kind, live.map((r) => ({ values: rowValues(r), id: r.itemId, ver: r.itemVer })), b.baselineId);
+      // 숨김 열 = 파일의 항목 ID · 버전(F-1211 — 코드 칸을 바꿔 판정이 ID를 바꿔도 처음 파일 값)
+      const sheet = editSheet(b.kind, live.map((r) => ({ values: rowValues(r), ...fileItemOf(r) })), b.baselineId);
       const outSheet: XlsxSheet[] = out.length
         ? [{ name: '기준본 범위 밖', rows: [[dictBaselineOutNote(b.baselineId ?? '', (await baselineDto(this.db, b.baselineId))?.scopeLabel ?? '', out.length)], ['원본 행', '상태'], ...out.map((r) => [r.r ?? '', DICT_BASELINE_OUT_STATUS])] }]
         : [];

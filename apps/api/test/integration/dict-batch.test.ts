@@ -155,6 +155,30 @@ describe('통합: 사전 엑셀 일괄 API(T-P3-103)', () => {
     expect((await pg.db.select({ id: BT.id }).from(BT).where(eq(BT.fileName, 'f1545.xlsx'))).length).toBe(1);
   });
 
+  it('[T-P3-103][F-1211] 보정본 숨김 열(항목 ID · 버전) — 코드값 행의 코드 칸을 다른 코드로 바꿔도 파일 값 그대로(처음 고칠 때의 값 · 두 번 바꿔도) · 변경점 시트에 내부 표시가 나오지 않는다', async () => {
+    const b = await readyBatch('tmod', 'code', [{ v: { grp: '원래코드F1211', v: '01', nm: '하나', ord: '1' } as DictRowValues, st: 'err', rule: 'C-NOGRP', bad: 'grp', why: '없는 코드', itemId: 'C-F1211', itemVer: 3 }]);
+    const f1 = await fixNow(b.id, 'cell', [{ n: 1, values: { grp: '새코드F1211' } }]);
+    expect(f1.body.skipped).toEqual([]);
+    await fixNow(b.id, 'cell', [{ n: 1, values: { grp: '또새코드F1211' } }]);
+    const [row] = await pg.db.select().from(RW).where(eq(RW.batchId, b.id));
+    expect(row!.itemId).not.toBe('C-F1211'); // 행의 항목 ID는 판정이 바꾼다(코드값 판정은 그룹으로) — 숨김 열만 파일 값
+    const res = await api.app.inject({ method: 'GET', url: `/api/v1/dict-batches/${b.id}/files/fixed`, cookies: { neodb_sid: ck.tmod! } });
+    expect(res.statusCode, res.body).toBe(200);
+    const wb = new ExcelJS.Workbook();
+    await wb.xlsx.load(res.rawPayload as never);
+    const ws = wb.worksheets[0]!;
+    const head = (ws.getRow(1).values as unknown[]).map((x) => String(x ?? ''));
+    const at = (k: string) => head.indexOf(k);
+    const idCol = at('항목 ID'), verCol = at('버전'); // domain HIDDEN_LABELS
+    expect([idCol > 0, verCol > 0]).toEqual([true, true]);
+    expect([ws.getRow(2).getCell(idCol).text, ws.getRow(2).getCell(verCol).text]).toEqual(['C-F1211', '3']);
+    const changes = wb.getWorksheet('변경점')!;
+    const cells: string[] = [];
+    changes.eachRow((r) => r.eachCell((c) => cells.push(c.text)));
+    expect(cells.join('|')).not.toMatch(/@/);
+    expect(cells).toContain('원래코드F1211');
+  });
+
   it('[T-P3-103][ST-R04] 20MB 상한 — 앱 전역 10MiB와 따로: 12MB CSV는 받고 20MB 넘으면 413', async () => {
     const line = '고객번호,번호V20,설명입니다\n';
     const big = Buffer.from(line.repeat(Math.ceil((12 * 1024 * 1024) / Buffer.byteLength(line))));

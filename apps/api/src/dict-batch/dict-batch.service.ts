@@ -32,7 +32,7 @@ import {
 import { verifyBatch } from './dict-batch-verify.js';
 import { hiddenRows, isHiddenRow, isIdHidden, shownOnly, shownRows, shownSt, visibleCodeIdsByName, type HiddenRows } from './dict-batch-visible.js';
 import {
-  BT, HD, IN_SCOPE, RW, allRows, assertRev, assertStatus, auditBatch, batchDto, batchFor, countRows, freshMe, freshWriter, loadDocs, rowDupOf, rowValues, rowsByN, toBatchDto, toRowDto,
+  BT, FILE_ID, FILE_VER, HD, IN_SCOPE, RW, allRows, assertRev, assertStatus, auditBatch, batchDto, batchFor, countRows, freshMe, freshWriter, loadDocs, rowDupOf, rowValues, rowsByN, toBatchDto, toRowDto,
   valueCols, type BatchRow, type DictBatchDto, type DictBatchRowDto, type RowRow, type WriteOrigin,
 } from './dict-batch.sql.js';
 
@@ -472,8 +472,14 @@ export class DictBatchService {
           const { prev, edit, undoable, name0, keep0 } = w.abbrArgs;
           w.fixed = dictAbbrMarkSet(w.fixed, abbrAfterEdit(prev, { ...edit, rec: dictEditUndoable({ ...undoable, nameChanged: true }), prevName: name0, prevKeep: keep0 }).mark);
         }
+        // F-1211 — 코드값 판정이 항목 ID · 버전을 바꾸면(코드 칸을 다른 코드로) 파일의 값을 보정 기록 내부 표시(@fileId · @fileVer — dictFixedCells가 숨김)에 처음 한 번 남긴다.
+        //   보정본 숨김 열은 이 값(파일 값 그대로 — 07 E4). 행의 항목 ID는 판정 값 그대로(계획 · 가림 규칙 A가 쓴다)
+        const it = items.get(w.row.n);
+        if (it && (it.itemId !== w.row.itemId || it.itemVer !== w.row.itemVer) && !(FILE_ID in w.fixed)) {
+          w.fixed = { ...w.fixed, [FILE_ID]: w.row.itemId ?? '', [FILE_VER]: w.row.itemVer == null ? '' : String(w.row.itemVer) };
+        }
         const next: RowRow = {
-          ...w.row, ...items.get(w.row.n), ...(j ? judgedCols(j) : valueCols(w.values)),
+          ...w.row, ...it, ...(j ? judgedCols(j) : valueCols(w.values)),
           pick: pickOf(w), choice: w.edit.choice !== undefined ? w.edit.choice : w.row.choice,
           unuseWhy: w.edit.unuseWhy !== undefined ? w.edit.unuseWhy : w.row.unuseWhy, fixed: Object.keys(w.fixed).length ? w.fixed : null,
         };
