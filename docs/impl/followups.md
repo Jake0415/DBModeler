@@ -1782,3 +1782,9 @@
 | F-1781 | [T-P6-204 리뷰 1 · TP6204-03] apps/worker/src/dbcat/read-preview.ts:39 — DB 카탈로그 미리보기가 희소 행을 마지막 열까지 채워 보관(XFD 행당 16,384칸) — 필요한 열만 보관, 미리보기 메모리 회귀 시험 | 중간 | P6 후속(worker) | 열림 |
 | F-1782 | [T-P6-204 리뷰 1 · TP6204-04] apps/api/test/integration/approvals-locks.test.ts:178 — F-1249 1,010→3문장 시험이 lockPlan 실제 순서(종류 · ID)를 재현 안 함, 실제 순서면 1,001문장 가능 — lockPlan 순서로 시험 · 구간별 문장 수 측정 | 중간 | P6 후속(F-1249와 함께) | 열림 |
 | F-1783 | [T-P6-204 리뷰 1 · TP6204-05] approvals-locks.test.ts:201 — 시험 실패 시 트랜잭션 대기 남음 — finally에서 해제 | 낮음 | P6 후속 | 열림 |
+| F-1784 | [T-P6-205 리뷰 1 · TP6205-03] apps/api/src/common/sess-rev.listener.ts:389 — 기한 만료 회수 뒤 수신 측 확인 전에 기한이 연장되면 rev 이유가 SESSION_REVOKED로 바뀜 — 회수 트랜잭션이 확정한 이유를 rev에 연결 | 중간 | P6 후속(BE) | 열림 |
+| F-1785 | [T-P6-205 리뷰 1 · TP6205-04] F-1747 크기 초과 — 인쇄 화면(apps/web erdPrint.ts:144)에 초과 전용 문구 없음 · 실제 라우트 초과 응답 + 같은 토큰 409 consumed 흐름 시험 없음 | 중간 | P6 후속(FE+BE) | 열림 |
+| F-1786 | [T-P6-205 리뷰 1 · TP6205-05] F-1411 장기 메일 지연이 worker health 상세에 없음(mail-send.ts:305) — health 연결 · 시간 기준 경고 · 발송 후 해소 시험 | 중간 | 201(SC-OPS 점검)과 함께 | 열림 |
+| F-1787 | [T-P6-205 리뷰 1 · TP6205-06] F-1743 잠금 시험에 실제 사전 신청 경로 동시 실행 없음(model-versions.test.ts:588) | 중간 | P6 후속(BE 시험) | 열림 |
+| F-1788 | [T-P6-205 리뷰 1 · TP6205-07] F-1210 신청 · 다시 검증 응답의 batch.counts 집계 가림 시험 없음(dict-batch.test.ts:1900) | 중간 | P6 후속(BE 시험) | 열림 |
+| F-1789 | [T-P6-205 리뷰 1 · TP6205-08] F-1675 교착 시험이 대기 API 백엔드 PID를 특정하지 않음(p5-209-dbcat-c3.test.ts:162) | 낮음 | P6 후속 | 열림 |
