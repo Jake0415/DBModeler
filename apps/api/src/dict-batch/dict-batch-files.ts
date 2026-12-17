@@ -31,7 +31,7 @@ import { DOC_COLS, loadHist, toApprovalDoc, type DocRow } from '../approvals/app
 import { filesDir, keyPath } from '../model-imports/access.js';
 import { hiddenCodeSystems } from '../dict/code-groups.js';
 import { currentBasis } from './dict-batch-ctx.js';
-import { hiddenRows, shownRows } from './dict-batch-visible.js';
+import { hiddenCodeIds, hiddenRows, shownRows } from './dict-batch-visible.js';
 import { badFormat, malformed, parseExport, required, DOWNLOAD_VARIANTS, type DownloadVariant, type ExportInput } from './dict-batch-input.js';
 import { nextBatchNo, queueRead } from './dict-batch.service.js';
 import { BL, BLI, BT, allRows, auditBatch, baselineDto, batchDto, batchFor, fileItemOf, freshMe, freshWriter, latestBaselineDto, loadDocs, outRows, rowValues, type DictBatchDto, type WriteOrigin } from './dict-batch.sql.js';
@@ -264,7 +264,11 @@ export class DictBatchFilesService {
       const out = await outRows(this.db, b.id);
       const live = [...rows.filter((r) => r.r !== null), ...out].sort((x, y) => x.n - y.n);
       // 숨김 열 = 파일의 항목 ID · 버전(F-1211 — 코드 칸을 바꿔 판정이 ID를 바꿔도 처음 파일 값)
-      const sheet = editSheet(b.kind, live.map((r) => ({ values: rowValues(r), ...fileItemOf(r) })), b.baselineId);
+      // 파일 값도 범위 검사(TP6205-01 · D-118 §T-P3-055) — 판정이 바꾼 지금 항목이 보여도 원래 항목이 못 보는 전용 코드면 ID · 버전을 비운다
+      const items = live.map((r) => fileItemOf(r));
+      const hideSys = b.kind === 'code' ? await hiddenCodeSystems(this.db, rctx, me) : [];
+      const cut = await hiddenCodeIds(this.db, hideSys, items.map((x) => x.id));
+      const sheet = editSheet(b.kind, live.map((r, i) => ({ values: rowValues(r), ...(cut.has(items[i]!.id ?? '') ? { id: null, ver: null } : items[i]!) })), b.baselineId);
       const outSheet: XlsxSheet[] = out.length
         ? [{ name: '기준본 범위 밖', rows: [[dictBaselineOutNote(b.baselineId ?? '', (await baselineDto(this.db, b.baselineId))?.scopeLabel ?? '', out.length)], ['원본 행', '상태'], ...out.map((r) => [r.r ?? '', DICT_BASELINE_OUT_STATUS])] }]
         : [];

@@ -403,7 +403,7 @@ describe('통합: DDL 가져오기 · 엔터티 영역 이동 · 참조 후보 �
         expect(calls).toHaveLength(n0 + 2);
       });
 
-      it('[F-1754] 공개 응답 detail로 재시도 방법 — 결과 불명(응답 유실)은 reverted 없이 retry same_key · collab 503 되돌림(reverted)은 reverted true · retry new_key', async () => {
+      it('[F-1754 · TP6205-02] 결과 불명(응답 유실)은 409 collab_unavailable · retry same_key(화면이 같은 키로 다시) · 확인된 되돌림(collab 503 reverted)은 계약 X-01대로 500 SERVER_INTERNAL(결과 불명 아님)', async () => {
         const a = await pair('불명');
         lose = 1;
         const lost = await req('POST', `/areas/${a.s}/entities/${a.e}/move`, { who: 'tmod', body: { to: a.t, baseSeq: 0 }, idem: `mv-${randomUUID()}` });
@@ -411,8 +411,8 @@ describe('통합: DDL 가져오기 · 엔터티 영역 이동 · 참조 후보 �
         const b = await pair('되돌림');
         failNext = { kind: 'unknown', why: 'reverted' };
         const rv = await req('POST', `/areas/${b.s}/entities/${b.e}/move`, { who: 'tmod', body: { to: b.t, baseSeq: 0 }, idem: `mv-${randomUUID()}` });
-        expect([rv.status, rv.body.code, rv.body.detail]).toEqual([409, 'CONFLICT_STATE', { reason: 'collab_unavailable', reverted: true, retry: 'new_key' }]);
-      });
+        expect([rv.status, rv.body.code, rv.body.detail]).toEqual([500, 'SERVER_INTERNAL', { reason: 'move_reverted', reverted: true }]);
+        expect(JSON.stringify(rv.body)).not.toMatch(/collab_unavailable|same_key/);      });
 
       it('[TP5102-02] 커밋 뒤 응답 유실 → 그사이 대상 · 원본 판이 바뀜(다른 사용자 확정 · 새 작업 판) → 같은 Idempotency-Key 재시도는 처음 잠근 판으로 같은 두 묶음 ID, 기록은 더 남지 않는다. 같은 키 · 다른 본문은 409 CONFLICT_DUPLICATE', async () => {
         const { s, t, e } = await pair('판바뀜');

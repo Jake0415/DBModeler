@@ -1907,6 +1907,35 @@ describe('통합: 사전 엑셀 일괄 API(T-P3-103)', () => {
         expect(await ns('?st=chg')).toEqual([1, [[1, 'chg']]]);
       });
 
+      it('[R-28][F-1211 · TP6205-01] 보정본 숨김 열 — 코드 칸을 공개 코드로 고친 뒤 열람권을 잃으면 파일의 원래 항목 ID · 버전(못 보는 전용 코드)을 쓰지 않는다(D-118 가림)', async () => {
+        await grant();
+        const id = await upX([['자릿전용', '09', '아홉', 9]]); // 사전에 없는 값(새 코드값) — 고칠 수 있는 행
+        const [before] = await pg.db.select().from(RW).where(eq(RW.batchId, id));
+        expect([before!.itemId, before!.st]).toEqual(['C-971', 'new']);
+        const f = await fix(id, [{ n: 1, values: { grp: '자릿공개' } }], false);
+        expect(f.status, f.raw).toBe(200);
+        const [after] = await pg.db.select().from(RW).where(eq(RW.batchId, id));
+        expect([after!.itemId, (after!.fixed as J | null)?.['@fileId']], f.raw).toEqual(['C-972', 'C-971']);
+        const hidden = async () => {
+          const res = await api.app.inject({ method: 'GET', url: `/api/v1/dict-batches/${id}/files/fixed`, cookies: { neodb_sid: ck.tout! } });
+          expect(res.statusCode, res.body).toBe(200);
+          const wb = new ExcelJS.Workbook();
+          await wb.xlsx.load(res.rawPayload as never);
+          const ws = wb.worksheets[0]!;
+          const head = (ws.getRow(1).values as unknown[]).map((x) => String(x ?? ''));
+          const all: string[] = [];
+          wb.eachSheet((s) => s.eachRow((row) => row.eachCell((c) => all.push(c.text))));
+          return { cols: [ws.getRow(2).getCell(head.indexOf('항목 ID')).text, ws.getRow(2).getCell(head.indexOf('버전')).text], all: all.join('|') };
+        };
+        // 볼 수 있으면 파일 값 그대로(F-1211)
+        const seen = await hidden();
+        expect(seen.cols).toEqual(['C-971', String(before!.itemVer ?? '')]);
+        await revoke();
+        const cut = await hidden();
+        expect(cut.cols).toEqual(['', '']);
+        expect(cut.all).not.toMatch(/C-971/);
+      });
+
       /* ---------- 수정 3 — 규칙 A(저장된 item_id가 못 보는 코드면 이름이 무엇이든 가린다) · 규칙 B(앞 판정은 그룹이 그대로이고 가려지지 않는 행에서만) ---------- */
 
       /** 묶음 파일(가이드 · 보정본)의 모든 칸 글 */

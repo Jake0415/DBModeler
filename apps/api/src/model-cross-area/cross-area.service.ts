@@ -299,12 +299,11 @@ export class CrossAreaService {
     // 트랜잭션을 커밋한 뒤 collab을 부른다(F-422 — 버전 행 잠금을 쥔 채 기다리지 않는다). collab이 잠금 아래에서 순번 · 상태를 다시 본다
     const o = await this.port!.move(req);
     if (o.kind === 'ok') return { fromAreaId: src.id, toAreaId: tgt.id, entityId, ...o.reply };
-    // 결과 불명(F-1754) — 공개 응답 detail로 재시도 방법을 알린다(계약 조각 entityMove 409 CONFLICT_STATE collab_unavailable 설명에 더할 것 — 계약 담당):
-    //  retry same_key = 시간 초과 · 연결 끊김 · 503(되돌림 아님): 커밋됐을 수 있다 — 같은 Idempotency-Key로 다시 보내면 반영됐으면 같은 결과, 아니면 다시 이동.
-    //  reverted true · retry new_key = collab이 대상 실패 뒤 원본을 되돌렸다(아무것도 남지 않음) — 같은 키는 같은 실패를 받으므로 새 키로 다시.
-    if (o.kind === 'unknown') {
-      throw fail('CONFLICT_STATE', { action: MOVE_ACTION }, { detail: o.why === 'reverted' ? { reason: 'collab_unavailable', reverted: true, retry: 'new_key' } : { reason: 'collab_unavailable', retry: 'same_key' } });
-    }
+    // 확인된 되돌림(TP6205-02) — collab이 대상 실패 뒤 원본을 되돌렸다(아무것도 남지 않음): 결과 불명이 아니다. 계약 X-01대로 500 SERVER_INTERNAL —
+    //  409 collab_unavailable이면 화면(movePort isUnknown)이 같은 키로 자동 재시도한다
+    if (o.kind === 'unknown' && o.why === 'reverted') throw fail('SERVER_INTERNAL', undefined, { detail: { reason: 'move_reverted', reverted: true } });
+    // 결과 불명(F-1754) — 시간 초과 · 연결 끊김 · 503(되돌림 아님): 커밋됐을 수 있다 — 같은 Idempotency-Key로 다시 보내면 반영됐으면 같은 결과, 아니면 다시 이동(retry same_key)
+    if (o.kind === 'unknown') throw fail('CONFLICT_STATE', { action: MOVE_ACTION }, { detail: { reason: 'collab_unavailable', retry: 'same_key' } });
     // collab이 같은 requestKey에 다른 본문을 거절(103 수정 1 — stale + detail.reason request_key_reused) — 원본 미저장이 아니다
     if (o.failure?.code === 'stale' && failureReason(o.failure) === 'request_key_reused') {
       throw fail('CONFLICT_STATE', { action: MOVE_ACTION }, { detail: { reason: 'request_key_reused' } });
