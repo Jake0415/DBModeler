@@ -7,6 +7,7 @@ import { expect, request, test, type APIRequestContext } from '@playwright/test'
 import { startImportWorker, stopImportWorker } from '../fixtures/import-worker';
 import { XLSX_MIME, defXlsx } from '../fixtures/model-def-data';
 import { apiLogin, importModel, makeSystem, pageAs, requestDict, search } from '../fixtures/p3cov-data';
+import { alignAreaApi } from '../fixtures/std-align-api';
 import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { parseEnv } from 'node:util';
@@ -792,25 +793,14 @@ test('[R-26] 엑셀 ERD 가져오기 취소 — 미리보기 뒤 그 버전이 �
   expect(ent!.attrs.find((a) => a.name === TZ.name), '막힌 뒤 가져온 속성 그대로(이름 · 물리명)').toMatchObject({ name: TZ.name, phys: TZ.abbr });
 });
 
-/** 표준 맞추기(API) — 작업 버전의 ‘사전에 있음’(okapply) 속성에 그 용어를 적용(dictionary-p3cov alignArea와 같은 꼴) */
+/** 표준 맞추기(API) — 공용 도우미(fixtures/std-align-api): okapply 속성에 용어 적용, 가져온 속성이 이미 표준(ok)이면 그대로(D-180) */
 async function alignArea(area: string): Promise<void> {
-  const vs = (await okGet('tmod', `/areas/${area}/versions`)).items as Array<{ ver: number; state: string }>;
-  const v = vs.find((x) => x.state === 'edit');
-  if (!v) throw new Error(`작업 버전 없음: ${area}`);
-  const path = `/areas/${area}/versions/${v.ver}/std-align`;
-  type Row = { itemId: string; kind: string; st: string; termId: string | null; proposal?: { termId?: string } | null };
-  let all: Row[] = [];
-  let rows: Row[] = [];
-  for (let i = 0; i < 60 && !rows.length; i++) {
-    if (i) await new Promise((r) => setTimeout(r, 1_000));
-    all = (await okGet('tmod', `${path}?limit=200`)).items as Row[];
-    rows = all.filter((r) => r.kind === 'attr' && r.st === 'okapply');
+  const mod = await apiLogin(baseURL, 'tmod');
+  try {
+    await alignAreaApi(mod, area);
+  } finally {
+    await mod.dispose();
   }
-  if (!rows.length) throw new Error(`표준 맞추기: 60초 뒤에도 ‘사전에 있음’ 속성 없음(${area}) — ${JSON.stringify(all).slice(0, 600)}`);
-  const picks = rows.map((r) => ({ itemId: r.itemId, kind: r.kind, action: 'apply_term', termId: r.termId ?? r.proposal?.termId }));
-  const pv = await okCall('tmod', 'POST', `${path}/preview`, { picks }) as { basis: unknown; changes: Array<{ itemId: string; was: unknown }> };
-  const was = new Map(pv.changes.map((c) => [c.itemId, c.was]));
-  await okCall('tmod', 'POST', `${path}/apply`, { basis: pv.basis, picks: picks.map((p) => ({ ...p, was: was.get(p.itemId) })) });
 }
 
 /** 작업 버전 확정 신청 — 409 frozenSeq면 그 순번으로 한 번 더(dictionary-p3cov submitArea와 같은 꼴) */
