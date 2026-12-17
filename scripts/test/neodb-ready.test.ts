@@ -50,7 +50,8 @@ function verdict(states: string[], codes: Record<string, string> = {}, svc = SVC
 describe('[T-P6-701] neodb.sh 준비 판정 — 일회성 서비스(db-migrate · worker-install)는 성공 종료, 나머지는 running · healthy(TP6701-01)', () => {
   it('neodb.sh에 판정 구간(ready_verdict)이 있고 일회성 서비스 목록에 db-migrate · worker-install이 있다', () => {
     expect(block).toMatch(/ready_verdict\(\)/);
-    expect(block).toMatch(/ONESHOT_SVCS='db-migrate worker-install'/);
+    // T-P6-703 — backup(compose up 때 상태 확인만 하고 끝남)도 일회성
+    expect(block).toMatch(/ONESHOT_SVCS='db-migrate worker-install backup'/);
   });
 
   it('모두 준비됨(일회성 두 개 종료 0 · 나머지 healthy) → 종료 0 · 출력 없음', () => {

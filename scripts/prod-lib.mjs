@@ -33,6 +33,12 @@ export const TLS_SECRETS = { cert: 'neodb-tls-cert', key: 'neodb-tls-key' };
 export const APP_SECRETS = { collabRpc: 'neodb-secret-collab-rpc', erdRender: 'neodb-secret-erd-render', dictRowSig: 'neodb-secret-dict-row-sig' };
 
 /**
+ * 백업 저장소 암호화 키(T-P1-15b · T-P6-703 — 03 §7 · §17.1, pgBackRest repo1-cipher-pass). postgres(archive-push) · backup이 읽는다(UID 999 · 0400).
+ * 잃으면 백업을 열 수 없다 — 설치 직후 기관 보관(봉인)에 사본을 두고, 새 장비 복원 때 그 사본을 비밀 폴더에 넣는다(docs/INSTALL.md §8)
+ */
+export const BACKUP_SECRET = 'neodb-secret-backup-cipher';
+
+/**
  * 운영 compose 정책 표 — 03 §5.1(네트워크 소속) · §5.2(자원 · 재시작 · 상태 확인) · 03:159 ~ 161(비루트 · 읽기 전용 · 권한 제거 · 로그).
  * 이름의 `<project>`는 compose 프로젝트 이름(운영 = neodb)으로 바꿔 읽는다.
  */
@@ -44,13 +50,24 @@ export const PROD_POLICY = {
     'neodb-net-app': { internal: true, subnet: true },
     'neodb-net-data': { internal: true },
   },
-  volumes: ['neodb-pgdata', 'neodb-files'],
+  // T-P1-15b · T-P6-703: neodb-backup-repo = 백업 저장소(pgBackRest · 파일 스냅샷 — 운영은 기관 백업 저장소에 둔다) ·
+  //   neodb-pgrun = postgres 소켓 폴더(backup 컨테이너가 같은 소켓으로 peer 접속 — pgBackRest는 로컬 소켓으로만 DB에 붙는다)
+  volumes: ['neodb-pgdata', 'neodb-files', 'neodb-backup-repo', 'neodb-pgrun'],
   services: {
     postgres: {
       image: 'neodb/postgres', containerName: '<project>-postgres', networks: ['neodb-net-data'], user: '999:999',
       cpus: 3, memory: 12 * GIB, restart: 'always', health: 'pg_isready', replicas: 1,
-      secrets: ['neodb-secret-db-super', 'neodb-secret-db-owner-scram', 'neodb-secret-db-app-scram', 'neodb-secret-db-ro-scram', 'neodb-secret-db-backup-scram'],
-      volumes: { 'neodb-pgdata': '/var/lib/postgresql' }, tmpfs: ['/tmp', '/var/run/postgresql'], dependsOn: {},
+      secrets: ['neodb-secret-db-super', 'neodb-secret-db-owner-scram', 'neodb-secret-db-app-scram', 'neodb-secret-db-ro-scram', 'neodb-secret-db-backup-scram', BACKUP_SECRET],
+      volumes: { 'neodb-pgdata': '/var/lib/postgresql', 'neodb-backup-repo': '/var/lib/pgbackrest', 'neodb-pgrun': '/var/run/postgresql' }, tmpfs: ['/tmp'], dependsOn: {},
+    },
+    // T-P1-15b · T-P6-703 백업(03 §5.0 8번 · §5.2 · §17.1) — 일시(늘 떠 있지 않음): compose up 때는 상태 확인(status)만 하고 성공 종료,
+    //   예약 · 복원은 neodb.sh backup · restore가 같은 서비스로 한 번씩 돌린다. DB · 파일은 읽기 전용, 쓰기는 백업 저장소만
+    backup: {
+      image: 'neodb/backup', containerName: '<project>-backup', networks: ['neodb-net-data'], user: '999:999',
+      cpusMax: 1, memoryMax: 1 * GIB, restart: 'no', health: null, replicas: 1,
+      secrets: [BACKUP_SECRET],
+      volumes: { 'neodb-pgdata': '/var/lib/postgresql', 'neodb-files': '/data/files', 'neodb-backup-repo': '/var/lib/pgbackrest', 'neodb-pgrun': '/var/run/postgresql' },
+      readOnly: ['neodb-pgdata', 'neodb-files'], tmpfs: ['/tmp'], dependsOn: { postgres: 'service_healthy' },
     },
     'db-migrate': {
       image: 'neodb/api', containerName: '<project>-db-migrate', networks: ['neodb-net-data'], user: '1000:1000',
@@ -322,6 +339,8 @@ export function checkComposePolicy(config, policy = PROD_POLICY, { secretsDir = 
     for (const v of asArray(s.volumes)) {
       if (typeof v === 'string' || v.type !== 'volume') { bad(w, `이름 있는 볼륨이 아닌 마운트(${typeof v === 'string' ? v : `${v.type} ${v.source ?? ''}`})가 있습니다`); continue; }
       if (optionKeys(v.volume).length) bad(w, `볼륨 ${v.source}에 옵션(${optionKeys(v.volume).join(', ')})이 있습니다`);
+      // 읽기만 하는 볼륨(T-P6-703 — backup의 DB · 파일)은 read_only로 붙인다
+      if (asArray(want.readOnly).includes(String(v.source)) && v.read_only !== true) bad(w, `볼륨 ${v.source}를 읽기 전용(read_only)으로 붙이지 않았습니다`);
       got.push([String(v.source), String(v.target)]);
     }
     const pairs = (list) => list.map(([a, b]) => `${a}:${b}`).sort();

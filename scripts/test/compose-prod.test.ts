@@ -69,7 +69,9 @@ describe('[T-P1-18] infra/compose.prod.yml — 실제 config 결과가 정책 �
     // T-P1-19부터 neodb-web이 neodb-net-edge를 쓴다 — 네트워크 3개가 모두 config에 나온다
     expect(cfg.services.web.container_name).toBe('neodb-web');
     expect(Object.values(cfg.networks).map((n: any) => n.name).sort()).toEqual(['neodb-net-app', 'neodb-net-data', 'neodb-net-edge']);
-    expect(Object.values(cfg.volumes).map((v: any) => v.name).sort()).toEqual(['neodb-files', 'neodb-pgdata']);
+    // T-P6-703 — 백업 저장소 · postgres 소켓 폴더(postgres · backup이 함께 붙인다)
+    expect(Object.values(cfg.volumes).map((v: any) => v.name).sort()).toEqual(['neodb-backup-repo', 'neodb-files', 'neodb-pgdata', 'neodb-pgrun']);
+    expect(cfg.services.backup.container_name).toBe('neodb-backup');
   });
 
   it('[T-P1-18] 네트워크 소속이 03:138 ~ 140 표 그대로 — DB는 net-data에만, net-data · net-app은 internal', () => {

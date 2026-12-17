@@ -1,7 +1,7 @@
 # NeoDB 설치 절차 (오프라인 묶음 — 망 분리 서버)
 
 > 기준: 인프라 03 §11 · §14 I-05 · I-08 · §17.3. 이 문서는 묶음(`docs/INSTALL.md`)에 함께 들어간다.
-> 이 판의 범위: **신규 설치(`neodb.sh install`)만.** 업그레이드 · 되돌리기 · 백업 · 복원 · 첫 관리자 발급 명령은 다음 작업에서 더한다(지금은 ‘아직 없음’ 종료 2).
+> 이 판의 범위: **신규 설치(`neodb.sh install`) · 백업(`neodb.sh backup`) · 복원(`neodb.sh restore` · `resume-jobs`)** — §8. 업그레이드 · 되돌리기 · 첫 관리자 발급 명령은 다음 작업에서 더한다(지금은 ‘아직 없음’ 종료 2).
 > 새 판 반영(배포 · 업그레이드)은 명령이 생기기 전까지 **배포 절차서 `docs/UPGRADE.md`**(저장소 `infra/release/UPGRADE.md`)의 수동 절차로 한다.
 
 ## 1. 전제 (기관 제공)
@@ -104,14 +104,14 @@ sudo NEODB_SIGN_PUBKEY=/etc/neodb/release-pub.pem NEODB_REQUIRE_SIGNATURE=1 sh n
 |---|---|
 | 0 | 설치 · 준비 확인 성공 |
 | 1 | 설치 실패(root 아님 · 경로 규칙 · 신뢰 경계 · 사전 점검 · 이미 설치된 홈 · 잠금 · 불러오기 · 복사 · 기동 · 서비스별 컨테이너 수 · 준비 시간 초과) — 띄운 것은 그대로 두고 원인을 본다(`docker compose -p <프로젝트> logs`) |
-| 2 | 아직 없는 명령(upgrade · rollback · backup · restore · status · rotate-secrets · admin-bootstrap) |
-| 3 | 묶음 무결성 실패(해시 · 서명 · 경로 · 항목 종류 · 이미지 대응 · 다이제스트) |
-| 64 | 사용법 오류 |
+| 2 | 아직 없는 명령(upgrade · rollback · status · rotate-secrets · admin-bootstrap) |
+| 3 | 묶음 무결성 실패(해시 · 서명 · 경로 · 항목 종류 · 이미지 대응 · 다이제스트 — backup · restore는 백업 이미지 다이제스트) |
+| 64 | 사용법 오류(restore 시점 꼴 포함 — 시간대 없는 시각 · 미래 시각) |
 | 129 · 130 · 143 | 신호(HUP · INT · TERM)로 멈춤 — 게시가 끝나기 전이면 이 실행이 만든 것만 되돌렸다(같은 홈에 다시 install 가능) |
 
 ## 6. 아직 없는 것 (이 묶음 판)
-- 이미지 `neodb/backup` — `docs/RELEASE.md` 목록에 ‘없음 — 해당 작업 뒤’.
-- 첫 관리자 발급(`neodb.sh admin-bootstrap`) · 백업 설정 · 업그레이드 · 되돌리기 명령(업그레이드는 `docs/UPGRADE.md` 수동 절차).
+- 첫 관리자 발급(`neodb.sh admin-bootstrap`) · 업그레이드 · 되돌리기 명령(업그레이드는 `docs/UPGRADE.md` 수동 절차).
+- 백업 쪽 아직 없는 것은 §8 끝 ‘아직 없음’.
 
 ### 설치 직후 점검 — 비상 로그인 허용 접속 경로 (F-1375)
 - 인증 정책의 **비상 로그인 허용 접속 경로**(`breakGlassNets` — IPv4 대역 목록)는 제품 기본값이 **빈 목록 = 제한 없음**이다(어느 주소에서든 지정 관리자의 ID · 비밀번호 비상 로그인을 받는다 — 2단계 인증은 없고 사유 · 감사 · 다른 Admin 경보로 대신한다).
@@ -166,3 +166,50 @@ sudo NEODB_SIGN_PUBKEY=/etc/neodb/release-pub.pem NEODB_REQUIRE_SIGNATURE=1 sh n
 - 행 수: `$SQL -d <대상> -At -f - < rowcount.sql > rows-after.txt` → `diff rows-before.txt rows-after.txt` 출력 없음.
 - 소유 · DB 권한: `SELECT datname, pg_get_userbyid(datdba) AS owner, datacl FROM pg_database WHERE datname = '<대상>'` — owner = `neodb_owner`, `datacl`에 `=`로 시작하는 PUBLIC 항목(`=Tc/…`)이 없고 `neodb_app=c` · `neodb_ro=c` · `neodb_backup=c`만(소유자 항목 제외).
 - 색인: 복원이 새 로캘로 색인을 새로 만들므로 따로 할 일은 없다(의심되면 `REINDEX DATABASE <대상>`).
+
+## 8. 백업 · 복원 (T-P1-15b · T-P6-703 — 인프라 03 §7 · §17.1 · I-06)
+
+> 목표는 **설계 제안값**(D-1 — 기관 결정 전): RPO DB 15분 · RTO 4시간(새 장비 복구 포함). 파일 RPO는 지금 **하루**(일일 스냅샷 — 쓰는 즉시 복제 `file.replicate`는 아직 없음).
+
+### 구성
+| 무엇 | 어디서 | 내용 |
+|---|---|---|
+| WAL 보관 | `neodb-postgres` 안 pgBackRest 2.60.1 `archive-push`(`archive_command`) | 쓰는 대로 + 적어도 15분마다(`archive_timeout = 900`) 저장소로. 저장소에 못 보내면 WAL이 `pg_wal`에 쌓였다가 다음 시도에 간다 |
+| DB 백업 | 일시 서비스 `neodb-backup`(`neodb/backup`) | 전체(일요일) · 차등(다른 날) · 끝나면 보관 기간 지난 것 정리(전체 4개 · 차등 14개 — 4주 · 2주) · 시작 전 `check`(WAL 보관이 실제로 되는지) |
+| 파일 스냅샷 | 같은 서비스(앱 UID 1000) | 업로드 · 산출물(`/data/files`, 받는 중 `tmp/` 제외)을 `rsync --link-dest`로 하루 스냅샷 + `manifest.jsonl`(키 · 크기 · sha256) — 30일 + 최근 12개월 달마다 마지막 하나 보관 |
+| 저장소 | 볼륨 `neodb-backup-repo`(`/var/lib/pgbackrest`: `pg/` · `files/` · `status/`) | DB 백업은 **aes-256-cbc 암호화**. 파일 스냅샷은 도구가 암호화하지 않는다 — 저장소 쪽 암호화(기관 저장소 · 디스크 암호화)에 맡긴다 |
+| 저장소 키 | 비밀 파일 `neodb-secret-backup-cipher`(UID 999 · 0400) | install이 없으면 만든다. **잃으면 백업을 열 수 없다** |
+
+### 설치 직후 (운영자)
+1. 첫 백업: `sudo sh /opt/neodb/current/install/neodb.sh backup --type full` — 저장소(stanza)를 만들고 WAL 보관을 확인한다. **그 전까지 WAL이 저장소로 가지 못하고 `pg_wal`에 쌓인다.**
+2. 예약(호스트 — 매일 새벽 한 번, 종류는 자동: 일요일 전체 · 다른 날 차등):
+   ```
+   # /etc/cron.d/neodb-backup
+   30 2 * * * root NEODB_HOME=/opt/neodb sh /opt/neodb/current/install/neodb.sh backup >> /var/log/neodb-backup.log 2>&1
+   ```
+   전체 백업 요일은 `neodb.env`의 `NEODB_BACKUP_FULL_DOW`(1 월요일 ~ 7 일요일).
+3. **저장소 키 사본을 기관 보관(봉인)**: `$NEODB_HOME/secrets/neodb-secret-backup-cipher` — 설치 묶음 사본 · 구성 · 비밀값 · 복구 권한자 목록과 함께(03 §17.1 ‘장비 없이 복구’). 키 값은 화면 · 메일 · 문서에 옮기지 않는다.
+4. **[사람 몫 — G7 확인 · F-259] 백업 저장소 위치**: `neodb-backup-repo` 볼륨을 서버와 **다른 장애 영역**(기관 백업 저장소 — NFS · SMB 마운트 등)에 둔다. 저장소에는 서버 계정과 분리된 **삭제 제한 사본**(보관 잠금 · 별도 자격)을 둔다. 예비 장비 · DNS 전환 담당자를 정한다.
+   - 자리: 저장소 종류 · 마운트 경로 · 삭제 제한 방식 · 담당자 = ________ (기관 결정 뒤 적는다)
+   - 볼륨을 다른 곳에 둘 때도 처음 모양(`pg/`·`status/` = UID 999, `files/` = UID 1000)을 맞춘다: `install -d -o 999 -g 999 <뿌리> <뿌리>/pg <뿌리>/status && install -d -o 1000 -g 1000 -m 0750 <뿌리>/files`.
+5. 상태: `docker compose -p neodb logs backup`(install · up 때 상태 확인 출력) · `$NEODB_HOME/history`의 backup 줄 · 저장소 `status/last-backup`(마지막 DB 백업 · WAL 보관 지연). Admin ‘시스템 상태’ 표시 · 알림은 아직 없다(API · 화면 작업 몫).
+
+### 복원 (같은 장비 · 새 장비)
+1. 새 장비면 묶음을 설치한다(`neodb.sh install` — §3). 같은 장비면 이 단계를 건너뛴다.
+2. 백업 저장소를 이 서버의 `neodb-backup-repo` 볼륨 자리에 붙인다(기관 저장소 마운트). 
+3. 기관이 보관한 저장소 키를 비밀 폴더에 넣는다: `install -o 999 -g 999 -m 0400 <보관 키> $NEODB_HOME/secrets/neodb-secret-backup-cipher`.
+4. 복원: `sudo sh /opt/neodb/current/install/neodb.sh restore --time '2026-12-17T03:15:00Z'`(시간대가 있는 시각) 또는 `--latest`.
+   - 먼저 **확인만** 한다(저장소 · 키로 열림 · 시점 이전 백업) — 실패하면 아무것도 바꾸지 않는다.
+   - 대상(DB · 파일 볼륨 · 실행 중 컨테이너)이 비어 있지 않으면 **`--force` 없이는 거부**(종료 1, 아무것도 바꾸지 않음). 새로 설치한 장비도 비어 있지 않으므로 `--force`를 준다 — **지금 데이터를 덮는다.**
+   - 하는 일: 멈춤 → DB 복원(시점까지 WAL 재생 · 승격) → 파일 복원(시점 이전 마지막 스냅샷 · manifest 대조) → **모든 세션 무효화**(사용자마다 `sess_rev` +1 · 세션 행 삭제 — 모두 다시 로그인) → DB가 가리키는 파일 대조 → `job-worker`를 뺀 서비스 기동(메일 · 외부 전송 끔) → 준비 확인.
+5. 출력의 **‘복구 확인 필요’ 목록**(없거나 다른 파일)을 처리한다 — 공식 산출물은 확정 스냅샷에서 다시 만들 수 있다. 시점 T 뒤 업로드된 파일은 일일 스냅샷에 없으므로 이 목록에 나온다(파일 RPO 하루).
+6. 복구점 이후 보낸 메일 · 처리한 작업을 대조한 뒤 `sudo sh … neodb.sh resume-jobs`(job-worker 재개).
+7. 새 타임라인 기준 첫 백업: `neodb.sh backup --type full`. 역할별 점검(로그인 · 첫 화면)을 한다.
+- 리허설(분기 1회, 인수 시험): 저장소에서 `npm run rehearsal:restore`(묶음 필요 — 이 PC의 Docker 안 Docker로 A 설치 · 백업 · 시점 T · B 복원 · 7단계 확인 · RTO 기록 → `docs/impl/test-runs/<시각>_T-P1-15b_rehearsal.md`).
+
+### 아직 없음 (백업)
+- 파일 쓰는 즉시 복제(`file.replicate` — worker outbox) → 파일 RPO 15분 못 지킴(지금 하루).
+- 복구점 ID 발행(DB 시점 T + 복제 완료 파일 목록 묶음) — 지금은 pgBackRest 백업 라벨 · 스냅샷 이름(시각)으로 대신한다.
+- Admin ‘시스템 상태’ 백업 표시 · 알림(실패 · 26시간 성공 없음 · WAL 30분 지연) — API · 화면 작업 몫.
+- 판정 투영 재구축 명령 · 복구점 이후 처리 작업 · 메일 자동 대조.
+- `neodb-pgwal-archive`(03 §5.1 로컬 WAL 대기 볼륨)는 두지 않는다 — archive-push가 저장소로 바로 보내고, 못 보내면 `pg_wal`이 대기열이다.

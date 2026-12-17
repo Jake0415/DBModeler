@@ -265,7 +265,7 @@ describe('[T-P1-18] 비밀 파일 값 풀이 — 만드는 쪽과 읽는 쪽이 
   it('[T-P1-18] prod-secrets가 새로 만드는 파일에는 줄바꿈이 없다', () => {
     const dir = mkdtempSync(join(tmp, 'new-'));
     const made = writeSecrets({ dir, root: ROOT }) as Array<{ file: string }>;
-    expect(made).toHaveLength(12);
+    expect(made).toHaveLength(13); // T-P6-703 백업 저장소 키 포함
     for (const m of made) expect(readFileSync(join(dir, m.file), 'utf8')).toMatch(/^[\x21-\x7e]+$/);
   });
 });

@@ -1,0 +1,44 @@
+// [T-P1-15b] 복구 리허설 판정 · 기록(scripts/restore-rehearsal-lib.mjs) — T-P6-703. docker를 부르지 않는다.
+import { describe, expect, it } from 'vitest';
+import { PROPOSED, duration, formatRecord, parseSteps, parseSummary, rehearsalVerdict, stamp } from '../restore-rehearsal-lib.mjs';
+
+describe('[T-P1-15b][I-06] 복구 리허설 판정 · 기록', () => {
+  it('neodb.sh 시간 표시(@@ step · @@ restore-total)를 읽고 다른 줄은 무시한다', () => {
+    const out = ['① 확인', '@@ step precheck 3', '  SUMMARY ok=1 missing=0 changed=0 bad=0', '@@ step restore-db 41', '@@ step bogus x', '@@ restore-total 180'].join('\n');
+    expect(parseSteps(out)).toEqual({ steps: [{ name: 'precheck', sec: 3 }, { name: 'restore-db', sec: 41 }], total: 180 });
+    expect(parseSteps('')).toEqual({ steps: [], total: null });
+  });
+  it('대조 요약은 마지막 SUMMARY를 쓴다', () => {
+    expect(parseSummary('SUMMARY ok=1 missing=0 changed=0 bad=0\nMISSING a\nSUMMARY ok=2 missing=1 changed=0 bad=0')).toEqual({ ok: 2, missing: 1, changed: 0, bad: 0 });
+    expect(parseSummary('없음')).toBeNull();
+  });
+  it('아직 없음(todo)은 통과로 세지 않는다 — 실패가 없고 통과가 하나 이상일 때만 통과', () => {
+    expect(rehearsalVerdict([{ status: 'pass' }, { status: 'todo' }])).toEqual({ pass: 1, fail: 0, todo: 1, ok: true });
+    expect(rehearsalVerdict([{ status: 'todo' }])).toMatchObject({ ok: false });
+    expect(rehearsalVerdict([{ status: 'pass' }, { status: 'fail' }])).toMatchObject({ ok: false, fail: 1 });
+    expect(() => rehearsalVerdict([{ status: 'skip' }])).toThrow(/알 수 없는 상태/);
+  });
+  it('기록: 제안값 기준(D-1 사람 결정 전)이라고 적고 RTO · WAL 지연 · 아직 없음 · 정리 자원을 남긴다', () => {
+    const md = formatRecord({
+      when: new Date('2026-12-17T10:00:00Z'), revision: 'abc', bundle: 'neodb-0.1.0.tar',
+      rows: [{ step: '3', name: '시점 T 복구 | T 값 있음', status: 'pass', detail: 'before-T\nonly', sec: 61 }, { step: '6', name: '큐 중복 억제', status: 'todo', detail: '' }],
+      timings: [{ name: 'restore-db', sec: 41 }], rto: { sec: 1234, from: '설치 시작', to: '역할별 점검 끝' }, wal: { switchSec: 2, timeoutSec: 900 },
+      todo: ['file.replicate(쓰는 즉시 복제)'], cleanup: ['컨테이너 neodb-t703-rehearsal-x(안쪽 이미지 · 볼륨 포함)'],
+    });
+    expect(md).toMatch(/판정: \*\*통과\*\* — 통과 1 · 실패 0 · 아직 없음 1/);
+    expect(md).toMatch(/설계 제안값\*\*\(D-1 사람 결정 전/);
+    expect(md).toMatch(/측정 RTO: \*\*20분 34초\*\*\(설치 시작 → 역할별 점검 끝\) — 제안값 4시간 안/);
+    expect(md).toMatch(/WAL 전환 → 저장소 보관 2초 · 전환 없을 때 상한 archive_timeout 900초 → DB RPO ≤ 16분/);
+    expect(md).toMatch(/\| 3 \| 시점 T 복구 ｜ T 값 있음 \| 통과 \| 1분 1초 \| before-T only \|/);
+    expect(md).toMatch(/\| 6 \| 큐 중복 억제 \| 아직 없음 \|/);
+    expect(md).toMatch(/- file\.replicate/);
+    expect(md).toMatch(/- 컨테이너 neodb-t703-rehearsal-x/);
+    expect(formatRecord({ rows: [{ step: '1', name: 'x', status: 'pass', detail: '' }], rto: { sec: PROPOSED.rtoSec + 1, from: 'a', to: 'b' } })).toMatch(/제안값 4시간 초과/);
+  });
+  it('시간 표기 · 기록 파일 시각', () => {
+    expect(duration(3723)).toBe('1시간 2분 3초');
+    expect(duration(5)).toBe('5초');
+    expect(duration(-1)).toBe('?');
+    expect(stamp(new Date(2026, 11, 17, 9, 5))).toBe('20261217-0905');
+  });
+});

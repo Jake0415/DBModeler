@@ -1,0 +1,25 @@
+#!/bin/sh
+# pgBackRest 키 보조 실행 파일(T-P1-15b · T-P6-703 — 인프라 03 §7 · §17.1). neodb/postgres(archive_command · restore_command) · neodb/backup이 함께 쓴다.
+# 저장소 암호화 키(repo1-cipher-pass)는 이미지 · 설정 파일 · 환경 변수 파일에 두지 않는다 — 비밀 파일(/run/secrets/neodb-secret-backup-cipher,
+# 이 컨테이너 UID 소유 · 0400)에서 읽어 이번 pgBackRest 프로세스의 환경에만 넣는다. 값은 출력하지 않는다(오류 문구는 경로만).
+# 키 파일 규칙(prod-secrets · 진입 스크립트와 같음): 끝의 LF 하나만 · 보이는 ASCII만 · 비면 거부. NEODB_PERMS_CHECK=warn이면 권한 차이는 경고만.
+# 종료 코드 78 = 설정 오류(키 파일). 나머지는 pgBackRest의 종료 코드 그대로.
+set -eu
+f="${NEODB_BACKUP_CIPHER_FILE:-/run/secrets/neodb-secret-backup-cipher}"
+fail() { echo "neodb-pgbackrest: $1" >&2; exit 78; }
+[ -f "$f" ] || fail "저장소 키 파일이 없습니다: $f (neodb.sh install이 만든다 · 복원할 때는 기관이 보관한 키를 넣는다)"
+[ -r "$f" ] || fail "저장소 키 파일을 읽을 수 없습니다(이 컨테이너 UID $(id -u) 소유 · 0400이어야 합니다): $f"
+_st=$(stat -c '%a %u' "$f") || fail "저장소 키 파일 상태를 읽지 못했습니다: $f"
+if [ "${_st% *}" != 400 ] || [ "${_st#* }" != "$(id -u)" ]; then
+  case "${NEODB_PERMS_CHECK:-enforce}" in
+    warn) echo "neodb-pgbackrest: 경고 — 저장소 키 파일 권한이 맞지 않습니다(모드 ${_st% *} · 소유 ${_st#* }): $f" >&2 ;;
+    *) fail "저장소 키 파일 권한이 맞지 않습니다(지금 모드 ${_st% *} · 소유 UID ${_st#* } — 이 컨테이너 UID $(id -u) 소유 · 모드 0400이어야 합니다): $f" ;;
+  esac
+fi
+# CR · 보이는 ASCII 밖 글자 · 끝이 아닌 LF가 있으면 거부(끝의 LF 하나는 뗀다)
+if [ "$(tr -d '\n' < "$f" | LC_ALL=C tr -d '!-~' | wc -c)" != 0 ] || [ "$(grep -c '' "$f")" -gt 1 ]; then
+  fail "저장소 키 파일 꼴이 아닙니다(한 줄 · 보이는 ASCII만): $f"
+fi
+_v=$(cat "$f")
+[ -n "$_v" ] || fail "저장소 키 파일이 비어 있습니다: $f"
+PGBACKREST_REPO1_CIPHER_PASS=$_v exec /usr/bin/pgbackrest "$@"
