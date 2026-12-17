@@ -921,10 +921,197 @@ export type Area = {
     version: ModelVersion;
 };
 
+export type AreaArchive = {
+    deleted: Array<AreaArchiveItem>;
+    holdDays: number;
+    off: Array<AreaArchiveItem>;
+};
+
+export type AreaArchiveItem = {
+    at: string;
+    byName: string | null;
+    description: string;
+    expired: boolean;
+    id: string;
+    /**
+     * domain holdLeftText
+     */
+    leftText: string | null;
+    name: string;
+    purgeDate: string | null;
+    rev: number;
+    state: 'off' | 'deleted';
+    systemCode: string;
+    ver: number;
+    verState: 'edit' | 'review' | 'confirmed';
+    why: string;
+};
+
+export type AreaBulkBody = {
+    offOriginals: boolean;
+    owners: boolean;
+    planHash: string;
+    target: string;
+};
+
+export type AreaBulkPlan = {
+    from: string;
+    owners: Array<{
+        id: string;
+        name: string;
+    }>;
+    planHash: string;
+    rows: Array<AreaBulkPlanRow>;
+    target: string;
+};
+
+export type AreaBulkPlanRow = {
+    action: 'move' | 'clone' | 'skip';
+    areaId: string;
+    name: string;
+    order: number;
+    refsKeep: number;
+    refsLost: number;
+    skipWhy: string | null;
+    typeChanges: number;
+    why: '확정본' | '결재 이력' | null;
+};
+
+export type AreaBulkResult = {
+    left: number;
+    relinked: number;
+    rows: Array<{
+        areaId: string;
+        name: string;
+        openId: string | null;
+        result: 'ok' | 'fail' | 'skip';
+        text: string;
+    }>;
+};
+
+export type AreaCleanupBody = {
+    kind: 'off' | 'delete';
+    /**
+     * 사용 중지는 필수 · 삭제는 선택 — 다듬은 뒤 1000자까지(AREA_LIFE_WHY_MAX)
+     */
+    why: string;
+};
+
+export type AreaCleanupPreview = {
+    areaId: string;
+    deny: AreaLifeDeny | null;
+    kind: 'off' | 'delete';
+    name: string;
+    purgeDate: string | null;
+    rev: number;
+    use: AreaUse;
+};
+
+export type AreaCloneBody = {
+    /**
+     * 다듬은 뒤 1 ~ 100자(AREA_NAME_MAX)
+     */
+    name: string;
+    target: string;
+};
+
+export type AreaCloneResult = {
+    areaId: string;
+    cloneId: string;
+    converted: number;
+    dropped: number;
+    message: string;
+    name: string;
+    relinked: number;
+    target: string;
+};
+
 export type AreaCreate = {
     description?: string;
     name: string;
     owner?: string | null;
+};
+
+export type AreaLifeDeny = {
+    code: string;
+    msg: string;
+    reason: AreaLifeDenyReason;
+};
+
+/**
+ * @neodb/domain AREA_LIFE_DENY_REASONS — 오류 코드 · 문구는 AREA_LIFE_DENY
+ */
+export type AreaLifeDenyReason = 'not_found' | 'role_changed' | 'no_perm' | 'not_scope' | 'review' | 'review_request' | 'is_off' | 'is_deleted' | 'not_off' | 'not_deleted' | 'has_history' | 'needs_clone' | 'expired' | 'not_expired' | 'name_taken_restore' | 'name_taken_revive' | 'name_taken_move' | 'name_taken_clone' | 'why_required' | 'why_too_long' | 'name_required' | 'name_too_long' | 'confirm_required' | 'no_target' | 'same_system' | 'target_inactive' | 'no_admin' | 'not_modeler' | 'admin_direct';
+
+export type AreaLifeResult = {
+    areaId: string;
+    /**
+     * domain areaLifeDone
+     */
+    message: string;
+    name: string;
+    purgeDate: string | null;
+    rev: number | null;
+    state: 'live' | 'off' | 'deleted' | 'gone';
+};
+
+/**
+ * @neodb/domain AREA_LIFE_STATES — live 사용 · off 사용 중지(보관함) · deleted 삭제(30일 보관). 영구 삭제하면 행이 없다(응답 state gone)
+ */
+export type AreaLifeState = 'live' | 'off' | 'deleted';
+
+export type AreaMoveBody = {
+    target: string;
+};
+
+export type AreaMovePreview = {
+    areaId: string;
+    cloneWhy: '확정본' | '결재 이력' | null;
+    deny: AreaLifeDeny | null;
+    mode: 'move' | 'clone';
+    name: string;
+    noModeler: boolean;
+    /**
+     * 옮기기만 — 들어오는 참조: 이 영역을 참조하는 원래 시스템 영역 이름(끊김). 복제는 빈 목록
+     */
+    refsIn: Array<string>;
+    refsKeep: number;
+    refsLost: number;
+    /**
+     * 옮기기만 — 나가는 참조 중 끊길 것: 이 영역이 참조하던, 원래 시스템에 남는 영역 이름(대상에 복제본 없음). 복제는 빈 목록
+     */
+    refsOut: Array<string>;
+    /**
+     * 옮기기만 — 나가는 참조 중 대상 시스템의 복제본(copied_from · 사용 중)으로 다시 이을 영역 이름. 복제는 빈 목록
+     */
+    refsRelink: Array<string>;
+    rev: number;
+    target: string | null;
+    targets: Array<{
+        code: string;
+        dbms: string;
+        name: string;
+    }>;
+    /**
+     * 변환 불가 타입 ‘엔터티.속성 타입’ — 경고 자료(막지 않음 · deny에 넣지 않음 — TP6101-06). 실행은 그 타입을 그대로 둔 채 옮긴다
+     */
+    typeBlocked: Array<string>;
+    typeChanges: number;
+};
+
+export type AreaMoveResult = {
+    areaId: string;
+    converted: number;
+    message: string;
+    /**
+     * 대상 복제본으로 다시 이은 나가는 참조 수
+     */
+    relinked: number;
+    target: string;
+    /**
+     * 지운 업무 담당자 영역 할당(user_areas) 수 — 0보다 크면 감사 unassign 한 건(FB-7 · F7-04)
+     */
+    unassigned: number;
 };
 
 export type AreaPage = {
@@ -932,15 +1119,54 @@ export type AreaPage = {
     nextCursor: string | null;
 };
 
+export type AreaPurgeBody = {
+    confirm: boolean;
+};
+
+export type AreaPurgeExpiredResult = {
+    count: number;
+    purged: Array<AreaPurgedItem>;
+};
+
+export type AreaPurgedItem = {
+    areaId: string;
+    name: string;
+    systemCode: string;
+};
+
 export type AreaRef = {
     areaId: string;
     name: string;
+};
+
+export type AreaRequestBody = {
+    /**
+     * 필수 — 다듬은 뒤 1 ~ 1000자
+     */
+    why: string;
+};
+
+export type AreaRequestResult = {
+    kind: 'off' | 'delete';
+    message: string;
+    to: number;
 };
 
 export type AreaUpdate = {
     description?: string;
     name?: string;
     owner?: string | null;
+};
+
+/**
+ * 영역 이력(목업 areaUse) — confirmed 확정본 · docs 모델 확정 결재 문서 수 · review 결재 중 · refBy 참조하는 다른 영역 이름(보관이면 ‘(보관)’) · ents 실체 엔터티 수
+ */
+export type AreaUse = {
+    confirmed: boolean;
+    docs: number;
+    ents: number;
+    refBy: Array<string>;
+    review: boolean;
 };
 
 export type AuditEventPage = {
@@ -11542,6 +11768,244 @@ export type ModelVersionsListCcCandidatesResponses = {
 
 export type ModelVersionsListCcCandidatesResponse = ModelVersionsListCcCandidatesResponses[keyof ModelVersionsListCcCandidatesResponses];
 
+export type AreasCleanupPreviewData = {
+    body?: never;
+    path: {
+        areaId: string;
+    };
+    query?: never;
+    url: '/api/v1/areas/{areaId}/cleanup';
+};
+
+export type AreasCleanupPreviewErrors = {
+    /**
+     * 오류 — VALIDATION_MALFORMED
+     */
+    400: ApiError;
+    /**
+     * 오류 — AUTH_REQUIRED · SESSION_EXPIRED · SESSION_REVOKED
+     */
+    401: ApiError;
+    /**
+     * 오류 — SESSION_PASSWORD_CHANGE_REQUIRED · SESSION_PASSWORD_EXPIRED · FORBIDDEN
+     */
+    403: ApiError;
+    /**
+     * 오류 — NOT_FOUND
+     */
+    404: ApiError;
+    /**
+     * 오류 — SERVER_INTERNAL
+     */
+    500: ApiError;
+};
+
+export type AreasCleanupPreviewError = AreasCleanupPreviewErrors[keyof AreasCleanupPreviewErrors];
+
+export type AreasCleanupPreviewResponses = {
+    /**
+     * 미리보기
+     */
+    200: AreaCleanupPreview;
+};
+
+export type AreasCleanupPreviewResponse = AreasCleanupPreviewResponses[keyof AreasCleanupPreviewResponses];
+
+export type AreasCleanupData = {
+    body: AreaCleanupBody;
+    headers: {
+        /**
+         * 읽을 때 받은 영역 rev(ETag). 다르면 409 CONFLICT_STALE_REVISION
+         */
+        'If-Match': string;
+        /**
+         * 행위자 확인(F-721 · D-077 · @neodb/domain ACTOR_HEADER) — 화면이 알고 있는 계정 id(/auth/me의 id). 공용 클라이언트가 쓰기 요청에 붙인다. 세션 계정과 다르거나 없으면 쓰기 전에 409 SESSION_ACTOR_MISMATCH(detail.reason = mismatch · missing). 설정으로 끄지 않는다
+         */
+        'X-NeoDB-Actor': string;
+    };
+    path: {
+        areaId: string;
+    };
+    query?: never;
+    url: '/api/v1/areas/{areaId}/cleanup';
+};
+
+export type AreasCleanupErrors = {
+    /**
+     * 오류 — VALIDATION_REQUIRED_INPUT · VALIDATION_FORMAT · VALIDATION_MALFORMED
+     */
+    400: ApiError;
+    /**
+     * 오류 — AUTH_REQUIRED · SESSION_EXPIRED · SESSION_REVOKED
+     */
+    401: ApiError;
+    /**
+     * 오류 — SESSION_PASSWORD_CHANGE_REQUIRED · SESSION_PASSWORD_EXPIRED · SESSION_ORIGIN_MISMATCH · FORBIDDEN · FORBIDDEN_STALE_PERMISSION
+     */
+    403: ApiError;
+    /**
+     * 오류 — NOT_FOUND
+     */
+    404: ApiError;
+    /**
+     * 오류 — SESSION_ACTOR_MISMATCH · CONFLICT_STALE_REVISION · CONFLICT_STATE · LOCK_HELD
+     */
+    409: ApiError;
+    /**
+     * 오류 — VALIDATION_MALFORMED
+     */
+    413: ApiError;
+    /**
+     * 오류 — VALIDATION_MALFORMED
+     */
+    415: ApiError;
+    /**
+     * 오류 — SERVER_INTERNAL · SERVER_AUDIT_FAILED
+     */
+    500: ApiError;
+};
+
+export type AreasCleanupError = AreasCleanupErrors[keyof AreasCleanupErrors];
+
+export type AreasCleanupResponses = {
+    /**
+     * 사용 중지 · 삭제함
+     */
+    200: AreaLifeResult;
+};
+
+export type AreasCleanupResponse = AreasCleanupResponses[keyof AreasCleanupResponses];
+
+export type AreasCleanupRequestData = {
+    body: AreaRequestBody;
+    headers: {
+        /**
+         * 행위자 확인(F-721 · D-077 · @neodb/domain ACTOR_HEADER) — 화면이 알고 있는 계정 id(/auth/me의 id). 공용 클라이언트가 쓰기 요청에 붙인다. 세션 계정과 다르거나 없으면 쓰기 전에 409 SESSION_ACTOR_MISMATCH(detail.reason = mismatch · missing). 설정으로 끄지 않는다
+         */
+        'X-NeoDB-Actor': string;
+    };
+    path: {
+        areaId: string;
+    };
+    query?: never;
+    url: '/api/v1/areas/{areaId}/cleanup-requests';
+};
+
+export type AreasCleanupRequestErrors = {
+    /**
+     * 오류 — VALIDATION_REQUIRED_INPUT · VALIDATION_FORMAT · VALIDATION_MALFORMED
+     */
+    400: ApiError;
+    /**
+     * 오류 — AUTH_REQUIRED · SESSION_EXPIRED · SESSION_REVOKED
+     */
+    401: ApiError;
+    /**
+     * 오류 — SESSION_PASSWORD_CHANGE_REQUIRED · SESSION_PASSWORD_EXPIRED · SESSION_ORIGIN_MISMATCH · FORBIDDEN · FORBIDDEN_SCOPE · FORBIDDEN_STALE_PERMISSION
+     */
+    403: ApiError;
+    /**
+     * 오류 — NOT_FOUND
+     */
+    404: ApiError;
+    /**
+     * 오류 — SESSION_ACTOR_MISMATCH · CONFLICT_STATE · LOCK_HELD
+     */
+    409: ApiError;
+    /**
+     * 오류 — VALIDATION_MALFORMED
+     */
+    413: ApiError;
+    /**
+     * 오류 — VALIDATION_MALFORMED
+     */
+    415: ApiError;
+    /**
+     * 오류 — SERVER_INTERNAL · SERVER_AUDIT_FAILED
+     */
+    500: ApiError;
+};
+
+export type AreasCleanupRequestError = AreasCleanupRequestErrors[keyof AreasCleanupRequestErrors];
+
+export type AreasCleanupRequestResponses = {
+    /**
+     * 요청함
+     */
+    200: AreaRequestResult;
+};
+
+export type AreasCleanupRequestResponse = AreasCleanupRequestResponses[keyof AreasCleanupRequestResponses];
+
+export type AreasCloneData = {
+    body: AreaCloneBody;
+    headers: {
+        /**
+         * 같은 제출 재시도를 한 번만 처리하는 키
+         */
+        'Idempotency-Key': string;
+        /**
+         * 읽을 때 받은 영역 rev(ETag). 다르면 409 CONFLICT_STALE_REVISION
+         */
+        'If-Match': string;
+        /**
+         * 행위자 확인(F-721 · D-077 · @neodb/domain ACTOR_HEADER) — 화면이 알고 있는 계정 id(/auth/me의 id). 공용 클라이언트가 쓰기 요청에 붙인다. 세션 계정과 다르거나 없으면 쓰기 전에 409 SESSION_ACTOR_MISMATCH(detail.reason = mismatch · missing). 설정으로 끄지 않는다
+         */
+        'X-NeoDB-Actor': string;
+    };
+    path: {
+        areaId: string;
+    };
+    query?: never;
+    url: '/api/v1/areas/{areaId}/clone';
+};
+
+export type AreasCloneErrors = {
+    /**
+     * 오류 — VALIDATION_REQUIRED_INPUT · VALIDATION_FORMAT · VALIDATION_MALFORMED
+     */
+    400: ApiError;
+    /**
+     * 오류 — AUTH_REQUIRED · SESSION_EXPIRED · SESSION_REVOKED
+     */
+    401: ApiError;
+    /**
+     * 오류 — SESSION_PASSWORD_CHANGE_REQUIRED · SESSION_PASSWORD_EXPIRED · SESSION_ORIGIN_MISMATCH · FORBIDDEN · FORBIDDEN_STALE_PERMISSION
+     */
+    403: ApiError;
+    /**
+     * 오류 — NOT_FOUND
+     */
+    404: ApiError;
+    /**
+     * 오류 — SESSION_ACTOR_MISMATCH · CONFLICT_STALE_REVISION · CONFLICT_DUPLICATE · CONFLICT_STATE · LOCK_HELD
+     */
+    409: ApiError;
+    /**
+     * 오류 — VALIDATION_MALFORMED
+     */
+    413: ApiError;
+    /**
+     * 오류 — VALIDATION_MALFORMED
+     */
+    415: ApiError;
+    /**
+     * 오류 — SERVER_INTERNAL · SERVER_AUDIT_FAILED
+     */
+    500: ApiError;
+};
+
+export type AreasCloneError = AreasCloneErrors[keyof AreasCloneErrors];
+
+export type AreasCloneResponses = {
+    /**
+     * 복제함
+     */
+    201: AreaCloneResult;
+};
+
+export type AreasCloneResponse = AreasCloneResponses[keyof AreasCloneResponses];
+
 export type OutputsGetComplianceData = {
     body?: never;
     path: {
@@ -12316,6 +12780,184 @@ export type AreasListModelerCandidatesResponses = {
 
 export type AreasListModelerCandidatesResponse = AreasListModelerCandidatesResponses[keyof AreasListModelerCandidatesResponses];
 
+export type AreasMoveData = {
+    body: AreaMoveBody;
+    headers: {
+        /**
+         * 읽을 때 받은 영역 rev(ETag). 다르면 409 CONFLICT_STALE_REVISION
+         */
+        'If-Match': string;
+        /**
+         * 행위자 확인(F-721 · D-077 · @neodb/domain ACTOR_HEADER) — 화면이 알고 있는 계정 id(/auth/me의 id). 공용 클라이언트가 쓰기 요청에 붙인다. 세션 계정과 다르거나 없으면 쓰기 전에 409 SESSION_ACTOR_MISMATCH(detail.reason = mismatch · missing). 설정으로 끄지 않는다
+         */
+        'X-NeoDB-Actor': string;
+    };
+    path: {
+        areaId: string;
+    };
+    query?: never;
+    url: '/api/v1/areas/{areaId}/move';
+};
+
+export type AreasMoveErrors = {
+    /**
+     * 오류 — VALIDATION_FORMAT · VALIDATION_MALFORMED
+     */
+    400: ApiError;
+    /**
+     * 오류 — AUTH_REQUIRED · SESSION_EXPIRED · SESSION_REVOKED
+     */
+    401: ApiError;
+    /**
+     * 오류 — SESSION_PASSWORD_CHANGE_REQUIRED · SESSION_PASSWORD_EXPIRED · SESSION_ORIGIN_MISMATCH · FORBIDDEN · FORBIDDEN_STALE_PERMISSION
+     */
+    403: ApiError;
+    /**
+     * 오류 — NOT_FOUND
+     */
+    404: ApiError;
+    /**
+     * 오류 — SESSION_ACTOR_MISMATCH · CONFLICT_STALE_REVISION · CONFLICT_DUPLICATE · CONFLICT_STATE · LOCK_HELD
+     */
+    409: ApiError;
+    /**
+     * 오류 — VALIDATION_MALFORMED
+     */
+    413: ApiError;
+    /**
+     * 오류 — VALIDATION_MALFORMED
+     */
+    415: ApiError;
+    /**
+     * 오류 — SERVER_INTERNAL · SERVER_AUDIT_FAILED
+     */
+    500: ApiError;
+};
+
+export type AreasMoveError = AreasMoveErrors[keyof AreasMoveErrors];
+
+export type AreasMoveResponses = {
+    /**
+     * 옮김
+     */
+    200: AreaMoveResult;
+};
+
+export type AreasMoveResponse = AreasMoveResponses[keyof AreasMoveResponses];
+
+export type AreasMovePreviewData = {
+    body?: never;
+    path: {
+        areaId: string;
+    };
+    query?: {
+        /**
+         * 대상 시스템 코드(비우면 첫 후보)
+         */
+        target?: string;
+    };
+    url: '/api/v1/areas/{areaId}/move-preview';
+};
+
+export type AreasMovePreviewErrors = {
+    /**
+     * 오류 — VALIDATION_MALFORMED
+     */
+    400: ApiError;
+    /**
+     * 오류 — AUTH_REQUIRED · SESSION_EXPIRED · SESSION_REVOKED
+     */
+    401: ApiError;
+    /**
+     * 오류 — SESSION_PASSWORD_CHANGE_REQUIRED · SESSION_PASSWORD_EXPIRED · FORBIDDEN
+     */
+    403: ApiError;
+    /**
+     * 오류 — NOT_FOUND
+     */
+    404: ApiError;
+    /**
+     * 오류 — SERVER_INTERNAL
+     */
+    500: ApiError;
+};
+
+export type AreasMovePreviewError = AreasMovePreviewErrors[keyof AreasMovePreviewErrors];
+
+export type AreasMovePreviewResponses = {
+    /**
+     * 미리보기
+     */
+    200: AreaMovePreview;
+};
+
+export type AreasMovePreviewResponse = AreasMovePreviewResponses[keyof AreasMovePreviewResponses];
+
+export type AreasPurgeData = {
+    body: AreaPurgeBody;
+    headers: {
+        /**
+         * 읽을 때 받은 영역 rev(ETag). 다르면 409 CONFLICT_STALE_REVISION
+         */
+        'If-Match': string;
+        /**
+         * 행위자 확인(F-721 · D-077 · @neodb/domain ACTOR_HEADER) — 화면이 알고 있는 계정 id(/auth/me의 id). 공용 클라이언트가 쓰기 요청에 붙인다. 세션 계정과 다르거나 없으면 쓰기 전에 409 SESSION_ACTOR_MISMATCH(detail.reason = mismatch · missing). 설정으로 끄지 않는다
+         */
+        'X-NeoDB-Actor': string;
+    };
+    path: {
+        areaId: string;
+    };
+    query?: never;
+    url: '/api/v1/areas/{areaId}/purge';
+};
+
+export type AreasPurgeErrors = {
+    /**
+     * 오류 — VALIDATION_REQUIRED_SELECT · VALIDATION_MALFORMED
+     */
+    400: ApiError;
+    /**
+     * 오류 — AUTH_REQUIRED · SESSION_EXPIRED · SESSION_REVOKED
+     */
+    401: ApiError;
+    /**
+     * 오류 — SESSION_PASSWORD_CHANGE_REQUIRED · SESSION_PASSWORD_EXPIRED · SESSION_ORIGIN_MISMATCH · FORBIDDEN · FORBIDDEN_STALE_PERMISSION
+     */
+    403: ApiError;
+    /**
+     * 오류 — NOT_FOUND
+     */
+    404: ApiError;
+    /**
+     * 오류 — SESSION_ACTOR_MISMATCH · CONFLICT_STALE_REVISION · CONFLICT_STATE · LOCK_HELD
+     */
+    409: ApiError;
+    /**
+     * 오류 — VALIDATION_MALFORMED
+     */
+    413: ApiError;
+    /**
+     * 오류 — VALIDATION_MALFORMED
+     */
+    415: ApiError;
+    /**
+     * 오류 — SERVER_INTERNAL · SERVER_AUDIT_FAILED
+     */
+    500: ApiError;
+};
+
+export type AreasPurgeError = AreasPurgeErrors[keyof AreasPurgeErrors];
+
+export type AreasPurgeResponses = {
+    /**
+     * 영구 삭제함
+     */
+    200: AreaLifeResult;
+};
+
+export type AreasPurgeResponse = AreasPurgeResponses[keyof AreasPurgeResponses];
+
 export type ModelRefsListCandidatesData = {
     body?: never;
     path: {
@@ -12358,6 +13000,136 @@ export type ModelRefsListCandidatesResponses = {
 };
 
 export type ModelRefsListCandidatesResponse = ModelRefsListCandidatesResponses[keyof ModelRefsListCandidatesResponses];
+
+export type AreasRestoreData = {
+    body?: never;
+    headers: {
+        /**
+         * 읽을 때 받은 영역 rev(ETag). 다르면 409 CONFLICT_STALE_REVISION
+         */
+        'If-Match': string;
+        /**
+         * 행위자 확인(F-721 · D-077 · @neodb/domain ACTOR_HEADER) — 화면이 알고 있는 계정 id(/auth/me의 id). 공용 클라이언트가 쓰기 요청에 붙인다. 세션 계정과 다르거나 없으면 쓰기 전에 409 SESSION_ACTOR_MISMATCH(detail.reason = mismatch · missing). 설정으로 끄지 않는다
+         */
+        'X-NeoDB-Actor': string;
+    };
+    path: {
+        areaId: string;
+    };
+    query?: never;
+    url: '/api/v1/areas/{areaId}/restore';
+};
+
+export type AreasRestoreErrors = {
+    /**
+     * 오류 — VALIDATION_MALFORMED
+     */
+    400: ApiError;
+    /**
+     * 오류 — AUTH_REQUIRED · SESSION_EXPIRED · SESSION_REVOKED
+     */
+    401: ApiError;
+    /**
+     * 오류 — SESSION_PASSWORD_CHANGE_REQUIRED · SESSION_PASSWORD_EXPIRED · SESSION_ORIGIN_MISMATCH · FORBIDDEN · FORBIDDEN_STALE_PERMISSION
+     */
+    403: ApiError;
+    /**
+     * 오류 — NOT_FOUND
+     */
+    404: ApiError;
+    /**
+     * 오류 — SESSION_ACTOR_MISMATCH · CONFLICT_STALE_REVISION · CONFLICT_DUPLICATE · CONFLICT_STATE
+     */
+    409: ApiError;
+    /**
+     * 오류 — VALIDATION_MALFORMED
+     */
+    413: ApiError;
+    /**
+     * 오류 — VALIDATION_MALFORMED
+     */
+    415: ApiError;
+    /**
+     * 오류 — SERVER_INTERNAL · SERVER_AUDIT_FAILED
+     */
+    500: ApiError;
+};
+
+export type AreasRestoreError = AreasRestoreErrors[keyof AreasRestoreErrors];
+
+export type AreasRestoreResponses = {
+    /**
+     * 다시 씀
+     */
+    200: AreaLifeResult;
+};
+
+export type AreasRestoreResponse = AreasRestoreResponses[keyof AreasRestoreResponses];
+
+export type AreasReviveData = {
+    body?: never;
+    headers: {
+        /**
+         * 읽을 때 받은 영역 rev(ETag). 다르면 409 CONFLICT_STALE_REVISION
+         */
+        'If-Match': string;
+        /**
+         * 행위자 확인(F-721 · D-077 · @neodb/domain ACTOR_HEADER) — 화면이 알고 있는 계정 id(/auth/me의 id). 공용 클라이언트가 쓰기 요청에 붙인다. 세션 계정과 다르거나 없으면 쓰기 전에 409 SESSION_ACTOR_MISMATCH(detail.reason = mismatch · missing). 설정으로 끄지 않는다
+         */
+        'X-NeoDB-Actor': string;
+    };
+    path: {
+        areaId: string;
+    };
+    query?: never;
+    url: '/api/v1/areas/{areaId}/revive';
+};
+
+export type AreasReviveErrors = {
+    /**
+     * 오류 — VALIDATION_MALFORMED
+     */
+    400: ApiError;
+    /**
+     * 오류 — AUTH_REQUIRED · SESSION_EXPIRED · SESSION_REVOKED
+     */
+    401: ApiError;
+    /**
+     * 오류 — SESSION_PASSWORD_CHANGE_REQUIRED · SESSION_PASSWORD_EXPIRED · SESSION_ORIGIN_MISMATCH · FORBIDDEN · FORBIDDEN_STALE_PERMISSION
+     */
+    403: ApiError;
+    /**
+     * 오류 — NOT_FOUND
+     */
+    404: ApiError;
+    /**
+     * 오류 — SESSION_ACTOR_MISMATCH · CONFLICT_STALE_REVISION · CONFLICT_DUPLICATE · CONFLICT_STATE
+     */
+    409: ApiError;
+    /**
+     * 오류 — VALIDATION_MALFORMED
+     */
+    413: ApiError;
+    /**
+     * 오류 — VALIDATION_MALFORMED
+     */
+    415: ApiError;
+    /**
+     * 오류 — SERVER_INTERNAL · SERVER_AUDIT_FAILED
+     */
+    500: ApiError;
+};
+
+export type AreasReviveError = AreasReviveErrors[keyof AreasReviveErrors];
+
+export type AreasReviveResponses = {
+    /**
+     * 되살림
+     */
+    200: AreaLifeResult;
+};
+
+export type AreasReviveResponse = AreasReviveResponses[keyof AreasReviveResponses];
 
 export type TermDraftDeleteData = {
     body?: never;
@@ -22804,6 +23576,239 @@ export type AreasCreateResponses = {
 };
 
 export type AreasCreateResponse = AreasCreateResponses[keyof AreasCreateResponses];
+
+export type AreasArchiveData = {
+    body?: never;
+    path: {
+        /**
+         * 시스템 코드
+         */
+        code: string;
+    };
+    query?: never;
+    url: '/api/v1/systems/{code}/areas/archive';
+};
+
+export type AreasArchiveErrors = {
+    /**
+     * 오류 — VALIDATION_MALFORMED
+     */
+    400: ApiError;
+    /**
+     * 오류 — AUTH_REQUIRED · SESSION_EXPIRED · SESSION_REVOKED
+     */
+    401: ApiError;
+    /**
+     * 오류 — SESSION_PASSWORD_CHANGE_REQUIRED · SESSION_PASSWORD_EXPIRED · FORBIDDEN · FORBIDDEN_SCOPE
+     */
+    403: ApiError;
+    /**
+     * 오류 — NOT_FOUND
+     */
+    404: ApiError;
+    /**
+     * 오류 — SERVER_INTERNAL
+     */
+    500: ApiError;
+};
+
+export type AreasArchiveError = AreasArchiveErrors[keyof AreasArchiveErrors];
+
+export type AreasArchiveResponses = {
+    /**
+     * 보관함
+     */
+    200: AreaArchive;
+};
+
+export type AreasArchiveResponse = AreasArchiveResponses[keyof AreasArchiveResponses];
+
+export type AreasBulkRunData = {
+    body: AreaBulkBody;
+    headers: {
+        /**
+         * 같은 제출 재시도를 한 번만 처리하는 키
+         */
+        'Idempotency-Key': string;
+        /**
+         * 행위자 확인(F-721 · D-077 · @neodb/domain ACTOR_HEADER) — 화면이 알고 있는 계정 id(/auth/me의 id). 공용 클라이언트가 쓰기 요청에 붙인다. 세션 계정과 다르거나 없으면 쓰기 전에 409 SESSION_ACTOR_MISMATCH(detail.reason = mismatch · missing). 설정으로 끄지 않는다
+         */
+        'X-NeoDB-Actor': string;
+    };
+    path: {
+        /**
+         * 시스템 코드
+         */
+        code: string;
+    };
+    query?: never;
+    url: '/api/v1/systems/{code}/areas/bulk';
+};
+
+export type AreasBulkRunErrors = {
+    /**
+     * 오류 — VALIDATION_FORMAT · VALIDATION_MALFORMED
+     */
+    400: ApiError;
+    /**
+     * 오류 — AUTH_REQUIRED · SESSION_EXPIRED · SESSION_REVOKED
+     */
+    401: ApiError;
+    /**
+     * 오류 — SESSION_PASSWORD_CHANGE_REQUIRED · SESSION_PASSWORD_EXPIRED · SESSION_ORIGIN_MISMATCH · FORBIDDEN · FORBIDDEN_STALE_PERMISSION
+     */
+    403: ApiError;
+    /**
+     * 오류 — NOT_FOUND
+     */
+    404: ApiError;
+    /**
+     * 오류 — SESSION_ACTOR_MISMATCH · CONFLICT_STALE_REVISION · CONFLICT_STATE
+     */
+    409: ApiError;
+    /**
+     * 오류 — VALIDATION_MALFORMED
+     */
+    413: ApiError;
+    /**
+     * 오류 — VALIDATION_MALFORMED
+     */
+    415: ApiError;
+    /**
+     * 오류 — SERVER_INTERNAL · SERVER_AUDIT_FAILED
+     */
+    500: ApiError;
+};
+
+export type AreasBulkRunError = AreasBulkRunErrors[keyof AreasBulkRunErrors];
+
+export type AreasBulkRunResponses = {
+    /**
+     * 결과
+     */
+    200: AreaBulkResult;
+};
+
+export type AreasBulkRunResponse = AreasBulkRunResponses[keyof AreasBulkRunResponses];
+
+export type AreasBulkPlanData = {
+    body?: never;
+    path: {
+        /**
+         * 시스템 코드
+         */
+        code: string;
+    };
+    query: {
+        /**
+         * 대상 시스템 코드
+         */
+        target: string;
+    };
+    url: '/api/v1/systems/{code}/areas/bulk-plan';
+};
+
+export type AreasBulkPlanErrors = {
+    /**
+     * 오류 — VALIDATION_FORMAT · VALIDATION_MALFORMED
+     */
+    400: ApiError;
+    /**
+     * 오류 — AUTH_REQUIRED · SESSION_EXPIRED · SESSION_REVOKED
+     */
+    401: ApiError;
+    /**
+     * 오류 — SESSION_PASSWORD_CHANGE_REQUIRED · SESSION_PASSWORD_EXPIRED · FORBIDDEN
+     */
+    403: ApiError;
+    /**
+     * 오류 — NOT_FOUND
+     */
+    404: ApiError;
+    /**
+     * 오류 — CONFLICT_STATE
+     */
+    409: ApiError;
+    /**
+     * 오류 — SERVER_INTERNAL
+     */
+    500: ApiError;
+};
+
+export type AreasBulkPlanError = AreasBulkPlanErrors[keyof AreasBulkPlanErrors];
+
+export type AreasBulkPlanResponses = {
+    /**
+     * 계획
+     */
+    200: AreaBulkPlan;
+};
+
+export type AreasBulkPlanResponse = AreasBulkPlanResponses[keyof AreasBulkPlanResponses];
+
+export type AreasPurgeExpiredData = {
+    body?: never;
+    headers: {
+        /**
+         * 행위자 확인(F-721 · D-077 · @neodb/domain ACTOR_HEADER) — 화면이 알고 있는 계정 id(/auth/me의 id). 공용 클라이언트가 쓰기 요청에 붙인다. 세션 계정과 다르거나 없으면 쓰기 전에 409 SESSION_ACTOR_MISMATCH(detail.reason = mismatch · missing). 설정으로 끄지 않는다
+         */
+        'X-NeoDB-Actor': string;
+    };
+    path: {
+        /**
+         * 시스템 코드
+         */
+        code: string;
+    };
+    query?: never;
+    url: '/api/v1/systems/{code}/areas/purge-expired';
+};
+
+export type AreasPurgeExpiredErrors = {
+    /**
+     * 오류 — VALIDATION_MALFORMED
+     */
+    400: ApiError;
+    /**
+     * 오류 — AUTH_REQUIRED · SESSION_EXPIRED · SESSION_REVOKED
+     */
+    401: ApiError;
+    /**
+     * 오류 — SESSION_PASSWORD_CHANGE_REQUIRED · SESSION_PASSWORD_EXPIRED · SESSION_ORIGIN_MISMATCH · FORBIDDEN · FORBIDDEN_SCOPE
+     */
+    403: ApiError;
+    /**
+     * 오류 — NOT_FOUND
+     */
+    404: ApiError;
+    /**
+     * 오류 — SESSION_ACTOR_MISMATCH
+     */
+    409: ApiError;
+    /**
+     * 오류 — VALIDATION_MALFORMED
+     */
+    413: ApiError;
+    /**
+     * 오류 — VALIDATION_MALFORMED
+     */
+    415: ApiError;
+    /**
+     * 오류 — SERVER_INTERNAL · SERVER_AUDIT_FAILED
+     */
+    500: ApiError;
+};
+
+export type AreasPurgeExpiredError = AreasPurgeExpiredErrors[keyof AreasPurgeExpiredErrors];
+
+export type AreasPurgeExpiredResponses = {
+    /**
+     * 정리함(할 것이 없어도 200)
+     */
+    200: AreaPurgeExpiredResult;
+};
+
+export type AreasPurgeExpiredResponse = AreasPurgeExpiredResponses[keyof AreasPurgeExpiredResponses];
 
 export type DbcatListOutputsData = {
     body?: never;
