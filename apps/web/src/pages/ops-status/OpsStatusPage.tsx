@@ -8,7 +8,7 @@
  * - 목업 상태 칩(BH-ops-status-005)은 목업 전용(Q-4)이라 만들지 않는다.
  */
 import { useState } from 'react';
-import { useQuery, useQueryClient } from '@tanstack/react-query';
+import { replaceEqualDeep, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Navigate, useLocation, useNavigate } from 'react-router';
 import { ERRORS, OPS_CARD_NAME, OPS_TEXT,opsAtText, opsBytesText, opsCertText, opsClockText, opsDurationText, opsUsageText, opsVersionText, type ApiError, type OpsAlert, type OpsCard, type OpsLevel, type OpsStatus } from '@neodb/domain';
 import { opsBanner, opsTiles, type OpsTile } from '@neodb/rules';
@@ -442,9 +442,11 @@ export function OpsStatusPage() {
     queryFn: async ({ signal }) => {
       const r = await api.request<OpsStatus>('GET', '/api/v1/ops/status', { signal });
       if (!r.ok) throw new StatusError(r.status, r.error);
-      // TP6401-03 · BH-ops-status-019: 확인 POST보다 먼저 읽은 응답이 늦게 오면 옛 rev — 화면에 이미 있는 더 새 rev 알림을 지킨다
-      return keepNewerAlerts(qc.getQueryData<OpsStatus>(key), r.data);
+      return r.data;
     },
+    // TP6401-03 · RR1-01 · BH-ops-status-019: 확인 POST보다 먼저 읽은 응답이 늦게 오면 옛 rev — 화면에 이미 있는 더 새 rev 알림을 지킨다.
+    // 비교는 캐시에 저장하는 순간(query.setData → replaceData가 그때의 캐시 값으로 부름)에 한다 — queryFn 안에서 비교하면 비교 뒤 · 저장 전에 끝난 POST를 덮는다.
+    structuralSharing: (old, next) => replaceEqualDeep(old, keepNewerAlerts(old as OpsStatus | undefined, next as OpsStatus)),
     refetchOnWindowFocus: false,
   });
   const [asking, setAsking] = useState<OpsAlert | null>(null);

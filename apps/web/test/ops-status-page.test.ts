@@ -76,7 +76,7 @@ const alert = (o: Partial<OpsAlert> = {}): OpsAlert => ({
 });
 
 type Reply = { status: number; body?: unknown };
-function server(me: Me, o: { status?: () => Reply | Promise<Reply>; ack?: (id: string) => Reply } = {}) {
+function server(me: Me, o: { status?: () => Reply | Promise<Reply>; ack?: (id: string) => Reply | Promise<Reply> } = {}) {
   const auth = fakeAuth(me);
   const gets: string[] = [];
   const acks: Array<{ id: string; method: string; ifMatch: string | null }> = [];
@@ -346,6 +346,28 @@ describe('열린 알림 · [확인]', () => {
     expect(cellRows('#os-alerts')[0]![6]).toBe('시험 Admin · 15:02 확인함');
     expect(within($('#os-alerts')!).queryByRole('button', { name: '확인' })).toBeNull();
     expect(s.acks).toHaveLength(1);
+  });
+
+  it('[TP6401-RR1-01][BH-ops-status-019] 옛 GET이 rev 3과 비교한 뒤 · 캐시에 저장하기 전에 확인 POST(rev 4)가 저장돼도 ‘확인함’이 남는다', async () => {
+    let n = 0;
+    let releaseGet: (r: Reply) => void = () => undefined;
+    let releasePost: (r: Reply) => void = () => undefined;
+    const s = await open(meOf('tadm'), {
+      status: () => (n++ ? new Promise<Reply>((res) => (releaseGet = res)) : { status: 200, body: status({ alerts: [alert()] }) }),
+      ack: () => new Promise<Reply>((res) => (releasePost = res)),
+    });
+    fireEvent.click(screen.getByRole('button', { name: '새로 고침' }));
+    await waitFor(() => expect(s.gets).toHaveLength(2));
+    fireEvent.click(within($('#os-alerts')!).getByRole('button', { name: '확인' }));
+    fireEvent.click(within(await screen.findByRole('dialog', { name: '알림 확인' })).getByRole('button', { name: '확인' }));
+    await waitFor(() => expect(s.acks).toHaveLength(1));
+    // 같은 틱에 GET(옛 rev 3) 먼저 · POST(rev 4) 다음으로 풀린다 — GET 비교(캐시 rev 3) → POST 저장(rev 4) → GET 저장 순서
+    releaseGet({ status: 200, body: status({ alerts: [alert()] }) });
+    releasePost({ status: 200, body: alert({ ack: { byId: 'u', byName: '시험 Admin', at: '2026-11-25T06:02:00Z' }, rev: 4 }) });
+    expect(await screen.findByText(OPS_TEXT.ackDone)).toBeTruthy();
+    await waitFor(() => expect($('#os-refresh')!.hasAttribute('disabled')).toBe(false));
+    expect(cellRows('#os-alerts')[0]![6]).toBe('시험 Admin · 15:02 확인함');
+    expect(within($('#os-alerts')!).queryByRole('button', { name: '확인' })).toBeNull();
   });
 
   it('[TP6401-03] 서버가 더 새 rev를 주면 그 값을 따른다(해결 · 다른 사람 확인 등 — 내 확인 표시가 옛 값을 막지 않음)', async () => {
