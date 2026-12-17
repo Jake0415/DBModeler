@@ -623,7 +623,7 @@ describe('통합: DB 카탈로그 C3 서버(T-P5-209)', () => {
     it('[F-1665][BH-db-catalog-064] 같은 시스템 모든 영역 기준 — 사용 중지 영역 · 결재 중 작업본에만 있는 테이블도 후보 아님 · 뷰 뺌 · 앞 스키마 하나만(dup) · 영역 이름 · id 없음', async () => {
       ok(await req('POST', '/systems/HRM/dbcat/sources', 'tadm', { body: { env: '운영', schemas: ['HRM', 'HR2'] }, idem: 'src-hrm' }), 201);
       const off = await area('후보 사용중지 영역', 'HRM', [{ phys: 'CAND_OFF' }]);
-      await pg.owner.db.update(schema.areas).set({ off: true }).where(eq(schema.areas.id, off));
+      await pg.owner.db.update(schema.areas).set({ off: true, offAt: new Date() }).where(eq(schema.areas.id, off));
       const rv = await area('후보 결재중 영역', 'HRM', [{ phys: 'CAND_REV' }]);
       const body = { schemaVer: SCHEMA_VER, meta: {}, entities: [], relations: [], views: [], memos: [] };
       const [ms] = await pg.owner.db.insert(schema.snapshots).values({ areaId: rv, ver: 1, hash: randomUUID().replace(/-/g, '').padEnd(64, '0'), body, seq: 0, namingTemplateId: 'default', namingTemplateVer: 1, checkVer: defaultCheckPolicy().ver, by: 'tmodh' }).returning({ id: schema.snapshots.id });

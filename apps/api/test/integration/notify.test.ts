@@ -95,12 +95,12 @@ describe('통합: 알림 · 결재 집계(T-P3-702)', () => {
       const seen = async () => { const r = await call('tmod', 'GET', '/notifications'); return [r.status, ids(r), r.body.unread]; };
       try {
         expect(await seen()).toEqual([200, [id], 1]);
-        await pg.owner.pool.query("update catalog.areas set deleted_at = now() where id = $1", [AREA]);
+        await pg.owner.pool.query("update catalog.areas set deleted_at = now(), purge_at = now() + interval '30 days', off = true, off_at = now() where id = $1", [AREA]);
         expect(await seen()).toEqual([200, [], 0]);
-        await pg.owner.pool.query("update catalog.areas set deleted_at = null, system_code = 'HR' where id = $1", [AREA]);
+        await pg.owner.pool.query("update catalog.areas set deleted_at = null, purge_at = null, off = false, off_at = null, off_by = null, system_code = 'HR' where id = $1", [AREA]);
         expect(await seen()).toEqual([200, [], 0]);
       } finally {
-        await pg.owner.pool.query("update catalog.areas set deleted_at = null, system_code = 'ERP' where id = $1", [AREA]);
+        await pg.owner.pool.query("update catalog.areas set deleted_at = null, purge_at = null, off = false, off_at = null, off_by = null, system_code = 'ERP' where id = $1", [AREA]);
         await pg.owner.pool.query('update iam.users set view_scope = null');
       }
     });

@@ -72,6 +72,7 @@ describe('통합: 시스템 정리 · 삭제 보관 · 코드 예약 · 시스�
     await createSystem('LIVE', '살아있음');
   }, 180_000);
   afterAll(async () => {
+    await pg?.owner.db.execute(sql`drop table if exists public.t146_held_refs`);
     await api?.close();
     await pg?.stop();
   });
@@ -98,7 +99,7 @@ describe('통합: 시스템 정리 · 삭제 보관 · 코드 예약 · 시스�
     expect((await adminOf('STOP'))!.areas).toEqual({ live: ['영역가'], total: 1 });
     expect(await audits('중지할시스템')).not.toContainEqual(expect.objectContaining({ act: '시스템 사용 중지' }));
 
-    await pg.db.update(AREA).set({ off: true }).where(eq(AREA.systemCode, 'STOP'));
+    await pg.db.update(AREA).set({ off: true, offAt: new Date() }).where(eq(AREA.systemCode, 'STOP'));
     // 권한 없는 계정 · 낡은 rev
     expect((await act('STOP', 'stop', 'tda', await rev('STOP'))).status).toBe(403);
     const stale = await act('STOP', 'stop', 'tadm', (await rev('STOP')) - 1 || 99);
@@ -199,8 +200,10 @@ describe('통합: 시스템 정리 · 삭제 보관 · 코드 예약 · 시스�
     await createSystem('HELD', '기록남음');
     await pg.db.insert(US).values({ userId: 'tda', systemCode: 'HELD' });
     expect((await act('HELD', 'delete', 'tadm', await rev('HELD'))).status).toBe(200);
-    // 가져오기 기록이 이 시스템을 가리킴(외래 키 batches_system_fk — 삭제를 막는다)
-    await pg.owner.db.execute(sql`insert into intake.batches (id, kind, system_code, area_name, status, by, file_name, file_key, file_sha256, file_bytes) values (gen_random_uuid(), 'model_def', 'HELD', '새영역', 'failed', 'tadm', 'a.xlsx', 'uploads/2026/12/x.xlsx', repeat('a', 64), 1)`);
+    // 이 시스템을 가리키는 기록이 외래 키로 삭제를 막는다. 0047(F-385)부터 가져오기 묶음(intake.batches)은 외래 키가 아니라 영구 삭제를 막지 않으므로
+    // (묶음은 원래 코드를 이력으로 남긴다) 시험 전용 표의 NO ACTION 외래 키로 같은 23503을 만든다 — 147(자동 영구 삭제도 막힘) · 150(예약 목록)까지 남긴다
+    await pg.owner.db.execute(sql`create table if not exists public.t146_held_refs (system_code text not null references catalog.systems(code))`);
+    await pg.owner.db.execute(sql`insert into public.t146_held_refs (system_code) values ('HELD')`);
     const r = await act('HELD', 'purge', 'tadm', await rev('HELD'), { confirm: true });
     expect(r.status, JSON.stringify(r.body)).toBe(409);
     expect(reason(r)).toBe('in_use');

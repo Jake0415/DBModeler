@@ -1,5 +1,5 @@
 import { sql } from 'drizzle-orm';
-import { bigint, boolean, check, foreignKey, integer, jsonb, pgSchema, primaryKey, smallint, text, timestamp, uniqueIndex, uuid } from 'drizzle-orm/pg-core';
+import { bigint, boolean, check, foreignKey, index, integer, jsonb, pgSchema, primaryKey, smallint, text, timestamp, uniqueIndex, uuid, type AnyPgColumn } from 'drizzle-orm/pg-core';
 import { users } from './schema.js';
 
 /**
@@ -120,18 +120,31 @@ export const areas = catalog.table(
     name: text('name').notNull(),
     description: text('description').notNull().default(''),
     owner: text('owner').references(() => users.id, { onDelete: 'set null' }),
-    /** 사용 중지(area.manage — W1 밖, 칸만) */
+    /**
+     * 정리(T-P6-101 · area.manage — 상태 · 전이는 @neodb/rules areaLifeState · AREA_LIFE_NEXT, 형은 @neodb/domain area-life).
+     * live = off false · off = 사용 중지(보관함 — 이력 있는 영역) · deleted = deleted_at 있음(30일 보관 — 이력 없는 영역, 삭제할 때도 off를 켠다).
+     * off_at · off_by · off_why = 사용 중지 · 삭제 공통(누가 · 언제 · 사유), purge_at = 삭제만(예정일 00:00 KST — domain holdPurgeAt). 다시 사용 · 되살리면 모두 null
+     */
     off: boolean('off').notNull().default(false),
+    offAt: timestamp('off_at', { withTimezone: true }),
+    offBy: text('off_by'),
+    offWhy: text('off_why'),
     createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
     createdBy: text('created_by'),
     rev: bigint('rev', { mode: 'number' }).notNull().default(1),
     deletedAt: timestamp('deleted_at', { withTimezone: true }),
     deletedBy: text('deleted_by'),
     purgeAt: timestamp('purge_at', { withTimezone: true }),
+    /** 복제 원본(다른 시스템으로 복제 — BH-system-039 · 057 ‘이미 복제함’). 원본을 영구 삭제하면 null */
+    copiedFrom: uuid('copied_from').references((): AnyPgColumn => areas.id, { onDelete: 'set null' }),
   },
   (t) => [
     uniqueIndex('areas_live_name_uq').on(t.systemCode, t.name).where(sql`${t.deletedAt} is null`),
+    index('areas_purge_idx').on(t.purgeAt).where(sql`${t.deletedAt} is not null`),
     check('areas_name_ck', sql`length(btrim(${t.name})) between 1 and 100`),
+    check('areas_off_ck', sql`${t.off} = (${t.offAt} is not null)`),
+    check('areas_deleted_ck', sql`${t.deletedAt} is null or (${t.off} and ${t.purgeAt} is not null)`),
+    check('areas_off_why_ck', sql`${t.offWhy} is null or char_length(${t.offWhy}) <= 1000`),
   ],
 );
 

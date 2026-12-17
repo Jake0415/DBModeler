@@ -120,7 +120,7 @@ describe('통합: 사전 항목 사용처(T-P2-G6F11)', () => {
     await project(aErp, 'ERP');
     await project(aRq, 'RQMS');
     await project(aGone, 'ERP');
-    await pg.owner.db.update(schema.areas).set({ deletedAt: new Date(), deletedBy: 'tadm' }).where(eq(schema.areas.id, aGone));
+    await pg.owner.db.update(schema.areas).set({ deletedAt: new Date(), deletedBy: 'tadm', purgeAt: new Date(Date.now() + 30 * 86_400_000), off: true, offAt: new Date(), offBy: 'tadm' }).where(eq(schema.areas.id, aGone));
   }, 180_000);
 
   afterAll(async () => {

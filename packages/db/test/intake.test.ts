@@ -42,9 +42,8 @@ describe('intake 표 정의', () => {
     ]);
   });
 
-  it('[ARCH-13.7] 외래 키 — 시스템 · 사람은 no action, 영역 · 변경 묶음은 영역 영구 삭제를 막지 않게 set null, 문제 · 초안은 묶음과 함께 지움(cascade)', () => {
+  it('[ARCH-13.7] 외래 키 — 사람은 no action, 영역 · 변경 묶음은 영역 영구 삭제를 막지 않게 set null, 문제 · 초안은 묶음과 함께 지움(cascade). 시스템은 외래 키 대신 넣을 때 트리거(F-385 · 0047 — 시스템 영구 삭제를 막지 않음)', () => {
     expect(fks(intakeBatches)).toEqual({
-      batches_system_fk: { cols: ['system_code'], to: 'catalog.systems', onDelete: 'no action' },
       batches_area_fk: { cols: ['area_id'], to: 'catalog.areas', onDelete: 'set null' },
       batches_by_fk: { cols: ['by'], to: 'iam.users', onDelete: 'no action' },
       batches_change_batch_fk: { cols: ['change_batch_id'], to: 'model.change_batches', onDelete: 'set null' },

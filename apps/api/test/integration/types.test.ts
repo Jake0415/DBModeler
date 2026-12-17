@@ -313,7 +313,7 @@ describe('통합: 데이터 타입 API(T-P3-402)', () => {
       conflict(await stop('WB'), 'in_use');
       await add('WS');
       const del = randomUUID();
-      await q("insert into catalog.areas (id, system_code, name, deleted_at) values ($1, 'HR', '지운 영역', now())", [del]);
+      await q("insert into catalog.areas (id, system_code, name, deleted_at, purge_at, off, off_at) values ($1, 'HR', '지운 영역', now(), now() + interval '30 days', true, now())", [del]);
       await pg.owner.db.insert(schema.snapshots).values({
         areaId: del, ver: 1, hash: 'a'.repeat(64), seq: 0, typeRulesVer: 0, namingTemplateId: 'default', namingTemplateVer: 1, origin: 'submit', checkVer: 3, by: 'tmodh',
         body: { entities: [{ id: 'e', name: 'e', phys: 'E', attrs: [{ id: 'a', name: 'a', phys: 'A', type: 'WS', dom: null }] }], relations: [] },
