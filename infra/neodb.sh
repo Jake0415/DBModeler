@@ -8,7 +8,7 @@
 #   neodb.sh restore (--time '<시간대가 있는 시각>' | --latest) [--force]
 #       새 장비 · 같은 장비 복원(03 §7 · §17.1): 확인(저장소 · 키 · 시점) → 대상이 비었는지(비어 있지 않으면 --force 없이 거부 — 종료 1, 아무것도 바꾸지 않음) →
 #       멈춤 → DB 복원(시점까지 WAL 재생 · 승격) → 파일 복원(시점 이전 마지막 스냅샷 · manifest 대조) → 모든 세션 무효화(sess_rev 일괄 +1 · 세션 행 삭제) →
-#       DB가 가리키는 파일 대조(없는 파일 = ‘복구 확인 필요’) → job-worker를 뺀 서비스 기동(메일 · 외부 전송 끔 — 03 §17.1) → 준비 확인
+#       역할 비밀번호를 이 서버 비밀 파일 값으로 다시 맞춤 → DB가 가리키는 파일 대조(없는 파일 = ‘복구 확인 필요’) → job-worker를 뺀 서비스 기동(메일 · 외부 전송 끔 — 03 §17.1) → 준비 확인
 #   neodb.sh resume-jobs   복원 뒤 복구점 이후 보낸 메일 · 처리한 작업을 대조한 다음 job-worker를 다시 띄운다
 #   neodb.sh upgrade | rollback | status | rotate-secrets | admin-bootstrap   아직 없음(종료 2)
 #
@@ -1058,6 +1058,13 @@ cmd_restore() {
   SESS_ROWS=$(printf '%s\n' "$_sess" | sed -n 2p)
   say "⑦ 세션 무효화: 사용자 ${SESS_USERS}명 sess_rev +1 · 세션 행 ${SESS_ROWS}개 삭제(복원 전 로그인은 모두 다시 로그인)"
   step_mark sessions
+  # ⑦-2 역할 비밀번호를 이 서버의 비밀 파일(SCRAM 검증값)로 다시 맞춤 — 복원한 DB에는 백업을 뜬 서버의 검증값이 들어 있어 새 서버의 앱 · 마이그레이션이 접속하지 못한다.
+  #     이미지의 초기화 스크립트(00 → 10-roles.sql, NEODB_RESET_ROLE_PASSWORDS=1 — db:roles --reset-passwords와 같은 길)를 쓴다. 값 · 문장은 출력하지 않는다(10-roles.sql이 로그를 끈다).
+  #     슈퍼유저(postgres)는 소켓 peer로만 쓰므로 원래 서버 비밀번호 그대로 둔다.
+  compose exec -T postgres sh -c '. /docker-entrypoint-initdb.d/00-neodb-role-secrets.sh && NEODB_RESET_ROLE_PASSWORDS=1 exec psql -X -q -v ON_ERROR_STOP=1 -U postgres -d neodb -f /docker-entrypoint-initdb.d/10-roles.sql' </dev/null >/dev/null 2>&1 \
+    || die "$EXIT_FAIL" '역할 비밀번호를 이 서버의 비밀 파일 값으로 맞추지 못했습니다 — 앱을 띄우지 않았습니다(멈춘 그대로)'
+  say '⑦-2 역할 비밀번호(neodb_owner · app · ro · backup)를 이 서버의 비밀 파일 값으로 다시 맞춤'
+  step_mark roles
   # ⑧ DB가 가리키는 파일 대조 — file_key · file_sha256 열이 있는 모든 표(분할 자식 표 제외)
   printf '%s\n' "SELECT format('SELECT ''{\"key\":\"'' || file_key || ''\",\"bytes\":null,\"sha256\":\"'' || file_sha256 || ''\"}'' FROM %I.%I WHERE file_key IS NOT NULL', c.table_schema, c.table_name)" \
     'FROM information_schema.columns c JOIN information_schema.tables t ON t.table_schema = c.table_schema AND t.table_name = c.table_name AND t.table_type = '"'BASE TABLE'" \

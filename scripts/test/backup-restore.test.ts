@@ -240,6 +240,15 @@ describe('[T-P1-15b][I-06] 운영 compose · 묶음 · 비밀 — neodb-backup',
     expect(sh).not.toMatch(/check_trust 'neodb-secret-backup-cipher'/);
     expect(sh).toMatch(/'999 400'\) ;;/);
   });
+  it('neodb.sh restore: 세션 무효화 뒤 역할 비밀번호를 이 서버 비밀 파일(SCRAM)로 다시 맞춘다 — 10-roles.sql 다시 맞춤 · 출력 버림(복원 DB는 원래 서버 검증값 — 리허설에서 찾음)', () => {
+    const sh = read('infra/neodb.sh');
+    const i = sh.indexOf('step_mark sessions');
+    const j = sh.indexOf('NEODB_RESET_ROLE_PASSWORDS=1 exec psql');
+    expect(i).toBeGreaterThan(0);
+    expect(j).toBeGreaterThan(i);
+    expect(j).toBeLessThan(sh.indexOf('step_mark files-check'));
+    expect(sh.slice(j, j + 300)).toMatch(/10-roles\.sql' <\/dev\/null >\/dev\/null 2>&1/);
+  });
   it('writeSecrets: 저장소 복호화 키(neodb-secret-backup-cipher)를 만들고 postgres · backup UID(999) 소유 · 0400 — 있으면 그대로', () => {
     const dir = mkdtempSync(join(tmpdir(), 'neodb-bk-sec-'));
     try {
