@@ -71,13 +71,19 @@ export function opsJobLevel(j: { everyMin: number; lastOkAt: Date | string | nul
 /**
  * 정기 작업의 **알림 전이 입력**(opsAlertStep에 넣는 값) — 화면 수준(opsJobLevel)과 따로(§8.10 T-09 ‘소진과 누락만 알림’, 리뷰 TP6102-03).
  *   재시도 소진(fail) · 예약 누락(missed) → fail. 주기 × 2 넘게 성공이 없는데 마지막 실행이 재시도 · 실행 중이 아니면(예약이 기록 없이 빠짐) → 누락과 같게 fail.
- *   재시도 중(retry) · 실행 중(running) · 강제 종료(killed — 다시 시도된다) · 재시도 성공(ok) → ok(알림 없음 — 화면은 주의로 보일 수 있다).
+ *   재시도 중(retry) · 실행 중(running) · 재시도 성공(ok) → ok(알림 없음 — 화면은 주의로 보일 수 있다).
+ *   강제 종료(killed) — 재시도가 남았으면(retryExhausted 없음 · false) 재시도 중과 같이 ok(성공 이력이 없거나 오래돼도 알림 없음, 리뷰 TP6102-RR1-02),
+ *   재시도까지 소진됐으면(retryExhausted = true — worker가 attempt와 최대 재시도 수로 정한다) 소진과 같이 fail. retryExhausted는 killed에만 쓴다.
  *   기록 없음 → unk(전이 없음).
  * worker(201)는 jobs.* 키에 opsJobLevel이 아니라 이 값을 opsAlertStep에 넣는다 — warn을 넣지 않으므로 재시도 중에 알림이 열리지 않는다.
  */
-export function opsJobAlertInput(j: { everyMin: number; lastOkAt: Date | string | null; lastResult: OpsJobResult | null }, now: Date): 'ok' | 'fail' | 'unk' {
+export function opsJobAlertInput(
+  j: { everyMin: number; lastOkAt: Date | string | null; lastResult: OpsJobResult | null; retryExhausted?: boolean },
+  now: Date,
+): 'ok' | 'fail' | 'unk' {
   if (j.lastOkAt == null && j.lastResult == null) return 'unk';
   if (j.lastResult === 'fail' || j.lastResult === 'missed') return 'fail';
+  if (j.lastResult === 'killed') return j.retryExhausted === true ? 'fail' : 'ok';
   if (j.lastResult === 'retry' || j.lastResult === 'running') return 'ok';
   return j.lastOkAt == null || minutesSince(j.lastOkAt, now) > j.everyMin * 2 ? 'fail' : 'ok';
 }

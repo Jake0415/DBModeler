@@ -133,6 +133,28 @@ describe('점검별 수준(§3.5 · §8.4 · 목업 요약 칸)', () => {
     }
   });
 
+  it('[ARCH-13.7] 강제 종료(killed)는 재시도가 남으면 성공 이력과 상관없이 알림 없음, 재시도까지 소진됐을 때만 장애(§8.10 T-09, 리뷰 TP6102-RR1-02)', () => {
+    const none: OpsAlertTrack = { open: null, failStreak: 0 };
+    const history: Array<[string, string | null]> =[['성공 이력 없음', null], ['오래된 성공(주기 × 2 넘음)', ago(121)], ['최근 성공', ago(30)]];
+    const retry: Array<[string, boolean | undefined, 'ok' | 'fail']> = [['재시도 남음(기본)', undefined, 'ok'], ['재시도 남음', false, 'ok'], ['재시도 소진', true, 'fail']];
+    let n = 0;
+    for (const [hName, lastOkAt] of history) {
+      for (const [rName, retryExhausted, input] of retry) {
+        const name = `killed · ${hName} · ${rName}`;
+        const j = { everyMin: 60, lastOkAt, lastResult: 'killed' as const, retryExhausted };
+        expect(opsJobAlertInput(j, NOW), name).toBe(input);
+        const s1 = opsAlertStep(none, opsJobAlertInput(j, NOW), NOW);
+        const s2 = opsAlertStep(s1.next, opsJobAlertInput(j, NOW), NOW);
+        expect(s1.event === 'open' || s2.event === 'open', name).toBe(input === 'fail');
+        n++;
+      }
+    }
+    expect(n).toBe(9);
+    // 재시도 소진 표시는 killed에만 쓴다 — 재시도 중(retry)은 소진 표시가 있어도 결과 fail이 기록되기 전까지 알림 없음, 성공(ok)은 주기로만 판단
+    expect(opsJobAlertInput({ everyMin: 60, lastOkAt: ago(30), lastResult: 'ok', retryExhausted: true }, NOW)).toBe('ok');
+    expect(opsJobAlertInput({ everyMin: 60, lastOkAt: ago(121), lastResult: 'retry', retryExhausted: true }, NOW)).toBe('ok');
+  });
+
   it('[BH-ops-status-024] 복구 가능 시점 — 복구 시험 성공 + WAL 보관 정상일 때만 시각, WAL 끊김 · 확인 안 됨이면 null + 이유(§8.10 T-06)', () => {
     expect(opsRecoverPoint({ testedPoint: ago(30), walLevel: 'ok' })).toEqual({ recoverPoint: ago(30), recoverWhy: 'verified' });
     // 과거 복구 시험은 성공했지만 WAL 보관이 끊김 → 시각을 보여 주지 않는다
