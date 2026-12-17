@@ -1,12 +1,15 @@
 # NeoDB 운영 compose (T-P1-18 — 인프라 03 §5 컨테이너 구성 · §8 보안 · §14 I-01 · I-04, 상태 확인 04 §3.2)
 #
 # 실행 순서(오프라인 설치 · 다이제스트 대조 · 첫 관리자 시드는 T-P1-15 · I-05 `neodb.sh install` 몫):
-#   1) 이미지     node scripts/prod-images.mjs                     → neodb/api · neodb/postgres · neodb/web :<주.부.수정>-b<빌드일> + dist/images/(목록 JSON · SBOM)
-#   2) 비밀 파일  node scripts/prod-secrets.mjs --dir <저장소 밖 폴더>  → neodb-secret-db-* (평문 5 + SCRAM 검증값 4). 운영 서버에서는
-#                 읽는 컨테이너 UID 소유 · 0400으로 둔다(03 §17.3): *-app · *-owner = 1000, *-super · *-scram = 999
+#   1) 이미지     node scripts/prod-images.mjs                     → neodb/api · neodb/postgres · neodb/web · neodb/erd-collab · neodb/job-worker
+#                 :<주.부.수정>-b<빌드일> + dist/images/(목록 JSON · SBOM)
+#   2) 비밀 파일  node scripts/prod-secrets.mjs --dir <저장소 밖 폴더>  → neodb-secret-db-* (평문 5 + SCRAM 검증값 4) + 앱 비밀 3개(T-P6-701:
+#                 neodb-secret-collab-rpc · neodb-secret-erd-render · neodb-secret-dict-row-sig). 운영 서버에서는
+#                 읽는 컨테이너 UID 소유 · 0400으로 둔다(03 §17.3): *-app · *-owner · 앱 비밀 3개 = 1000, *-super · *-scram = 999
 #                 TLS(T-P1-19): 기관 인증서(내부 CA 체인 포함 PEM) → neodb-tls-cert, 개인 키(PEM) → neodb-tls-key — 같은 폴더, UID 101 소유 · 0400
 #   3) 확인       NEODB_VERSION=<태그> NEODB_SECRETS_DIR=<폴더> docker compose -f infra/compose.prod.yml config
-#   4) 기동       같은 변수로 … up -d   (postgres healthy → db-migrate 성공 종료 → api 2개 healthy → web(443 · 80) → /readyz)
+#   4) 기동       같은 변수로 … up -d   (postgres healthy → db-migrate 성공 종료 → api 2개 · erd-collab healthy · worker-install 성공 종료
+#                 → job-worker healthy · web(443 · 80) → /readyz)
 #   기동 점검     node scripts/prod-compose-check.mjs              (시험 전용 프로젝트 이름으로 띄워 ① ~ ⑩ 확인 뒤 내림)
 #
 # 필수 변수(기본값 없음 — 빠지면 config가 실패한다):
@@ -14,16 +17,20 @@
 #   NEODB_SECRETS_DIR  비밀 파일 폴더(저장소 밖). 비밀번호는 이 파일들에만 있다 — environment · .env · 이미지에 없다(03 §8)
 # 선택 변수: NEODB_SESSION_IDLE_MIN(30) · NEODB_SESSION_ABSOLUTE_HOURS(12) · NEODB_PERMS_CHECK(enforce)
 #   web(T-P1-19): NEODB_WEB_BIND(0.0.0.0 — 게시 주소) · NEODB_HTTPS_PORT(443) · NEODB_HTTP_PORT(80)
+#   erd-collab(T-P6-701 · F-494): NEODB_COLLAB_DB_STATEMENT_TIMEOUT_MS(15000) · NEODB_COLLAB_AUTH_VERIFY_TIMEOUT_MS(10000) — 나머지 COLLAB_*는 앱 기본값(apps/collab config.ts)
+#   job-worker(T-P6-701): NEODB_WORKER_CONCURRENCY(2) · NEODB_MAIL_SMTP_DEADLINE_MS(5000)
 #   neodb-net-app 주소(T-P1-19 — api 신뢰 프록시 = neodb-web 주소 하나): NEODB_NET_APP_SUBNET(10.231.10.0/24) · NEODB_WEB_APP_IP(10.231.10.10).
 #     기관망 · 다른 Docker 네트워크와 겹치면 둘을 함께 바꾼다(주소는 서브넷 안). api는 이 주소에서 온 X-Forwarded-For만 믿는다(03 §17.4)
 #
-# 이름: 프로젝트 이름이 neodb일 때 컨테이너 neodb-web · neodb-postgres · neodb-db-migrate · neodb-api-1 · neodb-api-2, 네트워크 neodb-net-*,
+# 이름: 프로젝트 이름이 neodb일 때 컨테이너 neodb-web · neodb-postgres · neodb-db-migrate · neodb-api-1 · neodb-api-2 · neodb-erd-collab ·
+#   neodb-worker-install · neodb-job-worker, 네트워크 neodb-net-*,
 #   볼륨 neodb-pgdata · neodb-files(03 §5.0 · §5.1 표). 이름을 ${COMPOSE_PROJECT_NAME}으로 만들어, 시험이 `-p <다른 이름>`으로 띄우면
 #   컨테이너 · 네트워크 · 볼륨이 모두 그 이름으로 따로 생긴다(운영 · 개발 neodb-dev-* 와 겹치지 않는다).
 #
-# 아직 없는 서비스(그 앱 · 이미지가 생기는 작업에서 같은 틀 — 보안 앵커 · 로그 · 자원 제한 · 정책 표 scripts/prod-lib.mjs — 로 더한다):
-#   erd-collab(collab 앱 작업: net-app + net-data — nginx는 이미 /collab → erd-collab:4320을 찾는다, 없는 동안 503) ·
-#   job-worker(T-P2-200: net-app + net-data, 파일 볼륨) · backup(T-P1-15: net-data, neodb-pgwal-archive)
+# 아직 없는 서비스(그 이미지가 생기는 작업에서 같은 틀 — 보안 앵커 · 로그 · 자원 제한 · 정책 표 scripts/prod-lib.mjs — 로 더한다):
+#   backup(T-P1-15b · P6: net-data, neodb-pgwal-archive)
+# 메일(SMTP 25/587 · 03 §4 아웃바운드): job-worker는 내부 전용 네트워크에만 붙어 있어 아직 바깥 SMTP 릴레이에 닿지 않는다 —
+#   전용 아웃바운드 네트워크 · 프록시는 B3(아웃바운드) 결정 뒤에 더한다(T-P6-701 보고 · followups)
 name: neodb
 
 # 로그: stdout → Docker local 드라이버, 100MB × 10 회전(03:161)
@@ -157,8 +164,17 @@ services:
       # 신뢰 프록시 = neodb-web의 neodb-net-app 고정 주소 하나(03 §17.4) — 그 주소에서 온 X-Forwarded-For만 req.ip가 된다
       # (로그인 시도 제한 · 감사 · 세션의 출처 IP). net-app의 다른 컨테이너(erd-collab · job-worker)가 보낸 XFF는 믿지 않는다
       NEODB_TRUST_PROXY: ${NEODB_WEB_APP_IP:-10.231.10.10}
+      # 업로드 · 산출물 뿌리(아래 볼륨) — 비우면 저장소 경로(infra/data/files)를 찾아 읽기 전용 루트에 쓰려다 실패한다(T-P6-701). job-worker와 같은 값
+      FILES_DIR: /data/files
+      # collab 내부 RPC(T-P6-701 — 03 §4 api → collab 4321, 공유 비밀 + 컨테이너 네트워크 한정). 주소가 있어야 확정 신청 고정 · 영역 적용 · 되돌리기가 collab을 거친다
+      COLLAB_RPC_URL: http://erd-collab:4321
+      COLLAB_RPC_SECRET_FILE: /run/secrets/neodb-secret-collab-rpc
+    # DB 앱 계정 + 앱 비밀 3개(T-P6-701). ERD_RENDER_SECRET · DICT_ROW_SIG_KEY는 진입 스크립트가 파일에서 이 프로세스에만 넣는다(environment에 없다)
     secrets:
       - neodb-secret-db-app
+      - neodb-secret-collab-rpc
+      - neodb-secret-erd-render
+      - neodb-secret-dict-row-sig
     volumes:
       # 업로드 · 산출물(03 §6.2) — 두 api가 같이 쓴다
       - neodb-files:/data/files
@@ -192,6 +208,152 @@ services:
     restart: always
     stop_grace_period: 30s
 
+  # 4. ERD 실시간 공동 편집 — neodb-erd-collab(03 §5.0 · §5.2, T-P6-701 · F-528). 호스트 포트 없음:
+  #   사용자 → neodb-web /collab(WebSocket) → 4320, api → 내부 RPC 4321(공유 비밀 파일 + 컨테이너 네트워크 한정 — 03 §4).
+  erd-collab:
+    <<: *hardening
+    image: neodb/erd-collab:${NEODB_VERSION:?NEODB_VERSION(이미지 태그 <주.부.수정>-b<빌드일>)이 필요합니다}
+    container_name: ${COMPOSE_PROJECT_NAME}-erd-collab
+    user: "1000:1000"
+    environment:
+      NODE_ENV: production
+      COLLAB_PORT: "4320"
+      COLLAB_RPC_PORT: "4321"
+      # collab RPC 공유 비밀 — 앱이 파일을 직접 읽는다(줄마다 값 하나, 교체 중에는 두 줄). 진입 스크립트는 권한만 본다
+      COLLAB_RPC_SECRET_FILE: /run/secrets/neodb-secret-collab-rpc
+      # 세션 쿠키 유휴 판정 — api와 같은 값
+      SESSION_IDLE_MIN: ${NEODB_SESSION_IDLE_MIN:-30}
+      # F-494 — 설계에 수치가 없는 collab 기한(기본값 그대로). 나머지 COLLAB_*는 앱 기본값(apps/collab/src/config.ts)
+      COLLAB_DB_STATEMENT_TIMEOUT_MS: ${NEODB_COLLAB_DB_STATEMENT_TIMEOUT_MS:-15000}
+      COLLAB_AUTH_VERIFY_TIMEOUT_MS: ${NEODB_COLLAB_AUTH_VERIFY_TIMEOUT_MS:-10000}
+      # 진입 스크립트가 /run/secrets/neodb-secret-db-app을 읽어 DATABASE_URL(neodb_app)을 이 프로세스에만 넣는다
+      NEODB_DB_ROLE: app
+      NEODB_DB_HOST: neodb-postgres
+      NEODB_DB_PORT: "5432"
+      NEODB_DB_NAME: neodb
+      NEODB_PERMS_CHECK: ${NEODB_PERMS_CHECK:-enforce}
+    secrets:
+      - neodb-secret-db-app
+      - neodb-secret-collab-rpc
+    tmpfs:
+      - /tmp:size=64m,mode=1777,noexec,nosuid,nodev
+    networks:
+      - neodb-net-app
+      - neodb-net-data
+    # 자원(03 §5.2): 1 CPU · 2GB(열린 문서를 메모리에 둔다)
+    cpus: 1
+    mem_limit: 2g
+    memswap_limit: 2g
+    pids_limit: 256
+    healthcheck:
+      # /healthz = DB 응답 + LISTEN 연결 + 내리는 중 아님(apps/collab server.ts)
+      test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:'+(process.env.COLLAB_PORT||4320)+'/healthz',{signal:AbortSignal.timeout(3000)}).then(r=>process.exit(r.ok?0:1),()=>process.exit(1))"]
+      interval: 10s
+      timeout: 5s
+      retries: 3
+      start_period: 60s
+      start_interval: 2s
+    depends_on:
+      postgres:
+        condition: service_healthy
+      db-migrate:
+        condition: service_completed_successfully
+    restart: always
+    # 정상 종료 — 대기열 저장 · 마지막 체크포인트(COLLAB_SHUTDOWN_MS 10초)보다 넉넉히
+    stop_grace_period: 30s
+
+  # job-worker 큐 설치 — pg-boss 스키마 · 큐 · 앱 계정 GRANT(배포 때 한 번, db-migrate 뒤 · 다시 실행해도 안전). 소유 계정은 db-migrate와 이것만 쓴다
+  worker-install:
+    <<: *hardening
+    image: neodb/job-worker:${NEODB_VERSION:?NEODB_VERSION(이미지 태그 <주.부.수정>-b<빌드일>)이 필요합니다}
+    container_name: ${COMPOSE_PROJECT_NAME}-worker-install
+    user: "1000:1000"
+    command: ["node", "apps/worker/dist/install-cli.js"]
+    environment:
+      NODE_ENV: production
+      # 진입 스크립트가 소유 계정 주소(DATABASE_OWNER_URL)와 권한 받을 앱 계정 이름만 든 주소(DATABASE_URL — 비밀번호 없음)를 넣는다
+      NEODB_DB_ROLE: worker-install
+      NEODB_DB_HOST: neodb-postgres
+      NEODB_DB_PORT: "5432"
+      NEODB_DB_NAME: neodb
+      NEODB_PERMS_CHECK: ${NEODB_PERMS_CHECK:-enforce}
+    secrets:
+      - neodb-secret-db-owner
+    tmpfs:
+      - /tmp:size=16m,mode=1777,noexec,nosuid,nodev
+    networks:
+      - neodb-net-data
+    cpus: 0.5
+    mem_limit: 512m
+    memswap_limit: 512m
+    pids_limit: 128
+    depends_on:
+      postgres:
+        condition: service_healthy
+      db-migrate:
+        condition: service_completed_successfully
+    restart: "no"
+
+  # 5. 뒤에서 도는 작업 — neodb-job-worker(03 §5.0 · §5.2, T-P6-701 · F-528): 엑셀 · DDL · 산출물 · 공식 ERD 렌더(Chromium · 한글 글꼴 — F-1024) ·
+  #   메일 · 만료 처리. 호스트 포트 없음. 공식 ERD는 neodb-web의 인쇄 전용 입구(8082 — net-app에만, 호스트에 게시하지 않음)를 Chromium으로 연다.
+  job-worker:
+    <<: *hardening
+    image: neodb/job-worker:${NEODB_VERSION:?NEODB_VERSION(이미지 태그 <주.부.수정>-b<빌드일>)이 필요합니다}
+    container_name: ${COMPOSE_PROJECT_NAME}-job-worker
+    user: "1000:1000"
+    environment:
+      NODE_ENV: production
+      WORKER_HEALTH_PORT: "4330"
+      WORKER_CONCURRENCY: ${NEODB_WORKER_CONCURRENCY:-2}
+      MAIL_SMTP_DEADLINE_MS: ${NEODB_MAIL_SMTP_DEADLINE_MS:-5000}
+      # 업로드 · 산출물 뿌리 — api와 같은 볼륨 · 같은 값
+      FILES_DIR: /data/files
+      # F-1024 · F-1038 — 이미지 안 Debian Chromium, 인쇄 화면 주소 = neodb-web 인쇄 전용 입구(서비스 이름 web · net-app)
+      CHROMIUM_PATH: /usr/bin/chromium
+      ERD_PRINT_ORIGIN: http://web:8082
+      # 진입 스크립트가 DATABASE_URL(neodb_app)과 ERD_RENDER_SECRET · DICT_ROW_SIG_KEY(비밀 파일)를 이 프로세스에만 넣는다
+      NEODB_DB_ROLE: app
+      NEODB_DB_HOST: neodb-postgres
+      NEODB_DB_PORT: "5432"
+      NEODB_DB_NAME: neodb
+      NEODB_PERMS_CHECK: ${NEODB_PERMS_CHECK:-enforce}
+    secrets:
+      - neodb-secret-db-app
+      - neodb-secret-erd-render
+      - neodb-secret-dict-row-sig
+    volumes:
+      - neodb-files:/data/files
+    # Chromium 프로필 · 내려받기 임시(HOME=/tmp) — 렌더 하나에 수십 MB
+    tmpfs:
+      - /tmp:size=512m,mode=1777,nosuid,nodev
+    # Chromium 공유 메모리(/dev/shm, Docker 기본 64MB는 큰 ERD에서 탭이 죽는다)
+    shm_size: 256m
+    networks:
+      - neodb-net-app
+      - neodb-net-data
+    # 자원(03 §5.2): 2 CPU · 4GB
+    cpus: 2
+    mem_limit: 4g
+    memswap_limit: 4g
+    # Chromium은 렌더 하나에 프로세스 · 스레드가 수백 개
+    pids_limit: 1024
+    healthcheck:
+      # /readyz = DB 연결 + pg-boss 시작됨(apps/worker health.ts)
+      test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:'+(process.env.WORKER_HEALTH_PORT||4330)+'/readyz',{signal:AbortSignal.timeout(3000)}).then(r=>process.exit(r.ok?0:1),()=>process.exit(1))"]
+      interval: 10s
+      timeout: 5s
+      retries: 3
+      start_period: 60s
+      start_interval: 2s
+    depends_on:
+      postgres:
+        condition: service_healthy
+      worker-install:
+        condition: service_completed_successfully
+    restart: always
+    # 실행 중 작업을 기다리는 시간(WORKER_SHUTDOWN_TIMEOUT_SEC 30초)보다 길게
+    stop_grace_period: 45s
+
   # 1. 사용자 입구 — neodb-web(03 §5.0): nginx + 화면 빌드. HTTPS 443(80은 443으로 이동만) → 화면 파일 · /api → api 2개 · /collab → erd-collab.
   #   설정 infra/nginx/nginx.conf(보안 헤더 · 업로드 크기 · 속도 제한 · 요청 ID · SSE · WebSocket — 03 §4).
   web:
@@ -203,6 +365,9 @@ services:
     # 80 → 301 목적지 포트 = 아래 HTTPS 게시 포트(같은 변수, TP119-03). 진입 스크립트가 숫자만 받아 nginx 조각으로 쓴다
     environment:
       NEODB_HTTPS_PORT: ${NEODB_HTTPS_PORT:-443}
+      # 공식 ERD 인쇄 전용 입구(8082 — job-worker의 Chromium만, 호스트에 게시하지 않음 · T-P6-701)가 받는 출처 = net-app 서브넷(아래 네트워크와 같은 변수).
+      # 진입 스크립트가 /tmp/neodb-runtime/print/allow.conf(allow <서브넷>;)를 만든다 — 없거나 틀리면 그 입구는 모두 거부
+      NEODB_NET_APP_SUBNET: ${NEODB_NET_APP_SUBNET:-10.231.10.0/24}
     # 인증서 · 키는 파일로만(03 §8) — UID 101 소유 · 0400으로 둔다
     secrets:
       - neodb-tls-cert
@@ -286,3 +451,12 @@ secrets:
     file: ${NEODB_SECRETS_DIR:?NEODB_SECRETS_DIR(비밀 파일 폴더 — 저장소 밖)이 필요합니다}/neodb-tls-cert
   neodb-tls-key:
     file: ${NEODB_SECRETS_DIR:?NEODB_SECRETS_DIR(비밀 파일 폴더 — 저장소 밖)이 필요합니다}/neodb-tls-key
+  # 앱 비밀(T-P6-701 · 03 §8) — UID 1000 소유 · 0400. scripts/prod-secrets.mjs가 없으면 만든다
+  #   collab-rpc: api → erd-collab 내부 RPC 공유 비밀(api · erd-collab) · erd-render: 공식 ERD 인쇄 일회 토큰 서명(api · job-worker 같은 값, 32자 이상) ·
+  #   dict-row-sig: 사전 엑셀 행 서명 키(api · job-worker 같은 값, F-991 — 바꾸면 이전에 받은 편집용 파일의 숨김 ID를 믿지 않는다)
+  neodb-secret-collab-rpc:
+    file: ${NEODB_SECRETS_DIR:?NEODB_SECRETS_DIR(비밀 파일 폴더 — 저장소 밖)이 필요합니다}/neodb-secret-collab-rpc
+  neodb-secret-erd-render:
+    file: ${NEODB_SECRETS_DIR:?NEODB_SECRETS_DIR(비밀 파일 폴더 — 저장소 밖)이 필요합니다}/neodb-secret-erd-render
+  neodb-secret-dict-row-sig:
+    file: ${NEODB_SECRETS_DIR:?NEODB_SECRETS_DIR(비밀 파일 폴더 — 저장소 밖)이 필요합니다}/neodb-secret-dict-row-sig

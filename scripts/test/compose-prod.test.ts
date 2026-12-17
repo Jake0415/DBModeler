@@ -9,7 +9,7 @@ import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 // @ts-expect-error — .mjs 도구 스크립트(타입 선언 없음)
-import { DB_SECRETS, OCI_LABELS, TLS_SECRETS, PROD_POLICY, SCRAM_RE, TAG_RE, baseImages, checkComposePolicy, checkDockerfile, cleanSourceUrl, findSecretLeaks, imageTag, parseArgs, percentEncodeAll, randomPassword, scramKeys, scramVerifier, toBytes } from '../prod-lib.mjs';
+import { APP_SECRETS, DB_SECRETS, OCI_LABELS, TLS_SECRETS, PROD_POLICY, SCRAM_RE, TAG_RE, baseImages, checkComposePolicy, checkDockerfile, cleanSourceUrl, findSecretLeaks, imageTag, parseArgs, percentEncodeAll, randomPassword, scramKeys, scramVerifier, toBytes } from '../prod-lib.mjs';
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
 const ROOT = fileURLToPath(new URL('../../', import.meta.url));
@@ -48,6 +48,8 @@ beforeAll(() => {
   }
   // T-P1-19 — neodb-web 인증서 · 키 자리
   for (const f of Object.values(TLS_SECRETS) as string[]) writeFileSync(join(secretsDir, f), '');
+  // T-P6-701 — 앱 비밀(collab RPC · 공식 ERD 렌더 서명 · 사전 행 서명) 자리
+  for (const f of Object.values(APP_SECRETS) as string[]) writeFileSync(join(secretsDir, f), '');
 });
 afterAll(() => { if (secretsDir) rmSync(secretsDir, { recursive: true, force: true }); });
 
@@ -458,8 +460,9 @@ describe('[T-P1-19] neodb-web — compose 정책(03 §4 · §5.1 · §5.2 · §1
     expect(cfg.services.api.environment.NEODB_TRUST_PROXY).toBe('10.231.77.5');
     expect(cfg.services.web.ports.map((p: any) => `${p.host_ip}:${p.published}->${p.target}`).sort()).toEqual(['127.0.0.1:18080->8080', '127.0.0.1:18443->8443']);
     // 80 → 301 목적지 포트 = HTTPS 게시 포트(같은 변수, TP119-03)
-    expect(cfg.services.web.environment).toEqual({ NEODB_HTTPS_PORT: '18443' });
-    expect(loadConfig().services.web.environment).toEqual({ NEODB_HTTPS_PORT: '443' });
+    // 인쇄 전용 입구(8082)의 허용 범위 = net-app 서브넷(같은 변수, T-P6-701)
+    expect(cfg.services.web.environment).toEqual({ NEODB_HTTPS_PORT: '18443', NEODB_NET_APP_SUBNET: '10.231.77.0/24' });
+    expect(loadConfig().services.web.environment).toEqual({ NEODB_HTTPS_PORT: '443', NEODB_NET_APP_SUBNET: '10.231.10.0/24' });
     expect(policy(cfg)).toEqual([]);
   });
 
@@ -513,6 +516,192 @@ describe('[T-P1-19] neodb-web — compose 정책(03 §4 · §5.1 · §5.2 · §1
     for (const p of ['infra/data', 'docs', '.git', 'e2e', 'spikes', 'scripts', 'infra/docker', 'infra/postgres']) expect(ig).not.toMatch(new RegExp(`^!${p.replace('.', '\\.')}(/|$)`, 'm'));
     expect(ig).toMatch(/^!infra\/nginx\/$/m);
   });
+});
+
+// [T-P6-701] 운영 compose 완성 — erd-collab · job-worker(+ 큐 설치 일회성) 서비스 · 이미지 · 설정(F-528 · F-1196 · F-494 · F-1038 · F-1024 · F-991)
+describe('[T-P6-701] erd-collab · job-worker — compose 정책(03 §5.0 · §5.1 · §5.2 · §8)', { timeout: 60_000 }, () => {
+  const sec = (s: any) => (s.secrets ?? []).map((x: any) => x.source).sort();
+  const nets = (s: any) => Object.keys(s.networks ?? {}).sort();
+
+  it('[T-P6-701][F-528] erd-collab: neodb-erd-collab · app + data · 비루트 1000 · 1 CPU · 2GB · /healthz(4320) · always · DB 구조 올린 뒤 · DB 앱 비밀 + collab RPC 비밀', () => {
+    const cfg = loadConfig();
+    const c = cfg.services['erd-collab'];
+    expect(c.container_name).toBe('neodb-erd-collab');
+    expect(c.image).toBe(`neodb/erd-collab:${TAG}`);
+    expect(nets(c)).toEqual(['neodb-net-app', 'neodb-net-data']);
+    expect(c.user).toBe('1000:1000');
+    expect([Number(c.cpus), toBytes(c.mem_limit), toBytes(c.memswap_limit)]).toEqual([1, 2 * 1024 ** 3, 2 * 1024 ** 3]);
+    expect(c.restart).toBe('always');
+    expect(c.healthcheck.test.join(' ')).toMatch(/127\.0\.0\.1:4320\/healthz|\/healthz/);
+    expect(c.healthcheck.test.join(' ')).toContain('4320');
+    expect(c.depends_on.postgres.condition).toBe('service_healthy');
+    expect(c.depends_on['db-migrate'].condition).toBe('service_completed_successfully');
+    expect(sec(c)).toEqual([APP_SECRETS.collabRpc, DB_SECRETS.app.plain].sort());
+    expect(c.ports ?? []).toEqual([]);
+    expect(c.read_only).toBe(true);
+    expect(c.environment).toMatchObject({
+      NODE_ENV: 'production', COLLAB_PORT: '4320', COLLAB_RPC_PORT: '4321', COLLAB_RPC_SECRET_FILE: `/run/secrets/${APP_SECRETS.collabRpc}`,
+      NEODB_DB_ROLE: 'app', NEODB_DB_HOST: 'neodb-postgres', SESSION_IDLE_MIN: '30',
+      // F-494 — 설계에 수치가 없는 collab 기한(기본값 그대로 · 운영에서 바꿀 수 있게 목록에)
+      COLLAB_DB_STATEMENT_TIMEOUT_MS: '15000', COLLAB_AUTH_VERIFY_TIMEOUT_MS: '10000',
+    });
+    // nginx 업스트림(erd-collab:4320 resolve)이 찾는 이름 = 서비스 이름
+    expect(read('infra/nginx/nginx.conf')).toMatch(/server erd-collab:4320 resolve;/);
+    expect(policy(cfg)).toEqual([]);
+  });
+
+  it('[T-P6-701][F-528][F-1038][F-991] job-worker: neodb-job-worker · app + data · 2 CPU · 4GB · 파일 볼륨(rw) · /tmp · /readyz(4330) · 큐 설치 뒤 · Chromium · 인쇄 입구 · 렌더 서명 · 행 서명 비밀', () => {
+    const cfg = loadConfig();
+    const w = cfg.services['job-worker'];
+    expect(w.container_name).toBe('neodb-job-worker');
+    expect(w.image).toBe(`neodb/job-worker:${TAG}`);
+    expect(nets(w)).toEqual(['neodb-net-app', 'neodb-net-data']);
+    expect(w.user).toBe('1000:1000');
+    expect([Number(w.cpus), toBytes(w.mem_limit)]).toEqual([2, 4 * 1024 ** 3]);
+    expect(w.restart).toBe('always');
+    expect(w.healthcheck.test.join(' ')).toContain('4330');
+    expect(w.healthcheck.test.join(' ')).toContain('/readyz');
+    expect(w.depends_on['worker-install'].condition).toBe('service_completed_successfully');
+    expect(w.depends_on.postgres.condition).toBe('service_healthy');
+    expect(w.volumes.map((v: any) => `${v.source}:${v.target}:${v.read_only ? 'ro' : 'rw'}`)).toEqual(['neodb-files:/data/files:rw']);
+    expect(w.tmpfs.map((t: string) => t.split(':')[0])).toEqual(['/tmp']);
+    expect(sec(w)).toEqual([APP_SECRETS.dictRowSig, APP_SECRETS.erdRender, DB_SECRETS.app.plain].sort());
+    expect(w.environment).toMatchObject({
+      NODE_ENV: 'production', NEODB_DB_ROLE: 'app', WORKER_HEALTH_PORT: '4330', FILES_DIR: '/data/files',
+      // F-1024 · F-1038 — 이미지 안 Chromium · 인쇄 화면은 neodb-web의 net-app 안 인쇄 전용 입구(8082)
+      CHROMIUM_PATH: '/usr/bin/chromium', ERD_PRINT_ORIGIN: 'http://web:8082',
+    });
+    // 비밀값(ERD_RENDER_SECRET · DICT_ROW_SIG_KEY)은 environment에 없다 — 진입 스크립트가 /run/secrets 파일에서 이 프로세스에만 넣는다
+    expect(Object.keys(w.environment)).not.toContain('ERD_RENDER_SECRET');
+    expect(Object.keys(w.environment)).not.toContain('DICT_ROW_SIG_KEY');
+    expect(policy(cfg)).toEqual([]);
+  });
+
+  it('[T-P6-701] worker-install: 배포 때 한 번(db-migrate 뒤) — job-worker 이미지 · 소유 계정 비밀만 · net-data만 · restart no', () => {
+    const cfg = loadConfig();
+    const i = cfg.services['worker-install'];
+    expect(i.container_name).toBe('neodb-worker-install');
+    expect(i.image).toBe(`neodb/job-worker:${TAG}`);
+    expect(i.command).toEqual(['node', 'apps/worker/dist/install-cli.js']);
+    expect(nets(i)).toEqual(['neodb-net-data']);
+    expect(sec(i)).toEqual([DB_SECRETS.owner.plain]);
+    expect(i.environment.NEODB_DB_ROLE).toBe('worker-install');
+    expect(i.restart ?? 'no').toBe('no');
+    expect(i.depends_on['db-migrate'].condition).toBe('service_completed_successfully');
+    expect(policy(cfg)).toEqual([]);
+  });
+
+  it('[T-P6-701] api: collab 내부 RPC 주소(erd-collab:4321) · RPC 비밀 파일 · 업로드 뿌리 /data/files · 렌더 서명 · 행 서명 비밀(같은 값을 worker와 나눈다)', () => {
+    const cfg = loadConfig();
+    const a = cfg.services.api;
+    expect(a.environment).toMatchObject({ COLLAB_RPC_URL: 'http://erd-collab:4321', COLLAB_RPC_SECRET_FILE: `/run/secrets/${APP_SECRETS.collabRpc}`, FILES_DIR: '/data/files' });
+    expect(sec(a)).toEqual([APP_SECRETS.collabRpc, APP_SECRETS.dictRowSig, APP_SECRETS.erdRender, DB_SECRETS.app.plain].sort());
+    // 같은 비밀 파일을 같은 UID(1000)가 읽는다 — api · erd-collab · job-worker
+    for (const n of ['api', 'erd-collab', 'job-worker', 'worker-install']) expect(cfg.services[n].user).toBe('1000:1000');
+  });
+
+  it('[T-P6-701] 실제 이름 — 프로젝트 이름을 바꾸면 erd-collab · job-worker 컨테이너 이름도 따라간다', () => {
+    const r = spawnSync('docker', ['compose', '-p', 'neodb-t701unit', '-f', COMPOSE, 'config', '--format', 'json'], { cwd: ROOT, env: { ...process.env, ...goodEnv() }, encoding: 'utf8' });
+    expect(r.status).toBe(0);
+    const cfg = JSON.parse(r.stdout);
+    expect(cfg.services['erd-collab'].container_name).toBe('neodb-t701unit-erd-collab');
+    expect(cfg.services['job-worker'].container_name).toBe('neodb-t701unit-job-worker');
+    expect(cfg.services['worker-install'].container_name).toBe('neodb-t701unit-worker-install');
+  });
+
+  it('[T-P6-701][F-494] compose의 선택 변수(NEODB_*:-기본값)는 모두 설치 묶음 설정 예시(infra/.env.example)에 같은 기본값으로 있다', () => {
+    const compose = read('infra/compose.prod.yml').split(/\r?\n/).filter((l) => !l.trimStart().startsWith('#')).join('\n');
+    const vars = new Map([...compose.matchAll(/\$\{(NEODB_[A-Z_]+):-([^}]*)\}/g)].map((m) => [m[1]!, m[2]!]));
+    expect([...vars.keys()]).toEqual(expect.arrayContaining(['NEODB_COLLAB_DB_STATEMENT_TIMEOUT_MS', 'NEODB_COLLAB_AUTH_VERIFY_TIMEOUT_MS', 'NEODB_WORKER_CONCURRENCY', 'NEODB_MAIL_SMTP_DEADLINE_MS']));
+    const example = Object.fromEntries(read('infra/.env.example').split(/\r?\n/).filter((l) => /^NEODB_[A-Z_]+=/.test(l)).map((l) => [l.slice(0, l.indexOf('=')), l.slice(l.indexOf('=') + 1)]));
+    for (const [k, def] of vars) expect(example[k], k).toBe(def);
+  });
+
+  const cases: Array<[string, (c: any) => void, RegExp]> = [
+    ['erd-collab이 빠짐', (c) => { delete c.services['erd-collab']; }, /서비스 erd-collab: 정의가 없습니다/],
+    ['job-worker가 빠짐', (c) => { delete c.services['job-worker']; }, /서비스 job-worker: 정의가 없습니다/],
+    ['erd-collab이 렌더 서명 비밀을 읽음', (c) => { c.services['erd-collab'].secrets.push({ source: APP_SECRETS.erdRender }); }, /서비스 erd-collab: 비밀이/],
+    ['job-worker가 collab RPC 비밀을 읽음', (c) => { c.services['job-worker'].secrets.push({ source: APP_SECRETS.collabRpc }); }, /서비스 job-worker: 비밀이/],
+    ['job-worker가 edge에 붙음', (c) => { c.services['job-worker'].networks['neodb-net-edge'] = null; }, /서비스 job-worker: 네트워크 소속/],
+    ['erd-collab이 호스트 포트를 엶', (c) => { c.services['erd-collab'].ports = [{ target: 4320, published: '4320', protocol: 'tcp' }]; }, /서비스 erd-collab: 호스트 포트를 열지 않습니다/],
+    ['job-worker 파일 볼륨 없음', (c) => { c.services['job-worker'].volumes = []; }, /서비스 job-worker: 볼륨이/],
+    ['job-worker가 큐 설치를 기다리지 않음', (c) => { delete c.services['job-worker'].depends_on['worker-install']; }, /서비스 job-worker: depends_on worker-install/],
+    ['worker-install이 늘 다시 뜸', (c) => { c.services['worker-install'].restart = 'always'; }, /서비스 worker-install: restart가 no/],
+    ['worker-install이 앱 계정 비밀도 읽음', (c) => { c.services['worker-install'].secrets.push({ source: DB_SECRETS.app.plain }); }, /서비스 worker-install: 비밀이/],
+    ['job-worker 자원 초과', (c) => { c.services['job-worker'].mem_limit = String(8 * 1024 ** 3); c.services['job-worker'].memswap_limit = String(8 * 1024 ** 3); }, /서비스 job-worker: mem_limit/],
+    ['렌더 서명을 environment로', (c) => { c.services['job-worker'].environment.ERD_RENDER_SECRET = 'x'.repeat(40); }, /서비스 job-worker: environment에 비밀값 자리\(ERD_RENDER_SECRET\)/],
+    ['collab 비밀 파일 정의 없음', (c) => { delete c.secrets[APP_SECRETS.collabRpc]; }, /비밀 neodb-secret-collab-rpc: 정의가 없습니다/],
+  ];
+  it.each(cases)('[T-P6-701] %s → 위반으로 잡힌다', (_title, mutate, expected) => {
+    const cfg = clone(loadConfig());
+    mutate(cfg);
+    expect(policy(cfg).join('\n')).toMatch(expected);
+  });
+});
+
+describe('[T-P6-701] 이미지 — erd-collab · job-worker Dockerfile · model-doc 복사(F-1196) · Chromium · 한글 글꼴(F-1024)', () => {
+  /** 모든 workspace의 package.json — npm ci가 잠금과 workspace 선언을 맞춰 보므로 이미지마다 모두 넣는다 */
+  const WORKSPACES = ['packages/domain', 'packages/rules', 'packages/db', 'packages/model-doc', 'packages/api-client', 'apps/api', 'apps/web', 'apps/collab', 'apps/worker'];
+  const NODE_IMAGES: Array<[string, string]> = [
+    ['infra/docker/api.Dockerfile', 'apps/api'], ['infra/docker/web.Dockerfile', 'apps/web'],
+    ['infra/docker/erd-collab.Dockerfile', 'apps/collab'], ['infra/docker/job-worker.Dockerfile', 'apps/worker'],
+  ];
+
+  it('[T-P6-701] 저장소의 workspace 목록이 시험의 목록과 같다(새 workspace가 생기면 Dockerfile에도 넣는다)', () => {
+    const pkgs = ['packages', 'apps'].flatMap((d) => (spawnSync('git', ['ls-files', `${d}/*/package.json`], { cwd: ROOT, encoding: 'utf8' }).stdout.trim().split(/\r?\n/)))
+      .filter(Boolean).map((p) => p.replace(/\/package\.json$/, '')).filter((p) => p.split('/').length === 2);
+    expect(pkgs.sort()).toEqual([...WORKSPACES].sort());
+  });
+
+  it.each(NODE_IMAGES)('[T-P6-701][F-1196] %s — 모든 workspace package.json 복사 · model-doc 소스 복사 · tsc -b에 model-doc', (file, app) => {
+    const text = read(file);
+    for (const w of WORKSPACES) expect(text).toContain(`COPY ${w}/package.json ${w}/`);
+    expect(text).toMatch(/^COPY packages\/model-doc\/ packages\/model-doc\/$/m);
+    expect(text).toMatch(new RegExp(`npx tsc -b [^\\n]*packages/model-doc[^\\n]*`));
+    if (app !== 'apps/web') expect(text).toMatch(new RegExp(`COPY --from=build /app/packages/model-doc/dist/ /app/packages/model-doc/dist/`));
+  });
+
+  it.each([['infra/docker/erd-collab.Dockerfile', 'neodb/erd-collab'], ['infra/docker/job-worker.Dockerfile', 'neodb/job-worker']])(
+    '[T-P6-701] %s — api와 같은 node 다이제스트 · USER 1000:1000 · OCI 라벨 7개 · 진입 스크립트(비밀 파일) · 원격 frontend 없음', (file, name) => {
+      const text = read(file);
+      expect(checkDockerfile(text, { user: '1000:1000' })).toEqual([]);
+      expect((baseImages(text) as unknown[])[0]).toEqual((baseImages(read('infra/docker/api.Dockerfile')) as unknown[])[0]);
+      expect(text).not.toMatch(/^#\s*syntax=/m);
+      expect(text).toContain(`org.opencontainers.image.title="${name}"`);
+      expect(text).toMatch(/COPY --chmod=0755 infra\/docker\/api-entrypoint\.sh \/usr\/local\/bin\/neodb-api-entrypoint/);
+      expect(text).toMatch(/ENTRYPOINT \["neodb-api-entrypoint"\]/);
+      // 실행 이미지에 개발 도구 · 패키지 관리자 없음(api와 같은 규칙)
+      expect(text).toMatch(/npm ci --omit=dev --ignore-scripts --workspace=@neodb\/(collab|worker)/);
+      expect(text).toMatch(/rm -rf \/usr\/local\/lib\/node_modules/);
+    });
+
+  it('[T-P6-701] erd-collab.Dockerfile — collab 실행(dist/main.js) · 4320 · 4321', () => {
+    const text = read('infra/docker/erd-collab.Dockerfile');
+    expect(text).toMatch(/CMD \["node", "apps\/collab\/dist\/main\.js"\]/);
+    expect(text).toMatch(/EXPOSE 4320 4321/);
+  });
+
+  it('[T-P6-701][F-1024] job-worker.Dockerfile — Debian chromium · 한글 글꼴(Noto CJK) · 글꼴 캐시 · CHROMIUM_PATH · 쓰기 가능한 HOME(/tmp) · worker 실행', () => {
+    const text = read('infra/docker/job-worker.Dockerfile');
+    expect(text).toMatch(/apt-get install -y --no-install-recommends[^\n]*\bchromium\b/);
+    expect(text).toMatch(/fonts-noto-cjk/);
+    expect(text).toMatch(/fc-cache/);
+    expect(text).toMatch(/CHROMIUM_PATH=\/usr\/bin\/chromium/);
+    expect(text).toMatch(/HOME=\/tmp/);
+    expect(text).toMatch(/CMD \["node", "apps\/worker\/dist\/main\.js"\]/);
+    expect(text).toMatch(/test -x \/usr\/bin\/chromium/);
+    expect(text).toMatch(/fc-list :lang=ko/);
+  });
+
+  it.each(['infra/docker/api.Dockerfile.dockerignore', 'infra/docker/erd-collab.Dockerfile.dockerignore', 'infra/docker/job-worker.Dockerfile.dockerignore', 'infra/docker/web.Dockerfile.dockerignore'])(
+    '[T-P6-701][F-1196] %s — 허용 목록 · model-doc 포함 · 모든 workspace package.json · 비밀 · 의존성 · 빌드 산출물 제외', (file) => {
+      const ig = read(file);
+      expect(ig.split(/\r?\n/).find((l) => l && !l.startsWith('#'))).toBe('*');
+      for (const p of ['**/node_modules', '**/dist', '**/.env*', '**/*.tsbuildinfo']) expect(ig).toContain(p);
+      expect(ig).toMatch(/^!packages\/model-doc\/$/m);
+      for (const w of WORKSPACES) expect(ig).toMatch(new RegExp(`^!(${w}/|${w}/package\\.json)$`, 'm'));
+      for (const p of ['infra/data', 'docs', '.git', 'e2e', 'spikes']) expect(ig).not.toMatch(new RegExp(`^!${p.replace('.', '\\.')}(/|$)`, 'm'));
+    });
 });
 
 // [T-P2-010 수정 1] INSTALL.md §7 기존 C 로캘 클러스터 전환 안내 — 순서 · 권한 고정(TP2010-01 · 02)

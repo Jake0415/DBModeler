@@ -128,6 +128,44 @@ describe('[T-P1-19] infra/nginx 설정 — 03 §4 요점 그대로(I-02)', () =>
   });
 });
 
+// [T-P6-701] 공식 ERD 인쇄 전용 입구(8082) — job-worker Chromium만(F-1038) · rt가 로그에 남지 않음(F-1054)
+describe('[T-P6-701] nginx 인쇄 입구(8082) 정적 검사', () => {
+  const NG = '/etc/nginx/nginx.conf';
+  it('[T-P6-701][F-1038] 저장소 설정: 8082 평문 · allow 조각 include + deny all · /print/erd/ → index.html · 렌더 입력 GET만 api · 나머지 404 · 보안 헤더', () => {
+    const text = files()[NG]!;
+    const block = /# 공식 ERD 인쇄 전용 입구[\s\S]*?\n {4}server \{([\s\S]*?)\n {4}\}\n\}/.exec(text)?.[1] ?? '';
+    expect(block).toMatch(/listen 8082;/);
+    expect(block).toMatch(/include \/tmp\/neodb-runtime\/print\/\*\.conf;\n\s+deny all;/);
+    expect(block).toMatch(/location \^~ \/print\/erd\/ \{[\s\S]*?try_files \/index\.html =404;/);
+    expect(block).toMatch(/location ~ \^\/api\/v1\/exports\/\[\^\/\]\+\/render-input\$ \{\s*limit_except GET \{ deny all; \}/);
+    expect(block).not.toMatch(/ssl|access_log|log_format/);
+    expect(check(files())).toEqual([]);
+  });
+
+  it('[T-P6-701][F-1054] rt(일회 토큰)는 접근 로그에 남지 않는다 — 인쇄 입구도 http의 neodb_json($uri, 질의 없음)을 그대로 쓴다', () => {
+    const text = files()[NG]!;
+    const fmt = /log_format neodb_json[\s\S]*?;\n/.exec(text)![0];
+    expect(fmt).toContain('"path":"$uri"');
+    for (const v of ['$request_uri', '$args', '$arg_', '$query_string', '$http_referer', '$request ']) expect(fmt).not.toContain(v);
+  });
+
+  const cases: Array<[string, string | RegExp, string, RegExp]> = [
+    ['인쇄 입구가 없음', /listen 8082;/, 'listen 8083;', /인쇄 입구: 8082를 듣는 server가 없습니다/],
+    ['deny all이 없음', /(print\/\*\.conf;\n\s+)deny all;/, '$1', /인쇄 입구: 마지막 접근 규칙이 deny all이 아닙니다/],
+    ['allow all', /(print\/\*\.conf;\n\s+)deny all;/, '$1allow all;\n        deny all;', /인쇄 입구: allow all이 있습니다/],
+    ['allow 조각 include 없음', 'include /tmp/neodb-runtime/print/*.conf;', '', /인쇄 입구: include \/tmp\/neodb-runtime\/print/],
+    ['TLS로 바꿈', 'listen 8082;', 'listen 8082 ssl;', /인쇄 입구: listen이 8082 평문/],
+    ['/api 전체를 엶', /location ~ \^\/api\/v1\/exports\/\[\^\/\]\+\/render-input\$ \{/, 'location /api/ {', /인쇄 입구: 위치 \/api\/이 api로 보냅니다/],
+    ['렌더 입력에 GET 제한 없음', /(render-input\$ \{\n\s+)limit_except GET \{ deny all; \}/, '$1', /인쇄 입구: [^\n]*limit_except GET/],
+    ['나머지를 화면으로', /(\n {8}location \/ \{\n {12})return 404;(\n {8}\}\n {4}\}\n\}\s*$)/, '$1try_files $uri /index.html;$2', /인쇄 입구: 나머지 경로\(location \/\)가 404가 아닙니다/],
+    ['접근 로그 형식을 바꿈(질의 포함)', 'listen 8082;', 'listen 8082;\n        access_log /dev/stdout combined;', /인쇄 입구: 접근 로그 형식을 바꿉니다/],
+    ['위치에 add_header(보안 헤더 끊김)', /(location \^~ \/print\/erd\/ \{\n)/, '$1            add_header Cache-Control no-store;\n', /인쇄 입구: 위치 \^~ \/print\/erd\/이 add_header를 씁니다/],
+  ];
+  it.each(cases)('[T-P6-701] %s → 위반으로 잡힌다', (_t, from, to, expected) => {
+    expect(check(mutate(NG, from, to)).join('\n')).toMatch(expected);
+  });
+});
+
 describe('[T-P1-19] IPv4 서브넷 — neodb-web 고정 주소가 net-app 안인가', () => {
   it('[T-P1-19] parseCidr4 · inCidr4', () => {
     const net = parseCidr4('10.231.10.0/24');
@@ -317,5 +355,30 @@ describe('[T-P1-19] web 진입 스크립트 — NEODB_HTTPS_PORT로 80→443 이
       expect(out).toMatch(/NEODB_HTTPS_PORT/);
       expect(out).not.toMatch(/nginx version/);
       expect(out).toContain('(조각 없음)');
+    });
+
+  // [T-P6-701] 인쇄 입구(8082)의 출처 허용 조각 — NEODB_NET_APP_SUBNET(IPv4 CIDR만)
+  const runSubnet = (subnet: string | null) => {
+    const env = subnet === null ? [] : ['-e', `NEODB_NET_APP_SUBNET=${subnet}`];
+    const body = `cat > /tmp/e.sh <<'NEODB_EOF'\n${script()}\nNEODB_EOF\nsh /tmp/e.sh -v; echo "code=$?"; cat /tmp/neodb-runtime/print/allow.conf 2>/dev/null || echo '(허용 조각 없음)'\n`;
+    const r = spawnSync('docker', ['run', '--rm', '-i', '--network', 'none', '--read-only', '--user', '101:101', '--tmpfs', '/tmp:mode=1777,noexec', ...env, '--entrypoint', 'sh', NGINX_IMAGE, '-s'],
+      { input: body, encoding: 'utf8', timeout: 90_000 });
+    if (r.error || r.status !== 0) throw new Error(`docker run 실패: ${r.error?.message ?? r.stderr}`);
+    return `${r.stdout}${r.stderr}`;
+  };
+  it.each([['10.231.10.0/24', 'allow 10.231.10.0/24;'], ['10.231.77.0/24', 'allow 10.231.77.0/24;'], ['변수 없음', '(허용 조각 없음)']])(
+    '[T-P6-701] NEODB_NET_APP_SUBNET %s → 허용 조각을 쓰고 nginx로 바뀐다', (subnet, want) => {
+      const out = runSubnet(subnet === '변수 없음' ? null : subnet);
+      expect(out).toMatch(/nginx version: nginx\/1\.30/);
+      expect(out).toMatch(/code=0/);
+      expect(out).toContain(want);
+    });
+  it.each([['설정 주입', '10.0.0.0/8; allow all'], ['접두 없음', '10.0.0.0'], ['범위 밖', '10.0.0.0/33'], ['옥텟 넘침', '10.0.256.0/24'], ['점 셋', '10.0.0/24'], ['끝 점', '10.0.0.0./24'], ['글자', 'all']])(
+    '[T-P6-701] 잘못된 NEODB_NET_APP_SUBNET(%s) → 조각을 쓰지 않고 nginx를 띄우지 않는다(종료 64)', (_t, subnet) => {
+      const out = runSubnet(subnet);
+      expect(out).toMatch(/code=64/);
+      expect(out).toMatch(/NEODB_NET_APP_SUBNET/);
+      expect(out).not.toMatch(/nginx version/);
+      expect(out).toContain('(허용 조각 없음)');
     });
 });

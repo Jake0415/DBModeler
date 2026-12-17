@@ -6,7 +6,7 @@ import { createHash, randomBytes } from 'node:crypto';
 import { chmodSync, chownSync, copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { basename, dirname, isAbsolute, join, relative, resolve, sep } from 'node:path';
-import { DB_SECRETS, OCI_LABELS, SCRAM_RE, TLS_SECRETS, TAG_RE, baseImages, checkComposePolicy, checkDockerfile, cleanSourceUrl, findSecretLeaks, imageTag, maskSecrets, randomPassword, scramKeys, scramVerifier, secretValue, toBytes } from './prod-lib.mjs';
+import { APP_SECRETS, DB_SECRETS, OCI_LABELS, SCRAM_RE, TLS_SECRETS, TAG_RE, baseImages, checkComposePolicy, checkDockerfile, cleanSourceUrl, findSecretLeaks, imageTag, maskSecrets, randomPassword, scramKeys, scramVerifier, secretValue, toBytes } from './prod-lib.mjs';
 import { APP_FETCH_JS, defaultBrowserProbe, defaultEdgeClient, defaultFreePorts, edgeEnv, makeTestCert, runEdgeChecks } from './prod-edge-lib.mjs';
 
 export const IMAGES = [
@@ -14,6 +14,9 @@ export const IMAGES = [
   { name: 'neodb/postgres', dockerfile: 'infra/docker/postgres.Dockerfile', user: '999:999' },
   // T-P1-19 사용자 입구(nginx + 화면 빌드)
   { name: 'neodb/web', dockerfile: 'infra/docker/web.Dockerfile', user: '101:101' },
+  // T-P6-701 공동 편집 · 뒤에서 도는 작업(공식 ERD 렌더러 Chromium · 한글 글꼴 포함)
+  { name: 'neodb/erd-collab', dockerfile: 'infra/docker/erd-collab.Dockerfile', user: '1000:1000' },
+  { name: 'neodb/job-worker', dockerfile: 'infra/docker/job-worker.Dockerfile', user: '1000:1000' },
 ];
 export const PLATFORM = 'linux/amd64';
 export const COMPOSE_FILE = 'infra/compose.prod.yml';
@@ -142,6 +145,20 @@ export function writeSecrets({ dir, root, owners = null, fsx = { chmodSync, chow
       try { verifier = scramVerifier(password); } catch (e) { throw new Error(`${names.plain}: ${e.message}`); }
       put(names.scram, verifier, owners?.postgres);
     }
+  }
+  // 앱 비밀 3개(T-P6-701 — collab RPC · 공식 ERD 렌더 서명 · 사전 행 서명). 모두 앱 컨테이너(UID 1000 — api · erd-collab · job-worker)가 읽는다.
+  // 있으면 그대로(값을 바꾸면 발급된 렌더 토큰 · 내려받은 편집용 파일의 행 서명이 무효가 된다 — 교체는 운영자가 파일을 바꾸고 다시 시작), 없으면 만든다
+  for (const name of Object.values(APP_SECRETS)) {
+    if (existsSync(join(abs, name))) {
+      // collab RPC는 줄마다 값 하나(교체 중 두 줄)라 한 줄 규칙을 적용하지 않는다 — 비어 있지만 않으면 된다
+      if (name === APP_SECRETS.collabRpc) { if (!readFileSync(join(abs, name), 'utf8').trim()) throw new Error(`${name}: 비어 있습니다 — 파일을 지우고 다시 실행하세요`); }
+      else {
+        const v = valueOf(name);
+        if (name === APP_SECRETS.erdRender && v.length < 32) throw new Error(`${name}: 32자 이상이어야 합니다(값은 표시하지 않습니다) — 파일을 지우고 다시 실행하세요`);
+      }
+      secure(name, owners?.api);
+      out.push({ file: name, action: '있음 — 그대로' });
+    } else put(name, randomPassword(), owners?.api);
   }
   return out;
 }
@@ -414,6 +431,9 @@ export function runComposeCheck({ exec, root, tag, projectPrefix = 'neodb-t18che
   const dc = (args, o = {}) => d([...composeArgs, ...args], o);
   const apiRef = `neodb/api:${tag}`;
   const pgRef = `neodb/postgres:${tag}`;
+  // T-P6-701 — 공동 편집 · 작업 이미지(같은 태그). 준비 · 누출 · 라벨 확인에 함께 넣는다
+  const collabRef = `neodb/erd-collab:${tag}`;
+  const workerRef = `neodb/job-worker:${tag}`;
   const webRef = `neodb/web:${tag}`;
   const names = { pg: `${project}-postgres`, migrate: `${project}-db-migrate`, api: [`${project}-api-1`, `${project}-api-2`], web: `${project}-web` };
   const nets = { app: `${project}-net-app`, data: `${project}-net-data` };
@@ -468,7 +488,7 @@ export function runComposeCheck({ exec, root, tag, projectPrefix = 'neodb-t18che
   try {
     // 준비: 이미지 · 남은 것 · 개발 DB 상태 · 비밀 파일
     step('⓪', '준비 — 이미지 있음 · 시험 프로젝트 잔여물 없음 · 임시 비밀 파일', (check) => {
-      for (const ref of [apiRef, pgRef, webRef]) check(`이미지 ${ref}`, d(['image', 'inspect', ref, '--format', '{{.Id}}']).code === 0, '없으면 node scripts/prod-images.mjs 먼저');
+      for (const ref of [apiRef, pgRef, webRef, collabRef, workerRef]) check(`이미지 ${ref}`, d(['image', 'inspect', ref, '--format', '{{.Id}}']).code === 0, '없으면 node scripts/prod-images.mjs 먼저');
       // 이름 충돌 — 있으면 남의 것이다. 띄우지도 내리지도 않는다(TP118-01)
       const clash = {
         컨테이너: d(['ps', '-a', '--filter', `name=^${project}-`, '--format', '{{.Names}}']),
@@ -490,7 +510,9 @@ export function runComposeCheck({ exec, root, tag, projectPrefix = 'neodb-t18che
       writeFileSync(join(secretsDir, DB_SECRETS.owner.plain), `${tricky}${randomPassword()}\n`, { mode: 0o400 });
       const made = writeSecrets({ dir: secretsDir, root });
       for (const s of Object.values(DB_SECRETS)) for (const f of Object.values(s)) secrets[f] = secretValue(readFileSync(join(secretsDir, f)));
-      check('비밀 파일 9개(평문 5 · SCRAM 검증값 4) — 저장소 밖 임시 폴더', made.length === 9 && Object.keys(secrets).length === 9, `${made.length}개`);
+      // T-P6-701 앱 비밀 3개(collab RPC · 렌더 서명 · 행 서명)도 누출 검사 · 가림 대상(collab RPC는 줄마다 값 하나)
+      for (const f of Object.values(APP_SECRETS)) readFileSync(join(secretsDir, f), 'utf8').split('\n').map((l) => l.trim()).filter(Boolean).forEach((v, i) => { secrets[i ? `${f}#${i}` : f] = v; });
+      check('비밀 파일 12개(평문 5 · SCRAM 검증값 4 · 앱 비밀 3) — 저장소 밖 임시 폴더', made.length === 12 && Object.keys(secrets).length === 12, `${made.length}개`);
       // T-P1-19 — neodb-web의 시험용 자체 서명 인증서 · 키(같은 임시 폴더 — 커밋하지 않고 끝나면 지운다). 키는 누출 검사 · 가림 대상에 넣는다
       cert = certMaker({ exec, dir: secretsDir, cwd: root });
       secrets[TLS_SECRETS.key] = cert.key;
@@ -688,7 +710,7 @@ export function runComposeCheck({ exec, root, tag, projectPrefix = 'neodb-t18che
         const lg = d(['logs', n]); texts[`logs ${n}`] = lg.stdout + lg.stderr;
         if (n !== names.migrate) texts[`exec env ${n}`] = d(['exec', n, 'env']).stdout;
       }
-      for (const ref of [apiRef, pgRef, webRef]) { texts[`history ${ref}`] = d(['history', '--no-trunc', ref]).stdout; texts[`image inspect ${ref}`] = d(['image', 'inspect', ref]).stdout; }
+      for (const ref of [apiRef, pgRef, webRef, collabRef, workerRef]) { texts[`history ${ref}`] = d(['history', '--no-trunc', ref]).stdout; texts[`image inspect ${ref}`] = d(['image', 'inspect', ref]).stdout; }
       texts['compose config'] = dc(['config']).stdout;
       const leaked = Object.entries(texts).map(([k, v]) => [k, findSecretLeaks(v, secrets)]).filter(([, l]) => l.length);
       check(`${Object.keys(texts).length}곳(inspect · 로그 · exec env · history · 이미지 inspect · config)에 비밀값 9개 없음`, leaked.length === 0 && Object.values(texts).every((v) => v.length > 0), leaked.map(([k, l]) => `${k}: ${l.join(',')}`).join(' / '));
@@ -784,7 +806,7 @@ export function runComposeCheck({ exec, root, tag, projectPrefix = 'neodb-t18che
       check('web 이미지: 화면 index.html 있음 · 소스 맵 0 · 진입 스크립트 · 기본 사이트 없음 · node 없음', wr.code === 0 && wp.index === 'ok' && wp.maps === '0' && wp.entry === '0' && wp.confd === '0' && wp.node === '0', wr.stdout.trim().replace(/[\r\n]+/g, ' '));
       check('web 이미지: nginx 1.30.x · 실행 UID 101 · 설정 · 화면 root 소유', /nginx\/1\.30\./.test(wr.stdout) && wp.uid === '101' && wp.owner === '0', `uid=${wp.uid} owner=${wp.owner} ${/nginx\/[\d.]+/.exec(wr.stdout)?.[0]}`);
       info.images = {};
-      for (const ref of [apiRef, pgRef, webRef]) {
+      for (const ref of [apiRef, pgRef, webRef, collabRef, workerRef]) {
         const im = inspectImage(exec, root, ref);
         const lv = checkImageLabels(im?.labels, tag);
         check(`${ref}: OCI 라벨 7개 · version = 태그 · ${PLATFORM}`, im && lv.length === 0 && im.platform === PLATFORM, lv.join(' / '));

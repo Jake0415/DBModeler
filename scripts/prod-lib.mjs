@@ -25,6 +25,14 @@ export const DB_SECRETS = {
 export const TLS_SECRETS = { cert: 'neodb-tls-cert', key: 'neodb-tls-key' };
 
 /**
+ * 앱 비밀 파일(T-P6-701 — 03 §8 ‘collab RPC 비밀 · 세션 서명 키는 파일로’). 모두 앱 컨테이너 UID 1000이 읽는다(api · erd-collab · job-worker).
+ *   collabRpc  — api → erd-collab 내부 RPC 공유 비밀(@neodb/domain collab-rpc — 줄마다 값 하나, 교체 중에는 두 줄 · 첫 줄 새 값). 앱이 COLLAB_RPC_SECRET_FILE로 직접 읽는다
+ *   erdRender  — 공식 ERD 인쇄 일회 토큰 서명(ERD_RENDER_SECRET, 32자 이상 — api · job-worker 같은 값). 진입 스크립트가 파일에서 이 프로세스에만 넣는다
+ *   dictRowSig — 사전 엑셀 행 서명 키(DICT_ROW_SIG_KEY — api · job-worker 같은 값, F-991). 진입 스크립트가 같은 방식으로 넣는다
+ */
+export const APP_SECRETS = { collabRpc: 'neodb-secret-collab-rpc', erdRender: 'neodb-secret-erd-render', dictRowSig: 'neodb-secret-dict-row-sig' };
+
+/**
  * 운영 compose 정책 표 — 03 §5.1(네트워크 소속) · §5.2(자원 · 재시작 · 상태 확인) · 03:159 ~ 161(비루트 · 읽기 전용 · 권한 제거 · 로그).
  * 이름의 `<project>`는 compose 프로젝트 이름(운영 = neodb)으로 바꿔 읽는다.
  */
@@ -52,10 +60,32 @@ export const PROD_POLICY = {
     api: {
       image: 'neodb/api', containerName: null, networks: ['neodb-net-app', 'neodb-net-data'], user: '1000:1000',
       cpus: 1, memory: 1 * GIB, restart: 'always', health: '/readyz', replicas: 2,
-      secrets: ['neodb-secret-db-app'], volumes: { 'neodb-files': '/data/files' }, tmpfs: ['/tmp'],
+      // T-P6-701: collab RPC(api → erd-collab) · 공식 ERD 렌더 서명 · 사전 행 서명 — worker와 같은 값
+      secrets: ['neodb-secret-db-app', APP_SECRETS.collabRpc, APP_SECRETS.erdRender, APP_SECRETS.dictRowSig], volumes: { 'neodb-files': '/data/files' }, tmpfs: ['/tmp'],
       dependsOn: { postgres: 'service_healthy', 'db-migrate': 'service_completed_successfully' },
       // 출처 IP는 neodb-web이 넣은 X-Forwarded-For만(03 §17.4) — NEODB_TRUST_PROXY = web의 net-app 고정 주소 하나
       trustProxyFrom: { service: 'web', network: 'neodb-net-app' },
+    },
+    // T-P6-701 ERD 실시간 공동 편집(03 §5.0 4번 · §5.2) — nginx /collab → erd-collab:4320, api → 내부 RPC 4321(컨테이너 네트워크만)
+    'erd-collab': {
+      image: 'neodb/erd-collab', containerName: '<project>-erd-collab', networks: ['neodb-net-app', 'neodb-net-data'], user: '1000:1000',
+      cpus: 1, memory: 2 * GIB, restart: 'always', health: '/healthz', replicas: 1,
+      secrets: ['neodb-secret-db-app', APP_SECRETS.collabRpc], volumes: {}, tmpfs: ['/tmp'],
+      dependsOn: { postgres: 'service_healthy', 'db-migrate': 'service_completed_successfully' },
+    },
+    // T-P6-701 job-worker 큐 설치(pg-boss 스키마 · 큐 · 앱 계정 GRANT) — 배포 때 한 번, db-migrate 뒤. 소유 계정(neodb_owner)을 쓰는 두 번째 일회성
+    'worker-install': {
+      image: 'neodb/job-worker', containerName: '<project>-worker-install', networks: ['neodb-net-data'], user: '1000:1000',
+      cpusMax: 1, memoryMax: 1 * GIB, restart: 'no', health: null, replicas: 1,
+      secrets: ['neodb-secret-db-owner'], volumes: {}, tmpfs: ['/tmp'],
+      dependsOn: { postgres: 'service_healthy', 'db-migrate': 'service_completed_successfully' },
+    },
+    // T-P6-701 뒤에서 도는 작업(03 §5.0 5번 · §5.2) — 엑셀 · DDL · 산출물 · 공식 ERD 렌더(Chromium · 한글 글꼴) · 메일 · 만료 처리
+    'job-worker': {
+      image: 'neodb/job-worker', containerName: '<project>-job-worker', networks: ['neodb-net-app', 'neodb-net-data'], user: '1000:1000',
+      cpus: 2, memory: 4 * GIB, restart: 'always', health: '/readyz', replicas: 1,
+      secrets: ['neodb-secret-db-app', APP_SECRETS.erdRender, APP_SECRETS.dictRowSig], volumes: { 'neodb-files': '/data/files' }, tmpfs: ['/tmp'],
+      dependsOn: { postgres: 'service_healthy', 'worker-install': 'service_completed_successfully' },
     },
     // T-P1-19 사용자 입구(nginx). 호스트에 게시하는 유일한 서비스 — 컨테이너 8443(HTTPS) · 8080(80 → 443 이동)만
     web: {
@@ -692,6 +722,38 @@ export function checkNginxConf(files) {
     if (onlyRedirect && !(target.startsWith('https://$host$neodb_https_port_suffix') && hasDefault && hasInclude)) {
       bad('80 → 443', `이동 주소(${target})에 HTTPS 게시 포트(set $neodb_https_port_suffix "" + include /tmp/neodb-runtime/*.conf — 진입 스크립트 조각)가 없습니다 — NEODB_HTTPS_PORT가 443이 아니면 엉뚱한 포트로 보냅니다`);
     }
+  }
+
+  // 공식 ERD 인쇄 전용 입구(T-P6-701 · F-1038) — 8082 평문(호스트에 게시하지 않음 · net-app 안 job-worker Chromium만).
+  // 출처 허용 조각(진입 스크립트가 만드는 /tmp/neodb-runtime/print/*.conf) + deny all · 화면 파일 · 렌더 입력 GET 하나만 api로 · 보안 헤더 · 로그 형식 그대로(rt를 남기지 않음 — F-1054)
+  const print = servers.find((s) => listens(s).some((a) => /(^|:)8082$/.test(a[0])));
+  if (!print) bad('인쇄 입구', '8082를 듣는 server가 없습니다(job-worker Chromium의 공식 ERD 인쇄 — F-1038)');
+  else {
+    const pc = print.children;
+    const w = '인쇄 입구';
+    if (listens(print).some((a) => a.join(' ') !== '8082')) bad(w,`listen이 8082 평문(컨테이너 안)이 아닙니다(지금 ${listens(print).map((a) => a.join(' ')).join(', ')})`);
+    const access = pc.filter((d) => d.name === 'allow' || d.name === 'deny');
+    if (!access.length || access.at(-1).name !== 'deny' || access.at(-1).args[0] !== 'all') bad(w, '마지막 접근 규칙이 deny all이 아닙니다 — net-app 서브넷 밖은 모두 거부');
+    if (access.some((d) => d.name === 'allow' && d.args[0] === 'all')) bad(w, 'allow all이 있습니다 — 출처를 net-app 서브넷으로만 엽니다');
+    if (!/include\s+\/tmp\/neodb-runtime\/print\/\*\.conf\s*;/.test(String(files?.[NGINX_MAIN] ?? ''))) bad(w, 'include /tmp/neodb-runtime/print/*.conf(진입 스크립트가 NEODB_NET_APP_SUBNET으로 만드는 allow 조각)가 없습니다');
+    if (find(pc, 'access_log').some((d) => d.args[0] !== 'off' && d.args[1] !== 'neodb_json') || find(pc, 'log_format').length) bad(w, '접근 로그 형식을 바꿉니다 — http의 neodb_json(질의 없음)만 써야 rt가 남지 않습니다(F-1054)');
+    const hdr = Object.fromEntries(find(pc, 'add_header').map((d) => [d.args[0].toLowerCase(), d.args.includes('always')]));
+    for (const key of ALL_SECURITY_HEADERS) if (!hdr[key.toLowerCase()]) bad(w, `보안 헤더 ${key}(always)가 없습니다`);
+    const plocs = find(pc, 'location');
+    for (const l of plocs) {
+      const m = l.args.join(' ');
+      if (find(l.children, 'add_header').length) bad(w, `위치 ${m}이 add_header를 씁니다 — server의 보안 헤더가 물려지지 않습니다`);
+      if (!find(l.children, 'proxy_pass').length) continue;
+      if (m !== '~ ^/api/v1/exports/[^/]+/render-input$') bad(w, `위치 ${m}이 api로 보냅니다 — 렌더 입력(GET /api/v1/exports/<id>/render-input) 하나만 엽니다`);
+      const le = one(l.children, 'limit_except');
+      if (!le || le.args.join(' ') !== 'GET' || !find(le.children, 'deny').some((d) => d.args[0] === 'all')) bad(w, `위치 ${m}에 limit_except GET { deny all; }이 없습니다`);
+      const ph = Object.fromEntries(find(l.children, 'proxy_set_header').map((d) => [d.args[0].toLowerCase(), d.args[1]]));
+      if (ph['x-forwarded-for'] !== '$remote_addr' || ph['x-request-id'] !== '$request_id') bad(w, `위치 ${m}이 X-Forwarded-For · X-Request-Id를 덮어쓰지 않습니다`);
+    }
+    const printSpa = plocs.find((l) => /\/print\/erd\/$/.test(l.args.at(-1)));
+    if (!printSpa || !(argsOf(printSpa.children, 'try_files') ?? []).includes('/index.html')) bad(w, '/print/erd/ 위치가 화면(index.html)을 내주지 않습니다');
+    const rest = plocs.find((l) => l.args.join(' ') === '/');
+    if (!rest || argsOf(rest.children, 'return')?.[0] !== '404') bad(w, '나머지 경로(location /)가 404가 아닙니다 — 인쇄 화면 · 렌더 입력 밖은 내주지 않습니다');
   }
 
   if (!tls) { bad('443', '8443 ssl을 듣는 server가 없습니다'); return out; }

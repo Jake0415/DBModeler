@@ -50,7 +50,7 @@ function fakeSave(file: string, ref: string) {
 }
 
 /** 가짜 실행기 — present에 있는 이미지만 있다. calls에 부른 명령을 남긴다 */
-function fakeExec({ present = ['neodb/web', 'neodb/api', 'neodb/postgres'], ids = {} as Record<string, string>, dirty = '', saveFails = '' } = {}) {
+function fakeExec({ present = ['neodb/web', 'neodb/api', 'neodb/postgres', 'neodb/erd-collab', 'neodb/job-worker'], ids = {} as Record<string, string>, dirty = '', saveFails = '' } = {}) {
   const calls: string[][] = [];
   const exec = (cmd: string, args: string[]): R => {
     calls.push([cmd, ...args]);
@@ -113,7 +113,8 @@ describe('[T-P1-15a] 묶음 만들기 — 내용 · 해시 · 누락 이미지 �
     const dest = fresh('x');
     untar(r.file, dest);
     const m = JSON.parse(readFileSync(join(dest, TOP, 'release-manifest.json'), 'utf8'));
-    expect(m.images.map((i: any) => i.ref)).toEqual(['web', 'api', 'postgres'].map((n) => `neodb/${n}:${TAG}`));
+    expect(m.images.map((i: any) => i.ref)).toEqual(['web', 'api', 'postgres', 'erd-collab', 'job-worker'].map((n) => `neodb/${n}:${TAG}`));
+    for (const f of [`images/neodb-erd-collab_${TAG}.tar`, `images/neodb-job-worker_${TAG}.tar`]) expect(rel).toContain(f);
     for (const i of m.images) expect(i.configDigest).toBe(`sha256:${sha256(`cfg:${i.ref}`)}`);
     const digests = readFileSync(join(dest, TOP, 'images/DIGESTS'), 'utf8').split('\n').filter((l) => l && !l.startsWith('#'));
     expect(digests).toEqual(m.images.map((i: any) => `${i.ref} ${i.configDigest} ${i.manifestDigest} ${i.file} ${i.platform}`));
@@ -135,19 +136,29 @@ describe('[T-P1-15a] 묶음 만들기 — 내용 · 해시 · 누락 이미지 �
     expect(listed.sort()).toEqual(all.filter((p) => p !== 'SHA256SUMS').sort());
   });
 
-  it('[T-P1-15][I-08] 아직 없는 이미지(erd-collab · job-worker · backup)는 ‘없음 — … 뒤’로 적고 묶음은 만든다 · 렌더러는 ‘렌더러 작업 뒤’', () => {
+  it('[T-P1-15][I-08][T-P6-701] 아직 없는 이미지(backup)는 ‘없음 — … 뒤’로 적고 묶음은 만든다 · erd-collab · job-worker는 필수(F-528) · 렌더러는 job-worker 안 ‘포함’(F-1024)', () => {
     const { r } = make();
     expect(r.ok).toBe(true);
     const missing = r.manifest.missingImages;
-    expect(missing.map((x: any) => x.name)).toEqual(['neodb/erd-collab', 'neodb/job-worker', 'neodb/backup']);
+    expect(missing.map((x: any) => x.name)).toEqual(['neodb/backup']);
     for (const x of missing) expect(x.status).toMatch(/^없음 — .+ 뒤$/);
-    expect(r.manifest.renderer.status).toBe('렌더러 작업 뒤');
+    expect(r.manifest.renderer).toMatchObject({ status: '포함', image: 'neodb/job-worker' });
+    expect(r.manifest.renderer.note).toMatch(/chromium[\s\S]*fonts-noto-cjk/);
     const dest = fresh('x');
     untar(r.file, dest);
     const doc = readFileSync(join(dest, TOP, 'docs/RELEASE.md'), 'utf8');
-    expect(doc).toContain('| `neodb/job-worker` | 없음 — job-worker 작업(T-P2-200) 뒤 |');
-    expect(doc).toContain('렌더러(Chromium · 한글 글꼴): 렌더러 작업 뒤');
-    expect(BUNDLE_IMAGES.filter((i: any) => i.required).map((i: any) => i.name)).toEqual(['neodb/web', 'neodb/api', 'neodb/postgres']);
+    expect(doc).toContain('렌더러(Chromium · 한글 글꼴): 포함');
+    expect(BUNDLE_IMAGES.filter((i: any) => i.required).map((i: any) => i.name)).toEqual(['neodb/web', 'neodb/api', 'neodb/postgres', 'neodb/erd-collab', 'neodb/job-worker']);
+    // compose가 쓰는 이미지 = 필수 이미지(빠지면 설치 때 이미지를 찾지 못한다)
+    const used = [...new Set([...readFileSync(join(ROOT, 'infra/compose.prod.yml'), 'utf8').matchAll(/^\s+image: (neodb\/[a-z-]+):/gm)].map((x) => x[1]))].sort();
+    expect(used).toEqual(BUNDLE_IMAGES.filter((i: any) => i.required).map((i: any) => i.name).sort());
+  });
+
+  it('[T-P6-701][F-528] job-worker가 없으면 묶음 실패(필수)', () => {
+    const a = make({ present: ['neodb/web', 'neodb/api', 'neodb/postgres', 'neodb/erd-collab'] });
+    expect(a.r.ok).toBe(false);
+    expect(a.r.problems.join('\n')).toContain(`neodb/job-worker:${TAG}: 이미지가 없습니다`);
+    expect(readdirSync(a.outDir)).toEqual([]);
   });
 
   it('[T-P1-15][I-08] 필수 이미지가 없거나 save가 실패하거나 목록(images.json)의 이미지 ID와 다르면 실패하고 묶음 · 만들던 폴더를 남기지 않는다', () => {

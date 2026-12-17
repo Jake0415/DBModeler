@@ -14,7 +14,7 @@ try {
   const made = writeSecrets({ dir: args.dir, root, owners: args.chown ? { api: 1000, postgres: 999 } : null });
   for (const m of made) console.log(`  ${m.file}: ${m.action}`);
   console.log(`비밀 파일 ${made.length}개 — 값은 표시하지 않습니다. 운영 서버에서는 읽는 컨테이너 UID 소유 · 0400으로 둡니다(03 §17.3):`);
-  console.log('  chown 1000:1000 neodb-secret-db-app neodb-secret-db-owner && chown 999:999 neodb-secret-db-super neodb-secret-db-*-scram && chmod 0400 neodb-secret-db-*');
+  console.log('  chown 1000:1000 neodb-secret-db-app neodb-secret-db-owner neodb-secret-collab-rpc neodb-secret-erd-render neodb-secret-dict-row-sig && chown 999:999 neodb-secret-db-super neodb-secret-db-*-scram && chmod 0400 neodb-secret-*');
 } catch (e) {
   console.error(`prod-secrets: ${e.message}`);
   process.exit(1);

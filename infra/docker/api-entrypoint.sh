@@ -2,6 +2,8 @@
 # neodb/api 진입 스크립트 — 비밀 파일(/run/secrets)을 읽어 DB 주소를 이 프로세스에만 넣고 exec 한다(T-P1-18, 인프라 03 §5.1 · §8 · §17.3).
 #   NEODB_DB_ROLE=app   → /run/secrets/neodb-secret-db-app   → DATABASE_URL        (neodb_app  — api)
 #   NEODB_DB_ROLE=owner → /run/secrets/neodb-secret-db-owner → DATABASE_OWNER_URL  (neodb_owner — db-migrate)
+#   NEODB_DB_ROLE=worker-install → 소유 계정 주소 + 앱 계정 이름만 든 DATABASE_URL(비밀번호 없음 — job-worker 큐 설치, T-P6-701)
+# 같은 스크립트를 neodb/erd-collab · neodb/job-worker 이미지도 쓴다(T-P6-701). 앱 비밀 파일(렌더 서명 · 행 서명 · collab RPC)은 아래 끝 부분.
 # 비밀번호는 compose environment · .env · 이미지 레이어 어디에도 없다. 이 스크립트는 값을 출력하지 않는다(셸 추적 xtrace 금지 · 오류 문구는 경로만).
 # 비밀 파일 권한(매 기동): 소유자 = 이 컨테이너 UID · 모드 정확히 0400(TP118-05). NEODB_PERMS_CHECK=enforce(기본)면 다를 때 멈추고,
 #   warn이면 경고만 한다(Docker Desktop처럼 마운트가 호스트 권한을 싣지 못하는 시험 PC용 — 운영 compose 기본은 enforce). 다른 값은 거부.
@@ -52,26 +54,33 @@ role="${NEODB_DB_ROLE:-}"
 case "$role" in
 	app) secret=neodb-secret-db-app; db_user=neodb_app; var=DATABASE_URL ;;
 	owner) secret=neodb-secret-db-owner; db_user=neodb_owner; var=DATABASE_OWNER_URL ;;
-	*) fail "NEODB_DB_ROLE은 app(api) 또는 owner(db-migrate)여야 합니다" ;;
+	worker-install) secret=neodb-secret-db-owner; db_user=neodb_owner; var=DATABASE_OWNER_URL ;;
+	*) fail "NEODB_DB_ROLE은 app(api · erd-collab · job-worker) · owner(db-migrate) · worker-install(큐 설치)이어야 합니다" ;;
 esac
 [ "$#" -gt 0 ] || fail "실행할 명령이 없습니다"
 
-file="${NEODB_SECRETS_PATH:-/run/secrets}/$secret"
-[ -f "$file" ] || fail "비밀 파일이 없습니다: $file"
-[ -r "$file" ] || fail "비밀 파일을 읽을 수 없습니다(이 컨테이너 UID $(id -u) 소유 · 0400이어야 합니다): $file"
-
-# 권한 — 소유 UID = 이 컨테이너 UID · 모드 정확히 400
+secrets_dir="${NEODB_SECRETS_PATH:-/run/secrets}"
 me=$(id -u)
-st=$(stat -c '%a %u' "$file") || fail "비밀 파일 상태를 읽지 못했습니다: $file"
-f_mode=${st% *}
-f_uid=${st#* }
-if [ "$f_mode" != 400 ] || [ "$f_uid" != "$me" ]; then
-	msg="비밀 파일 권한이 맞지 않습니다(지금 모드 $f_mode · 소유 UID $f_uid — 이 컨테이너 UID $me 소유 · 모드 0400이어야 합니다): $file"
-	case "$perms" in
-		warn) echo "neodb-entrypoint: 경고 — $msg" >&2 ;;
-		*) fail "$msg" ;;
-	esac
-fi
+
+# 비밀 파일 하나의 있음 · 읽기 · 권한 — 소유 UID = 이 컨테이너 UID · 모드 정확히 400
+check_file() {
+	_f=$1
+	[ -f "$_f" ] || fail "비밀 파일이 없습니다: $_f"
+	[ -r "$_f" ] || fail "비밀 파일을 읽을 수 없습니다(이 컨테이너 UID $me 소유 · 0400이어야 합니다): $_f"
+	_st=$(stat -c '%a %u' "$_f") || fail "비밀 파일 상태를 읽지 못했습니다: $_f"
+	_mode=${_st% *}
+	_uid=${_st#* }
+	if [ "$_mode" != 400 ] || [ "$_uid" != "$me" ]; then
+		_msg="비밀 파일 권한이 맞지 않습니다(지금 모드 $_mode · 소유 UID $_uid — 이 컨테이너 UID $me 소유 · 모드 0400이어야 합니다): $_f"
+		case "$perms" in
+			warn) echo "neodb-entrypoint: 경고 — $_msg" >&2 ;;
+			*) fail "$_msg" ;;
+		esac
+	fi
+}
+
+file="$secrets_dir/$secret"
+check_file "$file"
 
 # 값 — 바이트를 하나씩 보며 규칙을 적용하고, 통과한 바이트를 모두 %XX로 바꿔 주소에 넣는다(어떤 글자가 와도 주소가 깨지지 않는다)
 secret_pct "$file"
@@ -94,5 +103,39 @@ case "$var" in
 	DATABASE_OWNER_URL) export DATABASE_OWNER_URL="$url" ;;
 esac
 url=
+# 큐 설치(worker-install)는 소유 계정으로 붙고, 권한을 줄 앱 계정 이름만 DATABASE_URL에서 읽는다 — 비밀번호 없는 주소(앱 계정 비밀은 붙이지 않는다)
+if [ "$role" = worker-install ]; then
+	export DATABASE_URL="postgres://neodb_app@${db_host}:${db_port}/${db_name}"
+fi
+
+# 앱 비밀(T-P6-701 · 03 §8) — compose가 서비스마다 필요한 것만 붙인다. 붙어 있으면 권한 · 값을 보고 이 프로세스에만 넣는다
+#   neodb-secret-erd-render   → ERD_RENDER_SECRET(공식 ERD 인쇄 일회 토큰 서명, 32자 이상 — api · job-worker 같은 값)
+#   neodb-secret-dict-row-sig → DICT_ROW_SIG_KEY(사전 엑셀 행 서명 — api · job-worker 같은 값, F-991)
+#   neodb-secret-collab-rpc   → 앱이 COLLAB_RPC_SECRET_FILE로 직접 읽는다(줄마다 값 하나 — 교체 중 두 줄). 여기서는 권한 · 빈 파일만 본다
+unset ERD_RENDER_SECRET DICT_ROW_SIG_KEY
+f="$secrets_dir/neodb-secret-erd-render"
+if [ -e "$f" ]; then
+	check_file "$f"
+	secret_pct "$f"
+	[ "${#pct}" -ge 96 ] || fail "공식 ERD 렌더 서명 비밀이 32자보다 짧습니다: $f"
+	pct=
+	v=$(cat "$f") || fail "비밀 파일을 읽지 못했습니다: $f"
+	export ERD_RENDER_SECRET="$v"
+	v=
+fi
+f="$secrets_dir/neodb-secret-dict-row-sig"
+if [ -e "$f" ]; then
+	check_file "$f"
+	secret_pct "$f"
+	pct=
+	v=$(cat "$f") || fail "비밀 파일을 읽지 못했습니다: $f"
+	export DICT_ROW_SIG_KEY="$v"
+	v=
+fi
+f="$secrets_dir/neodb-secret-collab-rpc"
+if [ -e "$f" ]; then
+	check_file "$f"
+	[ -s "$f" ] || fail "비밀 파일이 비어 있습니다: $f"
+fi
 
 exec "$@"

@@ -21,8 +21,11 @@ COPY packages/domain/package.json packages/domain/
 COPY packages/rules/package.json packages/rules/
 COPY packages/db/package.json packages/db/
 COPY packages/api-client/package.json packages/api-client/
+COPY packages/model-doc/package.json packages/model-doc/
 COPY apps/api/package.json apps/api/
 COPY apps/web/package.json apps/web/
+COPY apps/collab/package.json apps/collab/
+COPY apps/worker/package.json apps/worker/
 
 # 빌드 단계 — 잠금 그대로 설치(개발 도구 포함) 뒤 api와 api가 쓰는 패키지만 tsc -b.
 # 설치 스크립트는 돌리지 않는다(--ignore-scripts — 쓰는 네이티브 모듈 @node-rs/argon2는 미리 빌드된 선택 의존으로 온다).
@@ -32,11 +35,13 @@ COPY tsconfig.base.json ./
 COPY packages/domain/ packages/domain/
 COPY packages/rules/ packages/rules/
 COPY packages/db/ packages/db/
+# 공동 편집 문서 모델(F-1196 — api가 @neodb/model-doc을 쓴다. 빠지면 깨끗한 빌드에서 실패)
+COPY packages/model-doc/ packages/model-doc/
 COPY apps/api/ apps/api/
 # web · api-client는 api 실행에 쓰이지 않아 빌드하지 않는다(루트 build 스크립트와 다른 점).
 # 실행 이미지에 넣지 않을 것을 여기서 지운다: 형식 선언 · 소스 맵 · 시험 계정 시드(seed-test) · 개발 DB 역할 스크립트(roles — docker · infra SQL이 필요).
-RUN npx tsc -b packages/domain packages/rules packages/db apps/api \
- && find apps/api/dist packages/domain/dist packages/rules/dist packages/db/dist -type f \( -name '*.d.ts' -o -name '*.map' \) -delete \
+RUN npx tsc -b packages/domain packages/rules packages/db packages/model-doc apps/api \
+ && find apps/api/dist packages/domain/dist packages/rules/dist packages/db/dist packages/model-doc/dist -type f \( -name '*.d.ts' -o -name '*.map' \) -delete \
  && rm -f packages/db/dist/scripts/seed-test.js packages/db/dist/scripts/roles.js \
  && test -f apps/api/dist/main.js && test -f packages/db/dist/scripts/migrate.js
 
@@ -46,10 +51,10 @@ RUN npx tsc -b packages/domain packages/rules packages/db apps/api \
 FROM manifests AS deps
 # typescript는 @nestjs/swagger의 선택적 peer(컴파일러 플러그인용)라 잠금에 있으면 --omit=dev에도 딸려 온다 — 실행에 쓰이지 않아 지운다.
 RUN npm ci --omit=dev --ignore-scripts --workspace=@neodb/api \
- && rm -rf apps/web packages/api-client package-lock.json \
+ && rm -rf apps/web apps/collab apps/worker packages/api-client package-lock.json \
            node_modules/typescript node_modules/.bin/tsc node_modules/.bin/tsserver node_modules/.package-lock.json \
  && for l in node_modules/@neodb/*; do [ -e "$l" ] || rm -f "$l"; done \
- && test -d node_modules/@neodb/db/ && test -d node_modules/@neodb/domain/ && test -d node_modules/@neodb/rules/ \
+ && test -d node_modules/@neodb/db/ && test -d node_modules/@neodb/domain/ && test -d node_modules/@neodb/rules/ && test -d node_modules/@neodb/model-doc/ \
  && test ! -e node_modules/typescript && test ! -e node_modules/vitest && test ! -e node_modules/drizzle-kit \
  && test ! -e node_modules/react && test ! -e node_modules/vite && test ! -e node_modules/esbuild
 
@@ -74,6 +79,7 @@ COPY --from=deps /app/ /app/
 COPY --from=build /app/packages/domain/dist/ /app/packages/domain/dist/
 COPY --from=build /app/packages/rules/dist/ /app/packages/rules/dist/
 COPY --from=build /app/packages/db/dist/ /app/packages/db/dist/
+COPY --from=build /app/packages/model-doc/dist/ /app/packages/model-doc/dist/
 COPY --from=build /app/apps/api/dist/ /app/apps/api/dist/
 # db-migrate가 읽는 마이그레이션 SQL · 기록(packages/db/dist/scripts/migrate.js → ../../migrations)
 COPY packages/db/migrations/ /app/packages/db/migrations/

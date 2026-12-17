@@ -20,17 +20,22 @@ COPY packages/domain/package.json packages/domain/
 COPY packages/rules/package.json packages/rules/
 COPY packages/db/package.json packages/db/
 COPY packages/api-client/package.json packages/api-client/
+COPY packages/model-doc/package.json packages/model-doc/
 COPY apps/api/package.json apps/api/
 COPY apps/web/package.json apps/web/
+COPY apps/collab/package.json apps/collab/
+COPY apps/worker/package.json apps/worker/
 RUN npm ci --ignore-scripts
 COPY tsconfig.base.json ./
 COPY packages/domain/ packages/domain/
 COPY packages/rules/ packages/rules/
 COPY packages/api-client/ packages/api-client/
+# 공동 편집 문서 모델(F-1196 — 화면이 @neodb/model-doc을 쓴다. 빠지면 깨끗한 빌드에서 실패)
+COPY packages/model-doc/ packages/model-doc/
 COPY apps/web/ apps/web/
 # 화면이 쓰는 공용 패키지(dist) → Vite 번들. 형식 검사(tsc --noEmit)는 CI(npm run build)가 한다 — 이미지에는 번들만.
 # 소스 맵은 넣지 않는다(소스를 내보내지 않는다). 인라인 스크립트가 없어야 CSP(script-src 'self')가 해시 없이 맞는다 — 있으면 빌드 실패.
-RUN npx tsc -b packages/domain packages/rules packages/api-client \
+RUN npx tsc -b packages/domain packages/rules packages/api-client packages/model-doc \
  && cd apps/web && npx vite build \
  && find dist -name '*.map' -delete \
  && test -f dist/index.html \
