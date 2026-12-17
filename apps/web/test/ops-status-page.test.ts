@@ -76,7 +76,7 @@ const alert = (o: Partial<OpsAlert> = {}): OpsAlert => ({
 });
 
 type Reply = { status: number; body?: unknown };
-function server(me: Me, o: { status?: () => Reply; ack?: (id: string) => Reply } = {}) {
+function server(me: Me, o: { status?: () => Reply | Promise<Reply>; ack?: (id: string) => Reply } = {}) {
   const auth = fakeAuth(me);
   const gets: string[] = [];
   const acks: Array<{ id: string; method: string; ifMatch: string | null }> = [];
@@ -155,6 +155,20 @@ describe('권한 · 머리', () => {
     renderApp('/ops-status', s.responder);
     await waitFor(() => expect(txt('#os-banner')).toBe(`${OPS_TEXT.banner.error.title} ${OPS_TEXT.banner.error.sub}`));
     expect($('#os-sum .card')).toBeNull();
+  });
+
+  it('[TP6401-01] 정상 응답 뒤 [새로 고침]이 500이면 — 남은 값보다 읽기 실패가 먼저(초록 배너 · 옛 카드 없음, 토스트 없음)', async () => {
+    let n = 0;
+    await open(meOf('tadm'), { status: () => (n++ ? { status: 500, body: { code: 'SERVER_INTERNAL', message: 'x' } } : { status: 200, body: status() }) });
+    const okTitle = OPS_TEXT.banner.ok('').title;
+    expect(txt('#os-banner')).toContain(okTitle);
+    fireEvent.click(screen.getByRole('button', { name: '새로 고침' }));
+    await waitFor(() => expect(txt('#os-banner')).toBe(`${OPS_TEXT.banner.error.title} ${OPS_TEXT.banner.error.sub}`));
+    expect($('#os-banner .banner')?.className ?? '').not.toContain('success');
+    expect(txt('#os-banner')).not.toContain(okTitle);
+    expect($('#os-sum .card')).toBeNull();
+    expect(screen.queryByText(OPS_TEXT.refreshed)).toBeNull();
+    expect(n).toBe(2);
   });
 
   it('상태 요청이 403이면 403 화면으로(서버 판정 — 권한이 그 사이 바뀜)', async () => {
@@ -312,6 +326,39 @@ describe('열린 알림 · [확인]', () => {
     expect(s.gets.length).toBeGreaterThanOrEqual(2);
     expect(screen.queryByText(OPS_TEXT.ackDone)).toBeNull();
   });
+
+  it('[TP6401-03][BH-ops-status-019] 조회 진행 중 [확인] — 확인 성공 뒤 늦게 온 옛 rev 응답이 ‘확인함’을 [확인] 버튼으로 되돌리지 않는다', async () => {
+    let n = 0;
+    let release: (r: Reply) => void = () => undefined;
+    const s = await open(meOf('tadm'), {
+      status: () => (n++ ? new Promise<Reply>((res) => (release = res)) : { status: 200, body: status({ alerts: [alert()] }) }),
+    });
+    // 조회 시작(응답 지연) — 그 사이 확인 제출
+    fireEvent.click(screen.getByRole('button', { name: '새로 고침' }));
+    await waitFor(() => expect(s.gets).toHaveLength(2));
+    fireEvent.click(within($('#os-alerts')!).getByRole('button', { name: '확인' }));
+    fireEvent.click(within(await screen.findByRole('dialog', { name: '알림 확인' })).getByRole('button', { name: '확인' }));
+    expect(await screen.findByText(OPS_TEXT.ackDone)).toBeTruthy();
+    await waitFor(() => expect(cellRows('#os-alerts')[0]![6]).toBe('시험 Admin · 15:02 확인함'));
+    // 확인 전에 읽은 옛 응답(rev 3 · 미확인)이 이제 도착
+    release({ status: 200, body: status({ alerts: [alert()] }) });
+    await waitFor(() => expect($('#os-refresh')!.hasAttribute('disabled')).toBe(false));
+    expect(cellRows('#os-alerts')[0]![6]).toBe('시험 Admin · 15:02 확인함');
+    expect(within($('#os-alerts')!).queryByRole('button', { name: '확인' })).toBeNull();
+    expect(s.acks).toHaveLength(1);
+  });
+
+  it('[TP6401-03] 서버가 더 새 rev를 주면 그 값을 따른다(해결 · 다른 사람 확인 등 — 내 확인 표시가 옛 값을 막지 않음)', async () => {
+    let n = 0;
+    await open(meOf('tadm'), {
+      status: () => ({ status: 200, body: status({ alerts: [n++ ? alert({ ack: { byId: 'x', byName: '다른 Admin', at: '2026-11-25T06:00:00Z' }, rev: 9 }) : alert()] }) }),
+    });
+    fireEvent.click(within($('#os-alerts')!).getByRole('button', { name: '확인' }));
+    fireEvent.click(within(await screen.findByRole('dialog', { name: '알림 확인' })).getByRole('button', { name: '확인' }));
+    await waitFor(() => expect(cellRows('#os-alerts')[0]![6]).toBe('시험 Admin · 15:02 확인함'));
+    fireEvent.click(screen.getByRole('button', { name: '새로 고침' }));
+    await waitFor(() => expect(cellRows('#os-alerts')[0]![6]).toBe('다른 Admin · 15:00 확인함'));
+  });
 });
 
 describe('카드', () => {
@@ -330,6 +377,25 @@ describe('카드', () => {
     expect(metaParts('#os-job-m')).toEqual(['읽기 실패', '마지막 확인 11-25 14:35']);
     expect($('#os-job-m .badge')!.className).toContain('b-danger');
     expect($('#os-job-m .badge')!.title).toBe('확인 결과를 읽지 못함');
+  });
+
+  it('[TP6401-02][BH-ops-status-022] 작업 대기열 · 정기 작업 — 두 항목의 마지막 확인 · 신선도를 각각 표시', async () => {
+    await open(meOf('tadm'), { status: () => ({ status: 200, body: status({ cards: cards({ jobs: { at: '2026-11-25T04:02:00Z', fresh: 'stale' } }) }) }) });
+    // 대기열(머리) — 최신
+    expect(metaParts('#os-job-m')).toEqual(['마지막 확인 11-25 14:35']);
+    expect($('#os-job-m .badge')).toBeNull();
+    // 정기 작업(표 위) — 오래됨 · 자기 시각
+    expect(txt('#os-jobs-h')).toContain('정기 작업');
+    expect(metaParts('#os-jobs-m')).toEqual(['오래됨', '마지막 확인 11-25 13:02']);
+    expect($('#os-jobs-m .badge')!.title).toBe('마지막 확인이 15분보다 오래됨 — 확인 작업이 멈췄을 수 있음');
+    cleanup();
+    await open(meOf('tadm'), { status: () => ({ status: 200, body: status({ cards: cards({ jobs: { at: T, fresh: 'error' } }) }) }) });
+    expect(metaParts('#os-job-m')).toEqual(['마지막 확인 11-25 14:35']);
+    expect(metaParts('#os-jobs-m')).toEqual(['읽기 실패', '마지막 확인 11-25 14:35']);
+    expect($('#os-jobs-m .badge')!.className).toContain('b-danger');
+    cleanup();
+    await open(meOf('tadm'), { status: () => ({ status: 200, body: status({ cards: cards({ jobs: { at: null, fresh: 'none' } }) }) }) });
+    expect(txt('#os-jobs-m')).toBe('측정 안 됨');
   });
 
   it('[BH-ops-status-023] 서비스 표 — 6칸 · 응답함/응답 없음/확인 안 됨 · 재시작 색(3번 초과 빨강 · 1~3 주황 · 0 흐림) · 머리 DB 연결 · 크기', async () => {

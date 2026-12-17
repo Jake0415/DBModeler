@@ -10,7 +10,7 @@
 import { useState } from 'react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { Navigate, useLocation, useNavigate } from 'react-router';
-import { ERRORS, OPS_TEXT, opsAtText, opsBytesText, opsCertText, opsClockText, opsDurationText, opsUsageText, opsVersionText, type ApiError, type OpsAlert, type OpsCard, type OpsLevel, type OpsStatus } from '@neodb/domain';
+import { ERRORS, OPS_CARD_NAME, OPS_TEXT,opsAtText, opsBytesText, opsCertText, opsClockText, opsDurationText, opsUsageText, opsVersionText, type ApiError, type OpsAlert, type OpsCard, type OpsLevel, type OpsStatus } from '@neodb/domain';
 import { opsBanner, opsTiles, type OpsTile } from '@neodb/rules';
 import { useApi, useMeData } from '../../context';
 import { domainText, rawCodeOf } from '../../session/authError';
@@ -359,6 +359,11 @@ function Body({ s, onAck }: { s: OpsStatus; onAck: (a: OpsAlert) => void }) {
             )}
           </div>
           <div id="os-jobs">
+            {/* TP6401-02 · BH-ops-status-022: 머리 meta는 대기열 기준 — 정기 작업은 따로 마지막 확인 · 신선도 */}
+            <div className="os-subhead" id="os-jobs-h">
+              <span className="lbl">{OPS_CARD_NAME.jobs}</span>
+              <Meta id="os-jobs-m" card={s.cards.jobs} />
+            </div>
             <table className="tbl">
               <thead>
                 <tr>
@@ -392,6 +397,22 @@ function failMsg(action: string, e: ApiError): string {
   return known ?? failureText(action, e);
 }
 
+/** 새 응답의 알림 중 화면(캐시)에 더 새 rev가 있는 것은 화면 것을 둔다 — 같거나 더 새 rev면 응답을 따른다 */
+function keepNewerAlerts(prev: OpsStatus | undefined, next: OpsStatus): OpsStatus {
+  if (!prev) return next;
+  const cur = new Map(prev.alerts.map((a) => [a.id, a]));
+  let kept = false;
+  const alerts = next.alerts.map((a) => {
+    const p = cur.get(a.id);
+    if (p && p.rev > a.rev) {
+      kept = true;
+      return p;
+    }
+    return a;
+  });
+  return kept ? { ...next, alerts } : next;
+}
+
 const FOOT = OPS_TEXT.footer.split('neodb.sh status');
 
 /** 확인 창 본문 — 목업처럼 알림 글(따옴표) 뒤 한 줄 띄우고 결과 · 영향(OPS_TEXT.ackBody 글자 그대로) */
@@ -421,7 +442,8 @@ export function OpsStatusPage() {
     queryFn: async ({ signal }) => {
       const r = await api.request<OpsStatus>('GET', '/api/v1/ops/status', { signal });
       if (!r.ok) throw new StatusError(r.status, r.error);
-      return r.data;
+      // TP6401-03 · BH-ops-status-019: 확인 POST보다 먼저 읽은 응답이 늦게 오면 옛 rev — 화면에 이미 있는 더 새 rev 알림을 지킨다
+      return keepNewerAlerts(qc.getQueryData<OpsStatus>(key), r.data);
     },
     refetchOnWindowFocus: false,
   });
@@ -458,8 +480,9 @@ export function OpsStatusPage() {
     }
   };
 
-  const s = q.data;
-  const banner = s ? opsBanner(s) : q.isError ? { tone: 'warning' as const, ...OPS_TEXT.banner.error } : null;
+  // TP6401-01: 조회 오류가 남은 값보다 먼저 — 재조회가 실패하면 캐시된 옛 값(초록 배너 · 카드)을 지금 상태처럼 보이지 않는다
+  const s = q.isError ? undefined : q.data;
+  const banner = q.isError ? { tone: 'warning' as const, ...OPS_TEXT.banner.error } : s ? opsBanner(s) : null;
 
   return (
     <>

@@ -19,6 +19,10 @@
 .ops-status .os-card .kv { margin-bottom:0; grid-template-columns:var(--os-lbl,128px) 1fr; gap:8px 16px; }
 .ops-status .os-card .kv dd { font-weight:400; }
 .ops-status #os-jobcard { --os-lbl:176px; }
+/* TP6401-02: 정기 작업 표 위 — 자기 마지막 확인 · 신선도(카드 머리 meta와 같은 모양) */
+.ops-status .os-subhead { display:flex; align-items:center; gap:8px; padding:8px 16px; border-top:1px solid var(--border); font-size:12px; color:var(--fg-2); }
+.ops-status .os-subhead .meta { margin-left:auto; display:flex; align-items:center; gap:6px; }
+.ops-status .os-subhead .meta > span + span::before { content:"·"; margin-right:6px; }
 .ops-status .os-meter { display:grid; grid-template-columns:128px 1fr 160px; gap:8px 16px; align-items:center; font-size:14px; }
 .ops-status .os-meter + .os-meter { margin-top:8px; }
 .ops-status .os-meter .progress { height:8px; }
