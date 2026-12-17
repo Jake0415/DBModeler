@@ -803,7 +803,8 @@ describe('x-perm 대조 — 가드 메타데이터 ↔ 내보낸 문서(F-113)',
       // pwDays — 임시 비밀번호가 아닌 변경 전용 세션(기한 지남)의 문구 값(TP4302-06)
       const guard = new AppGuard(new Reflector(), { resolve: async () => (session ? { session } : { reason: 'SESSION_EXPIRED' }), pwDays: async () => 90 } as never);
       const req = { method: r.method, url: r.path, headers, cookies: { neodb_sid: 't' } };
-      const ctx = { switchToHttp: () => ({ getRequest: () => req }), getHandler: () => r.handler, getClass: () => r.controller } as never;
+      // 응답(reply)은 요청 마감(@RequestDeadline — 상태 API) 경로에서 가드가 수신 경과 시간을 읽는다(TP6201-RR1-03)
+      const ctx = { switchToHttp: () => ({ getRequest: () => req, getResponse: () => ({ elapsedTime: 0 }) }), getHandler: () => r.handler, getClass: () => r.controller } as never;
       try { return await guard.canActivate(ctx); } catch (e) { return (e as HttpException).getStatus(); }
     };
     for (const r of routes.filter((x) => !x.excluded)) {

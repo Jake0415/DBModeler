@@ -6,7 +6,7 @@ import { PgDialect } from 'drizzle-orm/pg-core';
 import type { SQL } from 'drizzle-orm';
 import type { Db } from '@neodb/db';
 import { evaluateChecks } from '../../src/ops/checks.js';
-import { BACKUP_ERROR_OTHER, BACKUP_ERROR_TEXT, HOST_SUMMARY_MAX_BYTES, backupErrorText, measureOps, readHostSummary } from '../../src/ops/measure.js';
+import { BACKUP_ERROR_OTHER, BACKUP_ERROR_TEXT, HOST_SUMMARY_MAX_BYTES, backupErrorText, measureOps, readHostSummary, readSmallFile } from '../../src/ops/measure.js';
 import { createOpsJobs, OPS_CHECK_JOB } from '../../src/ops/ops-jobs.js';
 
 // T-P6-201 — 측정 조립(measureOps): 출처마다 따로(한 출처 실패 = 그 출처만 'error') · 호스트 정기 작업(백업 · 복구 시험) · 인증서 만료일(KST 날짜 · 남은 날).
@@ -88,7 +88,7 @@ describe('[T-P6-201] 측정 조립(measureOps)', () => {
   it('[TP6201-09] 버전 — 설치 매니페스트의 서비스별 기대 버전 · 스키마 호환 범위로 판정, 근거가 없으면 확인 안 됨', async () => {
     const dir = mkdtempSync(join(tmpdir(), 'ops-v-'));
     const host = join(dir, 'h.json');
-    writeFileSync(host, JSON.stringify({ at: NOW.toISOString(), disks: {}, ntpSynced: true, services: { 'neodb-api-1': { restarts1h: 0, version: '1.4.3' }, 'neodb-erd-collab': { restarts1h: 0, version: '1.4.1' } } }));
+    writeFileSync(host, JSON.stringify({ at: NOW.toISOString(), disks: {}, ntpSynced: true, services: { 'neodb-api-1': { restarts1h: 0, version: '1.4.3' }, 'neodb-erd-collab': { restarts1h: 0, version: '1.4.1' }, 'neodb-web': { restarts1h: 0, version: '1.4.3' } } }));
     const man = (name: string, body: unknown) => { const p = join(dir, name); writeFileSync(p, JSON.stringify(body)); return p; };
     let schemaN: number | Error = 49;
     const db = fakeDb((q) => (q.includes('__drizzle_migrations') ? (schemaN instanceof Error ? schemaN : [{ n: schemaN }]) : []));
@@ -110,6 +110,44 @@ describe('[T-P6-201] 측정 조립(measureOps)', () => {
     expect(await v(man('good3.json', good))).toEqual({ version: '1.4.3', same: null });
     const rr = Object.fromEntries(evaluateChecks({ ...(await measureOps({ appDb: fakeDb(() => []), now: () => NOW, hostSummaryPath: null, tlsUrl: null, retryLimits: {} })) }).map((x) => [x.key, x]));
     expect(rr.version).toMatchObject({ level: 'unk', mode: 'write', input: 'unk' });
+  });
+
+  it('[TP6201-RR1-05] 버전 — 매니페스트의 서비스 중 하나라도 관측값이 없으면 정상으로 확정하지 않는다(unk), 확인된 불일치는 그대로 장애', async () => {
+    const dir = mkdtempSync(join(tmpdir(), 'ops-v2-'));
+    const host = join(dir, 'h.json');
+    // 공동 편집(neodb-erd-collab)의 관측값이 없다(요약에 서비스 없음) · 웹은 버전 칸이 비었다
+    writeFileSync(host, JSON.stringify({ at: NOW.toISOString(), disks: {}, ntpSynced: true, services: { 'neodb-api-1': { restarts1h: 0, version: '1.4.3' }, 'neodb-web': { restarts1h: 0 } } }));
+    const p = join(dir, 'm.json');
+    const db = fakeDb((q) => (q.includes('__drizzle_migrations') ? [{ n: 49 }] : []));
+    const v = async (body: unknown) => { writeFileSync(p, JSON.stringify(body)); return (await measureOps({ appDb: db, now: () => NOW, hostSummaryPath: host, tlsUrl: null, retryLimits: {}, manifestPath: p })).version; };
+    const man = { version: '1.4.3', services: { 'neodb-api-1': '1.4.3', 'neodb-erd-collab': '1.4.1' }, schema: { min: 48, max: 49 } };
+    expect(await v(man)).toEqual({ version: '1.4.3', same: null });
+    expect(await v({ ...man, services: { 'neodb-api-1': '1.4.3', 'neodb-web': '1.4.3' } })).toEqual({ version: '1.4.3', same: null });
+    // 관측된 서비스가 기대와 다르면 빠진 관측과 상관없이 장애
+    expect(await v({ ...man, services: { 'neodb-api-1': '1.4.4', 'neodb-erd-collab': '1.4.1' } })).toMatchObject({ same: false, mismatch: ['neodb-api-1 1.4.3(기대 1.4.4)'] });
+    // 관측한 서비스만 있으면 정상
+    expect(await v({ ...man, services: { 'neodb-api-1': '1.4.3' } })).toEqual({ version: '1.4.3', same: true });
+  });
+
+  it('[TP6201-RR1-04] 파일 읽기 — stat 뒤 파일이 커져도 상한(HOST_SUMMARY_MAX_BYTES)을 넘겨 읽지 않고 읽기 실패', async () => {
+    let asked = 0;
+    // stat은 작다고 답하지만 읽으면 끝없이 나오는 파일(검사 뒤 커진 파일)
+    const handle = {
+      stat: async () => ({ isFile: () => true, size: 10 }),
+      readFile: async () => 'x'.repeat(HOST_SUMMARY_MAX_BYTES * 4),
+      read: async (buf: Buffer, off: number, len: number) => { asked += len; buf.fill(0x78, off, off + len); return { bytesRead: len, buffer: buf }; },
+      close: async () => {},
+    };
+    const openFile = vi.fn(async () => handle) as unknown as typeof import('node:fs/promises').open;
+    expect(await readSmallFile('/x/host-summary.json', 1_000, openFile)).toBe('error');
+    expect(openFile).toHaveBeenCalled();
+    expect(asked).toBeLessThanOrEqual(HOST_SUMMARY_MAX_BYTES + 1);
+    // 상한 안의 실제 파일은 그대로 읽는다 · 없는 파일은 null
+    const dir = mkdtempSync(join(tmpdir(), 'ops-r-'));
+    const ok = join(dir, 'ok.json');
+    writeFileSync(ok, '{"a":"가"}');
+    expect(await readSmallFile(ok, 1_000)).toBe('{"a":"가"}');
+    expect(await readSmallFile(join(dir, 'none.json'), 1_000)).toBeNull();
   });
 
   it('[TP6201-06] 점검별 제한 — 끝나지 않는 질의는 그 출처만 제한 시간 안에 읽기 실패(나머지는 잰다) · 호스트 요약은 크기 상한', async () => {

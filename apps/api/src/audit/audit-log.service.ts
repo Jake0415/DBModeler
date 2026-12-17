@@ -1,3 +1,4 @@
+import { createHmac, randomBytes, timingSafeEqual } from 'node:crypto';
 import { HttpStatus, Injectable } from '@nestjs/common';
 import { and, desc, eq, gte, inArray, lt, lte, or, sql, type SQL } from 'drizzle-orm';
 import { insertAudit, schema } from '@neodb/db';
@@ -8,6 +9,7 @@ import { InjectDb, type Db } from '../common/db.provider.js';
 import { AppError, fail } from '../common/errors.js';
 import { csvCell } from '../dict/dict-history.service.js';
 import { attachment } from '../dict-batch/xlsx-write.js';
+import { erdRenderSecret } from '../outputs/render-token.js';
 import { ACT_STEP, APPR_APPROVE_AUDIT_ACTS, APPR_AUDIT_ACTS, actsOfKind, auditDocCompletes, auditKindsOf, auditPurgeOf, kindOfAct, type AuditKindInput, type AuditListKind, type AuditPurgeTail } from './kinds.js';
 import { auditFilterFingerprint, encodeAuditCursor, escapeLike, periodStart, type AuditListQuery, type AuditPeriod } from './query.js';
 import { searchNorm } from './search-norm.js';
@@ -30,25 +32,53 @@ export function parseAuditExportPart(raw: unknown): number | null {
 }
 
 /**
- * 나눠 받기 기준점(TP6201-01) — `<id 상한>.<기준 시각 ms>`. 첫 요청(part 없음 · part=1)이 그때의 감사 id 최댓값 · 서버 시각으로 정하고
+ * 나눠 받기 기준점(TP6201-01 · RR1-01) — `<id 상한>.<기준 시각 ms>.<서명>`. 첫 요청(part 없음 · part=1)이 그때의 감사 id 최댓값 · 서버 시각으로 정하고
  * 응답 머리(X-Audit-Export-Anchor — 422 포함)로 준다. 나머지 조각은 같은 기준점을 실어 보낸다: 모든 조각이 id ≤ 상한 · 같은 기간 시작(기준 시각)으로
- * 같은 집합을 나눈다 — 조각 사이에 감사 행(내보내기 감사 포함)이 늘어도 경계가 밀리지 않는다. 범위 판정(scope)은 조각마다 그대로 다시 건다(기준점을 바꿔도
- * 보는 사람 범위 밖 행은 나오지 않는다 — 서명 없이 싣는다).
+ * 같은 집합을 나눈다 — 조각 사이에 감사 행(내보내기 감사 포함)이 늘어도 경계가 밀리지 않는다.
+ * 서명 = HMAC-SHA256(서버 비밀에서 파생한 기준점 전용 키, [id 상한 · 기준 시각 · 정규화한 필터(기간 · 종류 · 검색 단어 · 내용 · 대상) · 요청한 사람 ·
+ * 조회 범위(scope)]) base64url — 다른 필터 · 다른 사람 · 다른 범위에 붙이거나 값을 바꾸면 400 VALIDATION_FORMAT(field anchor).
+ * 범위 판정(scope)은 조각마다 그대로 다시 건다.
  */
 export const AUDIT_EXPORT_ANCHOR_HEADER = 'X-Audit-Export-Anchor';
-export interface AuditExportAnchor { upto: string; at: Date }
+export interface AuditExportAnchor { upto: string; at: Date; sig?: string }
 /** 기준 시각이 이보다 오래되면 거절(나눠 받기는 한 번에 이어서 받는다) */
 const ANCHOR_MAX_AGE_MS = 24 * 3_600_000;
 const anchorBad = () => fail('VALIDATION_FORMAT', { label: '나눠 받기 기준점(anchor)' }, { field: 'anchor' });
-export const formatAuditExportAnchor = (a: AuditExportAnchor): string => `${a.upto}.${a.at.getTime()}`;
-/** anchor 질의 — 없으면 null. 꼴(숫자.숫자) · 기준 시각(지금부터 24시간 안 · 미래 1분 안)이 틀리면 400 VALIDATION_FORMAT(field anchor) */
+
+/** 프로세스 임시 키 — 서버 비밀이 없을 때만(운영에서 ERD_RENDER_SECRET 없음). 그때는 다른 api 인스턴스 · 재시작 뒤 조각이 400(다시 받기) */
+let fallbackKey: Buffer | null = null;
+/**
+ * 기준점 서명 키 — 기존 서버 비밀(ERD_RENDER_SECRET · 개발 · 시험은 erdRenderSecret이 DATABASE_URL에서 끌어낸 값)에서 용도 라벨로 파생(같은 키를 두 용도에 쓰지 않는다).
+ * 비밀 값은 로그 · 응답 · 오류에 싣지 않는다.
+ */
+export function auditAnchorKey(env: Record<string, string | undefined> = process.env): Buffer {
+  const base = erdRenderSecret(env);
+  if (base) return createHmac('sha256', base).update('neodb/audit-export-anchor/v1').digest();
+  return (fallbackKey ??= randomBytes(32));
+}
+/** 기준점이 묶이는 것 — 정규화한 필터 · 요청한 사람 · 조회 범위 */
+export interface AuditAnchorBinding { q: Pick<AuditListQuery, 'period' | 'kind' | 'words' | 'act' | 'target'>; actorId: string; scope: unknown }
+const anchorSig = (upto: string, atMs: number, b: AuditAnchorBinding, key: Buffer): string =>
+  createHmac('sha256', key)
+    .update(JSON.stringify(['audit-export-anchor/v1', upto, atMs, b.q.period, b.q.kind ?? '', b.q.words, b.q.act ?? '', b.q.target ?? '', b.actorId, b.scope]))
+    .digest('base64url');
+export const formatAuditExportAnchor = (a: AuditExportAnchor, b: AuditAnchorBinding, key: Buffer = auditAnchorKey()): string =>
+  `${a.upto}.${a.at.getTime()}.${anchorSig(a.upto, a.at.getTime(), b, key)}`;
+/** 서명 확인(시간 일정 비교) — 같은 필터 · 사람 · 범위에서 서버가 낸 값일 때만 true */
+export function verifyAuditExportAnchor(a: AuditExportAnchor, b: AuditAnchorBinding, key: Buffer = auditAnchorKey()): boolean {
+  if (!a.sig) return false;
+  const want = Buffer.from(anchorSig(a.upto, a.at.getTime(), b, key));
+  const got = Buffer.from(a.sig);
+  return got.length === want.length && timingSafeEqual(got, want);
+}
+/** anchor 질의 — 없으면 null. 꼴(숫자.숫자.서명 43자) · 기준 시각(지금부터 24시간 안 · 미래 1분 안)이 틀리면 400 VALIDATION_FORMAT(field anchor). 서명은 서비스가 필터 · 범위와 함께 본다 */
 export function parseAuditExportAnchor(raw: unknown, now: Date = new Date()): AuditExportAnchor | null {
   if (raw === undefined) return null;
-  const m = typeof raw === 'string' ? /^(0|[1-9]\d{0,18})\.([1-9]\d{0,15})$/.exec(raw) : null;
+  const m = typeof raw === 'string' ? /^(0|[1-9]\d{0,18})\.([1-9]\d{0,15})\.([A-Za-z0-9_-]{43})$/.exec(raw) : null;
   if (!m) throw anchorBad();
   const at = Number(m[2]);
   if (at > now.getTime() + 60_000 || at < now.getTime() - ANCHOR_MAX_AGE_MS) throw anchorBad();
-  return { upto: m[1]!, at: new Date(at) };
+  return { upto: m[1]!, at: new Date(at), sig: m[3]! };
 }
 
 /** 파일 첫 줄 필터 · 칸 이름(목업 audit.html PN · KN) */
@@ -287,10 +317,14 @@ export class AuditLogService {
     const scope = this.scopeOf(actor, '감사 로그 내보내기');
     // 2번째 이후 조각은 첫 요청의 기준점이 있어야 같은 집합을 나눈다(TP6201-01)
     if (part != null && part > 1 && !o.anchor) throw anchorBad();
+    // 기준점은 서버가 이 필터 · 이 사람 · 이 범위로 낸 것만(TP6201-RR1-01) — 다른 필터에 붙이거나 값을 바꾸면 400
+    const bind: AuditAnchorBinding = { q: { period: q.period, kind: q.kind, words: q.words, act: q.act, target: q.target }, actorId: actor.id, scope: auditScopeDto(scope) };
+    const key = auditAnchorKey();
+    if (o.anchor && !verifyAuditExportAnchor(o.anchor, bind, key)) throw anchorBad();
     const { rows, total, anchor } = await this.db.transaction(
       async (tx) => {
         const a: AuditExportAnchor = o.anchor ?? { upto: String((await tx.select({ m: sql<string>`coalesce(max(${t.id}), 0)::text` }).from(t))[0]!.m), at: now };
-        const anchorText = formatAuditExportAnchor(a);
+        const anchorText = formatAuditExportAnchor(a, bind, key);
         o.onAnchor?.(anchorText);
         // 기간 시작은 기준 시각으로, 집합은 id ≤ 상한으로 고정(조각마다 같은 조건)
         const matched = and(this.conds(scope, q, a.at).matched, lte(t.id, sql`${a.upto}::bigint`));

@@ -6,6 +6,7 @@ import { canSeeOps, opsAckGate, opsRecipients } from '@neodb/rules';
 import { loadRulesCtx } from '../approvals/approvals.sql.js';
 import { InjectDb, type Db } from '../common/db.provider.js';
 import { AppError, fail } from '../common/errors.js';
+import { runWithDeadline } from '../common/request-deadline.js';
 import { putOutbox } from '../common/outbox.js';
 import { OpsProbe } from './ops-probe.js';
 import { buildOpsStatus, checksStopped, decodeAlertCursor, encodeAlertCursor, toOpsAlert, type OpsAlertRow, type OpsCheckRow, type OpsRunRow } from './ops-status.js';
@@ -32,17 +33,6 @@ const malformed = (field: string) => fail('VALIDATION_MALFORMED', undefined, { f
 
 /** 마감 여유(ms) — 서버 질의 취소(statement_timeout)가 JS 마감보다 먼저 오게, 응답 조립 시간을 남긴다 */
 const STATUS_MARGIN_MS = 150;
-/** 남은 시간 안에 끝나지 않으면 거절(기다림만 끝낸다 — 질의 취소는 setStatementTimeout) */
-function within<T>(p: Promise<T>, ms: number): Promise<T> {
-  let t: NodeJS.Timeout | undefined;
-  return Promise.race([p, new Promise<T>((_, rej) => { t = setTimeout(() => rej(new Error('상태 API 마감')), Math.max(0, ms)); })]).finally(() => clearTimeout(t));
-}
-/** 이 트랜잭션의 질의 제한 = 남은 시간 − 여유(서버가 취소). 남은 시간이 없으면 바로 실패 */
-async function setStatementTimeout(tx: DbTx, left: () => number): Promise<void> {
-  const ms = Math.floor(left() - STATUS_MARGIN_MS);
-  if (ms < 1) throw new Error('상태 API 마감');
-  await tx.execute(sql.raw(`set local statement_timeout = ${ms}`));
-}
 const one = (q: Record<string, unknown>, k: string): string | undefined => {
   const v = q[k];
   if (v === undefined) return undefined;
@@ -85,33 +75,32 @@ export class OpsService {
   }
 
   /**
-   * 상태 API — 요청 전체에 마감 하나(§8.5 · TP6201-04, OPS_LIMITS.statusTimeoutMs 2초): 서비스 묻기는 남은 시간 안에서 부분 결과(답 없음 = 확인 안 됨),
-   * 필수 DB 읽기(권한 재검사 · 점검 · 실행 · 알림)를 마감 안에 끝내지 못하면 503 SERVER_UNAVAILABLE — 질의는 statement_timeout으로 서버에서 취소된다.
-   * ‘점검 멈춤’ 열기 · 다시 읽기는 남은 시간이 있을 때만, 실패하거나 시간이 모자라면 읽은 알림으로 응답(다음 요청이 다시 연다).
+   * 상태 API — 요청 전체에 마감 하나(§8.5 · TP6201-04 · RR1-03, OPS_LIMITS.statusTimeoutMs 2초). 마감은 요청 수신부터 센다(deadlineAt —
+   * 컨트롤러 @RequestDeadline을 가드가 정한다, 가드의 세션 조회도 같은 마감). 서비스 묻기는 남은 시간 안에서 부분 결과(답 없음 = 확인 안 됨),
+   * 필수 DB 읽기(권한 재검사 · 점검 · 실행 · 알림)를 마감 안에 끝내지 못하면 503 SERVER_UNAVAILABLE — 마감 때 진행 중 질의를 서버에서 취소한다
+   * (runWithDeadline — 503 뒤 질의가 남지 않는다). ‘점검 멈춤’ 열기 · 다시 읽기는 남은 시간이 있을 때만, 실패하거나 시간이 모자라면 읽은 알림으로 응답.
    */
-  async status(me: Actor, now: Date = new Date()): Promise<OpsStatus> {
-    const deadline = Date.now() + OPS_LIMITS.statusTimeoutMs;
-    const left = () => deadline - Date.now();
+  async status(me: Actor, now: Date = new Date(), deadlineAt: number = Date.now() + OPS_LIMITS.statusTimeoutMs): Promise<OpsStatus> {
+    const left = () => deadlineAt - Date.now();
     // 서비스 묻기는 처음부터 나란히(남은 시간 안) — DB 읽기 · ‘점검 멈춤’ 열기가 묻기를 기다리지 않는다
     const probesP = this.probe.run(Math.max(1, left() - STATUS_MARGIN_MS));
-    const read = await within(this.readAll(me, left), left()).catch((e: unknown) => { if (e instanceof AppError) throw e; throw fail('SERVER_UNAVAILABLE'); });
+    const read = await this.readAll(me, deadlineAt).catch((e: unknown) => { if (e instanceof AppError) throw e; throw fail('SERVER_UNAVAILABLE'); });
     let { alerts } = read;
     const at = read.checks.reduce<string | null>((a, c) => (a == null || c.measuredAt > a ? c.measuredAt : a), null);
     // §8.6 — 점검이 30분 넘게 멈췄으면 이 요청이 ‘점검 멈춤’ 알림을 연다(같은 키 열린 행 유일 — 여러 번 와도 하나)
     if (checksStopped(at, now) && !alerts.some((a) => a.key === 'checks.stale') && left() > STATUS_MARGIN_MS * 2) {
-      alerts = await within((async () => {
-        await this.openChecksStale(read.ctx, at!, now, left);
-        return this.db.transaction(async (tx) => { await setStatementTimeout(tx, left); return this.openAlerts(tx); });
-      })(), left()).catch(() => alerts);
+      alerts = await (async () => {
+        await this.openChecksStale(read.ctx, at!, now, deadlineAt);
+        return runWithDeadline(this.db, deadlineAt, (tx) => this.openAlerts(tx), undefined, STATUS_MARGIN_MS);
+      })().catch(() => alerts);
     }
     const probes = await probesP;
     const services = { ...probes, ...(OPS_SERVICES.some((s) => s.name === 'neodb-postgres') ? { 'neodb-postgres': 'ok' as const } : {}) };
     return buildOpsStatus({ now, checks: read.checks, alerts, runs: read.runs, services });
   }
 
-  private async readAll(me: Actor, left: () => number) {
-    return this.db.transaction(async (tx) => {
-      await setStatementTimeout(tx, left);
+  private async readAll(me: Actor, deadlineAt: number) {
+    return runWithDeadline(this.db, deadlineAt, async (tx) => {
       const r = await this.recheck(tx, me);
       if (!r.can) throw fail('FORBIDDEN');
       const checks = ((await tx.execute(sql`select key, level, value, measured_at from ops.checks`)).rows as Row[])
@@ -120,7 +109,7 @@ export class OpsService {
         where kind in ('full', 'diff') and result <> 'running' order by started_at desc limit ${OPS_LIMITS.backupRuns}`)).rows as Row[])
         .map((x): OpsRunRow => ({ id: String(x.id), kind: String(x.kind), startedAt: iso(x.started_at), endedAt: isoOrNull(x.ended_at), result: String(x.result), sizeBytes: x.size_bytes == null ? null : Number(x.size_bytes) }));
       return { checks, runs, alerts: await this.openAlerts(tx), ctx: r.ctx };
-    }, { isolationLevel: 'repeatable read', accessMode: 'read only' });
+    }, { isolationLevel: 'repeatable read', accessMode: 'read only' }, STATUS_MARGIN_MS);
   }
 
   private async openAlerts(q: Db | DbTx): Promise<OpsAlertRow[]> {
@@ -128,18 +117,17 @@ export class OpsService {
   }
 
   /** 점검 멈춤 알림 열기(ops.open_checks_stale — 앱 역할이 ops.alerts에 쓰는 유일한 길) + 열렸으면 outbox 같은 트랜잭션 */
-  private async openChecksStale(ctx: Awaited<ReturnType<typeof loadRulesCtx>>['ctx'], at: string, now: Date, left: () => number): Promise<void> {
+  private async openChecksStale(ctx: Awaited<ReturnType<typeof loadRulesCtx>>['ctx'], at: string, now: Date, deadlineAt: number): Promise<void> {
     const sec = Math.floor((now.getTime() - new Date(at).getTime()) / 1000);
     const what = opsAlertWhat({ key: 'checks.stale', level: 'fail', since: opsDurationText(sec) });
     const to = opsRecipients(ctx, 'checks.stale', 'fail').to;
-    await this.db.transaction(async (tx) => {
-      await setStatementTimeout(tx, left);
+    await runWithDeadline(this.db, deadlineAt, async (tx) => {
       const [r] = (await tx.execute(sql`select alert_id, opened from ops.open_checks_stale(${'fail'}, ${what}, ${sql.raw(`array[${to.map((x) => `'${x === 'owner' ? 'owner' : 'admin'}'`).join(',')}]::text[]`)})`)).rows as Row[];
       if (r?.opened && opsAlertTopicReady()) {
         const alertId = String(r.alert_id);
         await putOutbox(tx, { bizKey: `ops:${alertId}:open:1`, topic: OPS_ALERT_TOPIC as OutboxWriteInput['topic'], payload: { alertId, event: 'open', key: 'checks.stale', level: 'fail' } });
       }
-    });
+    }, undefined, STATUS_MARGIN_MS);
   }
 
   async listAlerts(me: Actor, raw: Record<string, unknown>): Promise<OpsAlertPage> {

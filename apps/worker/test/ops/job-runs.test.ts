@@ -49,7 +49,8 @@ describe('[T-P6-201] 정기 작업 실행 기록', () => {
     const { rec, calls } = fakeRec();
     const now = () => new Date('2026-12-18T15:06:00Z');
     await withJobRuns(def, 'iam.expire-accounts', rec, { now }).handler({}, ctx());
-    expect(calls).toEqual([['start', 'iam.expire-accounts', new Date('2026-12-18T15:05:00Z'), 1], ['end', 7, 'ok', null, null]]);
+    // TP6201-RR1-02 — 시도 시작 때 큐(pg-boss) 작업 id · 시도 번호를 같이 기록한다
+    expect(calls).toEqual([['start', 'iam.expire-accounts', new Date('2026-12-18T15:05:00Z'), 1, 'j1'], ['end', 7, 'ok', null, null]]);
 
     const boom = defineJob<Record<string, never>>({ name: 'iam.users_expire', timeoutSec: 60, retry: { limit: 2, delaySec: 1, backoff: false }, cron: '5 15 * * *', handler: async () => { const e = new Error('비밀 경로 /data/x'); (e as { code?: string }).code = 'ECONNRESET'; throw e; } });
     for (const [retry, aborted, want] of [[0, false, 'retry'], [2, false, 'fail'], [1, true, 'killed']] as const) {

@@ -4,6 +4,7 @@ import { and, eq, exists, getTableName, lt, ne, or, sql } from 'drizzle-orm';
 import { schema } from '@neodb/db';
 import { AUTH_POLICY_DEFAULTS, PW_DAYS_ENV, pwDaysFromEnv, type Actor, type ErrorCode, type Role } from '@neodb/domain';
 import { InjectDb, type Db } from '../common/db.provider.js';
+import { runWithDeadline } from '../common/request-deadline.js';
 import { sendEventsSignal } from '../notify/signal.js';
 import { SESS_REV_CHANNEL, SessRevListener, encodeSessRev, todayStr, userDenied } from '../common/sess-rev.listener.js';
 
@@ -165,8 +166,21 @@ export class SessionService {
    * 회수 알림을 받은 기억으로 거부하는 것도 그 세션이 시각으로 아직 살아 있을 때만이다 — 만료로 청소된 뒤에 온 회수를 회수로 답하지 않는다.
    * 행이 지워진 뒤에는 회수 · 만료를 구분할 수 없다(판정 ①에서 받아들인 한계 — F-176).
    */
-  async resolve(token: string | undefined, o: { /** false면 마지막 사용 시각을 늘리지 않는다(passive-session.ts) */ touch?: boolean } = {}): Promise<Resolved> {
+  async resolve(token: string | undefined, o: {
+    /** false면 마지막 사용 시각을 늘리지 않는다(passive-session.ts) */ touch?: boolean;
+    /** 이 트랜잭션에서 읽고 쓴다(요청 마감 안 — 아래 deadlineAt). 없으면 요청 풀 */ db?: Db | Tx;
+    /**
+     * 요청 마감(ms 시각, TP6201-RR1-03 — @RequestDeadline 핸들러의 가드): 한 트랜잭션에서 확인하고, 마감이 오면 DeadlineError로 거절하며
+     * 진행 중 질의를 서버에서 취소한다(common/request-deadline.ts runWithDeadline). 마감 전에 끝나면 결과는 같다.
+     */
+    deadlineAt?: number;
+  } = {}): Promise<Resolved> {
     if (!token) return { reason: 'AUTH_REQUIRED' };
+    if (o.deadlineAt != null && !o.db) {
+      const { deadlineAt, ...rest } = o;
+      return runWithDeadline(this.db, deadlineAt, (tx) => this.resolve(token, { ...rest, db: tx }));
+    }
+    const db = o.db ?? this.db;
     const id = sha(token);
     const known = this.seen.get(id);
     if (known && this.revs.isRevoked(known.userId, known.rev) && liveAt(known, Date.now())) {
@@ -174,7 +188,7 @@ export class SessionService {
       // 이유는 회수 알림을 확인한 DB 읽기가 정한 것이 먼저(F-1242 — 기한을 과거로 바꾼 직후 다른 인스턴스가 먼저 회수해도 만료로), 모르면 기억한 사용 기한으로
       return { reason: this.revs.whyRevoked?.(known.userId, known.rev) ?? (known.until && known.until < todayStr() ? 'SESSION_EXPIRED' : 'SESSION_REVOKED') };
     }
-    const [row] = await this.db.select({ s: schema.sessions, u: U, roles: ROLES_OF_USER, systems: SYSTEMS_OF_USER, policy: POLICY_OF_SESSION })
+    const [row] = await db.select({ s: schema.sessions, u: U, roles: ROLES_OF_USER, systems: SYSTEMS_OF_USER, policy: POLICY_OF_SESSION })
       .from(schema.sessions).innerJoin(U, eq(schema.sessions.userId, U.id)).where(eq(schema.sessions.id, id));
     if (!row) {
       this.seen.delete(id);
@@ -189,7 +203,7 @@ export class SessionService {
       const until = denied === 'SESSION_EXPIRED' ? u.until : null; // 중지면 기한도 지났어도 회수로 답한다
       this.remember(id, u.id, s, until); // 행이 지워진 뒤 같은 쿠키가 와도 같은 이유로 답하게
       this.noteUntil(u.id, until); // 그 사람의 다른 세션도
-      await this.db.transaction(async (tx) => {
+      await db.transaction(async (tx) => {
         // 읽은 뒤에 상황이 바뀌었으면(재활성화 · 기한 연장 · 이미 회수됨) 회수하지 않는다 — 그 사이 새로 로그인한 세션을 지우면 안 된다.
         // 그때는 무효 상태에서 쓰인 이 세션 하나만 끝낸다(이 요청은 어느 쪽이든 401이다)
         if ((await this.revokeIfStill(tx, u.id, u.sessRev, today)) === null) await tx.delete(schema.sessions).where(eq(schema.sessions.id, id));
@@ -200,13 +214,13 @@ export class SessionService {
     const revoked = s.rev !== u.sessRev;
     if (!liveAt({ expiresAt: s.expiresAt.getTime(), lastSeen: s.lastSeen.getTime() }, now) || revoked) {
       if (revoked) this.remember(id, u.id, s, u.until); else this.seen.delete(id);
-      await this.db.delete(schema.sessions).where(eq(schema.sessions.id, id));
+      await db.delete(schema.sessions).where(eq(schema.sessions.id, id));
       return { reason: revoked ? 'SESSION_REVOKED' : 'SESSION_EXPIRED' };
     }
     let lastSeen = s.lastSeen;
     if (o.touch !== false && now - s.lastSeen.getTime() > 60 * 1000) {
       lastSeen = new Date(now);
-      await this.db.update(schema.sessions).set({ lastSeen }).where(eq(schema.sessions.id, id));
+      await db.update(schema.sessions).set({ lastSeen }).where(eq(schema.sessions.id, id));
     }
     this.remember(id, u.id, { ...s, lastSeen }, u.until);
     return { session: { actor: toActor(u, row.roles, row.systems), sessionId: id, pwChangeOnly: s.pwChangeOnly, rev: s.rev, profile: { org: u.org, mail: u.mail }, expiresAt: s.expiresAt,

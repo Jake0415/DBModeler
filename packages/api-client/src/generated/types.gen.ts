@@ -14868,7 +14868,7 @@ export type AuditLogExportEventsData = {
          */
         period?: '30' | '365' | 'all';
         /**
-         * 나눠 받기 기준점 `<id 상한>.<기준 시각 ms>` — 첫 요청 응답 머리 X-Audit-Export-Anchor(422 포함) 값 그대로. part가 2 이상이면 필수, 꼴이 틀리거나 24시간보다 오래되면 400 VALIDATION_FORMAT(field anchor)
+         * 나눠 받기 기준점 `<id 상한>.<기준 시각 ms>.<서버 서명>` — 첫 요청 응답 머리 X-Audit-Export-Anchor(422 포함) 값 그대로, 같은 필터(기간 · 종류 · 검색 · 내용 · 대상)로만. part가 2 이상이면 필수, 꼴이 틀리거나 · 24시간보다 오래되거나 · 다른 필터 · 다른 사람에게서 받았거나 · 값이 바뀌었으면 400 VALIDATION_FORMAT(field anchor)
          */
         anchor?: string;
         /**

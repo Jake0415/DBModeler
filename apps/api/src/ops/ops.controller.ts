@@ -1,8 +1,9 @@
 import { Controller, Get, Headers, HttpCode, Param, Post, Query, Req, Res } from '@nestjs/common';
 import { ApiHeader, ApiOkResponse, ApiOperation, ApiParam, ApiQuery } from '@nestjs/swagger';
 import type { FastifyReply, FastifyRequest } from 'fastify';
-import type { Actor } from '@neodb/domain';
+import { OPS_LIMITS, type Actor } from '@neodb/domain';
 import { Can, CurrentActor, DenyDetail } from '../auth/guards.js';
+import { RequestDeadline } from '../common/request-deadline.js';
 import { Errors } from '../common/error-meta.js';
 import { ref } from '../openapi/schemas.js';
 import { OPS_OPS as OPS, OPS_PARAMS as P } from './ops-contract.js';
@@ -20,10 +21,12 @@ export class OpsController {
   @Errors('VALIDATION_MALFORMED', 'SERVER_INTERNAL', 'SERVER_UNAVAILABLE')
   @ApiOperation({ tags: ['ops'], summary: OPS.opsGetStatus.summary, description: OPS.opsGetStatus.description })
   @ApiOkResponse({ description: '시스템 상태', headers: { 'Cache-Control': { description: 'no-store', schema: { type: 'string' } } }, schema: ref('OpsStatus') })
+  // 요청 전체 마감 2초(§8.5) — 요청 수신부터 센다: 가드의 세션 조회 · 서비스 DB 읽기가 같은 마감을 쓴다(TP6201-RR1-03)
+  @RequestDeadline(OPS_LIMITS.statusTimeoutMs)
   @Get('status')
-  async getStatus(@CurrentActor() me: Actor, @Res({ passthrough: true }) reply: FastifyReply) {
+  async getStatus(@CurrentActor() me: Actor, @Req() req: FastifyRequest, @Res({ passthrough: true }) reply: FastifyReply) {
     void reply.header('Cache-Control', 'no-store');
-    return this.svc.status(me);
+    return this.svc.status(me, new Date(), req.deadlineAt);
   }
 
   @Can('settings')

@@ -24,7 +24,8 @@ const block = (text: string, name: string) => {
 
 describe('0049 계약', () => {
   it('마이그레이션 0049_p6_103_hygiene가 저널 다음 번호 · 지우는 문장 없음', () => {
-    expect(JOURNAL.entries.at(-1)).toMatchObject({ idx: 49, tag: '0049_p6_103_hygiene' });
+    expect(JOURNAL.entries.find((e) => e.idx === 49)).toMatchObject({ idx: 49, tag: '0049_p6_103_hygiene' }); // 다음 번호는 0050(T-P6-201 · D-187)
+    expect(JOURNAL.entries.findIndex((e) => e.idx === 49)).toBe(49);
     expect(SQL).not.toMatch(/\bDROP\s+(TABLE|SCHEMA|COLUMN)\b|\bDELETE\s+FROM\b|\bTRUNCATE\b/i);
   });
 

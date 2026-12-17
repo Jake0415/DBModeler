@@ -126,6 +126,12 @@ describe('[T-P6-201] 정기 작업 기록 · 보존 · 알림 전달', () => {
     ]);
     // 같은 칸 · 같은 시도는 한 줄(중복 무시)
     expect(await rec.start('iam.expire-accounts', new Date('2026-12-18T15:05:00Z'), 1)).toBeNull();
+    // TP6201-RR1-02 — 큐(pg-boss) 작업 id를 같이 남긴다(uuid가 아니면 비움)
+    const qid = '00000000-0000-4000-8000-000000000001';
+    const sid = await rec.start('iam.expire-accounts', new Date('2026-12-17T15:05:00Z'), 1, qid);
+    const nid = await rec.start('iam.expire-accounts', new Date('2026-12-16T15:05:00Z'), 1, 'j');
+    expect((await sql(`select id, queue_job_id from ops.job_runs where id in ($1, $2) order by scheduled_for desc`, [sid, nid])).rows.map((r) => r.queue_job_id)).toEqual([qid, null]);
+    await sql(`delete from ops.job_runs where id in ($1, $2)`, [sid, nid]);
     fail = true;
     const w2 = withJobRuns(def, 'iam.expire-accounts', rec, { now: () => new Date('2026-12-19T15:06:00Z') });
     await expect(w2.handler({}, ctx(0))).rejects.toThrow();
@@ -222,19 +228,30 @@ describe('[T-P6-201] 정기 작업 기록 · 보존 · 알림 전달', () => {
     await sql(`grant usage on schema pgboss to neodb_app; grant select on pgboss.job to neodb_app`);
     await sql(`delete from ops.job_runs where job = 'org.expire-admin-requests'`);
     const queue = 'org.admin_requests_expire';
-    // 재시도 남은 첫 시도가 강제 종료 — 큐는 다시 시도 대기(retry)
-    const [r1] = (await sql(`insert into ops.job_runs (job, scheduled_for, attempt, started_at, result) values ('org.expire-admin-requests', now() - interval '3 hours', 1, now() - interval '3 hours', 'running') returning id`)).rows;
-    await sql(`insert into pgboss.job (name, state, retry_count, retry_limit, started_on) values ($1, 'retry', 1, 2, now() - interval '3 hours')`, [queue]);
+    // 재시도 남은 첫 시도가 강제 종료 — 큐는 그 작업(id)을 다시 시도 대기(retry). 시도 기록에는 그 작업 id가 있다(TP6201-RR1-02)
+    const [qa] = (await sql(`insert into pgboss.job (name, state, retry_count, retry_limit, started_on) values ($1, 'retry', 1, 2, now() - interval '3 hours') returning id`, [queue])).rows;
+    const [r1] = (await sql(`insert into ops.job_runs (job, scheduled_for, attempt, started_at, result, queue_job_id) values ('org.expire-admin-requests', now() - interval '3 hours', 1, now() - interval '3 hours', 'running', $1) returning id`, [qa.id])).rows;
+    // 같은 큐의 별개 작업(qb)이 그 뒤 최종 실패 — 이 시도의 소진 판정에 엮이지 않는다
+    await sql(`insert into pgboss.job (name, state, retry_count, retry_limit, started_on, completed_on) values ($1, 'failed', 2, 2, now() - interval '150 minutes', now() - interval '140 minutes')`, [queue]);
     const jobs = { 'org.expire-admin-requests': { queue, timeoutSec: 600, retryLimit: 2 } };
     const fix1 = await reconcileJobRuns({ opsDb: ops.db, appDb: app.db, jobs, now: new Date() });
     expect(fix1).toEqual({ killed: 1, exhausted: 0 });
     expect((await sql(`select result, error, ended_at is not null as ended from ops.job_runs where id = $1`, [r1.id])).rows[0]).toEqual({ result: 'killed', error: 'killed', ended: true });
     let m = await measureOps({ appDb: app.db, now: () => new Date(), hostSummaryPath: null, tlsUrl: null, retryLimits: { 'org.expire-admin-requests': 2 }, jobQueues: { 'org.expire-admin-requests': queue } });
     expect(m.jobs['org.expire-admin-requests']).toMatchObject({ lastResult: 'killed', retryExhausted: false });
-    // 마지막 시도도 강제 종료 — 큐는 소진 실패(failed). 아직 제한 시간 안인 running은 건드리지 않는다
-    const [r2] = (await sql(`insert into ops.job_runs (job, scheduled_for, attempt, started_at, result) values ('org.expire-admin-requests', now() - interval '3 hours', 2, now() - interval '2 hours', 'running') returning id`)).rows;
+    // 큐 작업 id가 없는 시도(기록 전 판 · id 못 받음) — 같은 큐에 실패가 있어도 소진으로 확정하지 않는다(확인 안 됨)
+    const [r0] = (await sql(`insert into ops.job_runs (job, scheduled_for, attempt, started_at, result) values ('org.expire-admin-requests', now() - interval '5 hours', 1, now() - interval '5 hours', 'running') returning id`)).rows;
+    expect(await reconcileJobRuns({ opsDb: ops.db, appDb: app.db, jobs, now: new Date() })).toEqual({ killed: 1, exhausted: 0 });
+    await sql(`delete from ops.job_runs where id = $1`, [r0.id]);
+    // 큐가 그 작업을 아직 이 시도로 실행 중(active · retry_count = 시도 - 1)이면 강제 종료로 확정하지 않는다
+    const [qc] = (await sql(`insert into pgboss.job (name, state, retry_count, retry_limit, started_on) values ($1, 'active', 0, 2, now() - interval '4 hours') returning id`, [queue])).rows;
+    const [rc] = (await sql(`insert into ops.job_runs (job, scheduled_for, attempt, started_at, result, queue_job_id) values ('org.expire-admin-requests', now() - interval '4 hours', 1, now() - interval '4 hours', 'running', $1) returning id`, [qc.id])).rows;
+    expect(await reconcileJobRuns({ opsDb: ops.db, appDb: app.db, jobs, now: new Date() })).toEqual({ killed: 0, exhausted: 0 });
+    await sql(`delete from ops.job_runs where id = $1`, [rc.id]);
+    // 마지막 시도도 강제 종료 — 큐는 그 작업을 소진 실패(failed). 아직 제한 시간 안인 running은 건드리지 않는다
+    const [r2] = (await sql(`insert into ops.job_runs (job, scheduled_for, attempt, started_at, result, queue_job_id) values ('org.expire-admin-requests', now() - interval '3 hours', 2, now() - interval '2 hours', 'running', $1) returning id`, [qa.id])).rows;
     const [r3] = (await sql(`insert into ops.job_runs (job, scheduled_for, attempt, started_at, result) values ('org.expire-admin-requests', now() - interval '1 minute', 1, now() - interval '1 minute', 'running') returning id`)).rows;
-    await sql(`update pgboss.job set state = 'failed', completed_on = now() - interval '100 minutes' where name = $1`, [queue]);
+    await sql(`update pgboss.job set state = 'failed', retry_count = 2, completed_on = now() - interval '100 minutes' where id = $1`, [qa.id]);
     const fix2 = await reconcileJobRuns({ opsDb: ops.db, appDb: app.db, jobs, now: new Date() });
     expect(fix2).toEqual({ killed: 1, exhausted: 1 });
     expect((await sql(`select id, result from ops.job_runs where id in ($1, $2) order by id`, [r2.id, r3.id])).rows.map((x) => x.result)).toEqual(['killed', 'running']);

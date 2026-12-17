@@ -1,9 +1,10 @@
 import { type CanActivate, type ExecutionContext, Injectable, createParamDecorator } from '@nestjs/common';
 import { Reflector } from '@nestjs/core';
-import type { FastifyRequest } from 'fastify';
+import type { FastifyReply, FastifyRequest } from 'fastify';
 import { ERRORS, ROLE_NAME, type Actor, type ActorMismatchDetail } from '@neodb/domain';
 import { canUser, permOf, type RulesCtx } from '@neodb/rules';
 import { AppError, fail } from '../common/errors.js';
+import { DeadlineError, armRequestDeadline } from '../common/request-deadline.js';
 import { actorRejectReason } from './actor-check.js';
 import { isPassiveSession } from './passive-session.js';
 import { permIdsOf, readPermMeta } from './perm-meta.js';
@@ -42,7 +43,7 @@ export class AppGuard implements CanActivate {
   async canActivate(ctx: ExecutionContext): Promise<boolean> {
     const req = ctx.switchToHttp().getRequest<FastifyRequest>();
     // 권한 표시는 OpenAPI 내보내기(x-perm)와 같은 읽기 함수로(05 §4-1 2)
-    const { perm, pwChangeAllowed, crossSiteForm, denyDetail } = readPermMeta(this.reflector, [ctx.getHandler(), ctx.getClass()]);
+    const { perm, pwChangeAllowed, crossSiteForm, denyDetail, deadlineMs } = readPermMeta(this.reflector, [ctx.getHandler(), ctx.getClass()]);
     // 출처 검사 제외는 공개 경로의 CrossSiteForm 표시(SAML ACS — IdP 사이트의 폼 POST)뿐이다(readPermMeta가 공개일 때만 true)
     if (req.method !== 'GET' && req.method !== 'HEAD' && !crossSiteForm) {
       const origin = req.headers.origin;
@@ -50,8 +51,11 @@ export class AppGuard implements CanActivate {
     }
     if (perm === '@public') return true;
     const token = req.cookies?.[SESSION_COOKIE];
+    // 요청 마감(@RequestDeadline — 상태 API 2초, TP6201-RR1-03): 수신 시각부터 센 마감 안에서 세션을 확인한다(넘으면 503 · 진행 중 질의 취소)
+    const deadlineAt = armRequestDeadline(deadlineMs, req, () => ctx.switchToHttp().getResponse<FastifyReply>());
     // 사람이 한 활동이 아닌 요청(SSE 연결)은 유휴 시각을 늘리지 않는다(T-P3-702)
-    const r = isPassiveSession(ctx) ? await this.sessions.resolve(token, { touch: false }) : await this.sessions.resolve(token);
+    const opts = { ...(isPassiveSession(ctx) ? { touch: false } : {}), ...(deadlineAt != null ? { deadlineAt } : {}) };
+    const r = await this.sessions.resolve(token, opts).catch((e: unknown) => { throw e instanceof DeadlineError ? fail('SERVER_UNAVAILABLE') : e; });
     // 401 셋(판정 ①): 쿠키 없음 AUTH_REQUIRED · 유휴 · 절대 만료 · 행 없음 · 계정 사용 기한 지남 SESSION_EXPIRED · 회수 · 중지 SESSION_REVOKED
     if ('reason' in r) throw fail(r.reason);
     req.session = r.session;

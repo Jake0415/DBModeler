@@ -34,6 +34,16 @@ describe('통합: 시스템 상태 · 운영 알림 · 감사 내보내기 나�
   const csv = (r: Reply) => (r.raw.charCodeAt(0) === 0xfeff ? r.raw.slice(1) : r.raw);
   const err = (r: Reply) => [r.status, r.body.code, (r.body.detail as { reason?: string } | undefined)?.reason];
   const own = (q: string, p: unknown[] = []) => pg.owner.pool.query(q, p);
+  /** 이 DB에서 잠금을 기다리는 연결 수 — 취소 신호가 닿을 시간(0.5초)까지 0이 되기를 기다린다 */
+  const lockWaiters = async (): Promise<number> => {
+    let n = -1;
+    for (let i = 0; i < 10; i++) {
+      n = (await own(`select count(*)::int n from pg_stat_activity where datname = current_database() and wait_event_type = 'Lock' and pid <> pg_backend_pid()`)).rows[0].n as number;
+      if (n === 0) break;
+      await new Promise((r) => setTimeout(r, 50));
+    }
+    return n;
+  };
   const putCheck = (key: string, level: string, value: object, minAgo: number) =>
     own(`insert into ops.checks (key, level, value, measured_at) values ($1, $2, $3, now() - make_interval(mins => $4))
       on conflict (key) do update set level = excluded.level, value = excluded.value, measured_at = excluded.measured_at`, [key, level, JSON.stringify(value), minAgo]);
@@ -169,10 +179,9 @@ describe('통합: 시스템 상태 · 운영 알림 · 감사 내보내기 나�
       const took = Date.now() - t0;
       expect([r.status, r.body.code], r.raw.slice(0, 300)).toEqual([503, 'SERVER_UNAVAILABLE']);
       expect(took).toBeLessThan(2_600);
+      // 잠금을 쥔 채로(풀기 전에) — 질의가 취소돼 잠금 대기가 남지 않는다(TP6201-RR1-03)
+      expect(await lockWaiters()).toBe(0);
       await c.query('rollback');
-      // 질의가 취소돼 잠금 대기가 남지 않는다
-      const waiting = (await own(`select count(*)::int n from pg_stat_activity where wait_event_type = 'Lock' and query ilike '%ops.checks%'`)).rows[0].n;
-      expect(waiting).toBe(0);
     } finally {
       await c.query('rollback').catch(() => {});
       c.release();
@@ -182,6 +191,28 @@ describe('통합: 시스템 상태 · 운영 알림 · 감사 내보내기 나�
     expect(ok.status, ok.raw.slice(0, 300)).toBe(200);
     expect(Date.now() - t1).toBeLessThan(2_600);
     expect(Object.fromEntries((ok.body.services as Array<{ name: string; level: string }>).map((s) => [s.name, s.level]))['neodb-erd-collab']).toBe('unk');
+  });
+
+  it('[TP6201-RR1-03] 마감은 요청 진입부터 — 가드의 세션 조회가 막혀도 2초 안에 503, 잠금을 풀기 전에 그 질의가 취소됐다(503 뒤 질의가 남지 않음)', async () => {
+    const c = await pg.owner.pool.connect();
+    let pending: Promise<unknown> | null = null;
+    try {
+      await c.query('begin');
+      await c.query('lock table iam.sessions in access exclusive mode');
+      const t0 = Date.now();
+      pending = req('GET', '/ops/status', { who: 'tadm' });
+      const r = await Promise.race([pending as Promise<Reply>, new Promise<null>((res) => setTimeout(() => res(null), 4_000))]);
+      const took = Date.now() - t0;
+      expect(r && [r.status, r.body.code], '4초 안에 답이 없음').toEqual([503, 'SERVER_UNAVAILABLE']);
+      expect(took).toBeLessThan(2_600);
+      expect(await lockWaiters()).toBe(0);
+      await c.query('rollback');
+    } finally {
+      await c.query('rollback').catch(() => {});
+      c.release();
+      await pending?.catch(() => {});
+    }
+    expect((await req('GET', '/ops/status', { who: 'tadm' })).status).toBe(200);
   });
 
   it('[확인] 감사를 남기지 못하면 500 SERVER_AUDIT_FAILED — 확인도 남지 않는다(같은 트랜잭션)', async () => {
@@ -246,7 +277,8 @@ describe('통합: 시스템 상태 · 운영 알림 · 감사 내보내기 나�
     const many = await req('GET', '/audit/events/export?period=all', { who: 'tadm' });
     expect(many.status).toBe(422);
     const anchor = String(many.headers['x-audit-export-anchor'] ?? '');
-    expect(anchor).toMatch(/^\d+\.\d+$/);
+    // 서버 서명이 붙은 기준점(TP6201-RR1-01) — `<id 상한>.<기준 시각 ms>.<서명>`
+    expect(anchor).toMatch(/^\d+\.\d+\.[A-Za-z0-9_-]{43}$/);
     const { total, parts } = many.body.detail as { total: number; parts: number };
     const base = (await own(`select count(*)::int n from audit.events`)).rows[0].n as number;
     expect(total).toBe(base);
@@ -267,6 +299,30 @@ describe('통합: 시스템 상태 · 운영 알림 · 감사 내보내기 나�
     for (const q of [`part=2`, `part=1&anchor=abc`, `part=1&anchor=1.1`]) {
       const r = await req('GET', `/audit/events/export?period=all&${q}`, { who: 'tadm' });
       expect([r.status, r.body.code, r.body.field], q).toEqual([400, 'VALIDATION_FORMAT', 'anchor']);
+    }
+  });
+
+  it('[TP6201-RR1-01] 감사 내보내기 기준점 — 서버가 발급한 기준점은 그 필터 · 조회 범위에 묶인다: 다른 기간 · 종류 · 검색 · 내용 · 대상 · 사람에 붙이거나 값을 바꾸면 400, 같은 필터는 조각 정상', async () => {
+    const many = await req('GET', '/audit/events/export?period=all', { who: 'tadm' });
+    expect(many.status).toBe(422);
+    const anchor = String(many.headers['x-audit-export-anchor'] ?? '');
+    const [upto, at, sig] = anchor.split('.');
+    const bad = (r: Reply, what: string) => expect([r.status, r.body.code, r.body.field], what).toEqual([400, 'VALIDATION_FORMAT', 'anchor']);
+    // 같은 필터 · 같은 사람 → 조각 정상
+    expect((await req('GET', `/audit/events/export?period=all&part=2&anchor=${anchor}`, { who: 'tadm' })).status).toBe(200);
+    // 다른 필터에 붙임
+    for (const f of ['period=365', 'period=30', 'period=all&kind=role', 'period=all&q=%EC%8B%9C%ED%97%98', 'period=all&act=x', 'period=all&target=y']) {
+      bad(await req('GET', `/audit/events/export?${f}&part=1&anchor=${anchor}`, { who: 'tadm' }), f);
+    }
+    // 같은 필터라도 다른 사람(같은 역할 관리자)에게는 무효 — 조회 범위는 사람마다 서버가 정한다
+    bad(await req('GET', `/audit/events/export?period=all&part=1&anchor=${anchor}`, { who: 'tadm2' }), 'tadm2');
+    // 값 변조 — id 상한 · 기준 시각 · 서명 · 서명 없는 옛 꼴
+    const flip = (s: string) => `${s.slice(0, -1)}${s.endsWith('A') ? 'B' : 'A'}`;
+    for (const [what, a] of [
+      ['upto', `${BigInt(upto!) + 1000n}.${at}.${sig}`], ['upto-0', `0.${at}.${sig}`], ['at', `${upto}.${Number(at) - 1000}.${sig}`],
+      ['sig', `${upto}.${at}.${flip(sig!)}`], ['no-sig', `${upto}.${at}`],
+    ] as const) {
+      bad(await req('GET', `/audit/events/export?period=all&part=1&anchor=${a}`, { who: 'tadm' }), what);
     }
   });
 });

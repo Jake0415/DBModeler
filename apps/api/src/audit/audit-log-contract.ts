@@ -105,12 +105,12 @@ export const AUDIT_EXPORT_PART_PARAM = {
 
 /**
  * TP6201-01(앱이 더한 자리 — 계약 조각에 옮길 것: followups) — 나눠 받기 기준점. 첫 요청(part 없음 · 1)의 응답 머리 X-Audit-Export-Anchor(422 포함)를
- * 2번째 이후 조각에 그대로 싣는다: 모든 조각이 같은 집합(id 상한 · 기준 시각의 기간)을 나눈다.
+ * 2번째 이후 조각에 그대로 싣는다: 모든 조각이 같은 집합(id 상한 · 기준 시각의 기간)을 나눈다. RR1-01 — 서버 서명이 붙어 그 필터 · 사람 · 범위에 묶인다.
  */
 export const AUDIT_EXPORT_ANCHOR_PARAM = {
   name: 'anchor', in: 'query', required: false,
-  description: '나눠 받기 기준점 `<id 상한>.<기준 시각 ms>` — 첫 요청 응답 머리 X-Audit-Export-Anchor(422 포함) 값 그대로. part가 2 이상이면 필수, 꼴이 틀리거나 24시간보다 오래되면 400 VALIDATION_FORMAT(field anchor)',
-  schema: { type: 'string', pattern: '^(0|[1-9][0-9]{0,18})\\.[1-9][0-9]{0,15}$' },
+  description: '나눠 받기 기준점 `<id 상한>.<기준 시각 ms>.<서버 서명>` — 첫 요청 응답 머리 X-Audit-Export-Anchor(422 포함) 값 그대로, 같은 필터(기간 · 종류 · 검색 · 내용 · 대상)로만. part가 2 이상이면 필수, 꼴이 틀리거나 · 24시간보다 오래되거나 · 다른 필터 · 다른 사람에게서 받았거나 · 값이 바뀌었으면 400 VALIDATION_FORMAT(field anchor)',
+  schema: { type: 'string', pattern: '^(0|[1-9][0-9]{0,18})\\.[1-9][0-9]{0,15}\\.[A-Za-z0-9_-]{43}$' },
 } as const;
 
 export const AUDIT_LOG_OPS = {

@@ -1,6 +1,7 @@
 import { SetMetadata } from '@nestjs/common';
 import type { Reflector } from '@nestjs/core';
 import type { PermId } from '@neodb/rules';
+import { REQUEST_DEADLINE } from '../common/request-deadline.js';
 
 /**
  * 권한 표시 메타데이터 — 키 · 데코레이터 · 읽기 함수를 한 곳에 둔다.
@@ -56,6 +57,8 @@ export interface PermMeta {
   crossSiteForm: boolean;
   /** 권한 거부(가드 403) 본문 detail에 더할 값 — DenyDetail 표시가 있는 권한 operation만(TP6201-08) */
   denyDetail?: Readonly<Record<string, string>>;
+  /** 요청 마감(ms, 요청 수신부터) — @RequestDeadline 표시가 있는 operation만(TP6201-RR1-03) */
+  deadlineMs?: number;
 }
 
 type Target = Parameters<Reflector['getAllAndOverride']>[1];
@@ -68,11 +71,14 @@ export function readPermMeta(reflector: Reflector, targets: Target): PermMeta {
   const meta = <T>(k: string) => reflector.getAllAndOverride<T>(k, targets);
   const pwChangeAllowed = !!meta<boolean>(PW_CHANGE_OK);
   if (meta<boolean>(PUBLIC)) return { perm: '@public', pwChangeAllowed, crossSiteForm: !!meta<boolean>(CROSS_SITE_FORM) };
+  // 요청 마감(@RequestDeadline — 세션이 필요한 경로만, TP6201-RR1-03): 가드가 세션 조회부터 이 마감 안에서
+  const ms = meta<number>(REQUEST_DEADLINE);
+  const dl = ms ? { deadlineMs: ms } : {};
   const pid = meta<PermId | readonly PermId[]>(CAN);
   if (pid) {
     const denyDetail = meta<Readonly<Record<string, string>>>(DENY_DETAIL);
-    return { perm: pid, pwChangeAllowed, crossSiteForm: false, ...(denyDetail ? { denyDetail } : {}) };
+    return { perm: pid, pwChangeAllowed, crossSiteForm: false, ...(denyDetail ? { denyDetail } : {}), ...dl };
   }
-  if (meta<boolean>(SESSION_ONLY)) return { perm: '@session', pwChangeAllowed, crossSiteForm: false };
-  return { perm: undefined, pwChangeAllowed, crossSiteForm: false };
+  if (meta<boolean>(SESSION_ONLY)) return { perm: '@session', pwChangeAllowed, crossSiteForm: false, ...dl };
+  return { perm: undefined, pwChangeAllowed, crossSiteForm: false, ...dl };
 }
