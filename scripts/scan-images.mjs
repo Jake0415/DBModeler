@@ -124,13 +124,15 @@ try {
     process.exit(0);
   }
 
-  // 예외 파일이 깨지면 판정 실패(종료 1) — 단 스캔 입력이 미실행이면 미실행(종료 2)이 앞선다
+  // 예외 파일이 깨지면 판정 실패(종료 1) — 단 스캔 입력이 미실행이면 미실행(종료 2)이 앞선다.
+  // 엄격 모드는 예외를 쓰지 않으므로 예외 파일을 읽지 않는다(F-253 ② — 깨진 YAML로 실패하지 않게)
   let exceptions = [];
-  if (existsSync(exFile)) {
+  if (strict) console.log(`  (엄격 모드 — 예외 파일을 읽지 않음: ${rel(exFile)})`);
+  else if (existsSync(exFile)) {
     try { exceptions = parseExceptions(readFileSync(exFile, 'utf8')); } catch (e) { if (input.ok) throw e; console.log(`  (예외 파일을 읽지 못함 — ${e.message})`); }
   }
   const v = input.ok ? judgeScans({ scans: input.scans, expected: input.expected, exceptions, strict, today }) : judgeScans({ scans: null, exceptions, strict, today, reason: input.reason });
-  console.log(`판정 모드: ${v.mode === 'strict' ? '엄격(NEODB_SCAN_STRICT=1 — 고위험 0)' : '기본(예외 목록 + 고칠 수 있는 고위험 0)'} · 예외 ${exceptions.length}건(${rel(exFile)})`);
+  console.log(`판정 모드: ${v.mode === 'strict' ? '엄격(NEODB_SCAN_STRICT=1 — 고위험 0, 예외 무시)' : `기본(예외 목록 + 고칠 수 있는 고위험 0) · 예외 ${exceptions.length}건(${rel(exFile)})`}`);
   for (const r of v.images) {
     console.log(`  ${r.ref}  고위험 ${r.highOrCritical} · 고칠 수 있음 ${r.fixable} · 예외 적용 ${r.excepted} · 예외 밖 Critical ${r.unexceptedCritical} · 예외 밖 High ${r.unexceptedHigh} · 만료 ${r.expired} · 고칠 판 생긴 예외 ${r.exceptionFixed}`);
   }

@@ -19,12 +19,14 @@ const run = (...args: string[]) => {
 };
 const REFS = ['neodb/api:0.1.0-x', 'neodb/postgres:0.1.0-x'];
 const grypeDoc = (sev = 'Low', fix = 'not-fixed') => ({ descriptor: { version: '0.122.1' }, matches: [{ vulnerability: { id: 'CVE-1', severity: sev, fix: { state: fix, versions: fix === 'fixed' ? ['2'] : [] } }, artifact: { name: 'libc6', version: '1', type: 'deb' } }] });
+/** 보고서에 대상과 같은 출처(source)를 붙인다 — 출처 없는 보고서는 미실행(F-257 ④). 이미 source 칸이 있거나 객체가 아니면 그대로 */
+const sourced = (doc: unknown, image: string) => (doc !== null && typeof doc === 'object' && !Array.isArray(doc) && !('source' in doc) ? { ...doc, source: { type: 'image', target: { userInput: image } } } : doc);
 /** --from 폴더: images.json(refs · scan.results) + scan/*.grype.json */
 function folder(name: string, { files = REFS, results = REFS, docs = {} as Record<string, unknown> } = {}) {
   const dir = join(tmp, name);
   mkdirSync(join(dir, 'scan'), { recursive: true });
   const rs = results.map((ref) => ({ image: ref, path: `scan/${ref.replace(/[/:]/g, '_')}.grype.json` }));
-  for (const r of rs) if (files.includes(r.image)) writeFileSync(join(dir, r.path), typeof docs[r.image] === 'string' ? (docs[r.image] as string) : JSON.stringify(docs[r.image] ?? grypeDoc()));
+  for (const r of rs) if (files.includes(r.image)) writeFileSync(join(dir, r.path), typeof docs[r.image] === 'string' ? (docs[r.image] as string) : JSON.stringify(sourced(docs[r.image] ?? grypeDoc(), r.image)));
   writeFileSync(join(dir, 'images.json'), JSON.stringify({ schema: 1, refs: REFS, scan: { status: 'done', results: rs } }));
   return dir;
 }
@@ -74,7 +76,7 @@ function rawFolder(name: string, manifest: unknown, files: Record<string, unknow
   return dir;
 }
 const P = ['scan/a.grype.json', 'scan/b.grype.json'];
-const okFiles = { [P[0]!]: grypeDoc(), [P[1]!]: grypeDoc() };
+const okFiles = { [P[0]!]: sourced(grypeDoc(), REFS[0]!), [P[1]!]: sourced(grypeDoc(), REFS[1]!) };
 const results = (imgs = REFS, paths = P) => imgs.map((image, i) => ({ image, path: paths[i] }));
 const done = (rs: unknown) => ({ status: 'done', results: rs });
 
@@ -245,6 +247,31 @@ describe('[T-P1-18b] 수정 4 — 옵션 · 링크 · 출처', () => {
     expect(swapped.code).toBe(2);
     expect(swapped.out).toMatch(/source\.target\.userInput\(neodb\/postgres\)/);
     expect(run('--from', folder('src-tag', { docs: { [REFS[0]!]: withSrc('neodb/api', '0.0.9') } })).code).toBe(2);
+  });
+});
+
+// ── T-P6-603 — 스캔 판정 엄격 모드 정리(F-253 ② · F-257 ④) ──
+describe('[T-P6-603] scan:images 엄격 모드 · 출처 필수', () => {
+  it('[I-04][F-253] 엄격 모드(--strict · NEODB_SCAN_STRICT=1)는 예외 파일을 읽지 않는다 — 깨진 예외 파일로 실패하지 않고 판정한다', () => {
+    const brokenEx = join(tmp, 'strict-broken-exceptions.yaml');
+    writeFileSync(brokenEx, ['version: 1', 'exceptions:', '  이상한 줄', ''].join('\n'));
+    const ok = folder('strict-broken-ex');
+    const r = run('--exceptions', brokenEx, '--strict', '--from', ok);
+    expect(r.code).toBe(0);
+    expect(r.out).toMatch(/판정: 통과/);
+    expect(r.out).toMatch(/예외 파일을 읽지 않음/);
+    const env = spawnSync(process.execPath, [join(ROOT, 'scripts/scan-images.mjs'), '--exceptions', brokenEx, '--from', ok], { encoding: 'utf8', cwd: tmp, env: { ...process.env, NEODB_SCAN_STRICT: '1' }, timeout: 60_000 });
+    expect(env.status).toBe(0);
+    // 엄격 모드도 고위험은 실패(예외를 읽지 않으므로 예외로 빠지지 않음)
+    expect(run('--exceptions', brokenEx, '--strict', '--from', folder('strict-broken-ex-high', { docs: { [REFS[0]!]: grypeDoc('High', 'wont-fix') } })).code).toBe(1);
+    // 기본 모드는 그대로 예외 파일 깨짐 = 실패(종료 1)
+    expect(run('--exceptions', brokenEx, '--from', ok).code).toBe(1);
+  });
+
+  it('[I-04][F-257] 출처(source)가 없는 보고서는 미실행(종료 2) — 통과가 아니다', () => {
+    const r = run('--from', folder('no-source', { docs: { [REFS[1]!]: { ...grypeDoc(), source: undefined } } }));
+    expect(r.code).toBe(2);
+    expect(r.out).toMatch(/source가 없음/);
   });
 });
 
