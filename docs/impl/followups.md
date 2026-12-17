@@ -1818,3 +1818,12 @@
 | F-1817 | [T-P6-303 재리뷰 2 · TP6303-RR2-04] collab 통합 area-doc-303.test.ts:87 막기 해제 단언이 on 값만 비교 — area_revert 전에 같은 moveKey의 on:true · on:false 단언 | 중간 | P6 끝(951 전) | 열림 |
 | F-1818 | [속도] [T-P6-303 병합] npm run test:integration 전체 미실행(여유 메모리 4GB대 — 5GB 기준 미달). 바뀐 범위 통합(p6-202-area-life 54 · collab area-doc-303 5 · model-imports 31 · model-imports.collab 11 · candidates 25 · worker area-purge 3)은 통과 — 전체는 G6 trace:test에서 확인 | 높음 | G6 | 열림 |
 | F-1819 | [T-P6-102 리뷰 1 · TP6102-05] domain/src/ops.ts:258 점검 페이지 503 — 설계 04-ops-self-check-plan §8.3(SERVICE_UNAVAILABLE · 최상위 retryAfter)과 계약(SERVER_UNAVAILABLE · detail.retryAfter)이 다름. 기준 하나로 확정해 701 nginx 응답 · 401 재연결 · 계약을 맞추고 코드 · 필드 위치 검증 | 중간 | 201 · 401(P6) | 열림 |
+| F-1820 | [T-P6-401 리뷰 1 · TP6401-04] OpsStatusPage.tsx:431 상태 · 확인 API 403 경로가 authRedirect에 need · what을 넘기지 않아 일반 403으로 이동 — 계약 403에 맞춰 화면 정보 전달 + 시험 | 중간 | 401 fixme 해제 작업(P6) | 열림 |
+| F-1821 | [T-P6-401 리뷰 1 · TP6401-05] AuditPage.tsx:155 감사 내보내기 나눠 받기 안내가 필터 변경 · 일반 내보내기 성공 뒤에도 상태에 남아 이전 total이 다시 보임 — 초기화 | 중간 | 401 fixme 해제 작업(P6) | 열림 |
+| F-1822 | [T-P6-401 리뷰 1 · TP6401-06] e2e/behaviors/ops-status.spec.ts:27 · 149 대체 응답의 바이트 소수값 · 알림 id 'b'가 계약(정수 · UUID)과 다름 | 중간 | 401 fixme 해제 작업(P6) | 열림 |
+| F-1823 | [T-P6-401 리뷰 1 · TP6401-07] ops-status.spec.ts:145 제목에 BH-ops-status-027 누락 · ops-status-page.test.ts:302 409 시험이 CONFLICT_STATE(acked · resolved) 문구 · 재조회 상태를 단언하지 않음 | 중간 | 401 fixme 해제 작업(P6) | 열림 |
+| F-1824 | [T-P6-103 리뷰 1 · TP6103-04] rules/ddl.ts:713 새 테이블 FK 확인 주석이 다대다 · 매핑 누락 관계까지 셈 — CREATE와 같은 fkOf 판정으로 | 중간 | 302(P6) | 열림 |
+| F-1825 | [T-P6-103 리뷰 1 · TP6103-05] rules/ddl.ts:658 PK · UK 구성 비교가 물리명 기준 — 이름만 바뀐 컬럼에도 키 변경 주석 | 중간 | 302(P6) | 열림 |
+| F-1826 | [T-P6-103 리뷰 1 · TP6103-06] db/upgrade-checks.ts:98 0010 되돌림 점검에 ROLLBACK_PRECHECKS 전체를 넘기면 0045 되돌린 DB에서 실패 — 대상 필터 명시 + 0010 시험 건수 단언 | 중간 | 302(P6) | 열림 |
+| F-1827 | [T-P6-103 리뷰 1 · TP6103-07] db/upgrade-checks.ts:34 F-562 reason 비우기 뒤 judge_dirty 재판정 요청 없음 — 위반 영역 · 버전 기록 + 0014 뒤 투영 재구축 절차 | 중간 | 302(P6) | 열림 |
+| F-1828 | [T-P6-103 리뷰 1 · TP6103-08] infra/dev/mock-idp/x509.mjs:93 빈 serial 버퍼면 일련번호 0 — 거부 또는 1로 | 낮음 | P6 | 열림 |
