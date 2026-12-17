@@ -1817,3 +1817,4 @@
 | F-1816 | [T-P6-303 재리뷰 1 · TP6303-RR1-07] 복제 요청 지문 시험이 이름 · If-Match만 바꿈 — 같은 키에서 대상 시스템만 바꾼 요청의 409 idempotency_key_reused 단언 추가 | 중간 | P6 끝(951 전) | 열림 |
 | F-1817 | [T-P6-303 재리뷰 2 · TP6303-RR2-04] collab 통합 area-doc-303.test.ts:87 막기 해제 단언이 on 값만 비교 — area_revert 전에 같은 moveKey의 on:true · on:false 단언 | 중간 | P6 끝(951 전) | 열림 |
 | F-1818 | [속도] [T-P6-303 병합] npm run test:integration 전체 미실행(여유 메모리 4GB대 — 5GB 기준 미달). 바뀐 범위 통합(p6-202-area-life 54 · collab area-doc-303 5 · model-imports 31 · model-imports.collab 11 · candidates 25 · worker area-purge 3)은 통과 — 전체는 G6 trace:test에서 확인 | 높음 | G6 | 열림 |
+| F-1819 | [T-P6-102 리뷰 1 · TP6102-05] domain/src/ops.ts:258 점검 페이지 503 — 설계 04-ops-self-check-plan §8.3(SERVICE_UNAVAILABLE · 최상위 retryAfter)과 계약(SERVER_UNAVAILABLE · detail.retryAfter)이 다름. 기준 하나로 확정해 701 nginx 응답 · 401 재연결 · 계약을 맞추고 코드 · 필드 위치 검증 | 중간 | 201 · 401(P6) | 열림 |
