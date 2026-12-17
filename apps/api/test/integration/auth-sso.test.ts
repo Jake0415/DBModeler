@@ -451,11 +451,19 @@ describe('통합: SSO 전용 모드 · 비상 로그인', () => {
     // 사용자 행 잠금을 잡은 첫 요청 안에서 둘째 요청을 보내고, 둘째가 잠금 대기(Lock)에 들어갈 때까지 첫 요청을 붙잡아 둔다 —
     // 둘 다 공유 잠금이면 둘째는 기다리지 않고 지나가 자기 UPDATE에서 첫 요청의 공유 잠금을 기다린다(그 뒤 첫 요청 UPDATE에서 교착)
     let second: ReturnType<typeof bg> | null = null, sawWait = false;
-    const waiting = async () => (await pg.owner.db.execute(sql`select count(*)::int as n from pg_locks where not granted`)).rows[0] as { n: number };
+    // [F-1413] 다른 DB 대기에 속지 않게 — 첫 요청 백엔드(p1 = 행 잠금을 쥔 채 이 훅에서 멈춘 트랜잭션)와, p1을 기다리는 둘째 요청 백엔드(pg_blocking_pids에 p1 · iam.users 문장)를 정확히 본다
+    // (시험 계정은 다른 계정의 pg_stat_activity를 못 본다 — pg_locks만 쓴다) p1 = 지금 iam.users에 행 잠금 표(RowShare 이상)를 쥔 백엔드 = 훅에서 멈춘 첫 요청
+    const usersLockers = async () => (await pg.owner.db.execute(sql`select distinct pid from pg_locks where granted and relation = 'iam.users'::regclass and pid <> pg_backend_pid()`)).rows as Array<{ pid: number }>;
+    // 둘째 = iam.users 행 잠금 표를 쥐고(같은 문장 시작) p1 때문에 기다리는(not granted · pg_blocking_pids에 p1) 다른 백엔드
+    const waitsOn = async (p1: number) => (await pg.owner.db.execute(sql`select count(*)::int as n from pg_locks w
+      where not w.granted and w.pid <> ${p1} and ${p1} = any(pg_blocking_pids(w.pid))
+        and exists (select 1 from pg_locks r where r.pid = w.pid and r.granted and r.relation = 'iam.users'::regclass)`)).rows[0] as { n: number };
     const hook = api.interleave('after', /from "iam"\."users" where .* for (share|no key update)/, async () => {
+      const p = await usersLockers();
+      expect(p).toHaveLength(1); // 이 시험의 첫 요청 트랜잭션 하나
       second = bg({ id: 'adm1', password: PW, why: '동시 2' });
       for (let i = 0; i < 100 && !sawWait; i++) {
-        sawWait = (await waiting()).n > 0;
+        sawWait = (await waitsOn(p[0]!.pid)).n > 0;
         if (!sawWait) await new Promise((r) => setTimeout(r, 50));
       }
     });
