@@ -2,7 +2,7 @@
 import { Document } from '@hocuspocus/server';
 import { afterEach, describe, expect, it } from 'vitest';
 import * as Y from 'yjs';
-import { addEntity, batchRequestKey, createDoc, docName, liveItems, parseBatchRequest, type BatchRequest } from '@neodb/model-doc';
+import { addEntity, batchRequestKey, createDoc, docName, entitiesMap, liveItems, parseBatchRequest, type BatchRequest } from '@neodb/model-doc';
 import { loadConfig } from '../src/config.js';
 import { DocCtl } from '../src/doc-ctl.js';
 import { defaultBatchKinds } from '../src/batch/kinds/index.js';
@@ -50,6 +50,25 @@ describe('[F-1650][TP5209-01] import_dbcat 처리기', () => {
     expect(v.pos.map((p) => p.entity).sort()).toEqual([emp.id, dept.id].sort());
     expect(r.createdIds).toEqual(expect.arrayContaining([emp.id, dept.id]));
     expect(r.createdIds).not.toContain(v.id);
+  });
+
+  it('[F-1730][TP5209-01] DB 카탈로그 가져오기 — 분류(cls)는 목업 dbcat.js clsOf대로(_M → M · _D → A) · 가져온 테이블 보기 격자(서로 다른 자리) 함께 · 기존 엔터티 분류는 손대지 않는다', () => {
+    const h = defaultBatchKinds().get('import_dbcat')!;
+    const d = createDoc({ systemCode: 'HR', area: AREA, ver: 1 });
+    addEntity(d, { id: 'e-old', name: '기존', phys: 'OLD_M', cls: 'X' });
+    addEntity(d, { id: 'e-none', name: '분류 없음', phys: 'NONE_M' });
+    const r = h.build(d, dbcatReq(['EMP_M', 'DEPT_D']), ctx);
+    expect(r.review).toEqual([]);
+    const ents = entitiesMap(d);
+    const items = liveItems(d);
+    const emp = items.entities.find((e) => e.phys === 'EMP_M')!, dept = items.entities.find((e) => e.phys === 'DEPT_D')!;
+    expect(ents.get(emp.id)!.get('cls')).toBe('M');
+    expect(ents.get(dept.id)!.get('cls')).toBe('A');
+    expect(ents.get('e-old')!.get('cls')).toBe('X');
+    expect(ents.get('e-none')!.has('cls')).toBe(false);
+    const v = items.views.find((x) => x.name.startsWith('가져온 테이블'))!;
+    expect(v.pos.map((p) => p.entity).sort()).toEqual([emp.id, dept.id].sort());
+    expect(new Set(v.pos.map((p) => `${p.x},${p.y}`)).size).toBe(2); // 격자 — 서로 다른 자리
   });
 
   it('[TP5209-01] 재검토(같은 이름)가 있으면 보기를 만들지 않는다 — 묶음 전체가 버려진다', () => {

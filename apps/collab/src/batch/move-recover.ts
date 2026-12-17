@@ -27,7 +27,18 @@ export const REVERT_TRIES = 3;
 const OUT_SUFFIX = ':out';
 const FAILURE_ACT = '엔터티 영역 이동 복구 대기';
 
-export interface PendingFilter { moveKey?: string; areaId?: string; ver?: number; olderThanMs?: number }
+export interface PendingFilter {
+  moveKey?: string;
+  /** (F-1617) 이 이동 키들 가운데 아직 미완료인 것 */
+  moveKeys?: readonly string[];
+  areaId?: string;
+  ver?: number;
+  /** (F-1609) 이 원본 문서들(영역 · 판)의 미완료 이동 */
+  docs?: ReadonlyArray<{ areaId: string; ver: number }>;
+  olderThanMs?: number;
+  /** (F-1616) 빼기 뒤 이만큼 지났는지를 DB 시계로 함께 읽는다(aged) */
+  agedMs?: number;
+}
 
 /** 미완료 복구 조회 — 빼기 행이 있고 넣기 · 되돌리기 행이 없으며 원본 버전이 편집 중(확정 · 결재 중이면 되돌리기도 423이라 대상이 아니다) */
 export function pendingMovesSql(f: PendingFilter): SQL {
@@ -39,16 +50,21 @@ export function pendingMovesSql(f: PendingFilter): SQL {
   ];
   if (f.moveKey !== undefined) conds.push(sql`o.request_key = ${moveRequestKey('move_out', f.moveKey)}`);
   if (f.areaId !== undefined) conds.push(sql`o.area_id = ${f.areaId} and o.ver = ${f.ver ?? 0}`);
+  if (f.moveKeys !== undefined) conds.push(sql`o.request_key = any(${sql.param(f.moveKeys.map((k) => moveRequestKey('move_out', k)))}::text[])`);
+  if (f.docs !== undefined) {
+    conds.push(f.docs.length === 0 ? sql`false` : sql`(o.area_id, o.ver) in (${sql.join(f.docs.map((d) => sql`(${d.areaId}::uuid, ${d.ver}::int)`), sql`, `)})`);
+  }
   if (f.olderThanMs !== undefined) conds.push(sql`o.at <= now() - ${f.olderThanMs}::int * interval '1 millisecond'`);
-  return sql`select o.id, o.area_id, o.ver, o.by, u.name as by_name, o.file_hash, o.request_key, o.at
+  const aged = f.agedMs !== undefined ? sql`, (o.at <= now() - ${f.agedMs}::int * interval '1 millisecond') as aged` : sql``;
+  return sql`select o.id, o.area_id, o.ver, o.by, u.name as by_name, o.file_hash, o.request_key, o.at${aged}
     from model.change_batches o join model.model_versions v on v.area_id = o.area_id and v.ver = o.ver left join iam.users u on u.id = o.by
     where ${sql.join(conds, sql` and `)} order by o.at limit 100`;
 }
 
-type PendingRow = { id: string; area_id: string; ver: number | string; by: string; by_name: string | null; file_hash: string | null; request_key: string; at: Date | string };
+type PendingRow = { id: string; area_id: string; ver: number | string; by: string; by_name: string | null; file_hash: string | null; request_key: string; at: Date | string; aged?: boolean | null };
 const pendingOf = (r: PendingRow): PendingMove => ({
   moveKey: r.request_key.slice(MOVE_REQUEST_KEY_PREFIX.length, -OUT_SUFFIX.length), areaId: r.area_id, ver: Number(r.ver), outBatchId: r.id,
-  by: r.by, ...(r.by_name ? { byName: r.by_name } : {}), fp: r.file_hash, at: new Date(r.at),
+  by: r.by, ...(r.by_name ? { byName: r.by_name } : {}), fp: r.file_hash, at: new Date(r.at), ...(typeof r.aged === 'boolean' ? { aged: r.aged } : {}),
 });
 
 /** 빼기 묶음(grp)으로 뺀 엔터티와 막을 키(엔터티 · 살아 있는 속성 · 같은 묶음으로 뺀 관계) — 없으면 null */
@@ -90,7 +106,9 @@ export class MoveRecovery implements MoveRecoveryPort {
   private readonly failures = new Map<string, RpcReply>();
   private readonly inflight = new Map<string, Promise<RecoverOutcome>>();
   private sweeping: Promise<SweepResult> | null = null;
+  private syncing: Promise<{ held: number; released: number }> | null = null;
   private timer: ReturnType<typeof setInterval> | null = null;
+  private syncTimer: ReturnType<typeof setInterval> | null = null;
 
   constructor(private readonly deps: BatchDeps, o: MoveRecoveryOptions = {}) {
     this.run = o.run ?? runBatch;
@@ -141,7 +159,7 @@ export class MoveRecovery implements MoveRecoveryPort {
   active(moveKey: string): boolean { return this.busy.has(moveKey); }
 
   async pending(moveKey: string): Promise<PendingMove | null> {
-    let [p] = await this.query({ moveKey });
+    let [p] = await this.query({ moveKey, agedMs: this.deps.cfg.moveRecoverAgeMs });
     if (!p) {
       const [row] = rowsOf<PendingRow & { revert_id: string }>(await this.deps.store.db.execute(sql`select o.id, o.area_id, o.ver, o.by, o.file_hash, o.request_key, o.at, r.id as revert_id
         from model.change_batches o join model.change_batches r on (r.area_id, r.ver) = (o.area_id, o.ver)
@@ -175,6 +193,71 @@ export class MoveRecovery implements MoveRecoveryPort {
   judge(areaId: string, actor: BatchRequest['actor']): Promise<Verdict> { return this.judgeFn(areaId, actor); }
 
   keep(moveKey: string): void { this.deps.moveHolds?.keep(moveKey); }
+
+  /**
+   * (F-1609 · F-1616) 미완료 이동을 되돌리지 않고 열린 원본 문서에 막기만 건다(기한 없이 — DB 대조 syncHolds · 복구 커밋으로 풀림).
+   * 막을 키는 이 프로세스의 원본 문서 메모리에서 빼기 묶음(grp)으로 찾는다 — 문서가 열려 있지 않거나 빼기가 아직 반영되지 않았으면 걸지 않는다. 걸었으면 true
+   */
+  hold(p: PendingMove): boolean {
+    const holds = this.deps.moveHolds;
+    if (!holds) return false;
+    if (holds.has(p.moveKey)) { holds.keep(p.moveKey); return false; }
+    const name = docName(p.areaId, p.ver);
+    const ctl = this.deps.ctls.get(name);
+    if (!ctl || ctl.dead) return false;
+    const doc = new Y.Doc();
+    let out: ReturnType<typeof movedOutOf>;
+    try {
+      Y.applyUpdate(doc, ctl.encodeState());
+      out = movedOutOf(doc, p.outBatchId);
+    } finally { doc.destroy(); }
+    if (!out) return false;
+    notifyMoveHold(this.deps, holds.hold(p.moveKey, [{ name, entity: out.entity, keys: out.keys }]));
+    holds.keep(p.moveKey);
+    return true;
+  }
+
+  /**
+   * (F-1609 · F-1617) 이동 막기를 DB 미완료 기록(빼기 행만 있는 이동)과 맞춘다 — 막기는 프로세스 메모리라 재시작 · 여러 인스턴스에서 어긋난다.
+   * ① 이 프로세스의 막기 가운데 처리 중(begin · 복구)이 아닌 것은 DB에서 미완료가 아니면(다른 인스턴스가 넣기 · 되돌리기를 커밋 · 원본 판이 편집을 떠남) 푼다.
+   * ② 열린 문서를 원본으로 하는 미완료 이동(다른 인스턴스가 처리 중 · 재시작 전에 남음)은 막기를 건다 — 되돌리지는 않는다(복구는 나이가 찬 뒤 sweep).
+   * 대상 쪽 막기는 다른 인스턴스 이동에는 걸지 않는다(대상 키가 DB에 없음) — 그사이 대상 편집은 넣기의 동료 편집 보호 · 참조 검사가 거르고 실패면 원본을 되돌린다.
+   * 겹쳐 부르면 진행 중인 것의 결과. 조회 실패는 0건(막기 그대로).
+   */
+  syncHolds(): Promise<{ held: number; released: number }> {
+    if (this.syncing) return this.syncing;
+    const job = this.doSync().catch((e: unknown) => {
+      this.deps.log(`[collab] 이동 막기 DB 대조 실패 — ${(e as Error).message}`);
+      return { held: 0, released: 0 };
+    }).finally(() => { this.syncing = null; });
+    this.syncing = job;
+    return job;
+  }
+
+  private busyKey(k: string): boolean { return this.active(k) || this.inflight.has(k); }
+
+  private async doSync(): Promise<{ held: number; released: number }> {
+    const holds = this.deps.moveHolds;
+    const res = { held: 0, released: 0 };
+    if (!holds) return res;
+    const mine = holds.keys().filter((k) => !this.busyKey(k));
+    if (mine.length > 0) {
+      const still = new Set((await this.query({ moveKeys: mine })).map((p) => p.moveKey));
+      for (const k of mine) {
+        if (still.has(k) || this.busyKey(k) || !holds.has(k)) continue;
+        this.release(k);
+        res.released++;
+      }
+    }
+    const docs = [...this.deps.ctls.values()].filter((c) => !c.dead).map((c) => ({ areaId: c.areaId, ver: c.ver }));
+    if (docs.length > 0) {
+      for (const p of await this.query({ docs })) {
+        if (holds.has(p.moveKey) || this.busyKey(p.moveKey)) continue;
+        if (this.hold(p)) res.held++;
+      }
+    }
+    return res;
+  }
 
   /** 시스템 복구를 이어서 한다 — 같은 이동 키는 하나만 돈다 */
   recover(p: PendingMove): Promise<RecoverOutcome> {
@@ -247,6 +330,8 @@ export class MoveRecovery implements MoveRecoveryPort {
     for (const p of rows) {
       if (this.deps.isShuttingDown?.()) break;
       if (this.active(p.moveKey)) continue;
+      // (F-1616) 나이가 덜 찬 것은 다른 인스턴스가 처리 중일 수 있다 — 막기만(복구는 나이가 찬 뒤 sweep)
+      if (p.aged === false) { this.hold(p); continue; }
       const r = await this.recover(p);
       if (r === 'recovered') res.recovered++;
       else if (r === 'failed') res.failed++;
@@ -269,26 +354,35 @@ export class MoveRecovery implements MoveRecoveryPort {
     return job;
   }
 
-  /** 원본 문서를 적재할 때 — 그 영역 · 판의 미완료 복구(이 프로세스가 처리 중인 이동 제외)를 막고 이어서 처리 */
+  /**
+   * 원본 문서를 적재할 때 — 그 영역 · 판의 미완료 복구(이 프로세스가 처리 중인 이동 제외)를 막고 이어서 처리.
+   * (F-1616) 빼기 뒤 나이(COLLAB_MOVE_RECOVER_AGE_MS — DB 시계)가 덜 찬 것은 막기만 건다: 다른 인스턴스가 넣기 · 되돌리기를 하는 중일 수 있다.
+   */
   async onOpen(areaId: string, ver: number): Promise<SweepResult> {
     try {
-      return await this.recoverAll(await this.query({ areaId, ver }));
+      return await this.recoverAll(await this.query({ areaId, ver, agedMs: this.deps.cfg.moveRecoverAgeMs }));
     } catch (e) {
       this.deps.log(`[collab] 이동 복구(문서 열기 ${docName(areaId, ver)}) 실패 — ${(e as Error).message}`);
       return { found: 0, recovered: 0, failed: 0 };
     }
   }
 
-  /** 시작 때 한 번 + intervalMs마다 */
-  start(intervalMs: number): void {
+  /** 시작 때 한 번 + intervalMs마다. syncMs가 있으면 그 주기로 막기 DB 대조(F-1609 · F-1617) */
+  start(intervalMs: number, syncMs?: number): void {
     if (this.timer) return;
     void this.sweep();
     this.timer = setInterval(() => { void this.sweep(); }, intervalMs);
     this.timer.unref?.();
+    if (syncMs !== undefined) {
+      this.syncTimer = setInterval(() => { void this.syncHolds(); }, syncMs);
+      this.syncTimer.unref?.();
+    }
   }
 
   stop(): void {
     if (this.timer) clearInterval(this.timer);
+    if (this.syncTimer) clearInterval(this.syncTimer);
     this.timer = null;
+    this.syncTimer = null;
   }
 }

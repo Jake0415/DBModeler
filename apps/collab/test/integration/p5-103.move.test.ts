@@ -640,14 +640,31 @@ describe('통합: 엔터티 영역 이동 · 참조 가져오기 · 자동 배�
     expect(await verRev(tgt)).toBe(t0);
     const [au] = await w.sql<{ after: Record<string, unknown> }>(`select after from audit.events where after->>'move' = 'revert' and after->>'changeBatchId' = (select id::text from model.change_batches where area_id = $1 and request_key like '%:revert')`, [src]);
     expect(au?.after).toMatchObject({ freezeVoided: true });
-    // 고정이 없던 원본의 복구는 rev를 바꾸지 않는다
+    // (F-1615) 이 인스턴스에 고정이 보이지 않던 원본의 복구도 rev를 올린다 — 다른 인스턴스가 메모리 고정한 뒤 · 고정 칸 기록 전일 수 있어서(기록이 rev 대조로 409).
+    // 감사 freezeVoided는 이 인스턴스가 본 고정만 — 여기서는 없다
     const p2 = await pair();
     const s2 = await verRev(p2.src);
     beforeIn = async () => { await freeze(p2.tgt, `k-tgt2-${n}`); };
     const r2 = await post(await moveBody(p2.src, p2.tgt));
     beforeIn = null;
     expect(r2.body).toMatchObject({ reverted: true });
-    expect(await verRev(p2.src)).toBe(s2);
+    expect(await verRev(p2.src)).toBe(s2 + 1);
+    const [au2] = await w.sql<{ after: Record<string, unknown> }>(`select after from audit.events where after->>'move' = 'revert' and after->>'changeBatchId' = (select id::text from model.change_batches where area_id = $1 and request_key like '%:revert')`, [p2.src]);
+    expect(au2?.after).toBeDefined();
+    expect(au2!.after.freezeVoided).toBeUndefined();
+  });
+
+  it('[ERD-06] F-1615 다른 인스턴스의 메모리 고정(이 인스턴스에 안 보임) 뒤 복구가 커밋되면 그 고정의 기록(rev = 고정 전 rev)은 맞지 않는다 — 복구와 고정 기록이 버전 rev로 직렬화', async () => {
+    const { src, tgt } = await pair();
+    const before = await verRev(src); // 다른 인스턴스의 고정이 기대하는 rev(api expectedRev)
+    beforeIn = async () => { await freeze(tgt, `k-tgt3-${n}`); };
+    const r = await post(await moveBody(src, tgt));
+    beforeIn = null;
+    expect(r.body).toMatchObject({ reverted: true });
+    // api recordFreeze와 같은 조건부 기록 — rev = expectedRev가 아니면 0행(409 CONFLICT_STALE_REVISION)
+    const upd = await w.sql<{ ver: number }>(`update model.model_versions set freeze_key = 'k-other', frozen_seq = 0, frozen_hash = $3, frozen_at = now(), frozen_by = 'mod', freeze_expires_at = now() + interval '1 hour'
+      where area_id = $1 and ver = 1 and state = 'edit' and rev = $2 returning ver`, [src, before, 'b'.repeat(64)]);
+    expect(upd).toHaveLength(0);
   });
 
   /** 확정본 v1이 있는 원본 영역(엔터티 e-src) */

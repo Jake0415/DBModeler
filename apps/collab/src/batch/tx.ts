@@ -188,9 +188,12 @@ export async function runBatchTx(start: BatchTxInput | PendingMoveIn): Promise<B
     // 업무 상태 → 감사(같은 트랜잭션 — §13.5)
     await step();
     await o.handler.businessTx(tx, req, { ...o.ctx, seqFrom: o.seq, seqTo: o.seq });
-    // (TP5103-06) 고정을 넘어 커밋하는 시스템 복구 — 같은 트랜잭션에서 고정 무효화(rev + 1)
+    // (TP5103-06) 고정을 넘어 커밋하는 시스템 복구 — 같은 트랜잭션에서 고정 무효화(rev + 1).
+    // (F-1615) 이 인스턴스가 모르는 고정도 있다: 다른 인스턴스가 메모리에 고정한 직후 · api가 고정 칸을 기록하기 전이면 v.frozen · memFrozen 모두 거짓이다.
+    // 그래서 시스템 복구 커밋은 언제나 rev를 올린다 — 버전 행 잠금(FOR NO KEY UPDATE) 아래 고정 기록(rev = expectedRev)과 DB 순서로 직렬화돼,
+    // 복구보다 먼저 잡은 고정은 기록 · 확정 신청 커밋에서 409 CONFLICT_STALE_REVISION이 된다. 감사의 freezeVoided는 이 인스턴스가 본 고정만 적는다.
     const freezeVoided = !!o.handler.systemRecovery && (v.frozen || !!o.memFrozen);
-    if (freezeVoided) await tx.execute(freezeVoidSql(areaId, ver));
+    if (o.handler.systemRecovery) await tx.execute(freezeVoidSql(areaId, ver));
     // 문서를 바꾸지 않은 묶음(대상이 모두 건너뛰어짐 — applied 0)은 작성 상태를 건드리지 않는다: 작업 완료를 풀지 않고 그 감사 · outbox도 없다(TP3013-04)
     const wrote = o.keys.length > 0 || (o.built.applied ?? 0) > 0;
     if (wrote) try {

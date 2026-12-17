@@ -68,9 +68,18 @@ async function moveSteps(deps: BatchDeps, m: MoveRequest, key: string, fp: strin
       return { status: BATCH_HTTP.unavailable, body: { code: 'unavailable', message: '이동 상태를 확인할 수 없습니다 — 다시 시도', step: 'out', reverted: false } };
     }
     if (p && p.areaId === m.from.areaId && p.ver === m.from.ver && p.by === m.actor.id && p.fp === fp) {
+      // (F-1616) 처음 실패가 남지 않았고 빼기 뒤 나이(COLLAB_MOVE_RECOVER_AGE_MS — DB 시계)가 덜 찼으면 다른 인스턴스가 아직 넣기 · 되돌리기를 하는 중일 수 있다.
+      // 여기서 되돌리면 그 이동을 취소하게 되므로 막기만 걸고 503(다시 시도) — 나이가 차면 이 재요청 · 주기 처리가 이어서 복구한다.
+      if (!p.revertBatchId && !p.failure && p.aged === false) {
+        rec.hold?.(p);
+        return { status: BATCH_HTTP.unavailable, body: { code: 'unavailable', message: '이전 이동이 아직 진행 중일 수 있습니다 — 잠시 뒤 다시 시도', step: 'in', reverted: false } };
+      }
       const verdict = await rec.judge(m.from.areaId, m.actor).catch(() => 'unavailable' as const);
       const r = p.revertBatchId ? 'recovered' : await rec.recover(p);
       if (r !== 'resolved') {
+        // (F-1628) 대체 응답: 처음 실패 응답이 남지 않은 미완료 기록(그 실패를 적는 감사도 DB 503으로 못 남겼고 이 프로세스 메모리에도 없음 — 예: 재시작)은
+        // 503 unavailable '이전 이동이 완료되지 않았습니다' + step in + reverted(이번 복구 결과)로 답한다. api는 다른 503과 같이 ‘다시 시도’로 보이며,
+        // reverted true면 원본은 이미 되살아났으므로 같은 키 재요청이 아니라 새 이동으로 다시 해야 한다. 실행자 재판정이 거부면 그 코드(403 revoked · forbidden)가 앞선다.
         let failure = p.failure ?? { status: BATCH_HTTP.unavailable, body: { code: 'unavailable', message: '이전 이동이 완료되지 않았습니다' } };
         if (verdict && (failure.body as MoveFailure | undefined)?.code !== verdict) {
           failure = { status: BATCH_HTTP[verdict], body: { code: verdict } };

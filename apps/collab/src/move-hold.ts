@@ -3,6 +3,8 @@
 // 사용자 쓰기는 reject 'moving'으로 받지 않는다 — 원본에서는 되돌리기(Ctrl+Z)로 지운 엔터티를 되살리는 편집이, 대상에서는 실체로 바뀔 참조 사본을
 // 지우는 편집이 이동과 엇갈리지 않게. 막기는 이 프로세스 메모리(문서마다 쓰기 주인은 collab 하나)이고 기한(COLLAB_MOVE_HOLD_MS)이 지나면 저절로 풀린다
 // (api가 move_in · move_revert를 보내지 못하고 멈춘 경우 — 원본은 빠진 채, 대상은 그대로: api가 결과 불명을 DB로 확인해 다시 보낸다).
+// (F-1609 · F-1617) 메모리 막기는 DB 미완료 기록(빼기 행만 있는 이동)과 주기적으로 맞춘다 — MoveRecovery.syncHolds: 재시작 · 다른 인스턴스의 이동은
+// 열린 원본 문서에 막기를 걸고, 다른 인스턴스가 끝낸 이동의 막기는 푼다(기한 없이 붙든 keep 막기 포함).
 
 import * as Y from 'yjs';
 import { relationsMap, viewsMap } from '@neodb/model-doc';
@@ -74,6 +76,9 @@ export class MoveHolds {
   }
 
   has(moveKey: string): boolean { return this.holds.has(moveKey); }
+
+  /** 지금 가진 막기의 이동 키(F-1617 — DB 대조용) */
+  keys(): string[] { return [...this.holds.keys()]; }
 
   /** 기한이 지난 막기를 푼다 — 알릴 변화(off) */
   expire(): MoveHoldChange[] {

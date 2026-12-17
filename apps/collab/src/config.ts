@@ -87,6 +87,15 @@ function num(env: Env, key: string, def: number, min: number, max = Number.MAX_S
 }
 
 /**
+ * SESSION_IDLE_MIN → 유휴 분(F-1415) — api(apps/api auth/session.service.ts idleMinOf)와 같은 값: 정수 5 ~ 480으로 맞추고 숫자가 아니면 30.
+ * 거부하지 않고 맞춘다 — api가 받는 값(예: 1 → 5)으로 collab이 멈추거나 두 프로세스의 유휴 판정이 어긋나지 않게.
+ */
+export const sessionIdleMinOf = (raw: string | undefined): number => {
+  const v = Number(raw ?? 30);
+  return Number.isFinite(v) ? Math.min(480, Math.max(5, Math.floor(v))) : 30;
+};
+
+/**
  * DB 주소에 연결 시작 매개변수 statement_timeout을 싣는다(F-495) — 연결마다 SET을 따로 보내면 실패해도 그 연결이 기한 없이 쓰인다.
  * 시작 매개변수로 주면 값이 틀리면 연결 자체가 실패해 풀이 그 연결을 버린다. 기존 options는 남긴다.
  */
@@ -116,7 +125,9 @@ export function loadConfig(env: Env = process.env): CollabConfig {
     rateStrikeWindowMs: num(env, 'COLLAB_RATE_STRIKE_WINDOW_MS', 10_000, 1),
     checkpointEvery: num(env, 'COLLAB_CHECKPOINT_EVERY', 500, 1),
     checkpointIntervalMs: num(env, 'COLLAB_CHECKPOINT_INTERVAL_MS', 600_000, 1),
-    unloadIdleMs: num(env, 'COLLAB_UNLOAD_IDLE_MS', 60_000, 0),
+    // F-1123(TP3013-R1-01): 0이면 마지막 연결이 떠나자마자 내려 내림과 이어 쓰기가 겹친다 — 언제나 0보다 크게(0은 1ms로 올림, 기본 60초 그대로).
+    // 거부하지 않고 올린다: api 통합 시험(apps/api model-versions.collab) · collab 통합 설정이 0을 ‘바로 내림’ 뜻으로 쓴다
+    unloadIdleMs: Math.max(1, num(env, 'COLLAB_UNLOAD_IDLE_MS', 60_000, 0)),
     saveFailMs: num(env, 'COLLAB_SAVE_FAIL_MS', 30_000, 1),
     retryBaseMs: num(env, 'COLLAB_RETRY_BASE_MS', 100, 1),
     retryMaxMs: num(env, 'COLLAB_RETRY_MAX_MS', 5_000, 1),
@@ -125,7 +136,7 @@ export function loadConfig(env: Env = process.env): CollabConfig {
     dbStatementTimeoutMs: num(env, 'COLLAB_DB_STATEMENT_TIMEOUT_MS', 15_000, 1, PG_TIMEOUT_MAX_MS),
     authVerifyTimeoutMs,
     shutdownMs: num(env, 'COLLAB_SHUTDOWN_MS', 10_000, 1),
-    sessionIdleMin: num(env, 'SESSION_IDLE_MIN', 30, 1),
+    sessionIdleMin: sessionIdleMinOf(env.SESSION_IDLE_MIN),
     loadTimeoutMs: num(env, 'COLLAB_LOAD_TIMEOUT_MS', authVerifyTimeoutMs, 1, PG_TIMEOUT_MAX_MS),
     rpcPort: num(env, COLLAB_RPC_PORT_ENV, COLLAB_RPC_PORT_DEFAULT, 0, 65_535),
     rpcHost: env.COLLAB_RPC_HOST?.trim() || env.COLLAB_HOST?.trim() || '0.0.0.0',

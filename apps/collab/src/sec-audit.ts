@@ -162,6 +162,24 @@ export function secChangesBetween(before: Y.Doc, after: Y.Doc): SecChange[] {
   return sortChanges(out);
 }
 
+/** 이동 감사에 남기는 승계 보안 값 하나(F-1701) */
+export interface InheritedSec { entityId: string; attrId: string; column: string; before: AttrSecurity | null; after: AttrSecurity | null }
+
+/**
+ * (F-1701) 묶음이 다른 영역에서 승계한 엔터티(inherited — 예: 영역 이동이 대상 참조 사본을 실체화하며 기존 속성 ID를 재사용)의 보안 값 바뀜을 가른다.
+ * 그 값은 원본에서 따라온 것이라 속성마다 보안 감사(직접 지정 · 되돌림)가 아니라 묶음(이동) 감사 행에만 남긴다 — direct만 secAuditInputs로.
+ */
+export function splitInheritedSec(changes: readonly SecChange[], inherited: readonly string[] | undefined): { direct: SecChange[]; inherited: InheritedSec[] } {
+  if (!inherited || inherited.length === 0) return { direct: [...changes], inherited: [] };
+  const ids = new Set(inherited);
+  const direct: SecChange[] = [], moved: InheritedSec[] = [];
+  for (const c of changes) {
+    if (ids.has(c.entityId)) moved.push({ entityId: c.entityId, attrId: c.attrId, column: c.attr.phys, before: c.before, after: c.after });
+    else direct.push(c);
+  }
+  return { direct, inherited: moved };
+}
+
 export interface SecAuditCtx {
   areaId: string;
   areaName: string;

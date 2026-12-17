@@ -742,7 +742,7 @@ export async function startCollab(cfg: CollabConfig, log: (msg: string) => void 
     log(`[collab] 내부 RPC 듣는 중 ${cfg.rpcHost}:${rpc.port}`);
   }
   freeze.startSweeper();
-  recovery.start(cfg.moveRecoverMs);
+  recovery.start(cfg.moveRecoverMs, Math.min(5_000, cfg.moveHoldMs)); // F-1609 · F-1617 막기 DB 대조는 막기 기한 정리와 같은 주기
 
   async function shutdown(): Promise<{ unsaved: number; ms: number }> {
     const t0 = Date.now();
