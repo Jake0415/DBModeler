@@ -16,6 +16,7 @@ import { docGroup } from '../pages/approvals/docGroup';
 import { useBoxList } from '../pages/approvals/useAppr';
 import { failureText } from '../session/failure';
 import { exitState } from '../session/sessionExit';
+import { endSession as endQuerySession } from '../session/sessionIdentity';
 import { DropMenu } from './DropMenu';
 import { endSession } from './idleRules';
 import { applyTheme, saveTheme, useSeenVersion, useTheme, type Theme } from './prefs';
@@ -68,7 +69,8 @@ export function UserMenu() {
       setBusy(false);
     }
     if (r && (r.ok || r.status === 401)) {
-      qc.clear();
+      // 캐시와 계정 정체 epoch를 함께 버린다 — 로그인 화면을 거치지 않고 돌아와도 앞 계정의 보내기 상태 · 늦은 응답이 남지 않게(TP6403-RR1-01)
+      endQuerySession(qc);
       endSession(window.localStorage); // 세션 표지 · 공유 유휴 시각 지우기(TP4004-R2)
       // 세션 종료 표지 — 미저장 입력 확인을 건너뛴다(TP109-14 — 경로가 아니라 표지로)
       void nav('/error?code=logout', { replace: true, state: exitState(null) });

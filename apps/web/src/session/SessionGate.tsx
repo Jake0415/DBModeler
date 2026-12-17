@@ -25,7 +25,7 @@ import { isPwChangeOnly } from './authError';
 import { requestIdOf } from './requestId';
 import { safeReturnTo } from './returnTo';
 import { SessionCheckContext } from './sessionCheck';
-import { applyIdentity, ME_QUERY_KEY } from './sessionIdentity';
+import { applyIdentity, bumpEpoch, ME_QUERY_KEY } from './sessionIdentity';
 import { exitState } from './sessionExit';
 
 export { ME_QUERY_KEY };
@@ -56,6 +56,9 @@ export function useMe(gate?: { onStart: () => void }) {
     queryFn: async ({ signal }) => {
       gate?.onStart();
       const r = await api.call('authGetMe', { signal });
+      // 세션이 끝났다(401) — 확인된 나가 있던 세션이면 epoch를 올려 그 세션의 보내기 상태 · 늦은 응답을 버린다(TP6403-RR1-01).
+      // 캐시는 여기서(이 조회 함수 안에서) 지우지 않는다 — 로그인 화면이 비운다
+      if (!r.ok && r.status === 401 && qc.getQueryData(ME_QUERY_KEY)) bumpEpoch();
       if (!r.ok) throw new SessionError(r.status, r.error.code, r.error.message, requestIdOf(r.error));
       // 계정 정체가 바뀐 응답에서만 me 밖 캐시를 비운다 — 같은 정체면 아무것도 지우지 않음(D-056 · sessionIdentity)
       applyIdentity(qc, r.data);

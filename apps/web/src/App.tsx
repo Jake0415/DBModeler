@@ -40,6 +40,7 @@ import { TermWizardPage } from './pages/term-wizard/TermWizardPage';
 import { SETTINGS_NEED, SETTINGS_WHAT } from './pages/settings/userRules';
 import { SCREENS, type Screen } from './screens';
 import { RequirePerm } from './session/RequirePerm';
+import { SessionEndWatch } from './session/SessionEndWatch';
 import { SessionGate } from './session/SessionGate';
 
 /** today = 공용 오늘(권한 · 사용 기한, 기본 브라우저 날짜) · apprToday = 결재 머문 일 · 기한(기본 KST — 시험이 today만 주면 그 값, TP4107-R05) */
@@ -48,7 +49,10 @@ export function AppProviders(props: { api: ApiClient; queryClient: QueryClient; 
     <ApiContext.Provider value={props.api}>
       <TodayContext.Provider value={props.today ?? (() => localToday())}>
         <ApprTodayContext.Provider value={props.apprToday ?? props.today ?? (() => orgToday())}>
-          <QueryClientProvider client={props.queryClient}>{props.children}</QueryClientProvider>
+          <QueryClientProvider client={props.queryClient}>
+            <SessionEndWatch />
+            {props.children}
+          </QueryClientProvider>
         </ApprTodayContext.Provider>
       </TodayContext.Provider>
     </ApiContext.Provider>

@@ -48,6 +48,14 @@ export function applyIdentity(qc: QueryClient, next: Me): boolean {
  */
 export function endSession(qc: QueryClient): void {
   qc.clear();
+  bumpEpoch();
+}
+
+/**
+ * 세션 끝이 확인된 곳에서 epoch만 올린다 — 캐시를 그 자리에서 지울 수 없는 곳(나 조회 함수 안의 401)이 부른다(TP6403-RR1-01).
+ * 로그아웃 · 유휴 만료 · 다른 탭 로그아웃은 endSession(캐시 + epoch)을 부른다.
+ */
+export function bumpEpoch(): void {
   epoch += 1;
   subs.forEach((f) => f());
 }
@@ -58,6 +66,5 @@ export function endSession(qc: QueryClient): void {
  */
 export function switchIdentity(qc: QueryClient): void {
   void qc.resetQueries({ predicate: (q) => !isMeKey(q.queryKey) });
-  epoch += 1;
-  subs.forEach((f) => f());
+  bumpEpoch();
 }

@@ -13,7 +13,7 @@ import { useTypeMap } from '../system/useCatalog';
 import { KindTag } from './bits';
 import { logicalOf, mapOf, typesPort, type DataType } from './port';
 import { useSend, type Pins } from './send';
-import { addRule, changedAbs, choose, dbmsText, editRule, mapBody, newDraft, rebase, sentDraft, setRules, type MapDraft } from './typeRules';
+import { addRule, changedAbs, choose, dbmsText, editRule, mapApplied, mapBody, newDraft, rebase, sentDraft, setRules, type MapDraft } from './typeRules';
 
 export const LEAVE = { title: '저장하지 않은 매핑', body: '이 시스템에 저장하지 않은 매핑 변경이 있습니다. 버리면 되돌릴 수 없습니다.', ok: '버리고 이동' };
 const num = (n: number | null) => (n == null || Number.isNaN(n) ? '' : String(n));
@@ -87,9 +87,19 @@ export function MapTab({ sys, systems, types, onPick, draft, setDraft, pins }: P
   };
   const save = async () => {
     if (!d || ro) return;
+    // 결과를 모르는 저장을 다시 누름 — 매핑 PUT 계약에는 멱등 키가 없어(If-Match만) 서버가 이미 반영했는지 지금 값으로 먼저 확인한다(TP6403-RR1-02).
+    // 반영됐으면(rev가 넘어갔고 보낸 칸이 그대로) 다시 보내지 않고 그 값을 결과로. 아니면 같은 본문 · 같은 If-Match로 다시 보낸다 — 그사이 바뀌었으면 409(두 번 반영 없음)
+    const pending = !!w.sent;
     await w.send(
       () => ({ body: mapBody(d, logical), rev: d.rev }),
-      (s) => typesPort.saveMap(api, code, s.body as { rules: TypeMap; reason: string }, s.rev),
+      async (s) => {
+        const body = s.body as { rules: TypeMap; reason: string };
+        if (pending) {
+          const cur = await typesPort.getMap(api, code);
+          if (cur.ok && cur.data.rev !== s.rev && mapApplied(cur.data.rules as TypeMap, body.rules)) return cur;
+        }
+        return typesPort.saveMap(api, code, body, s.rev);
+      },
     );
   };
 
@@ -131,7 +141,7 @@ export function MapTab({ sys, systems, types, onPick, draft, setDraft, pins }: P
         >
           되돌리기
         </button>
-        <button type="button" className="btn sm primary" id="tm-save" disabled={ro || !n || (!w.sent && (!!bad || both.length > 0)) || w.busy} onClick={() => void save()}>
+        <button type="button" className="btn sm primary" id="tm-save" disabled={ro || (!n && !w.sent) || (!w.sent && (!!bad || both.length > 0)) || w.busy} onClick={() => void save()}>
           {n ? `저장 (${n})` : '저장'}
         </button>
       </div>

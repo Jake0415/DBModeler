@@ -52,6 +52,8 @@ export const sentDraft = (m: { code: string; rev: number; rules: TypeMap }, rule
   for (const [ab, rs] of Object.entries(rules)) d.work[ab] = rs.map((r) => ({ ...r }));
   return d;
 };
+/** 보낸 본문(rules = 바꾼 칸만)이 서버 값에 그대로 들어 있나 — 결과를 모르는 저장의 반영 확인(TP6403-RR1-02) */
+export const mapApplied = (server: TypeMap, rules: TypeMap): boolean => Object.entries(rules).every(([ab, rs]) => same(server[ab], rs));
 export const changedAbs = (d: MapDraft): string[] => [...new Set([...Object.keys(d.saved), ...Object.keys(d.work)])].filter((ab) => !same(d.saved[ab], d.work[ab]));
 /** 서버 값이 바뀌었을 때 — 내가 고친 칸만 남기고 나머지는 새 값으로(안 고친 칸까지 옛 값으로 덮어쓰지 않게) */
 export function rebase(d: MapDraft, m: { code: string; rev: number; rules: TypeMap }): MapDraft {
