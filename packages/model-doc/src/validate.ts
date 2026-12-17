@@ -40,7 +40,55 @@ const MSG: Record<IssueCode, string> = {
  * (예전에는 자리만 보아 이미 틀린 칸에 다른 틀린 값을 쓰면 통과했다). Issue 모양(밖으로 나가는 값)은 그대로 두려고 따로 둔다.
  */
 const valPrints = new WeakMap<Issue, string>();
-const valPrint = (v: unknown): string => (v instanceof Y.AbstractType ? `Y:${stable(v.toJSON())}` : stable(v));
+
+/**
+ * 타입을 구분하는 값 지문(TP6302-01) — Yjs가 담을 수 있는 값 종류마다 다른 표기: undefined · null · 참거짓 · 수(NaN · ±Infinity · -0 구분) · bigint · 글 ·
+ * Uint8Array · 배열 · 객체(키 정렬) · Y 공유 타입(종류 + 내용). JSON.stringify처럼 NaN과 null을 같게 만들거나 bigint에서 던지지 않는다.
+ * 지문을 만들 수 없는 값(순환 · 함수 · 심볼 등 — 갱신으로는 오지 않고 로컬 문서에만 생길 수 있음)은 TypeError — valPrint가 받아 처리한다.
+ */
+function typedPrint(v: unknown, seen: Set<object>): string {
+  if (v === undefined) return 'u';
+  if (v === null) return 'n';
+  switch (typeof v) {
+    case 'boolean': return v ? 't' : 'f';
+    case 'number': return Object.is(v, -0) ? 'd-0' : `d${String(v)}`;
+    case 'bigint': return `i${String(v)}`;
+    case 'string': return `s${JSON.stringify(v)}`;
+    case 'object': break;
+    default: throw new TypeError(`지문을 만들 수 없는 값(${typeof v})`);
+  }
+  const o = v as object;
+  if (seen.has(o)) throw new TypeError('지문을 만들 수 없는 값(순환)');
+  seen.add(o);
+  try {
+    if (o instanceof Y.AbstractType) {
+      const t = o instanceof Y.Map ? 'M' : o instanceof Y.Array ? 'A' : o instanceof Y.Text ? 'T' : 'X';
+      return `Y${t}:${typedPrint(o.toJSON(), seen)}`;
+    }
+    if (o instanceof Uint8Array) return `b${Array.from(o, (x) => x.toString(16).padStart(2, '0')).join('')}`;
+    if (Array.isArray(o)) return `[${o.map((x) => typedPrint(x, seen)).join(',')}]`;
+    const proto = Object.getPrototypeOf(o) as unknown;
+    if (proto !== Object.prototype && proto !== null) throw new TypeError('지문을 만들 수 없는 값(일반 객체 아님)');
+    const r = o as Record<string, unknown>;
+    return `{${Object.keys(r).sort().map((k) => `${JSON.stringify(k)}:${typedPrint(r[k], seen)}`).join(',')}}`;
+  } finally {
+    seen.delete(o);
+  }
+}
+
+let unprintable = 0;
+/**
+ * 형식 손상 값의 지문. 지문을 만들 수 없으면(TP6302-01) 던지지 않고 매번 다른 표지를 돌려준다 — 그 칸은 정형 형식 오류(Issue)로 남고,
+ * 기준선 · 옛 값 근거의 어떤 지문과도 같지 않아 언제나 새 손상(거절)이다.
+ */
+function valPrint(v: unknown): string {
+  try {
+    return typedPrint(v, new Set());
+  } catch {
+    unprintable += 1;
+    return `!${unprintable}`;
+  }
+}
 
 class Collector {
   readonly issues: Issue[] = [];
@@ -52,7 +100,8 @@ class Collector {
   }
   /** 형식 손상 + 그 값 지문 */
   bad(path: string, v: unknown): void {
-    valPrints.set(this.add('format', path), valPrint(v));
+    const print = valPrint(v);
+    valPrints.set(this.add('format', path, print.startsWith('!') ? '값을 읽을 수 없습니다' : undefined), print);
   }
   /** 있으면 형식 확인, 없으면(undefined) 통과 */
   opt(m: YMap, key: string, ok: (v: unknown) => boolean, path: string): void {
@@ -257,6 +306,7 @@ const key = (i: Issue) => `${i.code}|${i.path}|${i.ref ?? ''}`;
 function stable(v: unknown): string {
   if (Array.isArray(v)) return `[${v.map(stable).join(',')}]`;
   if (v && typeof v === 'object') return `{${Object.keys(v).sort().map((k) => `${JSON.stringify(k)}:${stable((v as Record<string, unknown>)[k])}`).join(',')}}`;
+  if (typeof v === 'bigint') return `${String(v)}n`; // TP6302-01: JSON.stringify는 bigint에서 던진다(갱신으로 올 수 있는 값)
   return JSON.stringify(v) ?? 'null';
 }
 /**

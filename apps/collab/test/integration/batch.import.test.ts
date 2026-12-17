@@ -173,6 +173,41 @@ describe('통합: 서버 묶음 적용 끝점(T-P2-403b)', () => {
     expect(await w.sql(`select status, change_batch_id from intake.batches where id = $1`, [ib.id])).toEqual([{ status: 'applied', change_batch_id: cb }]);
   });
 
+  it('[F-1672][TP6302-02][ARCH-13.1] DB 카탈로그 가져오기 취소 — 그 묶음이 만든 보기를 동료가 고쳤으면 409 plan_changed(review kind view) · 보기 그대로, 다시 계획하면 같은 grp로 지운다', async () => {
+    const areaId = await existingArea('가져온 보기 취소');
+    const ib = await importBatch(areaId, ['VW_EMP_M']);
+    const viewName = '가져온 테이블 (DB 카탈로그 CAT-HR-OP-9)';
+    const base = await importReq(areaId, ib, { act: 'DB 카탈로그에서 모델로 가져오기' });
+    const r = await post(areaId, {
+      ...base, kind: 'import_dbcat', requestKey: batchRequestKey('import_dbcat', ib.id, 1),
+      payload: { ...(base.payload as Record<string, unknown>), fileName: 'DB 카탈로그 CAT-HR-OP-9', view: { name: viewName } },
+    });
+    expect(r.status, JSON.stringify(r.body)).toBe(200);
+    const c = await open('mod', areaId);
+    await waitFor(() => liveItems(c.doc).views.some((v) => v.name === viewName), 10_000, '보기 적재');
+    const emp = liveItems(c.doc).entities.find((e) => e.phys === 'VW_EMP_M')!;
+    const view = liveItems(c.doc).views.find((v) => v.name === viewName)!;
+    const seq0 = c.lastAckSeq;
+    c.doc.getMap<Y.Map<unknown>>('views').get(view.id)!.set('name', '동료가 고친 보기');
+    await waitFor(() => c.lastAckSeq === seq0 + 1, 10_000, '보기 고침 저장');
+    const undo = async (baseSeq: number) => post(areaId, {
+      ...fixture, kind: 'restore', requestKey: batchRequestKey('restore', ib.id, 2), baseSeq, expect: { importBatchId: ib.id, importBatchRev: 2 },
+      actor: { id: 'mod', name: '시험 mod', sessRev: await sessRev('mod') },
+      audit: { act: 'DB 카탈로그 가져오기 취소', kind: 'work', target: 't', why: 'w', sysCode: 'HR' },
+      payload: { changeBatchId: r.body!.changeBatchId as string, alsoRemove: [], removeIds: [emp.id, ...emp.attrs.map((a) => a.id)] },
+    });
+    expect(await undo(seq0)).toMatchObject({ status: 409, body: { code: 'plan_changed', review: [{ id: view.id, kind: 'view', why: 'changed' }] } });
+    expect(liveItems(c.doc).views.map((v) => v.id)).toContain(view.id);
+    expect(liveItems(c.doc).entities.map((e) => e.id)).toContain(emp.id);
+    // 고친 것을 본 뒤(기준 순번 = 고침 뒤) 다시 취소하면 엔터티와 함께 보기도 같은 grp로 지운다
+    const ok = await undo(seq0 + 1);
+    expect(ok.status, JSON.stringify(ok.body)).toBe(200);
+    const grp = ok.body!.changeBatchId as string;
+    await waitFor(() => !liveItems(c.doc).views.some((v) => v.id === view.id), 10_000, '보기 지움 방송');
+    expect((c.doc.getMap<Y.Map<unknown>>('views').get(view.id)!.get('del') as { grp: string }).grp).toBe(grp);
+    expect((entitiesMap(c.doc).get(emp.id)!.get('del') as { grp: string }).grp).toBe(grp);
+  });
+
   it('[F-805] 영역의 첫 편집이 엑셀 가져오기면 — 같은 커밋에 작성 상태 기록 doing · rev 1 · 시작일(T-P3-013에서 바뀜)', async () => {
     const areaId = await existingArea('가져오기 첫편집');
     const ib = await importBatch(areaId, ['WT_M']);

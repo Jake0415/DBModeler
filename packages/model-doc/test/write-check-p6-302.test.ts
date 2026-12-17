@@ -6,7 +6,7 @@ import { describe, expect, it } from 'vitest';
 import * as Y from 'yjs';
 import type { AttrSecurity } from '@neodb/domain';
 import {
-  addEntity, attrsOf, batchRequestKey, buildImport, checkpointApply, checkpointRestoreValues, createDoc, fromSnapshot, importStdKey, isImportStdMap, newIssuesSince, parseBatchRequest,
+  addEntity, attrsOf, batchRequestKey, buildImport, checkStructure, checkpointApply, checkpointRestoreValues, createDoc, fromSnapshot, importStdKey, isImportStdMap, newIssuesSince, parseBatchRequest,
   setAttr, structureBaseline, toSnapshot, validateUpdate,
   type AttrInput, type YMap,
 } from '../src/index.js';
@@ -54,6 +54,57 @@ describe('F-1195-01 이미 틀린 값 위에 다른 틀린 값', () => {
     const m = new Y.Map<unknown>();
     raw(doc).set('sec', m); m.set('kind', 'unique');
     expect(tryWrite(doc, (d) => { (raw(d).get('sec') as YMap).set('kind', 'secret'); }).issues).toEqual(bad('sec'));
+  });
+});
+
+describe('TP6302-01 타입을 구분하는 값 지문 · 지문 실패도 정형 검증 오류', () => {
+  it('[F-1195] NaN ↔ null 바꿔 쓰기 = 새 손상(JSON 문자열로는 같은 값) · 같은 값 그대로는 옛 손상', () => {
+    const doc = base();
+    put('sec', [NaN])(doc);
+    expect(tryWrite(doc, put('sec', [null])).issues).toEqual(bad('sec'));
+    expect(tryWrite(doc, put('sec', [NaN])).ok).toBe(true);
+    const d2 = base();
+    put('sec', { kind: null })(d2);
+    expect(tryWrite(d2, put('sec', { kind: NaN })).issues).toEqual(bad('sec'));
+    expect(tryWrite(d2, put('sec', { kind: Infinity })).issues).toEqual(bad('sec'));
+    expect(tryWrite(d2, put('sec', { kind: null })).ok).toBe(true);
+  });
+
+  it('[F-1195] bigint — 예외 없이 형식 오류, 다른 bigint · 같은 수의 number · 글 = 새 손상, 같은 bigint = 옛 손상', () => {
+    const doc = base();
+    expect(tryWrite(doc, put('sec', 10n)).issues).toEqual(bad('sec'));
+    put('sec', 10n)(doc);
+    expect(tryWrite(doc, put('sec', 11n)).issues).toEqual(bad('sec'));
+    expect(tryWrite(doc, put('sec', 10)).issues).toEqual(bad('sec'));
+    expect(tryWrite(doc, put('sec', '10')).issues).toEqual(bad('sec'));
+    expect(tryWrite(doc, put('sec', 10n)).ok).toBe(true);
+    expect(tryWrite(doc, put('sec', SEC)).ok).toBe(true);
+    expect(() => checkpointRestoreValues(toSnapshot(doc).entities)).not.toThrow();
+  });
+
+  it('[F-1195] 이진(Uint8Array) — 바이트가 다르면 새 손상', () => {
+    const doc = base();
+    put('sec', new Uint8Array([1, 2]))(doc);
+    expect(tryWrite(doc, put('sec', new Uint8Array([1, 3]))).issues).toEqual(bad('sec'));
+    expect(tryWrite(doc, put('sec', [1, 2])).issues).toEqual(bad('sec'));
+    expect(tryWrite(doc, put('sec', new Uint8Array([1, 2]))).ok).toBe(true);
+  });
+
+  it('[F-1195] 지문을 만들 수 없는 값(순환 · 함수 · 일반 객체 아님) — 검증이 던지지 않고 정형 형식 오류, 언제나 새 손상', () => {
+    const doc = base();
+    const cyc: Record<string, unknown> = { kind: 'unique' };
+    cyc.self = cyc;
+    raw(doc).set('sec', cyc);
+    raw(doc).set('codeId', { f: () => 1 }); // Y.Map.set은 함수 · Date를 직접 받지 않는다 — 일반 객체 안에 넣는다
+    attrsOf(doc, 'e1')!.get('a0')!.set('sec', { at: new Date(0) });
+    const want = ['entities.e1.attrs.a0.sec', 'entities.e1.attrs.a1.codeId', 'entities.e1.attrs.a1.sec'];
+    let issues: ReturnType<typeof checkStructure> = [];
+    expect(() => { issues = checkStructure(doc); }).not.toThrow();
+    expect(issues.map((i) => [i.code, i.path, i.message.includes('값을 읽을 수 없습니다')]).sort()).toEqual(want.map((p) => ['format', p, true]));
+    // 기준선에 있던 같은 자리라도 지문을 비교할 수 없으므로 새 손상(거절 — 안전한 쪽)
+    const b = structureBaseline(doc);
+    expect(newIssuesSince(b, doc).map((i) => i.path).sort()).toEqual(want);
+    expect(() => checkpointRestoreValues([{ id: 'e1', sec: cyc, attrs: [{ id: 'a1', codeId: 5n }] } as never])).not.toThrow();
   });
 });
 
