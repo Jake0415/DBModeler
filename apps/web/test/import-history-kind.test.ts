@@ -23,6 +23,8 @@ describe('가져오기 이력 ‘종류’ 칸(T-P5-215)', () => {
     expect(importKindLabel('ddl')).toBe('DDL');
     expect(importKindLabel('dbcat')).toBe('DDL');
     expect(importKindLabel('other' as ModelImportHistoryEntry['kind'])).toBe('other');
+    // F-1673 — 매핑 객체의 상속 속성 이름이어도 글자 그대로(직접 정의된 키만 조회)
+    for (const k of ['constructor', '__proto__', 'toString', 'hasOwnProperty']) expect(importKindLabel(k as ModelImportHistoryEntry['kind'])).toBe(k);
   });
 
   it('[TP5215-02] 이력 표 — 엑셀 · DDL · DB 카탈로그 가져오기 행마다 종류 칸이 출처대로', async () => {

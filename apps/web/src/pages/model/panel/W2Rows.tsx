@@ -30,6 +30,7 @@ import {
   stratLine,
   stratNextDef,
   stratSaveWhy,
+  stratSaveKids,
   stratToast,
   subtypePreview,
   subtypeView,
@@ -188,7 +189,13 @@ export function SubtypeDialog({ ctx, id, onClose }: { ctx: ModelCtx; id: string;
   const showGo = ctx.access.state !== 'hidden' && !e.ref;
   const blocked = ctx.access.state === 'dim' ? ctx.access.reason : null;
   // TP5405-02: 서버(collab)가 거부할 정의면 흐리게 + 이유 — 공용 저장 검증(rules subtypeSaveBlock)을 그대로 부른다
-  const why = stratGoWhy(blocked, cur, pick, showGo && !blocked && pick !== cur ? stratSaveWhy(e, ctx.items.entities, pick) : null);
+  // F-1679: 하위 목록은 서버와 같이 — 문서에 없는 id는 남기고 지운 하위만 뺀다
+  const saveWhy = () => {
+    const ents = entitiesMap(ctx.doc);
+    const kids = stratSaveKids(ents.get(e.id)?.get('sub'), (k) => ents.has(k), (k) => ctx.items.entities.some((x) => x.id === k));
+    return stratSaveWhy(e, ctx.items.entities, pick, kids);
+  };
+  const why = stratGoWhy(blocked, cur, pick, showGo && !blocked && pick !== cur ? saveWhy() : null);
   const go = () => {
     if (why) return setMsg(why);
     if (!ctx.actions.guard()) return;

@@ -299,6 +299,32 @@ describe('타입 등록 · 수정', () => {
     expect([$<HTMLInputElement>('#t-n')!.value, $<HTMLButtonElement>('#t-go')!.disabled]).toEqual(['', false]);
     expect(s.of('POST', '/api/v1/types')).toHaveLength(1);
   });
+  it('F-1185 — 보내는 중에 다른 화면에 갔다 와도 같은 보내기를 잇는다(다시 보낼 수 없음) · 성공하면 비운다', async () => {
+    const s = fakeTypes('tda');
+    const { go } = renderApp('/datatypes?add=1', s.responder);
+    await waitFor(() => expect($('#mo-type')).toBeTruthy());
+    fillAdd();
+    click('#t-go');
+    await waitFor(() => expect(text('#t-go')).toBe('확인하고 저장'));
+    let answer!: (x: { status: number; body: unknown }) => void;
+    s.queue['POST /api/v1/types'] = [new Promise((r) => (answer = r))];
+    click('#t-go');
+    await waitFor(() => expect(s.of('POST', '/api/v1/types')).toHaveLength(1));
+    await go('/');
+    await waitFor(() => expect($('#rows')).toBeNull());
+    await go('/datatypes');
+    await ready();
+    click('#b-add');
+    expect([$<HTMLInputElement>('#t-n')!.value, $<HTMLButtonElement>('#t-go')!.disabled, $<HTMLInputElement>('#t-n')!.closest('fieldset')!.disabled]).toEqual(['새 타입', true, true]);
+    click('#t-go');
+    expect(s.of('POST', '/api/v1/types')).toHaveLength(1);
+    const z = dt({ ab: 'ZZ', name: '새 타입' });
+    s.st.types.push(z);
+    await act(async () => answer({ status: 201, body: { type: z, ver: 5, noMap: [], remapped: [], request: null } }));
+    await waitFor(() => expect($('#mo-type')).toBeNull());
+    click('#b-add');
+    expect([$<HTMLInputElement>('#t-n')!.value, $<HTMLButtonElement>('#t-go')!.disabled]).toEqual(['', false]);
+  });
   it('보내는 중에 닫았다 연 창에도 실패가 반영된다 — rev 충돌이면 새 rev로 다시 낸다', async () => {
     const s = fakeTypes('tda');
     renderApp('/datatypes?sel=JS', s.responder);

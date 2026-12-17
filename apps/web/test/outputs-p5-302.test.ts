@@ -328,6 +328,19 @@ describe('재리뷰 1 수정(TP5302-05) — 선택 테이블 부록 요약의 �
     await pickRateOnly();
     await failThenRetry();
   });
+  it('[OUT-R05] F-1686(TP5302-06) 사본 조회 실패 · 미매핑 부록 — [다시 시도]는 표 오류 행에 한 번만(머리는 안내만)', async () => {
+    snapFails = 1;
+    await open('/outputs?area=a1');
+    fireEvent.change($('#o-scope'), { target: { value: 'pick' } });
+    await waitFor(() => expect(document.querySelectorAll('#o-pick input[type="checkbox"]')).toHaveLength(2));
+    fireEvent.click(within($('#o-pick')).getByText('DEPT', { exact: true }));
+    fireEvent.click(box('unmap'));
+    const prev = () => $('#o-apx-prev');
+    await waitFor(() => expect(prev().querySelector('tr.er')?.textContent).toMatch(/^미매핑 목록을 불러오지 못했습니다/));
+    expect(within(prev()).getAllByRole('button', { name: '다시 시도' })).toHaveLength(1);
+    expect(within(prev().querySelector('tr.er') as HTMLElement).getByRole('button', { name: '다시 시도' })).toBeTruthy();
+    expect(prev().querySelector('.ph')!.textContent).toMatch(/^준수율을 불러오지 못했습니다/);
+  });
   it('[OUT-R05][TP5302-05] 검수 기준(사본의 판) 조회 실패 — 오류 안내 + [다시 시도], 다시 읽으면 고른 테이블 요약', async () => {
     const { ver: _v, ...body } = defaultCheckPolicy();
     let fails = 1;

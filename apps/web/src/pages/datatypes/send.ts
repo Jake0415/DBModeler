@@ -1,7 +1,7 @@
 /**
  * 데이터 타입 화면의 쓰기 한 번 — 보내기 시작부터 본문 · 멱등 키 · rev를 고정하고, 결과를 모르면(통신 · 5xx · 처리 중) 그대로 들고 있다가 다시 보낸다.
  * 고정한 것 · 보내는 중인지(Pins)는 화면이 작업별로 들고 있다 — 보내는 중에 창을 닫았다 열어도 같은 작업이면 새로 보내지 않고, 결과는 그때 열려 있는 창이 받는다.
- * 계정이 바뀌면(D-056) 화면이 다시 만들어지며 함께 버려지고, 늦게 온 응답은 버린다.
+ * Pins는 앱 · 계정마다 하나(pinsFor — 다른 화면에 갔다 와도 잇는다, F-1185). 계정이 바뀌면(D-056) 새 Pins로 버려지고, 늦게 온 응답은 버린다.
  */
 import { useEffect, useRef, useSyncExternalStore } from 'react';
 import { useQueryClient, type QueryClient } from '@tanstack/react-query';
@@ -67,7 +67,20 @@ export class Pins {
   }
 }
 
-/** 타입이 바뀐 뒤 — 타입 · 시스템 매핑 · 사전(도메인 이름)을 다시 읽는다. 다 읽을 때까지 기다린다 */
+/**
+ * 화면이 쓸 Pins — 앱(QueryClient) · 계정 정체(epoch)마다 하나(F-1185). 보내는 중에 다른 화면에 갔다 와도 같은 Pins를 받아
+ * 진행 상태 · 고정한 본문을 잇는다. 계정이 바뀌면(D-056) 새 Pins — 앞 계정의 것은 버린다
+ */
+const shared = new WeakMap<QueryClient, { epoch: number; pins: Pins }>();
+export function pinsFor(qc: QueryClient, epoch: number): Pins {
+  const cur = shared.get(qc);
+  if (cur && cur.epoch === epoch) return cur.pins;
+  const pins = new Pins();
+  shared.set(qc, { epoch, pins });
+  return pins;
+}
+
+/** 타입이 바뀐 뒤 —타입 · 시스템 매핑 · 사전(도메인 이름)을 다시 읽는다. 다 읽을 때까지 기다린다 */
 export async function refreshTypes(qc: QueryClient): Promise<void> {
   await Promise.all([TYPES_KEY, [...CATALOG_KEY, 'type-map'], ['dict']].map((queryKey) => qc.invalidateQueries({ queryKey })));
 }

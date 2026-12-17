@@ -202,6 +202,19 @@ describe('서브타입(LG-R08)', () => {
     restoreGroup(doc(control), 'g-del');
     expect(entOf(control, 'e-sup').sub).toEqual({ kind: 'excl', disc: 's2', kids: ['e-doc', 'e-code'], phys: 'each' });
   });
+  it('[BH-model-546] F-1679(TP5405-06) — 하위 목록에 문서에 없는 id가 있으면 서버(collab)와 같이 missing으로 흐리게 + 이유(지운 하위만 빠진 것으로 본다)', async () => {
+    const ghost = { ...SNAP, entities: SNAP.entities.map((e) => (e.id === 'e-sup' ? { ...e, sub: { kind: 'excl', disc: 's2', kids: ['e-doc', 'e-code', 'e-ghost'] } } : e)) } as Snapshot;
+    const { control } = await open('/model?area=a1&focus=e-sup', 'tmod', [], ghost);
+    await entityTab('산출물기본');
+    fireEvent.click($('#sub-prev')!);
+    const dlg = await screen.findByRole('dialog');
+    fireEvent.click((within(dlg).getAllByRole('radio') as HTMLInputElement[])[1]!);
+    const go = within(dlg).getByRole('button', { name: '이 전략으로 정하기' });
+    await waitFor(() => expect(go.getAttribute('title')).toBe('이 업무 영역에 없는 엔터티입니다'));
+    expect(go.getAttribute('aria-disabled')).toBe('true');
+    fireEvent.click(go);
+    expect(entitiesMap(doc(control)).get('e-sup')!.get('sub')).toEqual({ kind: 'excl', disc: 's2', kids: ['e-doc', 'e-code', 'e-ghost'] });
+  });
   it('[BH-model-546] TP5405-02 — 슈퍼타입 PK가 없으면 ‘각각’은 흐리게 + 공용 저장 검증의 이유, 누르면 창 안 이유 · 문서 그대로', async () => {
     const noPk = { ...SNAP, entities: SNAP.entities.map((e) => (e.id === 'e-sup' ? { ...e, attrs: e.attrs.map((a) => ({ ...a, pk: false, nn: false })) } : e)) } as Snapshot;
     const { control } = await open('/model?area=a1&focus=e-sup', 'tmod', [], noPk);
