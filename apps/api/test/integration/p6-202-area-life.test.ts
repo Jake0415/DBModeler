@@ -3,7 +3,7 @@ import { afterAll, afterEach, beforeAll, describe, expect, it } from 'vitest';
 import { and, eq, like, sql } from 'drizzle-orm';
 import * as Y from 'yjs';
 import { schema } from '@neodb/db';
-import { AREA_LIFE_AUDIT, defaultCheckPolicy, holdPurgeAt, holdPurgeDate, kstDate, type Role } from '@neodb/domain';
+import { AREA_BULK_PLAN_CHANGED, AREA_LIFE_AUDIT, AREA_LIFE_DENY, defaultCheckPolicy, holdPurgeAt, holdPurgeDate, kstDate, type Role } from '@neodb/domain';
 import { addEntity, createDoc, SCHEMA_VER } from '@neodb/model-doc';
 import { seedCatalogDefaults } from '../../../../packages/db/src/catalog-seed.js';
 import { AREA_DOC_LOCK_POOL_MAX, AreaDocKeyLocks } from '../../src/area-life/area-doc-lock.js';
@@ -18,7 +18,7 @@ import { startMigratedPg, type TestPg } from './pg.js';
 
 const AREA = schema.areas, AE = schema.auditEvents, US = schema.userSystems, UA = schema.userAreas, MV = schema.modelVersions, SNAP = schema.snapshots, CP = schema.ydocCheckpoints;
 const RSV = schema.reservedSystemCodes;
-type Method = 'GET' | 'POST';
+type Method = 'GET' | 'POST' | 'PATCH';
 const ACCOUNTS: Record<string, { roles: Role[]; systems: string[] }> = {
   tadm: { roles: ['admin'], systems: ['전체'] },
   tadmmod: { roles: ['admin', 'modeler'], systems: ['LIVE'] },
@@ -418,6 +418,62 @@ describe('통합: 업무 영역 정리 · 30일 보관 만료 영구 삭제(T-P6
       expect(err(await req('POST', `/areas/${a}/cleanup-requests`, { who: 'tadmmod', body: { why: 'x' } }))).toEqual([403, 'FORBIDDEN', 'admin_direct']);
       expect((await req('POST', `/areas/${a}/cleanup-requests`, { who: 'tmodx', body: { why: 'x' } })).body.code).toBe('FORBIDDEN_SCOPE');
       expect((await req('POST', `/areas/${a}/cleanup-requests`, { who: 'tda', body: { why: 'x' } })).status).toBe(403);
+    });
+  });
+
+  describe('T-P6-207 영역 정리 BE 후속', () => {
+    it('[F-1806][TP6202-07] 정리 요청 역할별 사유 — 담당 밖 모델러 403 FORBIDDEN_SCOPE not_scope · Admin 단독 403 admin_direct(가드에서) · 모델러 아님 not_modeler · 문구 = 계약', async () => {
+      const a = await newArea('사유영역');
+      const far = await newArea('먼사유영역', 'DST');
+      const deny = (r: Reply) => [...err(r), r.body.message];
+      expect(deny(await req('POST', `/areas/${a}/cleanup-requests`, { who: 'tmodx', body: { why: 'x' } }))).toEqual([403, 'FORBIDDEN_SCOPE', 'not_scope', AREA_LIFE_DENY.not_scope.msg({})]);
+      // 없는 영역도 담당 범위 계정에게는 범위 밖(존재를 알리지 않음 — lookupDenyCode ②)
+      expect(err(await req('POST', `/areas/${randomUUID()}/cleanup-requests`, { who: 'tmodx', body: { why: 'x' } }))).toEqual([403, 'FORBIDDEN_SCOPE', 'not_scope']);
+      // Admin 단독(model.edit 없음) — model.edit 가드에서 막히지만 역할별 사유는 admin_direct
+      expect(deny(await req('POST', `/areas/${a}/cleanup-requests`, { who: 'tadm', body: { why: 'x' } }))).toEqual([403, 'FORBIDDEN', 'admin_direct', AREA_LIFE_DENY.admin_direct.msg({})]);
+      // DA(model.edit 없음 — 가드) · biz(담당 밖 — 서비스 앞 판정) · Admin 겸임 모델러(담당 밖)
+      expect(deny(await req('POST', `/areas/${a}/cleanup-requests`, { who: 'tda', body: { why: 'x' } }))).toEqual([403, 'FORBIDDEN', 'not_modeler', AREA_LIFE_DENY.not_modeler.msg({})]);
+      expect(err(await req('POST', `/areas/${far}/cleanup-requests`, { who: 'tbiz', body: { why: 'x' } }))).toEqual([403, 'FORBIDDEN', 'not_modeler']);
+      expect(err(await req('POST', `/areas/${far}/cleanup-requests`, { who: 'tadmmod', body: { why: 'x' } }))).toEqual([403, 'FORBIDDEN', 'admin_direct']);
+      // 어느 거절도 알림 · 감사를 남기지 않는다
+      expect(await audits(a)).not.toContainEqual(expect.objectContaining({ act: AREA_LIFE_AUDIT.request_delete }));
+      expect(await audits(far)).not.toContainEqual(expect.objectContaining({ act: AREA_LIFE_AUDIT.request_delete }));
+    });
+
+    it('[F-1810][TP6202-RR1-03] 모두 처리 — 미리보기 뒤 설명만 바뀐 영역 · 원본 시스템이면 실행 409 plan_changed(아무것도 안 옮김), 변경 없으면 성공', async () => {
+      await createSystem('RVS', '리비전원본');
+      await createSystem('RVT', '리비전대상');
+      const x = await newArea('설명영역', 'RVS');
+      const y = await newArea('그대로영역', 'RVS');
+      const plan = async () => {
+        const p = await req('GET', '/systems/RVS/areas/bulk-plan?target=RVT', { who: 'tadm' });
+        expect(p.status, JSON.stringify(p.body)).toBe(200);
+        return p.body.planHash as string;
+      };
+      const run = (planHash: string, key: string) => req('POST', '/systems/RVS/areas/bulk', { who: 'tadm', key, body: { target: 'RVT', planHash, owners: false, offOriginals: false } });
+      // ① 영역 설명만 수정 — 계획 행(이름 · 행위 · 수)은 같지만 미리보기 rev와 다르다
+      const h1 = await plan();
+      const ed = await req('PATCH', `/areas/${x}`, { who: 'tadm', ifMatch: (await row(x))!.rev, body: { description: '설명만 바꿈' } });
+      expect(ed.status, JSON.stringify(ed.body)).toBe(200);
+      expect(err(await run(h1, 'rv-1'))).toEqual([409, 'CONFLICT_STALE_REVISION', 'plan_changed']);
+      expect((await run(h1, 'rv-1b')).body.message).toBe(AREA_BULK_PLAN_CHANGED.msg);
+      expect(await row(x)).toMatchObject({ systemCode: 'RVS' });
+      expect(await row(y)).toMatchObject({ systemCode: 'RVS' });
+      // ② 원본 시스템 설명만 수정
+      const h2 = await plan();
+      expect(h2).not.toBe(h1);
+      const sysRev = (await pg.db.select().from(schema.systems).where(eq(schema.systems.code, 'RVS')))[0]!.rev;
+      const se = await req('PATCH', '/systems/RVS', { who: 'tadm', ifMatch: sysRev, body: { description: '시스템 설명만 바꿈' } });
+      expect(se.status, JSON.stringify(se.body)).toBe(200);
+      expect(err(await run(h2, 'rv-2'))).toEqual([409, 'CONFLICT_STALE_REVISION', 'plan_changed']);
+      expect(await row(x)).toMatchObject({ systemCode: 'RVS' });
+      // ③ 변경 없음 — 다시 미리보기한 계획 그대로 실행하면 성공
+      const h3 = await plan();
+      const ok = await run(h3, 'rv-3');
+      expect(ok.status, JSON.stringify(ok.body)).toBe(200);
+      expect((ok.body.rows as Array<{ result: string }>).map((r) => r.result)).toEqual(['ok', 'ok']);
+      expect(await row(x)).toMatchObject({ systemCode: 'RVT' });
+      expect(await row(y)).toMatchObject({ systemCode: 'RVT' });
     });
   });
 

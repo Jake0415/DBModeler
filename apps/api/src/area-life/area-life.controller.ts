@@ -2,12 +2,15 @@ import { Body, Controller, Get, Headers, HttpCode, Param, Post, Query, Req } fro
 import { ApiBody, ApiCreatedResponse, ApiHeader, ApiOkResponse, ApiOperation, ApiParam, ApiQuery } from '@nestjs/swagger';
 import type { FastifyRequest } from 'fastify';
 import type { Actor } from '@neodb/domain';
-import { Can, CurrentActor } from '../auth/guards.js';
+import { canUser } from '@neodb/rules';
+import { Can, CurrentActor, baseCtx } from '../auth/guards.js';
+import { DenyBy } from '../auth/perm-meta.js';
 import { Errors } from '../common/error-meta.js';
 import { completeIdempotencyInTx } from '../common/idempotency.interceptor.js';
 import { ref } from '../openapi/schemas.js';
 import type { WriteOrigin } from '../catalog/catalog.service.js';
 import { AREA_DOC_ERRORS, AREA_LIFE_OPS as OPS, AREA_LIFE_PARAMS as P } from './area-life-contract.js';
+import { requestRoleDeny } from './area-life-plan.js';
 import { AreaLifeService } from './area-life.service.js';
 
 const origin = (req: FastifyRequest): WriteOrigin & { requestId: string | null } => ({ ip: req.ip ?? null, rev: req.session?.rev ?? null, requestId: typeof req.id === 'string' ? req.id : null });
@@ -169,6 +172,8 @@ export class AreasController {
   }
 
   @Can('model.edit')
+  // model.edit 없는 계정(Admin 단독 · DA 등)도 계약의 역할별 사유로(F-1806) — 허용 판정 · x-perm은 model.edit 그대로
+  @DenyBy((a) => requestRoleDeny(canUser(baseCtx(), a, 'area.manage'), a.roles.includes('modeler'), false))
   @Errors('SESSION_ORIGIN_MISMATCH', 'FORBIDDEN_STALE_PERMISSION', 'FORBIDDEN_SCOPE', 'VALIDATION_REQUIRED_INPUT', 'VALIDATION_FORMAT', 'NOT_FOUND', 'CONFLICT_STATE', 'LOCK_HELD', 'VALIDATION_MALFORMED', 'SERVER_INTERNAL', 'SERVER_AUDIT_FAILED')
   @ApiOperation({ tags: ['areas'], summary: OPS.areasCleanupRequest.summary, description: OPS.areasCleanupRequest.description })
   @ApiParam(P.AREA_ID)

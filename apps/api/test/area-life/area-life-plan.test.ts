@@ -3,7 +3,7 @@ import { DEFAULT_LOGICAL_TYPES, type LogicalType } from '@neodb/domain';
 import { defaultTypeMap } from '@neodb/rules';
 import {
   cloneRefPlan, copiesIn, denyError, denyOf, docPending, moveRefPlan, parseBulkBody, parseCleanupBody, parseCloneBody, parseEmptyBody, parseMoveBody, parsePurgeBody,
-  parseRequestBody, parseTargetQuery, planHashOf, typePlan, type AreaNode, type DocEnt, type SysTypes,
+  parseRequestBody, parseTargetQuery, planHashOf, requestRoleDeny, typePlan, type AreaNode, type DocEnt, type SysTypes,
 } from '../../src/area-life/area-life-plan.js';
 import { holdDaysNow, purgeHistoryPolicy } from '../../src/area-life/area-life.service.js';
 
@@ -91,6 +91,24 @@ describe('오류 · 본문 · 지문 · 설정값', () => {
     expect(planHashOf('DST', rows)).toMatch(/^[0-9a-f]{64}$/);
     expect(planHashOf('DST', rows)).toBe(planHashOf('DST', [{ order: 1, areaId: 'a' }]));
     expect(planHashOf('DST', rows)).not.toBe(planHashOf('DST2', rows));
+  });
+
+  it('[F-1810][TP6202-RR1-03] 계획 지문 — 원본 시스템 · 영역 rev가 다르면 행이 같아도 다르다', () => {
+    const rows = [{ order: 1, areaId: 'a' }];
+    const base = { system: 3, areas: [['a', 1]] as Array<[string, number]> };
+    expect(planHashOf('DST', rows, base)).toBe(planHashOf('DST', rows, { system: 3, areas: [['a', 1]] }));
+    expect(planHashOf('DST', rows, base)).not.toBe(planHashOf('DST', rows));
+    expect(planHashOf('DST', rows, base)).not.toBe(planHashOf('DST', rows, { system: 4, areas: [['a', 1]] }));
+    expect(planHashOf('DST', rows, base)).not.toBe(planHashOf('DST', rows, { system: 3, areas: [['a', 2]] }));
+  });
+
+  it('[F-1806][TP6202-07] 정리 요청 역할별 사유 — Admin → 모델러 아님 → 담당 밖 순서, 담당 안 모델러는 null', () => {
+    const r = (e: ReturnType<typeof requestRoleDeny>) => (e ? [e.getStatus(), (e.getResponse() as { code: string; detail: { reason: string } }).code, (e.getResponse() as { detail: { reason: string } }).detail.reason] : null);
+    expect(r(requestRoleDeny(true, true, true))).toEqual([403, 'FORBIDDEN', 'admin_direct']);
+    expect(r(requestRoleDeny(true, false, false))).toEqual([403, 'FORBIDDEN', 'admin_direct']);
+    expect(r(requestRoleDeny(false, false, true))).toEqual([403, 'FORBIDDEN', 'not_modeler']);
+    expect(r(requestRoleDeny(false, true, true))).toEqual([403, 'FORBIDDEN_SCOPE', 'not_scope']);
+    expect(requestRoleDeny(false, true, false)).toBeNull();
   });
 
   it('[F-903] 보관 일수 — 개발 · 시험만 NEODB_HOLD_DAYS(-1 ~ 30), 운영은 늘 30 · [F-431] 정책은 block만(다른 값은 경고)', () => {

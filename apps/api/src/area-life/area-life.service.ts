@@ -43,7 +43,7 @@ type AreaDocCounts = { converted: number; relinked: number; dropped: number };
 type DocResult = AreaDocCounts & { off?: boolean };
 import {
   cloneRefPlan, denyError, denyOf, docPending, moveRefPlan, parseBulkBody, parseCleanupBody, parseCloneBody, parseEmptyBody, parseMoveBody, parsePurgeBody,
-  parseRequestBody, parseTargetQuery, planHashOf, typePlan, type DocEnt, type SysTypes,
+  parseRequestBody, parseTargetQuery, planHashOf, requestRoleDeny, typePlan, type DocEnt, type SysTypes,
 } from './area-life-plan.js';
 import { areaIdOrNull, areaRow, areaUseOf, curVersions, lockArea, lockVersions, lockVersionsThenHeads, refByOf, refGraph, refsToOf, type LockedArea, type RefGraph } from './area-life.reads.js';
 
@@ -66,7 +66,7 @@ const tgt = (a: { name: string; id: string }) => `${a.name} (${a.id})`;
 /** collab 요청 id — 이 요청의 X-Request-Id(없으면 새로) */
 const rid = (o: WriteOrigin): string => (o as { requestId?: string | null }).requestId ?? randomUUID();
 const EMPTY_GRAPH: RefGraph = { nodes: [], ents: new Map(), vers: new Map() };
-type SysInfo = { code: string; name: string; dbms: string; off: boolean; deletedAt: Date | null };
+type SysInfo = { code: string; name: string; dbms: string; off: boolean; deletedAt: Date | null; rev: number };
 
 @Injectable()
 export class AreaLifeService {
@@ -123,7 +123,7 @@ export class AreaLifeService {
   }
 
   private async system(db: Q, code: string, lock = false): Promise<SysInfo | null> {
-    const q = db.select({ code: SYS.code, name: SYS.name, dbms: SYS.dbms, off: SYS.off, deletedAt: SYS.deletedAt }).from(SYS).where(eq(SYS.code, code));
+    const q = db.select({ code: SYS.code, name: SYS.name, dbms: SYS.dbms, off: SYS.off, deletedAt: SYS.deletedAt, rev: SYS.rev }).from(SYS).where(eq(SYS.code, code));
     const [s] = lock ? await q.for('no key update') : await q;
     return (s as SysInfo | undefined) ?? null;
   }
@@ -338,7 +338,7 @@ export class AreaLifeService {
     const want = parseTargetQuery(rawTarget, false);
     const a = id ? await areaRow(this.db, id) : null;
     if (!a) throw fail('NOT_FOUND');
-    const all = await this.db.select({ code: SYS.code, name: SYS.name, dbms: SYS.dbms, off: SYS.off, deletedAt: SYS.deletedAt }).from(SYS).orderBy(desc(SYS.createdAt), asc(SYS.code));
+    const all = await this.db.select({ code: SYS.code, name: SYS.name, dbms: SYS.dbms, off: SYS.off, deletedAt: SYS.deletedAt, rev: SYS.rev }).from(SYS).orderBy(desc(SYS.createdAt), asc(SYS.code));
     const targets = all.filter((s) => !s.off && !s.deletedAt && s.code !== a.systemCode).map((s) => ({ code: s.code, name: s.name, dbms: s.dbms }));
     const tcode = want ?? targets[0]?.code ?? null;
     const t = tcode ? (all.find((s) => s.code === tcode) as SysInfo | undefined) ?? null : null;
@@ -877,7 +877,8 @@ export class AreaLifeService {
     for (const id of order) needs.set(id, cloned.has(id) || !!docChange.get(id) || refsToOf(g, id).some((r) => cloned.has(r)));
     // 계획 당시 원래 시스템 · rev(TP6202-03 — 실행 때 잠근 행과 대조)
     const revs = new Map(live.map((a) => [a.id, a.rev]));
-    return { rows, needs, revs, planHash: planHashOf(to.code, rows) };
+    // (F-1810 · TP6202-RR1-03) 지문에 미리보기 때의 원본 시스템 · 영역 rev — 계획 행이 같아도 설명만 바뀐 영역 · 시스템이면 실행 때 409 plan_changed
+    return { rows, needs, revs, planHash: planHashOf(to.code, rows, { system: from.rev, areas: order.map((id) => [id, byId.get(id)!.rev]) }) };
   }
 
   private async owners(db: Q, code: string): Promise<Array<{ id: string; name: string }>> {
@@ -1030,7 +1031,11 @@ export class AreaLifeService {
     const pre = id ? await areaRow(this.db, id) : null;
     // 담당 범위 판정(범위 밖 403 FORBIDDEN_SCOPE · 없음 404) — 지운(삭제 보관) 영역은 없는 영역
     const live = pre && !pre.deletedAt ? pre : null;
-    const d0 = lookupDenyCode(this.catalog.ctx(live ? { [live.id]: live.systemCode } : {}), actor, 'model.edit', { area: id ?? rawId }, !!live);
+    const ctx0 = this.catalog.ctx(live ? { [live.id]: live.systemCode } : {});
+    const d0 = lookupDenyCode(ctx0, actor, 'model.edit', { area: id ?? rawId }, !!live);
+    // (F-1806) 담당 범위 밖은 역할별 사유로 — Admin(겸임 포함) admin_direct · 모델러 아님(biz) not_modeler · 모델러 not_scope(areaRequestGate 순서)
+    const r0 = d0 === 'FORBIDDEN_SCOPE' ? requestRoleDeny(canUser(ctx0, actor, 'area.manage'), actor.roles.includes('modeler'), true) : null;
+    if (r0) throw r0;
     if (d0) throw this.catalog.deny(d0, '업무 영역 정리 요청', 'model.edit');
     return this.catalog.write(actor, origin, 'model.edit', async (tx) => ({ system: live!.systemCode, locked: await lockArea(tx, live!.id) }), async (tx, a) => {
       const { ctx, users } = await loadRulesCtx(tx);
