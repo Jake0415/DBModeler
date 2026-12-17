@@ -31,3 +31,19 @@
 `main...32ef305a`의 25개 파일을 읽기 전용으로 검토했고 `git diff --check`를 통과했다. 시험은 직접 재실행하지 않았다. 작업자 보고의 RED → GREEN 증거는 계획 단위 시험과 F-1599·F-385에 한정된다. 전체 통합 시험은 메모리 제한으로 중단됐고, 작업자 보고상 포트 파일 커버리지도 75%로 파일별 80% 기준에 미달한다.
 
 - 조정자 판정: 치명 1(TP6202-01 스냅샷 참조 누락 → 영구 삭제) · 높음 5(02 ~ 06) → 수정 1(opus-5-5 medium, task_0090e5542bc4). 중간 2 → F-1806 · F-1807.
+
+## 재리뷰 1 (gpt-6.2-sol · medium, 32ef305a..9c0edd44)
+
+치명 0 · 높음 2 · 중간 1 · 낮음 0
+
+**[TP6202-RR1-01] 높음 · 영역 정리와 엑셀 가져오기 취소가 교착할 수 있습니다.** 이번 수정에서 영역 정리는 영역 행을 잠근 뒤 버전 행을 기다립니다. 같은 영역의 가져오기 취소는 버전 행을 먼저 잠근 뒤 영역 행을 기다립니다. 두 요청이 각각 첫 잠금을 잡으면 PostgreSQL이 한쪽을 `40P01`로 중단합니다. TP6202-02 수정 지시와 T-P3-016 수정 지시에 따라 두 경로의 잠금 순서를 통일하고, 두 트랜잭션이 겹칠 때 한쪽이 대기 후 정상 종료하는지 통합 시험으로 확인해야 합니다. [area-life.service.ts](/C:/Users/ysh/orca/workspaces/DBModeler/t-p3-102/apps/api/src/area-life/area-life.service.ts:167) · [model-imports.service.ts 버전 잠금](/C:/Users/ysh/orca/workspaces/DBModeler/t-p3-102/apps/api/src/model-imports/model-imports.service.ts:580) · [model-imports.service.ts 영역 잠금](/C:/Users/ysh/orca/workspaces/DBModeler/t-p3-102/apps/api/src/model-imports/model-imports.service.ts:611)
+
+**[TP6202-RR1-02] 높음 · 확정 신청의 영역 상태 검사가 세션·권한 재검사를 앞질러 응답과 감사가 달라집니다.** 사전 검사를 통과한 뒤 영역 사용 중지와 세션 회수가 모두 커밋되면, `commitSubmit`은 기존 `401 SESSION_REVOKED` 대신 `409 CONFLICT_STATE`와 `area_off`를 반환합니다. 실패 감사에도 `CONFLICT_STATE`가 남습니다. 기존 세션·권한 재검사를 먼저 수행하고, 버전 잠금을 유지한 채 영역 상태를 검사해야 합니다. 새 시험은 요청 전에 영역을 중지하므로 이 경합에서의 응답과 감사를 검증하지 못합니다. [model-versions.service.ts 상태 검사](/C:/Users/ysh/orca/workspaces/DBModeler/t-p3-102/apps/api/src/model-versions/model-versions.service.ts:478) · [model-versions.service.ts 실패 감사](/C:/Users/ysh/orca/workspaces/DBModeler/t-p3-102/apps/api/src/model-versions/model-versions.service.ts:448) · [model-versions.test.ts](/C:/Users/ysh/orca/workspaces/DBModeler/t-p3-102/apps/api/test/integration/model-versions.test.ts:618)
+
+**[TP6202-RR1-03] 중간 · 후속 · 미리보기 이후 바뀐 영역 리비전이 계획 검증을 통과할 수 있습니다.** 잠금 후 비교하는 `rev`는 실행 요청에서 다시 계산한 값입니다. 미리보기와 실행 요청 사이에 설명만 바뀌면 계획 행과 `planHash`가 그대로여서, 달라진 영역이 실행됩니다. 미리보기에서 확인한 원본 시스템과 영역 리비전을 계획 검증에 포함해야 합니다. [area-life.service.ts 계획 생성](/C:/Users/ysh/orca/workspaces/DBModeler/t-p3-102/apps/api/src/area-life/area-life.service.ts:503) · [area-life.service.ts 실행 검증](/C:/Users/ysh/orca/workspaces/DBModeler/t-p3-102/apps/api/src/area-life/area-life.service.ts:526)
+
+TP6202-01은 수동 삭제·시스템 홈 자동 삭제·worker 경로에서 현재 결재 중·확정 사본의 참조를 읽는 것을 확인했습니다. TP6202-03은 실행 계획을 다시 계산한 뒤 바뀐 영역을 건너뜁니다. TP6202-04~06은 후처리 실행자 재검사, 포트 없이 참조 ID를 유지하는 일괄 이동, 복제와 멱등 응답의 동시 커밋을 확인했습니다.
+
+`32ef305a..9c0edd44`의 10개 파일을 읽기 전용으로 검토했습니다. `git diff --check`는 통과했고, 통합 시험은 재실행하지 않았습니다. 작업자 보고의 전체 통합 시험은 메모리 부족으로 중단됐습니다.
+
+- 조정자 판정: 01 ~ 06 해결. 새 높음 2(RR1-01 정리 ↔ 가져오기 취소 잠금 순서 교착 · RR1-02 commitSubmit 영역 검사가 세션 재검사를 앞지름)는 수정 1이 만든 회귀 → 수정 2(opus-5-5 medium, task_8e1e414094b4, main 병합 포함). 중간 1 → F-1810.
