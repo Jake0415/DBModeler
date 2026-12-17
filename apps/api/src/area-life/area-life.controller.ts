@@ -7,7 +7,7 @@ import { Errors } from '../common/error-meta.js';
 import { completeIdempotencyInTx } from '../common/idempotency.interceptor.js';
 import { ref } from '../openapi/schemas.js';
 import type { WriteOrigin } from '../catalog/catalog.service.js';
-import { AREA_LIFE_OPS as OPS, AREA_LIFE_PARAMS as P } from './area-life-contract.js';
+import { AREA_DOC_ERRORS, AREA_LIFE_OPS as OPS, AREA_LIFE_PARAMS as P } from './area-life-contract.js';
 import { AreaLifeService } from './area-life.service.js';
 
 const origin = (req: FastifyRequest): WriteOrigin & { requestId: string | null } => ({ ip: req.ip ?? null, rev: req.session?.rev ?? null, requestId: typeof req.id === 'string' ? req.id : null });
@@ -115,7 +115,7 @@ export class AreasController {
   }
 
   @Can('area.manage')
-  @Errors(...WRITE, 'VALIDATION_FORMAT', 'CONFLICT_DUPLICATE', 'LOCK_HELD')
+  @Errors(...WRITE, 'VALIDATION_FORMAT', 'CONFLICT_DUPLICATE', 'LOCK_HELD', ...AREA_DOC_ERRORS)
   @ApiOperation({ tags: ['areas'], summary: OPS.areasMove.summary, description: OPS.areasMove.description })
   @ApiParam(P.AREA_ID)
   @ApiHeader(P.IF_MATCH)
@@ -128,7 +128,7 @@ export class AreasController {
   }
 
   @Can('area.manage')
-  @Errors(...WRITE, 'VALIDATION_REQUIRED_INPUT', 'VALIDATION_FORMAT', 'CONFLICT_DUPLICATE', 'LOCK_HELD')
+  @Errors(...WRITE, 'VALIDATION_REQUIRED_INPUT', 'VALIDATION_FORMAT', 'CONFLICT_DUPLICATE', 'LOCK_HELD', ...AREA_DOC_ERRORS)
   @ApiOperation({ tags: ['areas'], summary: OPS.areasClone.summary, description: OPS.areasClone.description })
   @ApiParam(P.AREA_ID)
   @ApiHeader(P.IF_MATCH)
@@ -156,7 +156,7 @@ export class AreasController {
   }
 
   @Can('area.manage')
-  @Errors('SESSION_ORIGIN_MISMATCH', 'FORBIDDEN_STALE_PERMISSION', 'VALIDATION_FORMAT', 'NOT_FOUND', 'CONFLICT_STALE_REVISION', 'CONFLICT_STATE', 'VALIDATION_MALFORMED', 'SERVER_INTERNAL', 'SERVER_AUDIT_FAILED')
+  @Errors('SESSION_ORIGIN_MISMATCH', 'FORBIDDEN_STALE_PERMISSION', 'VALIDATION_FORMAT', 'NOT_FOUND', 'CONFLICT_STALE_REVISION', 'CONFLICT_STATE', 'VALIDATION_MALFORMED', 'SERVER_INTERNAL', 'SERVER_AUDIT_FAILED', ...AREA_DOC_ERRORS)
   @ApiOperation({ tags: ['areas'], summary: OPS.areasBulkRun.summary, description: OPS.areasBulkRun.description })
   @ApiParam(P.CODE)
   @ApiHeader(P.IDEM)

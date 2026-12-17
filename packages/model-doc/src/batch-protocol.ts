@@ -14,6 +14,7 @@
 //   checkpoint_restore(T-P2-406kc — 작업본 시점으로 되돌리기)는 키를 api가 @neodb/rules checkpointRestoreRequestKey로 만든다(접두사 'checkpoint_restore:'만 검사) ·
 //   근거 = model.change_batches.request_key(0015 — 부분 고유 색인). 가져오기 묶음 칸(expect.importBatchId · importBatchRev)은 null.
 // 결과 불명(시간 초과 · 연결 끊김 · 503): api는 묶음 행을 다시 읽어 applied · undone이면 DB에서 성공 응답을 만들고, 아니면 다시 시도할 수 있는 오류로 답한다.
+import { areaDocKeyOk, areaDocPayloadOk, isAreaDocKind } from './area-doc.js';
 import { isImportStdMap, type ImportPlanRelation, type ImportPlanTable, type ImportSourceEntity, type ImportStdMark, type ImportTable } from './import-build.js';
 
 /**
@@ -25,7 +26,11 @@ import { isImportStdMap, type ImportPlanRelation, type ImportPlanTable, type Imp
  * view { name }(가져온 테이블 보기 ‘가져온 테이블 (DB 카탈로그 <판>)’)을 더한 ImportDbcatPayload. collab이 같은 묶음 안에서 추가한 엔터티로 보기를 만든다.
  * change_batches kind import_dbcat(0044) · 시점 이름 ‘DB 카탈로그 가져오기 전 — <파일명>’ · requestKey `import_dbcat:{묶음 id}:{rev}`.
  */
-export const BATCH_KINDS = ['import_excel', 'import_ddl', 'import_dbcat', 'restore', 'bulk', 'checkpoint_restore', 'move', 'move_out', 'move_in', 'move_revert', 'move_follow', 'lib_flag'] as const;
+export const BATCH_KINDS = [
+  'import_excel', 'import_ddl', 'import_dbcat', 'restore', 'bulk', 'checkpoint_restore', 'move', 'move_out', 'move_in', 'move_revert', 'move_follow', 'lib_flag',
+  // T-P6-303(D-185 · D-186) 영역 옮기기 · 복제 작업본 변경 — 본문 · 함수는 area-doc.ts. 가져오기 묶음 칸 null, 요청 키는 api가 만든다(areaDocKeyOk)
+  'area_retype', 'area_clone', 'area_revert',
+] as const;
 export type BatchKind = (typeof BATCH_KINDS)[number];
 
 /**
@@ -219,7 +224,12 @@ export interface BatchRequest<P = unknown> {
  * applied(선택 — checkpoint_restore = 적용한 비교 행 수 · bulk = 실제로 쓴 항목 수. 재응답이면 첫 결과의 값 · 알 수 없으면 없음).
  * review(선택 — bulk) = 최신 문서에서 다시 본 바뀜(changed) · 사라짐(gone) — 적용하지 않고 남긴 항목(묶음은 나머지로 성공). seqFrom · seqTo · changeBatchId = 이번 묶음(before_bulk 시점 순번 = seqFrom - 1).
  */
-export interface BatchReply { seqFrom: number; seqTo: number; changeBatchId: string; createdIds: string[]; linkedRelIds: string[]; replayed: boolean; applied?: number; review?: BatchReviewItem[] }
+export interface BatchReply {
+  seqFrom: number; seqTo: number; changeBatchId: string; createdIds: string[]; linkedRelIds: string[]; replayed: boolean; applied?: number; review?: BatchReviewItem[];
+  /** (선택 · T-P6-303 area_*) 실제로 바꾼 수 — converted 타입 · relinked 참조 · dropped 복제에서 뺀 참조 엔터티(area_revert는 converted = 되돌린 수) */
+  areaDoc?: AreaDocCounts;
+}
+export interface AreaDocCounts { converted: number; relinked: number; dropped: number }
 
 /** kind memo · view = checkpoint_restore(메모 · 보기 · 배치 행) */
 export type BatchReviewItem = { id: string; kind: 'entity' | 'attr' | 'relation' | 'memo' | 'view'; why: 'changed' | 'gone' | 'same-name' | 'new-relation' };
@@ -307,6 +317,7 @@ function payloadOk(kind: BatchKind, p: unknown): boolean {
   const o = obj(p);
   if (!o) return false;
   if (isMoveKind(kind)) return moveOk(kind, o);
+  if (isAreaDocKind(kind)) return areaDocPayloadOk(kind, o);
   if (kind === 'bulk') return bulkOk(o);
   if (kind === 'lib_flag') return isStr(o.entityId, 200) && typeof o.lib === 'boolean' && Object.keys(o).every((k) => k === 'entityId' || k === 'lib');
   if (kind === 'checkpoint_restore') {
@@ -345,6 +356,8 @@ export function parseBatchRequest(v: unknown): BatchRequest | null {
     if (kind === 'move_follow' ? !((o.requestKey as string).startsWith(want) && UUID.test((o.requestKey as string).slice(want.length))) : o.requestKey !== want) return null;
   } else if (kind === 'checkpoint_restore') {
     if (importBatchId !== null || importBatchRev !== null || !(o.requestKey as string).startsWith(CHECKPOINT_REQUEST_KEY_PREFIX)) return null;
+  } else if (isAreaDocKind(kind)) {
+    if (importBatchId !== null || importBatchRev !== null || !payloadOk(kind, o.payload) || !areaDocKeyOk(kind, o.requestKey as string, o.payload)) return null;
   } else if (kind === 'lib_flag') {
     if (importBatchId !== null || importBatchRev !== null || !(o.requestKey as string).startsWith(LIB_FLAG_REQUEST_KEY_PREFIX)) return null;
   } else if (kind === 'bulk') {
@@ -374,12 +387,15 @@ export function parseBatchReply(v: unknown): BatchReply | null {
   if (!o || !posInt(o.seqFrom) || !posInt(o.seqTo) || (o.seqTo as number) < (o.seqFrom as number) || !isStr(o.changeBatchId) || !UUID.test(o.changeBatchId)) return null;
   if (!Array.isArray(o.createdIds) || !o.createdIds.every((x) => typeof x === 'string') || !Array.isArray(o.linkedRelIds) || !o.linkedRelIds.every((x) => typeof x === 'string') || typeof o.replayed !== 'boolean') return null;
   if (o.applied !== undefined && !seq(o.applied)) return null;
+  const ad = o.areaDoc === undefined ? undefined : obj(o.areaDoc);
+  if (ad === null || (ad && (!seq(ad.converted) || !seq(ad.relinked) || !seq(ad.dropped) || Object.keys(ad).length !== 3))) return null;
   const review = o.review === undefined ? undefined : reviewList(o.review);
   if (review === null) return null;
   return {
     seqFrom: o.seqFrom as number, seqTo: o.seqTo as number, changeBatchId: o.changeBatchId, createdIds: o.createdIds as string[], linkedRelIds: o.linkedRelIds as string[], replayed: o.replayed,
     ...(o.applied !== undefined ? { applied: o.applied as number } : {}),
     ...(review ? { review } : {}),
+    ...(ad ? { areaDoc: { converted: ad.converted as number, relinked: ad.relinked as number, dropped: ad.dropped as number } } : {}),
   };
 }
 

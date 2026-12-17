@@ -1,7 +1,7 @@
 import { readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { describe, expect, it } from 'vitest';
-import { AREA_LIFE_SCHEMAS } from '../../src/area-life/area-life-contract.js';
+import { AREA_DOC_ERRORS, AREA_DOC_ERROR_OPS, AREA_LIFE_SCHEMAS } from '../../src/area-life/area-life-contract.js';
 
 /*
  * T-P6-202 — 계약 조각(area-life.openapi.json, T-P6-101) ↔ 앱에서 내보낸 문서(apps/api/openapi/openapi.json) 대조(catalog-contract.test.ts와 같은 방식):
@@ -55,8 +55,22 @@ describe('[T-P6-202] area-life 계약 조각 ↔ 내보낸 OpenAPI 문서', () =
     }
   });
 
-  it('x-errors 집합이 같다(가드 코드 포함)', () => {
-    for (const o of OPS) expect([...(got(o)!['x-errors'] as string[])].sort(), String(o.op.operationId)).toEqual([...(o.op['x-errors'] as string[])].sort());
+  it('x-errors 집합이 같다(가드 코드 포함 — F-1807 작업본 오류는 조각 갱신 전까지 앱이 더한 것만 차이로 허용)', () => {
+    for (const o of OPS) {
+      const extra = (AREA_DOC_ERROR_OPS as readonly unknown[]).includes(o.op.operationId) ? [...AREA_DOC_ERRORS] : [];
+      const want = [...new Set([...(o.op['x-errors'] as string[]), ...extra])].sort();
+      expect([...(got(o)!['x-errors'] as string[])].sort(), String(o.op.operationId)).toEqual(want);
+    }
+  });
+
+  it('[F-1807][TP6202-08] 옮기기 · 복제 · 모두 처리 — 내보낸 문서에 503 SERVER_UNAVAILABLE(area_doc_pending) · 409 CONFLICT_STATE(area_doc_failed) 응답', () => {
+    const ops = OPS.filter((o) => (AREA_DOC_ERROR_OPS as readonly unknown[]).includes(o.op.operationId));
+    expect(ops.map((o) => o.op.operationId)).toEqual(['areasMove', 'areasClone', 'areasBulkRun']);
+    for (const o of ops) {
+      const g = got(o)!;
+      expect(g['x-errors'], String(o.op.operationId)).toEqual(expect.arrayContaining(['SERVER_UNAVAILABLE', 'CONFLICT_STATE']));
+      expect(Object.keys(g.responses as Json), String(o.op.operationId)).toEqual(expect.arrayContaining(['409', '503']));
+    }
   });
 
   it('매개변수(이름 · 위치 · 필수 · 스키마 — If-Match · Idempotency-Key · 행위자 헤더 · target 쿼리)가 같다', () => {

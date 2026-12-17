@@ -80,7 +80,7 @@ export type ServerNotice =
    *   all이면 접속 중인 공동 편집자 화면이 ‘<모델> v<n> — 작업본 전체 되돌리기’ 토스트를 띄운다(BH-522 · 문구는 406r 연결 작업이 화면에서 만든다).
    * 받는 쪽은 모르는 kind를 일반 묶음 반영으로 처리한다(D-051 ③과 같은 꼴 — 새 종류가 생겨도 화면이 깨지지 않게).
    */
-  | { t: 'batch'; kind: 'import_excel' | 'import_ddl' | 'import_dbcat' | 'restore' | 'bulk' | 'checkpoint_restore' | 'move' | 'move_out' | 'move_in' | 'move_revert' | 'move_follow' | 'lib_flag'; changeBatchId: string; seqTo: number; mode?: 'pick' | 'all' }
+  | { t: 'batch'; kind: 'import_excel' | 'import_ddl' | 'import_dbcat' | 'restore' | 'bulk' | 'checkpoint_restore' | 'move' | 'move_out' | 'move_in' | 'move_revert' | 'move_follow' | 'lib_flag' | 'area_retype' | 'area_clone' | 'area_revert'; changeBatchId: string; seqTo: number; mode?: 'pick' | 'all' }
   /**
    * 엔터티 영역 이동 중 표시(T-P5-103 · ERD-06) — on: true = 이동 시작(원본에서 뺌 — 원본 · 대상 문서 모두), false = 끝(대상에 넣음 · 원본 되돌림 · 기한 지남).
    * entity = 그 문서에서의 엔터티 id(원본 = 원본 id · 대상 = 넣을 id). 이동 중 그 엔터티를 건드린 쓰기는 reject 'moving'.

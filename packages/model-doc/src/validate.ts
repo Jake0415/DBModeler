@@ -405,6 +405,23 @@ export interface ValidateOptions {
    * 돌아온 사본만 받는다. 기본은 없음(일반 공동 편집의 참조 판 내리기 = ref-modified). checkpoint_restore 묶음만 넘긴다.
    */
   refRestore?: readonly RefRestore[];
+  /**
+   * (T-P6-303 · D-186) 영역 옮기기 작업본 되돌림(묶음 area_revert) — 이 엔터티의 ref를 정확히 이 값(판 포함)으로 되돌리는 것만 받는다(내용은 그대로).
+   * 근거 = 같은 묶음 흐름이 저장한 변경 전 값(area_retype 감사 after.undo). 다른 묶음 · 사용자 갱신은 넘기지 않는다.
+   */
+  refRevert?: ReadonlyArray<{ id: string; ref: { area: string; id: string; ver?: number } }>;
+}
+
+/** 참조 사본의 ref만 허락한 이전 값으로 돌아갔나(area_revert) — ref 밖 내용 그대로 */
+function revertAllowed(base: StructureBaseline, id: string, a: Y.Map<unknown>, list: ValidateOptions['refRevert']): boolean {
+  const want = list?.find((x) => x.id === id);
+  if (!want || !base.refOrig?.get(id)) return false;
+  if (stable(refOf(a)) !== stable(want.ref)) return false;
+  const j = a.toJSON() as Record<string, unknown>;
+  const prev = JSON.parse(base.refs.get(id) ?? 'null') as Record<string, unknown> | null;
+  if (!prev) return false;
+  delete j.del; delete j.ref; delete prev.ref;
+  return stable(j) === stable(prev);
 }
 
 /** 새 참조 사본 칸 — importRefCopies가 쓰는 칸만(손편집 칸이 섞이지 않게) */
@@ -494,6 +511,7 @@ export function newIssuesSince(base: StructureBaseline, after: Y.Doc, opts: Vali
     if (print !== null && entityPrint(a) !== print && restoreAllowed(base, id, a, opts.refRestore)) continue; // TP5403-04 · D-170 실제 이전 상태 근거의 복원(서버 묶음만)
     if (print !== null && refOf(a) === null && opts.refPromote?.includes(id)) continue; // T-P5-103 이동 — 대상 참조가 실체로(X-03)
     if (print !== null && entityPrint(a) !== print && repointAllowed(base, id, a, opts.refRepoint)) continue; // T-P5-103 이동 — 참조가 새 원본을 따라감
+    if (print !== null && entityPrint(a) !== print && revertAllowed(base, id, a, opts.refRevert)) continue; // T-P6-303 영역 옮기기 되돌림
     if ((print !== null && entityPrint(a) !== print) || (print === null && refOf(a) !== null)) c.add('ref-modified', `entities.${id}`);
   }
   if (opts.newRefs) {

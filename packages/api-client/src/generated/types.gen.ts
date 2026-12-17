@@ -11993,6 +11993,10 @@ export type AreasCloneErrors = {
      * 오류 — SERVER_INTERNAL · SERVER_AUDIT_FAILED
      */
     500: ApiError;
+    /**
+     * 오류 — SERVER_UNAVAILABLE
+     */
+    503: ApiError;
 };
 
 export type AreasCloneError = AreasCloneErrors[keyof AreasCloneErrors];
@@ -12832,6 +12836,10 @@ export type AreasMoveErrors = {
      * 오류 — SERVER_INTERNAL · SERVER_AUDIT_FAILED
      */
     500: ApiError;
+    /**
+     * 오류 — SERVER_UNAVAILABLE
+     */
+    503: ApiError;
 };
 
 export type AreasMoveError = AreasMoveErrors[keyof AreasMoveErrors];
@@ -23678,6 +23686,10 @@ export type AreasBulkRunErrors = {
      * 오류 — SERVER_INTERNAL · SERVER_AUDIT_FAILED
      */
     500: ApiError;
+    /**
+     * 오류 — SERVER_UNAVAILABLE
+     */
+    503: ApiError;
 };
 
 export type AreasBulkRunError = AreasBulkRunErrors[keyof AreasBulkRunErrors];

@@ -451,7 +451,8 @@ export class MoveRecovery implements MoveRecoveryPort {
     const holds = this.deps.moveHolds;
     const res = { held: 0, released: 0 };
     if (!holds) return res;
-    const mine = holds.keys().filter((k) => !this.busyKey(k));
+    // T-P6-303 영역 작업본 막기(area:<요청 키>)는 이동 기록과 맞추지 않는다 — 그 묶음 커밋 · api 해제 · 기한이 푼다
+    const mine = holds.keys().filter((k) => !k.startsWith('area:') && !this.busyKey(k));
     if (mine.length > 0) {
       const still = new Set((await this.queryAll({ moveKeys: mine })).map((p) => p.moveKey));
       for (const k of mine) {

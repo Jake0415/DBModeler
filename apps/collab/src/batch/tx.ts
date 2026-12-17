@@ -24,8 +24,12 @@ import { BatchError, CommitUnknownError, type BatchCtx, type BatchKindHandler, t
  * 실행자 재검사 판정(api recheckActor와 같은 답 — 시험 표로 고정): 사용자 없음 · 중지 · 사용 기한 지남 · 세션 rev 다름 → revoked(api SESSION_REVOKED),
  * model.edit(그 시스템) 없음 → forbidden(api FORBIDDEN_STALE_PERMISSION). 통과면 null.
  */
-export function judgeBatchActor(user: UserRow | null, sessRev: number, systemCode: string, today: string): 'revoked' | 'forbidden' | null {
+export function judgeBatchActor(
+  user: UserRow | null, sessRev: number, systemCode: string, today: string, perm: 'model.edit' | 'area.manage' = 'model.edit',
+): 'revoked' | 'forbidden' | null {
   if (!user || userRevoked(user, today) || user.sessRev !== sessRev) return 'revoked';
+  // T-P6-303: 영역 옮기기 · 복제 작업본 묶음(area_*)은 api와 같은 권한 area.manage(조직 범위)로 다시 본다
+  if (perm === 'area.manage') return canUser(rulesCtx(today), toActor(user), 'area.manage') ? null : 'forbidden';
   return canUser(rulesCtx(today), toActor(user), 'model.edit', { system: systemCode }) ? null : 'forbidden';
 }
 
@@ -117,7 +121,7 @@ export async function runBatchTx(start: BatchTxInput | PendingMoveIn): Promise<B
     await tx.execute(sql`select id from iam.users where id = ${req.actor.id} for share`);
     const [u] = rowsOf<Record<string, unknown>>(await tx.execute(sql`select ${sql.raw(USER_COLUMNS)} from iam.users u where u.id = ${req.actor.id}`));
     // 시스템 복구(move_revert — TP5103-01)는 실행자를 다시 보지 않는다: 빼기 뒤 권한이 회수돼도 원본을 되살린다(감사 · 기록의 실행자는 그대로)
-    const verdict = handler.systemRecovery ? null : judgeBatchActor(u ? userFromRow(u) : null, req.actor.sessRev, a0.system_code, todayStr());
+    const verdict = handler.systemRecovery ? null : judgeBatchActor(u ? userFromRow(u) : null, req.actor.sessRev, a0.system_code, todayStr(), handler.actorPerm);
     if (verdict) throw new BatchError(verdict);
     await step();
     const [area] = rowsOf<{ deleted_at: Date | null }>(await tx.execute(sql`select deleted_at from catalog.areas where id = ${areaId} for share`));

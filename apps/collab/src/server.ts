@@ -28,6 +28,7 @@ import { stopBatches } from './batch/shutdown.js';
 import { defaultBatchKinds } from './batch/kinds/index.js';
 import { notifyMoveHold } from './batch/run.js';
 import { moveRoute } from './batch/move-run.js';
+import { areaHoldRoute } from './batch/area-hold.js';
 import { MoveRecovery, pgMoveLocks } from './batch/move-recover.js';
 import { MoveHolds } from './move-hold.js';
 import type { BatchKindHandler } from './batch/types.js';
@@ -739,7 +740,7 @@ export async function startCollab(cfg: CollabConfig, log: (msg: string) => void 
   } else {
     rpc = await startRpc({
       host: cfg.rpcHost, port: cfg.rpcPort, secretFile: cfg.rpcSecretFile, log,
-      routes: [batchRoute({ ...edits, kinds, moveHolds }), moveRoute({ ...edits, kinds, moveHolds, moveRecovery: recovery }), ...editRoutes(edits), ...freezeRoutes(freeze, () => shuttingDown, log)],
+      routes: [batchRoute({ ...edits, kinds, moveHolds }), moveRoute({ ...edits, kinds, moveHolds, moveRecovery: recovery }), areaHoldRoute({ ...edits, moveHolds }), ...editRoutes(edits), ...freezeRoutes(freeze, () => shuttingDown, log)],
     });
     log(`[collab] 내부 RPC 듣는 중 ${cfg.rpcHost}:${rpc.port}`);
   }

@@ -6,7 +6,9 @@ import { schema } from '@neodb/db';
 import { AREA_LIFE_AUDIT, defaultCheckPolicy, holdPurgeAt, holdPurgeDate, kstDate, type Role } from '@neodb/domain';
 import { addEntity, createDoc, SCHEMA_VER } from '@neodb/model-doc';
 import { seedCatalogDefaults } from '../../../../packages/db/src/catalog-seed.js';
-import { AREA_DOC_PORT, type AreaCloneRequest, type AreaDocPortRef, type AreaRetypeRequest } from '../../src/area-life/area-doc.port.js';
+import { AREA_DOC_LOCK_POOL_MAX, AreaDocKeyLocks } from '../../src/area-life/area-doc-lock.js';
+import { AREA_DOC_PORT, AreaDocPortError, type AreaCloneRequest, type AreaDocPortRef, type AreaRetypeRequest, type AreaRevertRequest } from '../../src/area-life/area-doc.port.js';
+import { AreaLifeService, DOC_DONE_ACT, DOC_UNDO_ACT } from '../../src/area-life/area-life.service.js';
 import { PW, addUser, appUrl, startApi, type Reply, type TestApi } from './api.js';
 import { startMigratedPg, type TestPg } from './pg.js';
 
@@ -30,7 +32,7 @@ describe('통합: 업무 영역 정리 · 30일 보관 만료 영구 삭제(T-P6
   let pg: TestPg;
   let api: TestApi;
   const ck: Record<string, string> = {};
-  const calls: { retype: AreaRetypeRequest[]; clone: AreaCloneRequest[] } = { retype: [], clone: [] };
+  const calls: { retype: AreaRetypeRequest[]; clone: AreaCloneRequest[]; hold: Array<{ key: string; on: boolean; docs: unknown[] }>; revert: AreaRevertRequest[] } = { retype: [], clone: [], hold: [], revert: [] };
   let docs: AreaDocPortRef;
 
   async function req(method: Method, url: string, o: { who?: string; body?: unknown; ifMatch?: string | number; key?: string } = {}): Promise<Reply> {
@@ -103,15 +105,18 @@ describe('통합: 업무 영역 정리 · 30일 보관 만료 영구 삭제(T-P6
     for (const [id, o] of Object.entries(ACCOUNTS)) for (const systemCode of o.systems) await pg.db.insert(US).values({ userId: id, systemCode });
     docs = api.app.get<AreaDocPortRef>(AREA_DOC_PORT, { strict: false });
   }, 180_000);
-  afterEach(() => { docs.port = null; calls.retype = []; calls.clone = []; delete process.env.NEODB_HOLD_DAYS; });
+  afterEach(() => { docs.port = null; calls.retype = []; calls.clone = []; calls.hold = []; calls.revert = []; delete process.env.NEODB_HOLD_DAYS; });
   afterAll(async () => {
     await api?.close();
     await pg?.stop();
   });
-  const fakePort = () => {
+  /** 가짜 포트(D-186 — 막기 · 되돌림 포함). fail = 그 메서드가 던짐(포트 실패) */
+  const fakePort = (fail: Partial<Record<'retype' | 'cloneDoc' | 'hold', boolean>> = {}) => {
     docs.port = {
-      retype: async (r) => { calls.retype.push(r); return { converted: r.retype.length, relinked: r.relink.length }; },
-      cloneDoc: async (r) => { calls.clone.push(r); return { converted: r.retype.length, relinked: r.relink.length, dropped: r.dropRefsTo.length }; },
+      hold: async (key, d, on) => { calls.hold.push({ key, on, docs: d }); if (fail.hold && on) throw new AreaDocPortError('막기 실패(시험)'); },
+      retype: async (r) => { calls.retype.push(r); if (fail.retype) throw new AreaDocPortError('collab 거절(시험)'); return { converted: r.retype.length, relinked: r.relink.length }; },
+      cloneDoc: async (r) => { calls.clone.push(r); if (fail.cloneDoc) throw new AreaDocPortError('collab 거절(시험)'); return { converted: r.retype.length, relinked: r.relink.length, dropped: r.dropRefsTo.length }; },
+      revert: async (r) => { calls.revert.push(r); return { restored: 1 }; },
     };
   };
 
@@ -560,7 +565,8 @@ describe('통합: 업무 영역 정리 · 30일 보관 만료 영구 삭제(T-P6
       await seedDoc(x, (doc) => { addEntity(doc, { name: '확정참조', phys: 'CR', ref: { area: c, id: 'E', ver: 1 }, attrs: [] }); });
       fakePort();
       const h = await plan('RLA', 'RLB');
-      revokeAtShare(3); // 1 = 복제, 2 = 옮기기(복제본으로 다시 이음 — 포트 1회), 3 = 후처리 다시 잇기
+      // 1 = 복제 tx1, 2 = 복제 tx2(반영 감사 · 실행자 재검사 — 303 수정 1 TP6303-08), 3 = 옮기기 tx1(복제본으로 다시 이음 — 포트 1회), 4 = 옮기기 tx2, 5 = 후처리 다시 잇기
+      revokeAtShare(5);
       const r = await bulk('RLA', 'RLB', h);
       await relogin();
       expect([r.status, r.body.code], r.raw).toEqual([401, 'SESSION_REVOKED']);
@@ -582,7 +588,7 @@ describe('통합: 업무 영역 정리 · 30일 보관 만료 영구 삭제(T-P6
       expect(calls.retype).toEqual([]);
     });
 
-    it('[TP6202-06] 복제 멱등 — 복제 행 · 감사 · 끝남 기록이 한 커밋(커밋 직후 중단돼도 같은 키 = 첫 201 · cloneId) · 같은 키 재생', async () => {
+    it('[TP6202-06][D-186] 복제 멱등 — 복제 행 · 감사(작업본 대기) 커밋 → 작업본 복사 → 반영 감사 · 끝남 기록 한 커밋 · 같은 키 = 첫 201 · cloneId', async () => {
       const c = await newArea('멱등복제원');
       await setState(c, 'confirmed');
       fakePort();
@@ -598,12 +604,552 @@ describe('통합: 업무 영역 정리 · 30일 보관 만료 영구 삭제(T-P6
       const r = await send();
       outer.off();
       expect(r.status, JSON.stringify(r.body)).toBe(201);
-      expect(atCommit).toBe('done');
+      // D-186: 복제 행 커밋(tx1) 때는 아직 끝남 기록이 없다(작업본 복사가 실패하면 보상하고 같은 키로 다시 시도할 수 있게) — 끝남은 반영 감사와 같은 커밋(tx2)
+      expect(atCommit).not.toBeNull();
+      expect(atCommit).not.toBe('done');
+      expect((await pg.owner.pool.query<{ state: string }>('select state from api.idempotency_keys where key = $1', [key])).rows[0]?.state).toBe('done');
+      expect((await audits(r.body.cloneId as string)).map((x) => x.act)).toContain(DOC_DONE_ACT);
       const again = await send();
       expect([again.status, again.body.cloneId]).toEqual([201, r.body.cloneId]);
       expect((await pg.db.select().from(AREA).where(eq(AREA.copiedFrom, c))).length).toBe(1);
       expect(calls.clone).toHaveLength(1);
       expect((await audits(r.body.cloneId as string)).filter((x) => x.act === AREA_LIFE_AUDIT.clone)).toHaveLength(1);
+    });
+  });
+
+  describe('[T-P6-303][D-186] 커밋 뒤 작업본 포트 · 실패 보상 · 되돌림 · 복구', () => {
+    /** 타입 변환이 필요한 영역 + 할당 하나 */
+    const typed = async (name: string) => {
+      const a = await newArea(name);
+      await seedDoc(a, (doc) => { addEntity(doc, { name: '고객', phys: 'CUST', attrs: [{ name: '고객명', phys: 'CUST_NM', type: 'VARCHAR2', len: 50 }] }); });
+      await pg.db.insert(UA).values({ userId: 'tmod', areaId: a, by: 'tadm' });
+      return a;
+    };
+    const assigned = async (a: string) => (await pg.db.select({ u: UA.userId }).from(UA).where(eq(UA.areaId, a))).map((x) => x.u);
+
+    it('옮기기 성공 — 커밋 전 편집 막기(on) · 커밋 뒤 retype(같은 키) · 반영 감사(done) · 응답 수 = 포트 응답', async () => {
+      const a = await typed('사가성공');
+      fakePort();
+      const before = await rev(a);
+      const r = await req('POST', `/areas/${a}/move`, { who: 'tadm', ifMatch: before, body: { target: 'DST' } });
+      expect(r.status, JSON.stringify(r.body)).toBe(200);
+      expect(calls.hold).toEqual([{ key: `area_move:${a}:${before}`, on: true, docs: [{ areaId: a, ver: 1 }] }]);
+      expect(calls.retype.map((x) => [x.requestKey, x.actor.id, x.audit.sysCode])).toEqual([[`area_move:${a}:${before}`, 'tadm', 'DST']]);
+      expect(r.body.converted).toBe(calls.retype[0]!.retype.length);
+      expect(await row(a)).toMatchObject({ systemCode: 'DST', rev: before + 1 });
+      expect((await audits(a)).map((x) => x.act)).toEqual(expect.arrayContaining([AREA_LIFE_AUDIT.move, DOC_DONE_ACT]));
+      expect((await audits(a)).map((x) => x.act)).not.toContain(DOC_UNDO_ACT);
+    });
+
+    it('포트 실패 → 409 area_doc_failed · 보상(원래 시스템 · 할당 복원 · rev+1) · 되돌림 감사 · 막기 풂', async () => {
+      const a = await typed('사가실패');
+      fakePort({ retype: true });
+      const before = await rev(a);
+      const r = await req('POST', `/areas/${a}/move`, { who: 'tadm', ifMatch: before, body: { target: 'DST' } });
+      expect(err(r)).toEqual([409, 'CONFLICT_STATE', 'area_doc_failed']);
+      expect(await row(a)).toMatchObject({ systemCode: 'LIVE', rev: before + 2 });
+      expect(await assigned(a)).toEqual(['tmod']);
+      const acts = (await audits(a)).map((x) => x.act);
+      expect(acts).toEqual(expect.arrayContaining([AREA_LIFE_AUDIT.move, DOC_UNDO_ACT]));
+      expect(acts).not.toContain(DOC_DONE_ACT);
+      expect((await audits(a)).find((x) => x.act === DOC_UNDO_ACT)!.why).toContain('원래 시스템으로 되돌림');
+      expect(calls.hold.map((h) => h.on)).toEqual([true, false]);
+      // 보상 뒤 다시 옮기기(새 rev)는 된다
+      fakePort();
+      expect((await req('POST', `/areas/${a}/move`, { who: 'tadm', ifMatch: await rev(a), body: { target: 'DST' } })).status).toBe(200);
+    });
+
+    it('막기 실패 → 409 area_doc_failed · 아무것도 안 바뀜(트랜잭션 되돌림 · retype 안 부름)', async () => {
+      const a = await typed('막기실패');
+      fakePort({ hold: true });
+      const before = await rev(a);
+      expect(err(await req('POST', `/areas/${a}/move`, { who: 'tadm', ifMatch: before, body: { target: 'DST' } }))).toEqual([409, 'CONFLICT_STATE', 'area_doc_failed']);
+      expect(await row(a)).toMatchObject({ systemCode: 'LIVE', rev: before });
+      expect(await assigned(a)).toEqual(['tmod']);
+      expect(calls.retype).toEqual([]);
+      expect((await audits(a)).map((x) => x.act)).not.toContain(AREA_LIFE_AUDIT.move);
+    });
+
+    it('[Y-02] 포트 성공 뒤 DB 단계(반영 감사) 실패 → 포트 revert(같은 키) · 보상 · 되돌림 감사', async () => {
+      const a = await typed('사가Y02');
+      fakePort();
+      const port = docs.port!;
+      docs.port = { ...port, retype: async (q) => { const out = await port.retype(q); api.interleave('before', /insert into "audit"\."events"/i, async () => { throw new Error('반영 감사 실패(시험)'); }); return out; } };
+      const before = await rev(a);
+      const r = await req('POST', `/areas/${a}/move`, { who: 'tadm', ifMatch: before, body: { target: 'DST' } });
+      expect(r.status).toBeGreaterThanOrEqual(500);
+      expect(calls.revert.map((x) => [x.of, x.doc])).toEqual([[`area_move:${a}:${before}`, { areaId: a, ver: 1 }]]);
+      expect(await row(a)).toMatchObject({ systemCode: 'LIVE', rev: before + 2 });
+      expect((await audits(a)).map((x) => x.act)).toContain(DOC_UNDO_ACT);
+    });
+
+    it('복제 — 포트 실패면 복제 행 삭제(보상) · 409 · 끝남 기록 없음 → 같은 키 다시 = 새로 성공', async () => {
+      const c = await newArea('사가복제원');
+      await setState(c, 'confirmed');
+      fakePort({ cloneDoc: true });
+      const key = `saga-${randomUUID()}`;
+      const send = async () => req('POST', `/areas/${c}/clone`, { who: 'tadm', ifMatch: await rev(c), key, body: { target: 'DST', name: '사가복제본' } });
+      const r = await send();
+      expect(err(r)).toEqual([409, 'CONFLICT_STATE', 'area_doc_failed']);
+      const nid = calls.clone[0]!.to.areaId;
+      expect(await row(nid)).toBeUndefined();
+      expect((await audits(nid)).map((x) => x.act)).toEqual(expect.arrayContaining([AREA_LIFE_AUDIT.clone, DOC_UNDO_ACT]));
+      expect(calls.hold.map((h) => [h.key, h.on])).toEqual([[calls.clone[0]!.requestKey, true], [calls.clone[0]!.requestKey, false]]);
+      fakePort();
+      const ok = await send();
+      expect(ok.status, JSON.stringify(ok.body)).toBe(201);
+      expect(await row(ok.body.cloneId as string)).toMatchObject({ name: '사가복제본', copiedFrom: c });
+    });
+
+    it('[D-186 ④] 커밋 뒤 포트 전 중단(대기 표시만 남음) → recoverAreaDocs가 같은 키로 다시 보냄 · 실패면 보상', async () => {
+      const s = api.app.get(AreaLifeService, { strict: false });
+      // 성공 복구: 옮긴 뒤 반영 감사를 지워 ‘대기만 남은’ 상태를 만든다
+      const a = await typed('복구성공');
+      fakePort();
+      const before = await rev(a);
+      expect((await req('POST', `/areas/${a}/move`, { who: 'tadm', ifMatch: before, body: { target: 'DST' } })).status).toBe(200);
+      await pg.owner.db.delete(AE).where(and(like(AE.target, `%${a}%`), eq(AE.act, DOC_DONE_ACT)));
+      calls.retype = [];
+      expect(await s.recoverAreaDocs(0)).toBeGreaterThanOrEqual(1);
+      expect(calls.retype.map((x) => x.requestKey)).toContain(`area_move:${a}:${before}`);
+      expect((await audits(a)).map((x) => x.act)).toContain(DOC_DONE_ACT);
+      expect(await s.recoverAreaDocs(0)).toBe(0); // 끝난 키는 다시 안 함
+      // 실패 복구: 포트가 거절하면 보상(원래 시스템)
+      const b = await typed('복구실패');
+      fakePort();
+      const bRev = await rev(b);
+      expect((await req('POST', `/areas/${b}/move`, { who: 'tadm', ifMatch: bRev, body: { target: 'DST' } })).status).toBe(200);
+      await pg.owner.db.delete(AE).where(and(like(AE.target, `%${b}%`), eq(AE.act, DOC_DONE_ACT)));
+      fakePort({ retype: true });
+      await s.recoverAreaDocs(0);
+      expect(await row(b)).toMatchObject({ systemCode: 'LIVE', rev: bRev + 2 });
+      expect((await audits(b)).find((x) => x.act === DOC_UNDO_ACT)!.actorId).toBeNull(); // 복구 = 시스템 감사
+    });
+
+    describe('[D-186 ④] 복제 tx1 커밋 뒤 tx2 전 중단 → 같은 키 재시도는 이름 겹침 409가 아니라 그 일을 이어서 끝낸다', () => {
+      /** 복제 성공 뒤 반영 감사 · 끝남 기록을 지워 ‘tx1만 커밋 · 키 차지 만료’ 상태를 만든다 */
+      const crashed = async (label: string) => {
+        const c = await newArea(`${label}원`);
+        await setState(c, 'confirmed');
+        fakePort();
+        const key = `resume-${randomUUID()}`;
+        const send = async () => req('POST', `/areas/${c}/clone`, { who: 'tadm', ifMatch: await rev(c), key, body: { target: 'DST', name: `${label}본` } });
+        const first = await send();
+        expect(first.status, JSON.stringify(first.body)).toBe(201);
+        const nid = first.body.cloneId as string;
+        await pg.owner.db.delete(AE).where(and(like(AE.target, `%${nid}%`), eq(AE.act, DOC_DONE_ACT)));
+        await pg.owner.pool.query('delete from api.idempotency_keys where key = $1', [key]);
+        calls.clone = [];
+        return { c, nid, key, send };
+      };
+      const idemState = async (key: string) => (await pg.owner.pool.query<{ state: string }>('select state from api.idempotency_keys where key = $1', [key])).rows[0]?.state;
+
+      it('대기 중 — 같은 requestKey로 작업본 복사 · 반영 감사 · 끝남 기록 → 첫 cloneId 201, 복제본 하나', async () => {
+        const { c, nid, key, send } = await crashed('이어복제');
+        const again = await send();
+        expect(again.status, JSON.stringify(again.body)).toBe(201);
+        expect(again.body).toMatchObject({ cloneId: nid, areaId: c, name: '이어복제본', target: 'DST' });
+        expect(calls.clone).toHaveLength(1);
+        expect(calls.clone[0]!.requestKey.startsWith(`area_clone:${c}:`)).toBe(true);
+        expect(calls.clone[0]!.to.areaId).toBe(nid);
+        expect((await pg.db.select().from(AREA).where(eq(AREA.copiedFrom, c))).length).toBe(1);
+        expect((await audits(nid)).filter((x) => x.act === DOC_DONE_ACT)).toHaveLength(1);
+        expect((await audits(nid)).filter((x) => x.act === AREA_LIFE_AUDIT.clone)).toHaveLength(1);
+        expect(await idemState(key)).toBe('done');
+        // 다시 한 번 = 끝남 기록 재생(포트 안 부름)
+        calls.clone = [];
+        const third = await send();
+        expect([third.status, third.body.cloneId]).toEqual([201, nid]);
+        expect(calls.clone).toEqual([]);
+      });
+
+      it('복구(recoverAreaDocs)가 먼저 반영했으면 — 포트를 다시 부르지 않고 끝남 기록만 · 같은 cloneId · 반영 수 그대로', async () => {
+        const s = api.app.get(AreaLifeService, { strict: false });
+        const { c, nid, send } = await crashed('복구뒤복제');
+        expect(await s.recoverAreaDocs(0)).toBeGreaterThanOrEqual(1);
+        expect(calls.clone.map((x) => x.to.areaId)).toEqual([nid]);
+        calls.clone = [];
+        const again = await send();
+        expect(again.status, JSON.stringify(again.body)).toBe(201);
+        expect(again.body).toMatchObject({ cloneId: nid, areaId: c });
+        expect(calls.clone).toEqual([]);
+        expect((await pg.db.select().from(AREA).where(eq(AREA.copiedFrom, c))).length).toBe(1);
+      });
+
+      it('되돌린(보상한) 키는 이어 하지 않는다 — 새로 복제(새 cloneId) · 다른 키 같은 이름은 그대로 409 name_taken_clone', async () => {
+        const c = await newArea('되돌림뒤복제원');
+        await setState(c, 'confirmed');
+        fakePort({ cloneDoc: true });
+        const key = `resume-${randomUUID()}`;
+        const send = async (k = key) => req('POST', `/areas/${c}/clone`, { who: 'tadm', ifMatch: await rev(c), key: k, body: { target: 'DST', name: '되돌림뒤복제본' } });
+        expect(err(await send())).toEqual([409, 'CONFLICT_STATE', 'area_doc_failed']);
+        const gone = calls.clone[0]!.to.areaId;
+        fakePort();
+        const ok = await send();
+        expect(ok.status, JSON.stringify(ok.body)).toBe(201);
+        expect(ok.body.cloneId).not.toBe(gone);
+        expect(await idemState(key)).toBe('done');
+        expect(err(await send(`resume-${randomUUID()}`))).toEqual([409, 'CONFLICT_DUPLICATE', 'name_taken_clone']);
+      });
+    });
+
+    describe('리뷰 1 수정(TP6303-01 ~ 08)', () => {
+      const s = () => api.app.get(AreaLifeService, { strict: false });
+      const undoAudit = async (id: string) => (await pg.db.select({ why: AE.why, after: AE.after }).from(AE).where(and(like(AE.target, `%${id}%`), eq(AE.act, DOC_UNDO_ACT))).orderBy(AE.id));
+      const doneN = async (id: string) => (await pg.db.select({ id: AE.id }).from(AE).where(and(like(AE.target, `%${id}%`), eq(AE.act, DOC_DONE_ACT)))).length;
+      /** 사용자 편집 한 건(저장된 Yjs 갱신 — 막기가 풀린 뒤) */
+      const userEdit = async (areaId: string, seq = 1) => {
+        const d = createDoc({ systemCode: 'DST', area: areaId, ver: 1 });
+        addEntity(d, { name: '사용자편집', phys: 'USR_EDIT', attrs: [] });
+        await pg.owner.pool.query(`insert into model.ydoc_updates (area_id, ver, seq, user_id, "update") values ($1, 1, $2, 'tmod', $3)`, [areaId, seq, Buffer.from(Y.encodeStateAsUpdate(d))]);
+      };
+      const confirmedSrc = async (name: string) => { const c = await newArea(name); await setState(c, 'confirmed'); return c; };
+      const clone = async (c: string, key: string, name: string, target = 'DST') => req('POST', `/areas/${c}/clone`, { who: 'tadm', ifMatch: await rev(c), key, body: { target, name } });
+      /** 복제 성공 뒤 반영 감사 · 끝남 기록을 지워 ‘tx1만 커밋 · 키 차지 만료’ 상태로 */
+      const crashedClone = async (label: string) => {
+        const c = await confirmedSrc(`${label}원`);
+        fakePort();
+        const key = `fix-${randomUUID()}`;
+        const first = await clone(c, key, `${label}본`);
+        expect(first.status, JSON.stringify(first.body)).toBe(201);
+        const nid = first.body.cloneId as string;
+        await pg.owner.db.delete(AE).where(and(like(AE.target, `%${nid}%`), eq(AE.act, DOC_DONE_ACT)));
+        await pg.owner.pool.query('delete from api.idempotency_keys where key = $1', [key]);
+        calls.clone = []; calls.hold = [];
+        return { c, nid, key, label };
+      };
+
+      it('[TP6303-01] 복제 보상 — 막기가 풀린 뒤 복제본 작업본에 저장된 편집이 있으면 복제 행을 지우지 않는다(편집 보존) · 실패를 감사에(undone false)', async () => {
+        const c = await confirmedSrc('편집보존원');
+        fakePort();
+        const port = docs.port!;
+        docs.port = { ...port, cloneDoc: async (q) => { calls.clone.push(q); await userEdit(q.to.areaId); throw new AreaDocPortError('collab 거절(시험)'); } };
+        const r = await clone(c, `keep-${randomUUID()}`, '편집보존본');
+        expect(err(r)).toEqual([409, 'CONFLICT_STATE', 'area_doc_failed']);
+        const nid = calls.clone[0]!.to.areaId;
+        expect(await row(nid)).toMatchObject({ name: '편집보존본' }); // 지우지 않음
+        const [u] = await undoAudit(nid);
+        expect(u!.why).toContain('되돌리지 못함');
+        expect(u!.after).toMatchObject({ undone: false, doc: { state: 'reverted' } });
+        const vers = await pg.owner.pool.query('select count(*)::int as n from model.ydoc_updates where area_id = $1', [nid]);
+        expect(vers.rows[0].n).toBe(1);
+      });
+
+      it('[TP6303-02] 결과 불명 + collab이 같은 키를 커밋함(change_batches) → 완료(반영 감사 · 200), 되돌림 · 보상 없음', async () => {
+        const a = await typed('불명커밋');
+        fakePort();
+        docs.port = { ...docs.port!, retype: async (q) => {
+          calls.retype.push(q);
+          await pg.owner.pool.query(`insert into model.change_batches (id, area_id, ver, kind, by, seq_from, seq_to, request_key) values ($1, $2, 1, 'bulk', 'tadm', 1, 1, $3)`, [randomUUID(), q.doc.areaId, q.requestKey]);
+          throw new AreaDocPortError('응답 유실(시험)', 'area_doc_failed', null, 'unknown');
+        } };
+        const before = await rev(a);
+        const r = await req('POST', `/areas/${a}/move`, { who: 'tadm', ifMatch: before, body: { target: 'DST' } });
+        expect(r.status, JSON.stringify(r.body)).toBe(200);
+        expect(await row(a)).toMatchObject({ systemCode: 'DST', rev: before + 1 });
+        expect(calls.revert).toEqual([]);
+        expect(await doneN(a)).toBe(1);
+        expect(await undoAudit(a)).toEqual([]);
+      });
+
+      it('[TP6303-02] 결과 불명 + 커밋 없음 → 같은 키 되돌림(area_revert — 늦게 온 원래 묶음도 막는 표시) 뒤 보상 · 409, 되돌림도 불명이면 대기로 남김(503 area_doc_pending)', async () => {
+        const a = await typed('불명없음');
+        fakePort();
+        docs.port = { ...docs.port!, retype: async (q) => { calls.retype.push(q); throw new AreaDocPortError('응답 유실(시험)', 'area_doc_failed', null, 'unknown'); } };
+        const before = await rev(a);
+        expect(err(await req('POST', `/areas/${a}/move`, { who: 'tadm', ifMatch: before, body: { target: 'DST' } }))).toEqual([409, 'CONFLICT_STATE', 'area_doc_failed']);
+        expect(calls.revert.map((x) => x.of)).toEqual([`area_move:${a}:${before}`]);
+        expect(await row(a)).toMatchObject({ systemCode: 'LIVE', rev: before + 2 });
+        // 되돌림도 불명 → DB 보상하지 않고 대기(복구가 다시 본다)
+        const b = await typed('불명불명');
+        fakePort();
+        docs.port = { ...docs.port!,
+          retype: async () => { throw new AreaDocPortError('응답 유실(시험)', 'area_doc_failed', null, 'unknown'); },
+          revert: async (q) => { calls.revert.push(q); throw new AreaDocPortError('응답 유실(시험)', 'area_doc_failed', null, 'unknown'); } };
+        const bRev = await rev(b);
+        expect(err(await req('POST', `/areas/${b}/move`, { who: 'tadm', ifMatch: bRev, body: { target: 'DST' } }))).toEqual([503, 'SERVER_UNAVAILABLE', 'area_doc_pending']);
+        expect(await row(b)).toMatchObject({ systemCode: 'DST', rev: bRev + 1 });
+        expect(await undoAudit(b)).toEqual([]);
+        expect(await doneN(b)).toBe(0);
+      });
+
+      it('[TP6303-03] 같은 대기 복제를 복구 둘 · 복구와 같은 키 재시도가 동시에 → 키별 직렬화: 반영 감사 하나 · 되돌림 없음 · 같은 cloneId', async () => {
+        const { nid, c, key, label } = await crashedClone('동시복구');
+        fakePort();
+        const port = docs.port!;
+        docs.port = { ...port, cloneDoc: async (q) => { await new Promise((r) => setTimeout(r, 300)); return port.cloneDoc(q, ''); } };
+        const [, , again] = await Promise.all([s().recoverAreaDocs(0), s().recoverAreaDocs(0), req('POST', `/areas/${c}/clone`, { who: 'tadm', ifMatch: await rev(c), key, body: { target: 'DST', name: `${label}본` } })]);
+        expect(again.status, JSON.stringify(again.body)).toBe(201);
+        expect(again.body.cloneId).toBe(nid);
+        expect(await doneN(nid)).toBe(1);
+        expect(await undoAudit(nid)).toEqual([]);
+        expect(calls.revert).toEqual([]);
+        expect(await row(nid)).toBeDefined();
+      });
+
+      it('[TP6303-04] 이어 하기는 원래 요청과 같을 때만 — 같은 키 · 다른 이름 · 대상 · If-Match → 409 CONFLICT_DUPLICATE(idempotency_key_reused), 첫 복제본을 돌려주지 않음', async () => {
+        const { c, key, label } = await crashedClone('지문');
+        fakePort();
+        expect(err(await clone(c, key, `${label}다른본`))).toEqual([409, 'CONFLICT_DUPLICATE', 'idempotency_key_reused']);
+        expect(err(await req('POST', `/areas/${c}/clone`, { who: 'tadm', ifMatch: (await rev(c)) + 7, key, body: { target: 'DST', name: `${label}본` } }))).toEqual([409, 'CONFLICT_DUPLICATE', 'idempotency_key_reused']);
+        expect(calls.clone).toEqual([]);
+        const same = await clone(c, key, `${label}본`);
+        expect(same.status, JSON.stringify(same.body)).toBe(201);
+      });
+
+      it('[TP6303-05] 복구는 보내기 전에 막기를 다시 건다(같은 키) · 막기 걸기 응답 유실이면 tx1 실패 뒤 그 막기도 푼다', async () => {
+        const a = await typed('복구막기');
+        fakePort();
+        const before = await rev(a);
+        expect((await req('POST', `/areas/${a}/move`, { who: 'tadm', ifMatch: before, body: { target: 'DST' } })).status).toBe(200);
+        await pg.owner.db.delete(AE).where(and(like(AE.target, `%${a}%`), eq(AE.act, DOC_DONE_ACT)));
+        calls.hold = []; calls.retype = [];
+        expect(await s().recoverAreaDocs(0)).toBeGreaterThanOrEqual(1);
+        const key = `area_move:${a}:${before}`;
+        expect(calls.hold.filter((h) => h.key === key).map((h) => h.on)[0]).toBe(true);
+        expect(calls.retype.map((x) => x.requestKey)).toContain(key);
+        // hold(on)은 collab에 걸렸는데 응답만 유실 → 409 · 그 키 풀기를 보낸다
+        const b = await typed('막기유실');
+        fakePort();
+        docs.port = { ...docs.port!, hold: async (k, d, on) => { calls.hold.push({ key: k, on, docs: d }); if (on) throw new AreaDocPortError('응답 유실(시험)', 'area_doc_failed', null, 'unknown'); } };
+        const bRev = await rev(b);
+        expect(err(await req('POST', `/areas/${b}/move`, { who: 'tadm', ifMatch: bRev, body: { target: 'DST' } }))).toEqual([409, 'CONFLICT_STATE', 'area_doc_failed']);
+        expect(calls.hold.filter((h) => h.key === `area_move:${b}:${bRev}`).map((h) => h.on)).toEqual([true, false]);
+        expect(await row(b)).toMatchObject({ systemCode: 'LIVE', rev: bRev });
+      });
+
+      it.each([
+        ['revoked', 401, 'SESSION_REVOKED'],
+        ['forbidden', 403, 'FORBIDDEN_STALE_PERMISSION'],
+      ] as const)('[TP6303-07] collab 실행자 재검사 %s → 보상(원래 시스템) 뒤에도 %s %s', async (kind, status, code) => {
+        const a = await typed(`회수${kind}`);
+        fakePort();
+        docs.port = { ...docs.port!, retype: async (q) => { calls.retype.push(q); throw new AreaDocPortError('collab 403(시험)', 'area_doc_failed', 403, kind, kind); } };
+        const before = await rev(a);
+        const r = await req('POST', `/areas/${a}/move`, { who: 'tadm', ifMatch: before, body: { target: 'DST' } });
+        expect([r.status, r.body.code]).toEqual([status, code]);
+        expect(await row(a)).toMatchObject({ systemCode: 'LIVE', rev: before + 2 });
+        expect((await undoAudit(a)).length).toBe(1);
+      });
+
+      it('[TP6303-08] 모두 처리 — 원본 사용 중지 감사가 실패하면 복제도 함께 되돌린다(작업본 revert · 복제 행 보상) · 결과 fail · 원본 그대로', async () => {
+        await createSystem('BOF', '중지실패원');
+        await createSystem('BOFD', '중지실패대상');
+        const conf = await newArea('중지실패확정', 'BOF');
+        await setState(conf, 'confirmed');
+        const p = await req('GET', '/systems/BOF/areas/bulk-plan?target=BOFD', { who: 'tadm' });
+        expect(p.status, JSON.stringify(p.body)).toBe(200);
+        fakePort();
+        api.interleave('before', /update "catalog"\."areas" set "off"/i, async () => { throw new Error('원본 사용 중지 실패(시험)'); });
+        const r = await req('POST', '/systems/BOF/areas/bulk', { who: 'tadm', key: `bof-${randomUUID()}`, body: { target: 'BOFD', planHash: p.body.planHash, owners: false, offOriginals: true } });
+        expect(r.status, JSON.stringify(r.body)).toBe(200);
+        expect((r.body.rows as Array<{ areaId: string; result: string }>).find((x) => x.areaId === conf)).toMatchObject({ result: 'fail' });
+        const nid = calls.clone[0]!.to.areaId;
+        expect(calls.revert.map((x) => x.of)).toEqual([calls.clone[0]!.requestKey]);
+        expect(await row(nid)).toBeUndefined();
+        expect(await row(conf)).toMatchObject({ systemCode: 'BOF', off: false });
+        expect(await doneN(nid)).toBe(0);
+      });
+    });
+
+    describe('재리뷰 1 · 2 수정', () => {
+      const s = () => api.app.get(AreaLifeService, { strict: false });
+      const undoAudit = async (id: string) => (await pg.db.select({ why: AE.why, after: AE.after }).from(AE).where(and(like(AE.target, `%${id}%`), eq(AE.act, DOC_UNDO_ACT))).orderBy(AE.id));
+      const doneN = async (id: string) => (await pg.db.select({ id: AE.id }).from(AE).where(and(like(AE.target, `%${id}%`), eq(AE.act, DOC_DONE_ACT)))).length;
+      /** collab이 그 키 묶음을 커밋한 흔적(change_batches.request_key) */
+      const committed = async (areaId: string, key: string) => {
+        await pg.owner.pool.query(`insert into model.change_batches (id, area_id, ver, kind, by, seq_from, seq_to, request_key) values ($1, $2, 1, 'bulk', 'tadm', 1, 1, $3)`, [randomUUID(), areaId, key]);
+      };
+
+      it.each([
+        ['revoked', 401, 'SESSION_REVOKED'],
+        ['forbidden', 403, 'FORBIDDEN_STALE_PERMISSION'],
+      ] as const)('[TP6303-RR1-01] 앞 시도가 커밋(응답 유실) 뒤 같은 키 재요청이 %s → 같은 키 되돌림(시스템 권한) 뒤 DB 보상 · 응답은 %s %s', async (kind, status, code) => {
+        const a = await typed(`커밋뒤회수${kind}`);
+        fakePort();
+        docs.port = { ...docs.port!, retype: async (q) => {
+          calls.retype.push(q);
+          await committed(q.doc.areaId, q.requestKey); // 첫 포트 호출이 커밋됨(응답 유실) → 재요청은 실행자 재검사 실패
+          throw new AreaDocPortError('collab 403(시험)', 'area_doc_failed', 403, kind, kind);
+        } };
+        const before = await rev(a);
+        const r = await req('POST', `/areas/${a}/move`, { who: 'tadm', ifMatch: before, body: { target: 'DST' } });
+        expect([r.status, r.body.code]).toEqual([status, code]);
+        const key = `area_move:${a}:${before}`;
+        expect(calls.revert.map((x) => x.of)).toEqual([key]);
+        expect(await row(a)).toMatchObject({ systemCode: 'LIVE', rev: before + 2 });
+        expect((await undoAudit(a)).map((u) => u.after)).toEqual([expect.objectContaining({ undone: true, doc: { state: 'reverted', key } })]);
+        expect(await doneN(a)).toBe(0);
+        expect(calls.hold.map((h) => [h.key, h.on])).toEqual([[key, true], [key, false]]);
+      });
+
+      it.each([
+        ['revoked', 401, 'SESSION_REVOKED'],
+        ['forbidden', 403, 'FORBIDDEN_STALE_PERMISSION'],
+      ] as const)('[TP6303-RR2-01] 앞 커밋 뒤 %s · 되돌림 거절(changed_after) → %s %s 유지 · 같은 키 막기 해제', async (kind, status, code) => {
+        const a = await typed(`뒤편집거절${kind}`);
+        const before = await rev(a);
+        const key = `area_move:${a}:${before}`;
+        fakePort();
+        docs.port = { ...docs.port!,
+          retype: async (q) => {
+            await committed(q.doc.areaId, q.requestKey);
+            throw new AreaDocPortError('collab 403', 'area_doc_failed', 403, kind, kind);
+          },
+          revert: async (q) => {
+            calls.revert.push(q);
+            throw new AreaDocPortError('changed_after', 'area_doc_failed', 409, 'rejected', 'stale');
+          },
+        };
+        const r = await req('POST', `/areas/${a}/move`, { who: 'tadm', ifMatch: before, body: { target: 'DST' } });
+        expect([r.status, r.body.code]).toEqual([status, code]);
+        expect(calls.revert.map((q) => q.of)).toEqual([key]);
+        expect(await row(a)).toMatchObject({ systemCode: 'DST', rev: before + 1 });
+        expect((await undoAudit(a)).map((u) => u.after)).toEqual([expect.objectContaining({ undone: false })]);
+        expect(calls.hold).toEqual([true, false].map((on) => ({ key, on, docs: [{ areaId: a, ver: 1 }] })));
+      });
+
+      it('[TP6303-RR1-02] 원래 묶음 · 되돌림 묶음이 둘 다 커밋된 뒤(응답 유실) — 결과 불명이어도 완료로 보지 않고 보상 · 409, collab 재응답이 되돌림 표시 거절(stale reverted)로 와도 보상 · 409', async () => {
+        const a = await typed('둘다커밋불명');
+        fakePort();
+        docs.port = { ...docs.port!, retype: async (q) => {
+          calls.retype.push(q);
+          await committed(q.doc.areaId, q.requestKey);
+          await committed(q.doc.areaId, `area_revert:${q.requestKey}`);
+          throw new AreaDocPortError('응답 유실(시험)', 'area_doc_failed', null, 'unknown');
+        } };
+        const before = await rev(a);
+        expect(err(await req('POST', `/areas/${a}/move`, { who: 'tadm', ifMatch: before, body: { target: 'DST' } }))).toEqual([409, 'CONFLICT_STATE', 'area_doc_failed']);
+        expect(await row(a)).toMatchObject({ systemCode: 'LIVE', rev: before + 2 });
+        expect(await doneN(a)).toBe(0);
+        // collab 재응답이 되돌림 표시로 409 stale(reverted)를 주는 경우(원래 묶음 있음) — 작업본은 이미 원복, DB도 보상
+        const b = await typed('둘다커밋거절');
+        fakePort();
+        docs.port = { ...docs.port!, retype: async (q) => {
+          calls.retype.push(q);
+          await committed(q.doc.areaId, q.requestKey);
+          await committed(q.doc.areaId, `area_revert:${q.requestKey}`);
+          throw new AreaDocPortError('collab 409 stale(시험) reverted', 'area_doc_failed', 409, 'rejected', 'stale');
+        } };
+        const bRev = await rev(b);
+        expect(err(await req('POST', `/areas/${b}/move`, { who: 'tadm', ifMatch: bRev, body: { target: 'DST' } }))).toEqual([409, 'CONFLICT_STATE', 'area_doc_failed']);
+        expect(await row(b)).toMatchObject({ systemCode: 'LIVE', rev: bRev + 2 });
+        expect(await doneN(b)).toBe(0);
+      });
+
+      it('[TP6303-RR1-03] 키 잠금이 요청 풀 연결을 잡지 않는다 — 서로 다른 키 작업 12개(요청 풀 10보다 많이)가 동시에 끝남', async () => {
+        fakePort();
+        const port = docs.port!;
+        docs.port = { ...port, retype: async (q) => { await new Promise((r) => setTimeout(r, 200)); return port.retype(q, ''); } };
+        const svc = s() as unknown as { finishDoc: (actor: null, origin: null, job: unknown) => Promise<unknown> };
+        const jobs = Array.from({ length: 12 }, (_, i) => {
+          const areaId = randomUUID();
+          const key = `area_move:${areaId}:${i + 1}`;
+          return {
+            kind: 'move', key, areaId, name: `풀${i}`, from: 'LIVE', to: 'DST', rev: 2, users: [], sysCode: 'LIVE',
+            req: { requestKey: key, doc: { areaId, ver: 1 }, retype: [], relink: [], actor: { id: 'tadm', name: '시험 tadm', sessRev: 0 }, audit: { sysCode: 'DST', ip: null } },
+          };
+        });
+        let timer: NodeJS.Timeout | undefined;
+        const stuck = new Promise((_, rej) => { timer = setTimeout(() => rej(new Error('풀 고갈 교착 — 12개가 20초 안에 끝나지 않음')), 20_000); });
+        try {
+          await Promise.race([Promise.all(jobs.map((j) => svc.finishDoc(null, null, j))), stuck]);
+        } finally {
+          clearTimeout(timer);
+        }
+        expect(calls.retype).toHaveLength(12);
+        for (const j of jobs) expect(await doneN(j.areaId)).toBe(1);
+      }, 60_000);
+
+      it('[TP6303-RR2-02] 같은 키 대기자가 잠금 풀을 채워도 다른 키와 복구 · 잠금 대기는 기한 내에 끝난다', async () => {
+        const locks = new AreaDocKeyLocks(appUrl(pg));
+        const key = randomUUID();
+        const owner = await pg.pool.connect();
+        let timer: NodeJS.Timeout | undefined;
+        try {
+          await owner.query('begin');
+          await owner.query('select pg_advisory_xact_lock(hashtextextended($1, 0))', [`area_doc:${key}`]);
+          const run = (k: string, wait: boolean) => locks.run(k, wait, async () => k);
+          expect(await run(key, false)).toBeNull();
+          const waiting = Array.from({ length: AREA_DOC_LOCK_POOL_MAX }, () => run(key, true));
+          const results = Promise.allSettled([...waiting, run(randomUUID(), true), run(randomUUID(), false)]);
+          const limit = new Promise<never>((_, reject) => {
+            timer = setTimeout(() => reject(new Error('잠금 풀 또는 같은 키 잠금 대기 8초 초과')), 8_000);
+          });
+          const settled = await Promise.race([results, limit]);
+          for (const [i, result] of settled.entries()) {
+            if (i >= waiting.length && result.status === 'fulfilled') {
+              expect(result.value).toHaveProperty('v');
+            } else {
+              expect(result).toMatchObject({ status: 'rejected', reason: {
+                status: 503, response: { code: 'SERVER_UNAVAILABLE', detail: { reason: 'area_doc_pending' } },
+              } });
+            }
+          }
+        } finally {
+          clearTimeout(timer);
+          await owner.query('rollback');
+          owner.release();
+          await locks.onApplicationShutdown();
+        }
+      });
+
+      it('[TP6303-RR1-04] 대기 복제의 같은 키 재시도 — 잠금 아래 최종 상태 확인 뒤 포트 호출 전에 막기를 다시 건다(collab 재시작 · 기한 만료 대비)', async () => {
+        const c = await newArea('재시도막기원');
+        await setState(c, 'confirmed');
+        fakePort();
+        const key = `rr104-${randomUUID()}`;
+        const send = async () => req('POST', `/areas/${c}/clone`, { who: 'tadm', ifMatch: await rev(c), key, body: { target: 'DST', name: '재시도막기본' } });
+        const first = await send();
+        expect(first.status, JSON.stringify(first.body)).toBe(201);
+        const nid = first.body.cloneId as string;
+        await pg.owner.db.delete(AE).where(and(like(AE.target, `%${nid}%`), eq(AE.act, DOC_DONE_ACT)));
+        await pg.owner.pool.query('delete from api.idempotency_keys where key = $1', [key]);
+        const order: string[] = [];
+        const port = docs.port!;
+        docs.port = { ...port,
+          hold: async (k, d, on, rq) => { order.push(`hold:${on}:${k}`); return port.hold(k, d, on, rq); },
+          cloneDoc: async (q, rq) => { order.push(`clone:${q.requestKey}`); return port.cloneDoc(q, rq); } };
+        const again = await send();
+        expect(again.status, JSON.stringify(again.body)).toBe(201);
+        expect(again.body.cloneId).toBe(nid);
+        const rk = calls.clone.at(-1)!.requestKey;
+        expect(order.indexOf(`hold:true:${rk}`)).toBeGreaterThanOrEqual(0);
+        expect(order.indexOf(`hold:true:${rk}`)).toBeLessThan(order.indexOf(`clone:${rk}`));
+      });
+
+      it('[TP6303-RR1-05][TP6303-RR2-03] 모두 처리 복제 — 중단 뒤 복구가 원본 중지와 반영 감사를 한 번만 기록하고 늦은 복구는 다시 사용한 원본을 유지', async () => {
+        await createSystem('BRC', '복구중지원');
+        await createSystem('BRCD', '복구중지대상');
+        const conf = await newArea('복구중지확정', 'BRC');
+        await setState(conf, 'confirmed');
+        const p = await req('GET', '/systems/BRC/areas/bulk-plan?target=BRCD', { who: 'tadm' });
+        expect(p.status, JSON.stringify(p.body)).toBe(200);
+        fakePort();
+        const r = await req('POST', '/systems/BRC/areas/bulk', { who: 'tadm', key: `brc-${randomUUID()}`, body: { target: 'BRCD', planHash: p.body.planHash, owners: false, offOriginals: true } });
+        expect(r.status, JSON.stringify(r.body)).toBe(200);
+        expect(await row(conf)).toMatchObject({ off: true });
+        const nid = calls.clone[0]!.to.areaId;
+        // tx2가 커밋되지 않은 상태로 — 반영 감사 · 원본 중지 · 그 감사를 지운다(tx1만 커밋)
+        await pg.owner.db.delete(AE).where(and(like(AE.target, `%${nid}%`), eq(AE.act, DOC_DONE_ACT)));
+        await pg.owner.db.delete(AE).where(and(like(AE.target, `%${conf})`), eq(AE.act, AREA_LIFE_AUDIT.off)));
+        await pg.owner.db.update(AREA).set({ off: false, offAt: null, offBy: null, offWhy: null }).where(eq(AREA.id, conf));
+        // 늦은 복구가 대기 목록을 읽은 직후, 다른 복구가 먼저 tx2를 끝내고 관리자가 원본을 다시 사용한다.
+        const pending = await pg.pool.query("select after->'doc'->'job' as job from audit.events where act = $1 and after->'doc'->'job'->>'cloneId' = $2", [AREA_LIFE_AUDIT.clone, nid]);
+        expect(pending.rows).toHaveLength(1);
+        expect(await s().recoverAreaDocs(0)).toBeGreaterThanOrEqual(1);
+        expect(await doneN(nid)).toBe(1);
+        expect(await row(conf)).toMatchObject({ off: true, offBy: 'tadm' });
+        expect((await audits(conf)).filter((x) => x.act === AREA_LIFE_AUDIT.off)).toHaveLength(1);
+        expect((await req('POST', `/areas/${conf}/restore`, { who: 'tadm', ifMatch: await rev(conf) })).status).toBe(200);
+        const restored = await row(conf);
+        const history = await audits(conf);
+        const late = s() as unknown as { finishDoc(actor: null, origin: null, job: unknown, tx2: undefined, mode: 'recover'): Promise<unknown> };
+        await late.finishDoc(null, null, pending.rows[0].job, undefined, 'recover');
+        expect(await row(conf)).toMatchObject({ off: false, rev: restored!.rev });
+        expect(await audits(conf)).toEqual(history);
+        expect(await doneN(nid)).toBe(1);
+      });
     });
   });
 });
