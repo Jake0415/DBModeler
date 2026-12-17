@@ -139,8 +139,10 @@ ALTER TABLE RQMS.RQRM_D ADD CONSTRAINT RQRM_D_FK1 FOREIGN KEY (PRJ_ID) REFERENCE
     if (!tables.length) errs.unshift('CREATE TABLE 문을 찾지 못했습니다');
     return { tables, fks, errs };
   }
-  const termNames = new Set(getDict().filter(x => x.k === 'term' && x.ver > 0).map(x => x.name));
-  const stdOf = n => termNames.has(n) ? 'ok' : (window.decompose && decompose(n).ok) ? 'comb' : 'unreg';
+  const termPh = getDict().filter(x => x.k === 'term' && x.ver > 0).reduce((m, x) => m.set(x.name, (m.get(x.name) || []).concat(String(x.abbr || '').toUpperCase())), new Map());
+  /* F-1737 (T-P6-501, 35-mockup-corrections-p6 §1): 표준(ok) = 이름 · 물리명이 모두 사전 용어와 같을 때. 이름만 같고 물리명이 다르면(예: 주문일자 ORDR_DT ↔ 사전 ORDR_YMD) 조합 가능(comb)으로 들어와
+     표준 맞추기에서 ‘사전에 있음(T-HAVE)’ — ② 표준 입히기가 사전 물리명을 입힌다. 엔터티의 판정(entComp — 연결 용어 물리명 ≠ 테이블명이면 미준수, F-850)과 같은 기준 */
+  const stdOf = (n, p) => { const ph = termPh.get(n) || []; if (ph.length && (!p || ph.some(v => !v || v === String(p).toUpperCase()))) return 'ok'; return ph.length || (window.decompose && decompose(n).ok) ? 'comb' : 'unreg'; };
 
   /* ---- 26 §8-4: DDL 가져오기도 엑셀과 같은 규칙 — 추가만 · ‘건너뜀’ + 파일과 다른 점 · 지운 항목 되살리기 · 새로 생기는 위반만 막기 · 완료 화면 · 묶음 취소 · 가져오기 이력 ---- */
   const isDel = x => !!(x && x.del && typeof x.del === 'object');   // 지운 표시 = 객체 del: { at, by, grp } — a relation's del: 'none' | 'cascade' is its ON DELETE rule
@@ -250,7 +252,7 @@ ALTER TABLE RQMS.RQRM_D ADD CONSTRAINT RQRM_D_FK1 FOREIGN KEY (PRJ_ID) REFERENCE
       <div class="flex u-gap-8 u-mt-8 u-wrap">${ents.map(e => `<a class="btn sm" href="model.html?area=${encodeURIComponent(e.area)}&focus=${encodeURIComponent(e.id)}" target="_blank" rel="noopener">모델에서 ${esc(e.n || e.p)} 열기<span class="sr-only"> (새 탭)</span></a>`).join('')}</div></div>`;
   }
   /* ---- build — ids from newId (엔터티 · 속성 · 관계 · 보기), a deleted / confirmed-only table comes back with its id (W-3) ---- */
-  const attrOf = c => ({ id: nid('a'), n: c.n, p: c.p, t: c.tn, len: c.len, scale: c.sc, pk: c.pk ? 1 : 0, nn: c.nn || c.pk ? 1 : 0, s: stdOf(c.n), fkCand: c.fkCand });
+  const attrOf = c => ({ id: nid('a'), n: c.n, p: c.p, t: c.tn, len: c.len, scale: c.sc, pk: c.pk ? 1 : 0, nn: c.nn || c.pk ? 1 : 0, s: stdOf(c.n, c.p), fkCand: c.fkCand });
   /* WR-06 · 26 §8-2 · §8-4: a relation is matched by parent · child · FK column pairs (‘child column>parent column’), not by parent · child alone — two FKs between the same tables stay apart.
      The pairs come from the child's FK marks, the marks a revived child had before its columns were refilled from the DDL (ofk), and the del.unfk notes — import-excel.html has the same helpers */
   const fkAttrs = (doc, x, ofk) => { const E = doc.E || [], c = E.find(e => e && e.id === x.t), out = []; if (!c) return out;
@@ -275,7 +277,7 @@ ALTER TABLE RQMS.RQRM_D ADD CONSTRAINT RQRM_D_FK1 FOREIGN KEY (PRJ_ID) REFERENCE
       if (ofk) (e.a || []).forEach(a => { if (a && a.id && a.fk) ofk.set(e.id + ':' + a.id, { fkg: a.fkg || '', fkp: a.fkp || '' }); }); }   // WR-06: the FK marks before the columns are refilled from the DDL
     else { if (E.some(x => x && x.id === h.e.id)) return null; e = JSON.parse(JSON.stringify(h.e)); e.a = (e.a || []).filter(a => a && !isDel(a)); E.push(e); }
     const live = (e.a || []).filter(a => a && !isDel(a)), gone = (e.a || []).filter(a => a && isDel(a)), used = new Set();
-    const next = t.cols.map(c => { const a = live.find(x => !used.has(x) && x.p && low(x.p) === low(c.p)), v = attrOf(c); if (!a) return v; used.add(a); if (!c.named && a.n) v.n = a.n; if (a.desc) v.desc = a.desc; v.s = stdOf(v.n); return Object.assign(v, { id: a.id }); });   // DDL without a comment keeps the attribute's name · Q-D4: s = today's dictionary
+    const next = t.cols.map(c => { const a = live.find(x => !used.has(x) && x.p && low(x.p) === low(c.p)), v = attrOf(c); if (!a) return v; used.add(a); if (!c.named && a.n) v.n = a.n; if (a.desc) v.desc = a.desc; v.s = stdOf(v.n, v.p); return Object.assign(v, { id: a.id }); });   // DDL without a comment keeps the attribute's name · Q-D4: s = today's dictionary
     const extra = h.kind === 'del' ? live.filter(a => !used.has(a)) : [];
     e.a = next.concat(extra, gone); ['orig', 'imp', 'fresh'].forEach(k => { delete e[k]; }); e.p = t.p; if (t.named) e.n = t.n; if (!e.c) e.c = cls(t.p);
     if (extra.length) { if (typeof window.modelTrash === 'function') modelTrash(st, { attrs: extra.map(a => ({ e: e.id, a: a.id })) }, { by: ME.id, label: `다시 가져오기 · DDL에 없는 속성 · ${e.n}`, fk: 'keep' }); else e.a = next.concat(gone); }

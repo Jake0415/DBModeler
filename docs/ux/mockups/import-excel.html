@@ -258,8 +258,10 @@ window.pageInit = function () {
   const LEN_REQ = /^(VARCHAR|CHAR|NVARCHAR|NCHAR|NUMBER|NUMERIC|DECIMAL)/;
   const MAXLEN = { Oracle: 30, Tibero: 30, PostgreSQL: 63, MySQL: 64 }[(SYS.dbms || SYS.db || 'Oracle').split(' ')[0]] || 30;
   const RESERVED = new Set(['USER', 'DATE', 'LEVEL', 'SIZE', 'COMMENT', 'ORDER', 'GROUP', 'TABLE', 'NUMBER', 'ROWID', 'UID', 'MODE', 'ACCESS', 'FILE', 'SESSION', 'INDEX', 'VIEW']);
-  const termNames = new Set(getDict().filter(x => x.k === 'term' && x.ver > 0).map(x => x.name));
-  const stdOf = n => termNames.has(n) ? 'ok' : (window.decompose && decompose(n).ok) ? 'comb' : 'unreg';
+  const termPh = getDict().filter(x => x.k === 'term' && x.ver > 0).reduce((m, x) => m.set(x.name, (m.get(x.name) || []).concat(String(x.abbr || '').toUpperCase())), new Map());
+  /* F-1737 (T-P6-501, 35-mockup-corrections-p6 §1): 표준(ok) = 이름 · 물리명이 모두 사전 용어와 같을 때. 이름만 같고 물리명이 다르면(예: 주문일자 ORDR_DT ↔ 사전 ORDR_YMD) 조합 가능(comb)으로 들어와
+     표준 맞추기에서 ‘사전에 있음(T-HAVE)’ — ② 표준 입히기가 사전 물리명을 입힌다. 엔터티의 판정(entComp — 연결 용어 물리명 ≠ 테이블명이면 미준수, F-850)과 같은 기준 */
+  const stdOf = (n, p) => { const ph = termPh.get(n) || []; if (ph.length && (!p || ph.some(v => !v || v === String(p).toUpperCase()))) return 'ok'; return ph.length || (window.decompose && decompose(n).ok) ? 'comb' : 'unreg'; };
   const TAKE = new Map();   // Z-06: choices survive a re-check
   /* M-4: an existing area takes 'add only' — merge · overwrite are W2 */
   const DST = () => { const d = document.querySelector('[name=xi-dst]:checked').value; return { kind: d, area: d === 'cur' ? $('xi-area').value : null, mode: d === 'cur' ? 'add' : 'new' }; };
@@ -537,7 +539,7 @@ window.pageInit = function () {
   /* ---- build (26 §4) ---- */
   const cls = p => /_M$/.test(p) ? 'M' : /_D$/.test(p) ? 'A' : /_R$/.test(p) ? 'R' : 'K';
   /* M-2 (with the model screen): an attribute keeps t (type name) · len · scale apart; fkCand marks a column that referred to a parent but got no relation */
-  const attrOf = c => ({ id: nid('a'), n: c.n, p: c.p, t: c.tn, len: c.len, scale: c.sc, pk: c.pk ? 1 : 0, nn: c.nn || c.pk ? 1 : 0, def: c.def || undefined, desc: c.desc || undefined, s: stdOf(c.n), fkCand: c.fkCand });
+  const attrOf = c => ({ id: nid('a'), n: c.n, p: c.p, t: c.tn, len: c.len, scale: c.sc, pk: c.pk ? 1 : 0, nn: c.nn || c.pk ? 1 : 0, def: c.def || undefined, desc: c.desc || undefined, s: stdOf(c.n, c.p), fkCand: c.fkCand });
   /* W-3: revive one table — 'del' = the deleted entity in this working copy comes back with its id (modelRestore), 'base' = the confirmed copy's entity is added again with its id.
      Filled with the file's values: attributes paired by physical name keep their id, a new one gets newId('a'), an old one not in the file stays deleted (modelTrash) */
   /* WR-06 · 26 §8-2: a relation is matched by parent · child · FK column pairs (‘child column>parent column’), not by parent · child alone — two FKs between the same tables stay apart.

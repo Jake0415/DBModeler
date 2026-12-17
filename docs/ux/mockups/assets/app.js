@@ -996,7 +996,7 @@
      model.html이 curSys()의 대체 시스템에서 첫 영역을 고르고 안내한다. ② 그 밖(DDL · 산출물 … · ?system=)은 403 + &scope=<시스템 코드> — error.html이 [담당 시스템 추가 요청]을 그 시스템으로 채운다(F-458 · BH-error-022) */
   { const ar = qs.get('area'), sy = qs.get('system'), pg0 = location.pathname;
     const arOut = !!(ar && getAllModels()[ar] && !can('model.view', { area: ar })), syOut = !!(sy && SYSLIST.some(s => s.code === sy) && !can('model.view', { system: sy }));
-    if (!/error.html|login.html/.test(pg0) && (syOut || (arOut && !/(^|\/)model\.html$/.test(pg0)))) { location.replace('error.html?code=403&need=' + encodeURIComponent('이 시스템 조회 범위 — 외주 · 감리는 담당 시스템만') + '&what=' + encodeURIComponent((syOut ? (SYSLIST.find(s => s.code === sy) || {}).name : sysOfArea(ar)) || '이 시스템') + '&scope=' + encodeURIComponent(syOut ? sy : sysCodeOfArea(ar))); } }
+    if (!/error.html|login.html/.test(pg0) && (syOut || (arOut && !/(^|\/)model\.html$/.test(pg0)))) { location.replace('error.html?code=403&need=' + encodeURIComponent('이 시스템 조회 범위 — 외주 · 감리는 담당 시스템만') + '&what=' + encodeURIComponent(syOut ? ((SYSLIST.find(s => s.code === sy) || {}).name || '이 시스템') : '이 화면') + '&scope=' + encodeURIComponent(syOut ? sy : '')); } }   /* F-502: ?area=로 연 범위 밖은 시스템 이름 · 코드 없이(존재 숨김, D-123 ⑤ — 코드는 사용자가 넣은 ?system= 값만 되돌린다) */
   /* R-18: with no system in the address, a modeler starts in a system they are in charge of */
   if (!qs.get('system') && !qs.get('area') && !qs.get('doc') && ME.has('modeler')) { const c0 = store.get('dbm-sys', 'ERP'); if (!inScope(USERS[ME.id] || ME, c0)) { const mine = SYSLIST.find(s => !s.off && inScope(USERS[ME.id] || ME, s.code)); if (mine) store.set('dbm-sys', mine.code); } }
   // views belong to the area's model data (they follow its version and approval); seed views until the area is saved
@@ -2079,7 +2079,7 @@
   window.recoveryPurge = area => { let n = 0; recoveryList().forEach(x => { if (x.state === 'expired' && (!area || x.area === area) && recoveryDel(x.key)) n++; }); return n; };
   window.MODEL_CHECK_CODES = { attrGone: '표준 연결 끊김', entPhys: '테이블명 미정', entRule: '엔터티 이름 규칙', attrStd: '표준이 아닌 속성', attrRule: '속성 이름 규칙', xtype: '표준 외 타입',
     entDef: '엔터티 정의 없음', entDefShort: '엔터티 정의 부족', attrDef: '속성 설명 없음', attrDefShort: '속성 설명 부족', nameDup: '명칭 중복 · 같은 이름 다른 엔터티', syncPend: '물리에 반영 대기',
-    dupEnt: '엔터티명 중복', dupTable: '테이블 물리명 중복', dupCol: '컬럼 물리명 중복', noPk: '식별자 없음', pkNn: 'PK 필수 꺼짐', fkMiss: '관계의 FK 누락', mn: 'M:N 미해소', fkType: 'FK 타입이 부모 키와 다름', xDiff: '엑셀 논리명 · 설명 불일치', fkCand: '관계 없는 FK 후보 컬럼', phys: '물리 정보 · 미매핑 · 타입 미정', noRel: '관계 없는 엔터티' };
+    dupEnt: '엔터티명 중복', dupTable: '테이블 물리명 중복', dupCol: '컬럼 물리명 중복', noPk: '식별자 없음', pkNn: 'PK 필수 꺼짐', fkMiss: '관계의 FK 누락', mn: 'M:N 미해소', fkType: 'FK 타입이 부모 키와 다름', fkSec: 'FK에 부모 키의 개인정보 직접 지정 없음',xDiff: '엑셀 논리명 · 설명 불일치', fkCand: '관계 없는 FK 후보 컬럼', phys: '물리 정보 · 미매핑 · 타입 미정', noRel: '관계 없는 엔터티' };
   window.modelCheck = (model, policy) => {
     // policy: nothing (today's rules) · { defEmpty, defShort, minLen } · or a whole policy object (its modelInput + its naming rules — the approval re-check passes getPolicy() / policyAt(ver))
     model = liveModel(model);   // 지운 항목은 검사하지 않는다 (02-contract §3)
@@ -2119,6 +2119,10 @@
       if (f.st === 'miss' && p.p !== '—' && c.p !== '—' && p.a.some(a => a.pk && !a.edit)) add('struct', 'fkMiss', 'block', c, null, `${p.n} → ${c.n}${r.name ? ` (${r.name})` : ''} — ${f.why}`, { rel: i }); });
     R.forEach((r, i) => { if (r.k === 'mn') return; const p = E.find(x => x.id === r.f), c = E.find(x => x.id === r.t); if (!p || !c || c.ref) return; const f = fkOf(r, E); if (f.st !== 'ok') return;   // A-5 ② · 흐름 리뷰 F-03: the very pairs fkOf makes (the relation panel · DDL), nothing guessed by name
       f.ca.forEach((x, j) => { const k = f.pa[j], tk = k && typeStr(k); if (x && tk && tk !== '—' && typeStr(x) !== tk) add('struct', 'fkType', 'warn', c, x, `${typeStr(x) || '타입 없음'} — 부모 키 ${josaAlt(`${p.n}.${k.n}`, '은/는')} ${tk}`, { rel: i, pk: k.p, pki: p.a.indexOf(k) }); }); });   // 흐름 리뷰2 F-03: the column objects fkOf paired (ca · pa), not a second look-up by physical name
+    /* F-1197 (T-P6-501, 35-mockup-corrections-p6 §2): FK는 부모 키의 개인정보 직접 지정(secSrc ‘직접 지정’)을 물려받지 않는다(조정자 결정 — 직접 지정은 컬럼마다 사유 · 법정 근거와 DA 확인을 받는다).
+       대신 같은 값을 담는 자식 FK에 직접 지정이 없으면 경고로 알린다 — 막지 않음. 짝은 fkType과 같은 fkOf(ca · pa) */
+    R.forEach((r, i) => { if (r.k === 'mn') return; const p = E.find(x => x.id === r.f), c = E.find(x => x.id === r.t); if (!p || !c || c.ref) return; const f = fkOf(r, E); if (f.st !== 'ok') return;
+      f.ca.forEach((x, j) => { const k = f.pa[j]; if (x && k && k.secSrc === '직접 지정' && k.sec && k.sec !== '없음' && x.secSrc !== '직접 지정') add('struct', 'fkSec', 'warn', c, x, `개인정보 직접 지정 없음 — 부모 키 ${josaAlt(`${p.n}.${k.n}`, '은/는')} 직접 지정(${k.sec}) · 보안 탭에서 확인`, { rel: i, pk: k.p, pki: p.a.indexOf(k) }); }); });
     R.forEach((r, i) => { if (r.k !== 'mn') return; const p = E.find(x => x.id === r.f), c = E.find(x => x.id === r.t); if (p && c) add('struct', 'mn', 'warn', p, null, `${p.n} ↔ ${c.n} — 교차 엔터티 필요`, { rel: i }); });
     modelInvariants({ E }).forEach(v => items.push({ grp: 'struct', code: v.code, lvl: 'block', e: v.e, en: v.en, a: v.a, ai: v.ai, msg: v.msg }));   // 설계 §13.1 불변식 — 게이트 B(DDL)도 같은 함수
     // 저장 규칙 2 · 4 (2026-11-27, Q-S1): 논리 · 물리 동기화 — logical changes not yet reflected to the physical model block the submission (DDL would be wrong); saving is never blocked
