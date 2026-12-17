@@ -14,8 +14,7 @@
 //   checkpoint_restore(T-P2-406kc — 작업본 시점으로 되돌리기)는 키를 api가 @neodb/rules checkpointRestoreRequestKey로 만든다(접두사 'checkpoint_restore:'만 검사) ·
 //   근거 = model.change_batches.request_key(0015 — 부분 고유 색인). 가져오기 묶음 칸(expect.importBatchId · importBatchRev)은 null.
 // 결과 불명(시간 초과 · 연결 끊김 · 503): api는 묶음 행을 다시 읽어 applied · undone이면 DB에서 성공 응답을 만들고, 아니면 다시 시도할 수 있는 오류로 답한다.
-import type { ImportPlanRelation, ImportPlanTable, ImportSourceEntity, ImportTable } from './import-build.js';
-import { isDocStdStatus, type DocStdStatus } from './schema.js';
+import { isImportStdMap, type ImportPlanRelation, type ImportPlanTable, type ImportSourceEntity, type ImportStdMark, type ImportTable } from './import-build.js';
 
 /**
  * import_ddl(T-P5-103 · D-161) = DDL 가져오기의 기존 영역 반영 — import_excel과 같은 본문 · 규칙(ImportExcelPayload), change_batches kind import_ddl ·
@@ -137,8 +136,8 @@ export interface ImportExcelPayload {
   plan: { tables: ImportPlanTable[]; relations: ImportPlanRelation[] };
   otherEntities: Record<string, ImportSourceEntity>;
   reviveEntities: Record<string, ImportSourceEntity>;
-  /** 표준 상태 판정(논리명 → s, T-P5-G6F6 · 목업 import.html 253줄) — api가 서버 판정 규칙으로 만든다. 없으면 s를 쓰지 않는다 */
-  std?: Record<string, DocStdStatus>;
+  /** 표준 판정(importStdKey(논리명, 물리명) → { s, term? }, T-P5-G6F6 · D-181 · D-182 · 목업 import.html 253줄) — api가 서버 판정 규칙으로 만든다. 없으면 s · term을 쓰지 않는다 */
+  std?: Record<string, ImportStdMark>;
 }
 /** 가져온 테이블 보기 이름 최대 길이(import_dbcat view.name) */
 export const IMPORT_VIEW_NAME_MAX = 200;
@@ -328,7 +327,7 @@ function payloadOk(kind: BatchKind, p: unknown): boolean {
     && !!draft && Array.isArray(draft.tables) && draft.tables.every((t) => obj(t) !== null && Array.isArray((t as O).columns))
     && !!plan && Array.isArray(plan.tables) && Array.isArray(plan.relations)
     && objMap(o.otherEntities) && objMap(o.reviveEntities)
-    && (o.std === undefined || (obj(o.std) !== null && Object.values(o.std as O).every(isDocStdStatus)));
+    && (o.std === undefined || isImportStdMap(o.std));
 }
 
 export function parseBatchRequest(v: unknown): BatchRequest | null {

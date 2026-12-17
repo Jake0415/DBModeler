@@ -82,11 +82,12 @@ const blockRows = (p: string): DefRow[] => [
   col(`${p}_ITEM_M`, '품목', 'ITEM_LOC', '품목위치', 'GEO'),
   col(`${p}_ITEM_M`, '품목', 'ITEM_NM', '품목명', 'V'),
 ];
-/** 고친 파일 — 예약어 ORDER → ORD_SEQ, 매핑 없는 GEO → V(100), 길이 없는 V → V(100) */
+/** 고친 파일 — 예약어 ORDER → ORDR_SEQ, 매핑 없는 GEO → V(100), 길이 없는 V → V(100)
+ *  D-182: 가져온 속성은 이름과 물리명이 모두 사전 용어(주문번호 · ORDR_NO, 주문순서 · ORDR_SEQ, 주문일시 · ORDR_DT)와 같아야 표준(s=ok) — 경고 수(미준수 2건) 유지 */
 const fixRows = (p: string): DefRow[] => [
-  col(`${p}_ORD_M`, '주문', 'ORD_NO', '주문번호', 'V', { length: '10', pk_yn: 'Y', required: 'Y' }),
-  col(`${p}_ORD_M`, '주문', 'ORD_SEQ', '주문순서', 'N', { length: '5' }),
-  col(`${p}_ORD_M`, '주문', 'ORD_DT', '주문일시', 'D'),
+  col(`${p}_ORD_M`, '주문', 'ORDR_NO', '주문번호', 'V', { length: '10', pk_yn: 'Y', required: 'Y' }),
+  col(`${p}_ORD_M`, '주문', 'ORDR_SEQ', '주문순서', 'N', { length: '5' }),
+  col(`${p}_ORD_M`, '주문', 'ORDR_DT', '주문일시', 'D'),
   col(`${p}_ITEM_M`, '품목', 'ITEM_ID', '품목아이디', 'N', { length: '10', pk_yn: 'Y', required: 'Y' }),
   col(`${p}_ITEM_M`, '품목', 'ITEM_LOC', '품목위치', 'V', { length: '100' }),
   col(`${p}_ITEM_M`, '품목', 'ITEM_NM', '품목명', 'V', { length: '100' }),
@@ -229,10 +230,10 @@ const DIFF_EXPECT: Record<Dbms, { has: string[]; not: RegExp[] }> = {
 };
 /** 고친 파일 DDL의 방언 특징 줄(rules 골든 *.create.sql) */
 const DIALECT: Record<Dbms, Array<[string, RegExp]>> = {
-  Oracle: [['VARCHAR2(10)', /^\s+ORD_NO\s+VARCHAR2\(10\) NOT NULL,$/m], ['NUMBER(10)', /^\s+ITEM_ID\s+NUMBER\(10\) NOT NULL,$/m], ['DATE', /^\s+ORD_DT\s+DATE,$/m], ['COMMENT ON COLUMN', /^COMMENT ON COLUMN ERP\.S08F_ORD_M\.ORD_NO IS '주문번호';$/m]],
-  Tibero: [['VARCHAR2(10)', /^\s+ORD_NO\s+VARCHAR2\(10\) NOT NULL,$/m], ['NUMBER(10)', /^\s+ITEM_ID\s+NUMBER\(10\) NOT NULL,$/m], ['DATE', /^\s+ORD_DT\s+DATE,$/m], ['COMMENT ON COLUMN', /^COMMENT ON COLUMN ERP\.S08F_ORD_M\.ORD_NO IS '주문번호';$/m]],
-  PostgreSQL: [['VARCHAR(10)', /^\s+ORD_NO\s+VARCHAR\(10\) NOT NULL,$/m], ['NUMERIC(10)', /^\s+ITEM_ID\s+NUMERIC\(10\) NOT NULL,$/m], ['TIMESTAMP(0)', /^\s+ORD_DT\s+TIMESTAMP\(0\),$/m], ['COMMENT ON COLUMN', /^COMMENT ON COLUMN ERP\.S08F_ORD_M\.ORD_NO IS '주문번호';$/m]],
-  MySQL: [['VARCHAR(10) + 줄 안 COMMENT', /^\s+ORD_NO\s+VARCHAR\(10\) NOT NULL COMMENT '주문번호',$/m], ['DECIMAL(10)', /^\s+ITEM_ID\s+DECIMAL\(10\) NOT NULL COMMENT '품목아이디',$/m], ['DATETIME', /^\s+ORD_DT\s+DATETIME COMMENT '주문일시',$/m], [") COMMENT='주문'", /^\) COMMENT='주문';$/m]],
+  Oracle: [['VARCHAR2(10)', /^\s+ORDR_NO\s+VARCHAR2\(10\) NOT NULL,$/m], ['NUMBER(10)', /^\s+ITEM_ID\s+NUMBER\(10\) NOT NULL,$/m], ['DATE', /^\s+ORDR_DT\s+DATE,$/m], ['COMMENT ON COLUMN', /^COMMENT ON COLUMN ERP\.S08F_ORD_M\.ORDR_NO IS '주문번호';$/m]],
+  Tibero: [['VARCHAR2(10)', /^\s+ORDR_NO\s+VARCHAR2\(10\) NOT NULL,$/m], ['NUMBER(10)', /^\s+ITEM_ID\s+NUMBER\(10\) NOT NULL,$/m], ['DATE', /^\s+ORDR_DT\s+DATE,$/m], ['COMMENT ON COLUMN', /^COMMENT ON COLUMN ERP\.S08F_ORD_M\.ORDR_NO IS '주문번호';$/m]],
+  PostgreSQL: [['VARCHAR(10)', /^\s+ORDR_NO\s+VARCHAR\(10\) NOT NULL,$/m], ['NUMERIC(10)', /^\s+ITEM_ID\s+NUMERIC\(10\) NOT NULL,$/m], ['TIMESTAMP(0)', /^\s+ORDR_DT\s+TIMESTAMP\(0\),$/m], ['COMMENT ON COLUMN', /^COMMENT ON COLUMN ERP\.S08F_ORD_M\.ORDR_NO IS '주문번호';$/m]],
+  MySQL: [['VARCHAR(10) + 줄 안 COMMENT', /^\s+ORDR_NO\s+VARCHAR\(10\) NOT NULL COMMENT '주문번호',$/m], ['DECIMAL(10)', /^\s+ITEM_ID\s+DECIMAL\(10\) NOT NULL COMMENT '품목아이디',$/m], ['DATETIME', /^\s+ORDR_DT\s+DATETIME COMMENT '주문일시',$/m], [") COMMENT='주문'", /^\) COMMENT='주문';$/m]],
 };
 const dbmsNames = (s: string) => (['Oracle', 'Tibero', 'PostgreSQL', 'MySQL'] as const).filter((x) => s.includes(x));
 
@@ -333,7 +334,7 @@ test.describe.serial('흐름 — 차단 → 고친 뒤 → 조회만 → 범위 
     await gap('2 머리 첫 줄 ‘-- NeoDB · 통합ERP / S08주문수정 · v1 작업본 · 신규 생성(CREATE)’', async () => expect(lines[0]).toBe(`-- NeoDB · ${ERP.name} / ${AREA_FIX} · v1 작업본 · 신규 생성(CREATE)`));
     // Oracle 방언(골든 oracle.create.sql 특징 줄)
     const sql = lines.join('\n');
-    for (const [k, re] of [['VARCHAR2(10) NOT NULL', /^\s+ORD_NO\s+VARCHAR2\(10\) NOT NULL,$/m], ['NUMBER(5)', /^\s+ORD_SEQ\s+NUMBER\(5\),$/m], ['DATE', /^\s+ORD_DT\s+DATE,$/m], ['COMMENT ON COLUMN', /^COMMENT ON COLUMN ERP\.S08F_ORD_M\.ORD_NO IS '주문번호';$/m]] as const) {
+    for (const [k, re] of [['VARCHAR2(10) NOT NULL', /^\s+ORDR_NO\s+VARCHAR2\(10\) NOT NULL,$/m], ['NUMBER(5)', /^\s+ORDR_SEQ\s+NUMBER\(5\),$/m], ['DATE', /^\s+ORDR_DT\s+DATE,$/m], ['COMMENT ON COLUMN', /^COMMENT ON COLUMN ERP\.S08F_ORD_M\.ORDR_NO IS '주문번호';$/m]] as const) {
       await gap(`2 Oracle 방언 ${k}`, async () => expect(sql).toMatch(re));
     }
     // BH-022 · 034 — [복사] 켜짐 · 토스트 · 복사본 머리

@@ -1,7 +1,7 @@
 // T-P5-G6F6(D-178 · BH-import-021) — collab 가져오기 종류가 api 판정(payload.std)을 빌더에 넘기고, 엑셀 · DDL은 FK 깊이별 배치를 쓰고
 // DB 카탈로그(import_dbcat)는 가져온 테이블 보기 격자만 쓴다(전체 · 물리 보기 배치 없음). 분류(cls)는 셋 다 목업 cls 규칙.
 import { describe, expect, it } from 'vitest';
-import { createDoc, liveItems, parseBatchRequest, type BatchRequest } from '@neodb/model-doc';
+import { createDoc, importStdKey, liveItems, parseBatchRequest, type BatchRequest } from '@neodb/model-doc';
 import { importExcelKind } from '../src/batch/kinds/import-excel.js';
 import { importDbcatKind } from '../src/batch/kinds/import-dbcat.js';
 
@@ -29,12 +29,14 @@ const reqOf = (kind: BatchRequest['kind'], p: unknown): BatchRequest => ({
 describe('[BH-import-021] collab 가져오기 — 분류 · 표준 상태 · 배치', () => {
   it('[BH-import-021] import_ddl — payload.std를 속성 s로 · 분류 _M → M · _D → A · FK 깊이별 전체 · 물리 보기 배치', () => {
     const doc = createDoc({ systemCode: 'HR', area: AREA, ver: 1 });
-    const b = importExcelKind.build(doc, reqOf('import_ddl', payload({ std: { 프로젝트ID: 'ok', 요구사항ID: 'unreg' } })), ctx);
+    const std = { [importStdKey('프로젝트ID', 'PRJ_ID')]: { s: 'ok', term: 'term-prj' }, [importStdKey('요구사항ID', 'RQ_ID')]: { s: 'unreg' } };
+    const b = importExcelKind.build(doc, reqOf('import_ddl', payload({ std })), ctx);
     expect(b.review).toEqual([]);
     const live = liveItems(doc);
     const e = (phys: string) => live.entities.find((x) => x.phys === phys)!;
     expect([e('PRJ_M').cls, e('RQRM_D').cls]).toEqual(['M', 'A']);
-    expect(e('RQRM_D').attrs.map((a) => [a.phys, a.s])).toEqual([['RQ_ID', 'unreg'], ['PRJ_ID', 'ok']]);
+    // D-181 — ok는 api가 준 용어 id를 term에 연결, unreg는 term 없음
+    expect(e('RQRM_D').attrs.map((a) => [a.phys, a.s, a.term])).toEqual([['RQ_ID', 'unreg', undefined], ['PRJ_ID', 'ok', 'term-prj']]);
     const all = live.views.find((v) => v.id === 'all')!.pos, phys = live.views.find((v) => v.id === 'phys')!.pos;
     expect(all).toEqual(expect.arrayContaining([{ entity: e('PRJ_M').id, x: 60, y: 60 }, { entity: e('RQRM_D').id, x: 60, y: 360 }]));
     expect(phys).toEqual(expect.arrayContaining([{ entity: e('PRJ_M').id, x: 60, y: 60 }, { entity: e('RQRM_D').id, x: 60, y: 360 }]));
@@ -54,11 +56,16 @@ describe('[BH-import-021] collab 가져오기 — 분류 · 표준 상태 · 배
     expect(live.entities.map((x) => x.cls).sort()).toEqual(['A', 'M']);
   });
 
-  it('[BH-import-021] 묶음 본문 검사 — std는 선택, 값은 표준 상태만', () => {
-    const ok = parseBatchRequest(JSON.parse(JSON.stringify(reqOf('import_ddl', payload({ std: { 프로젝트ID: 'comb' } })))));
-    expect(ok).not.toBeNull();
-    expect(parseBatchRequest(JSON.parse(JSON.stringify(reqOf('import_ddl', payload()))))).not.toBeNull();
-    expect(parseBatchRequest(JSON.parse(JSON.stringify(reqOf('import_ddl', payload({ std: { 프로젝트ID: 'zz' } })))))).toBeNull();
-    expect(parseBatchRequest(JSON.parse(JSON.stringify(reqOf('import_ddl', payload({ std: ['ok'] })))))).toBeNull();
+  it('[BH-import-021][D-181] 묶음 본문 검사 — std는 선택, 값은 { s: 표준 상태, term?: ok일 때만 용어 id }', () => {
+    const k = importStdKey('프로젝트ID', 'PRJ_ID');
+    const parse = (std: unknown) => parseBatchRequest(JSON.parse(JSON.stringify(reqOf('import_ddl', payload(std === undefined ? {} : { std })))));
+    expect(parse({ [k]: { s: 'comb' } })).not.toBeNull();
+    expect(parse({ [k]: { s: 'ok', term: 't1' } })).not.toBeNull();
+    expect(parse(undefined)).not.toBeNull();
+    expect(parse({ [k]: { s: 'zz' } })).toBeNull();
+    expect(parse({ [k]: 'ok' })).toBeNull();
+    expect(parse({ [k]: { s: 'unreg', term: 't1' } })).toBeNull();
+    expect(parse({ [k]: { s: 'ok', term: 7 } })).toBeNull();
+    expect(parse(['ok'])).toBeNull();
   });
 });

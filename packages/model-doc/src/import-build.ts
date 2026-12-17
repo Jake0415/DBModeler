@@ -22,6 +22,23 @@ export const IMPORT_DEPTH_LAYOUT = { x0: 60, y0: 60, dx: 380, dy: 300, pdx: 400,
 /** 이름 비교 정규형 — NFC · 앞뒤 공백 빼기 · 소문자(@neodb/rules lowName과 같은 정의 — collab 시험이 대조한다) */
 export const importLowName = (s: string): string => s.normalize('NFC').trim().toLowerCase();
 
+/**
+ * 가져온 속성의 표준 판정(D-181 · D-182) — s = 목업 stdOf(n, p) 결과, term = s가 ok일 때 연결할 사용 용어 id(준수 판정 complianceMarkOf는 ok에 term이 있어야 인정).
+ * comb · unreg에는 term이 없다.
+ */
+export interface ImportStdMark { s: DocStdStatus; term?: string }
+/** 판정 맵 키 — 논리명 + 물리명(대소문자 무시, importLowName). 목업 import.html 145줄 stdOf(n, p)는 이름 · 물리명을 함께 본다(D-182) */
+export const importStdKey = (logical: string, phys: string): string => `${logical}\u0000${importLowName(phys)}`;
+const isImportStdMark = (m: unknown): m is ImportStdMark => {
+  if (!m || typeof m !== 'object' || Array.isArray(m)) return false;
+  const { s, term } = m as { s?: unknown; term?: unknown };
+  if (!isDocStdStatus(s)) return false;
+  return term === undefined || (s === 'ok' && typeof term === 'string' && term.length > 0);
+};
+/** 판정 맵 검사(빌더 · collab 본문 검사가 같이 쓴다) — 값마다 { s, term? }, term은 ok에만 */
+export const isImportStdMap = (o: unknown): o is Record<string, ImportStdMark> =>
+  !!o && typeof o === 'object' && !Array.isArray(o) && Object.values(o as Record<string, unknown>).every(isImportStdMark);
+
 export interface ImportColumn {
   phys: string; logical: string; t: string; len: string | null; scale: string | null; pk: boolean; required: boolean;
   defaultValue?: string | null; desc: string | null; fkCand?: FkCand | null;
@@ -68,10 +85,10 @@ export interface ImportInput {
   /** id 발급기(시험이 정해진 id를 넣는다) */
   newId?: () => string;
   /**
-   * 표준 상태 판정(논리명 → s — 목업 import.html 253줄 attrOf s: stdOf). 호출자(api)가 서버 판정 규칙으로 만든다. 판정이 없는 논리명은 s 칸을 쓰지 않는다.
-   * 모르는 값이 있으면 쓰기 전에 던진다(문서 그대로)
+   * 표준 판정(importStdKey(논리명, 물리명) → { s, term? } — 목업 import.html 253줄 attrOf s: stdOf(n, p)). 호출자(api)가 서버 판정 규칙으로 만든다.
+   * 판정이 없는 컬럼은 s · term 칸을 쓰지 않는다. ok의 term은 속성 term(연결 용어 id — D-181)에 쓴다. 모르는 값이 있으면 쓰기 전에 던진다(문서 그대로)
    */
-  std?: Readonly<Record<string, DocStdStatus>>;
+  std?: Readonly<Record<string, ImportStdMark>>;
   /** FK 깊이별 배치(IMPORT_DEPTH_LAYOUT)를 전체 · 물리 보기에 쓴다 — 기본 true. DB 카탈로그 가져오기는 가져온 테이블 보기 격자를 따로 쓰므로 false */
   place?: boolean;
 }
@@ -95,10 +112,11 @@ const getOf = <T>(m: Readonly<Record<string, T>> | ReadonlyMap<string, T> | unde
 
 /** 초안 컬럼 → 속성 입력(F-417 — 기본값 · FK 후보 포함) */
 function attrInput(c: ImportColumn, id: string, imp: string, ord: number, std?: ImportInput['std']): AttrInput {
-  const s = getOf(std, c.logical);
+  const m = getOf(std, importStdKey(c.logical, c.phys));
   return {
     id, name: c.logical, phys: c.phys, type: c.t || null, len: numOrNull(c.len), scale: numOrNull(c.scale), pk: c.pk, nn: c.required || c.pk,
-    desc: c.desc ?? '', imp, ord, defaultValue: c.defaultValue ?? null, fkCand: c.fkCand ?? null, ...(s !== undefined ? { s } : {}),
+    desc: c.desc ?? '', imp, ord, defaultValue: c.defaultValue ?? null, fkCand: c.fkCand ?? null,
+    ...(m !== undefined ? { s: m.s } : {}), ...(m?.s === 'ok' && m.term ? { term: m.term } : {}),
   };
 }
 const xDiffOf = (t: ImportTable) => xDiffValue({ n: (t.logicalAlts ?? []).map((a) => a.value), d: (t.descAlts ?? []).map((a) => a.value) });
@@ -109,7 +127,7 @@ const xDiffOf = (t: ImportTable) => xDiffValue({ n: (t.logicalAlts ?? []).map((a
  */
 export function buildImport(doc: Y.Doc, input: ImportInput): BuiltImport {
   const nid = input.newId ?? defaultNewId;
-  for (const [n, s] of Object.entries(input.std ?? {})) if (!isDocStdStatus(s)) throw new Error(`모르는 표준 상태입니다: ${n} → ${String(s)}`);
+  for (const [n, m] of Object.entries(input.std ?? {})) if (!isImportStdMap({ [n]: m })) throw new Error(`모르는 표준 판정입니다: ${n.replace('\u0000', ' / ')} → ${JSON.stringify(m)}`);
   const created: string[] = [];
   const linked: string[] = [];
   const review = new Map<string, ImportReviewItem>();
@@ -440,7 +458,8 @@ function fitColumns(doc: Y.Doc, id: string, t: ImportTable, input: ImportInput, 
     const keep = live.get(k);
     const v = attrInput(c, keep ?? nid(), input.batchId, i + 1, input.std);
     if (keep !== undefined) {
-      if (v.s !== undefined) am.get(keep)!.set('s', v.s); // 목업 import.html 278줄 v.s = stdOf — 오늘 사전으로 다시(판정이 없으면 그대로)
+      if (v.s !== undefined) am.get(keep)!.set('s', v.s); // 목업 import.html 280줄 v.s = stdOf(v.n, v.p) — 오늘 사전으로 다시(판정이 없으면 그대로)
+      if (v.term !== undefined) am.get(keep)!.set('term', v.term); // D-181 — ok면 그 용어에 연결(comb · unreg는 있던 연결을 건드리지 않는다)
       used.add(keep);
       const a = am.get(keep)!;
       // 문서에 붙기 전(prelim) Y.Map은 get이 값을 주지 않으므로 칸 값을 직접 만든다 — makeAttr과 같은 기본값

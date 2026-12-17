@@ -7,7 +7,120 @@ import { DDL_DIALECTS, onDeleteClause, type DdlDialect } from './ddl-dialects.js
 import { isDbmsReserved, modelRuleProblems } from './dict-check.js';
 import { physName } from './naming.js';
 import { logicalTypeOf } from './datatype.js';
-import { physType, type SystemTypeMap } from './type-map.js';
+import { dbmsKey, defaultTypeRules, physType, typeFits, type SystemTypeMap } from './type-map.js';
+
+/**
+ * 물리 타입 한 가지의 인수 모양 — 매핑 규칙 형식(type-map PH_RE: 이름 + (n) · (p,s) · (숫자))에서 온다.
+ * none = 인수 없음(DATE · CLOB) · n = 인수 하나(VARCHAR2(n) · TIMESTAMP(n)) · ps = 정밀도와 소수(NUMBER(p,s)).
+ * lo · hi = 첫 인수 범위(hi null = 끝없음), slo · shi = 소수 범위(null이면 0 ~ p), sLeP = 소수 ≤ 정밀도. 고정 매핑(TIMESTAMP(0))은 lo = hi = 그 값.
+ */
+interface PhysTypeSpec { shape: 'none' | 'n' | 'ps'; lo: number; hi: number | null; slo?: number; shi?: number; sLeP?: boolean }
+type PhysTypeSpecs = Map<string, PhysTypeSpec[]>;
+
+/**
+ * DBMS · 타입별 인수 범위(재리뷰 TP6R05-RR1-02) — 기본 매핑 표(DEFAULT_TYPE_RULES)에 있는 인수 받는 타입마다 공식 문서의 범위.
+ * 가변 인수(n · p,s)는 이 표와 매핑 규칙 중 더 작은 상한을 쓴다. 표에 없는 이름은 매핑 규칙의 lo · hi로 검증한다.
+ * - Oracle 19c SQL Language Reference ‘Data Types’: CHAR 1 ~ 2000, VARCHAR2 1 ~ 4000(MAX_STRING_SIZE 표준), NUMBER p 1 ~ 38 · s -84 ~ 127(s > p 허용), TIMESTAMP 소수 초 0 ~ 9.
+ * - Tibero: Oracle 호환 — 기본 매핑과 같이 Oracle 범위를 쓴다(Tibero가 더 넓은 범위는 막힐 수 있으나 잘못된 SQL은 나가지 않는다).
+ * - PostgreSQL 17 ‘Numeric Types’ · ‘Character Types’ · ‘Date/Time Types’: NUMERIC p 1 ~ 1000 · s -1000 ~ 1000, CHAR · VARCHAR 1 ~ 10485760, TIMESTAMP · TIME 0 ~ 6.
+ * - MySQL 8.0 ‘Fixed-Point Types’ · ‘The CHAR and VARCHAR Types’ · ‘Fractional Seconds’: DECIMAL p 1 ~ 65 · s 0 ~ 30 · s ≤ p, CHAR 0 ~ 255, VARCHAR 0 ~ 65535, DATETIME · TIMESTAMP · TIME 0 ~ 6.
+ */
+type ArgRange = { lo: number; hi: number; slo?: number; shi?: number; sLeP?: boolean };
+const ORACLE_ARGS: Readonly<Record<string, ArgRange>> = {
+  CHAR: { lo: 1, hi: 2000 }, VARCHAR2: { lo: 1, hi: 4000 }, NUMBER: { lo: 1, hi: 38, slo: -84, shi: 127 }, TIMESTAMP: { lo: 0, hi: 9 },
+};
+const ARG_RANGES: Readonly<Record<Dbms, Readonly<Record<string, ArgRange>>>> = {
+  Oracle: ORACLE_ARGS,
+  Tibero: ORACLE_ARGS,
+  PostgreSQL: {
+    CHAR: { lo: 1, hi: 10485760 }, VARCHAR: { lo: 1, hi: 10485760 }, NUMERIC: { lo: 1, hi: 1000, slo: -1000, shi: 1000 },
+    TIMESTAMP: { lo: 0, hi: 6 }, TIME: { lo: 0, hi: 6 },
+  },
+  MySQL: {
+    CHAR: { lo: 0, hi: 255 }, VARCHAR: { lo: 0, hi: 65535 }, DECIMAL: { lo: 1, hi: 65, slo: 0, shi: 30, sLeP: true },
+    DATETIME: { lo: 0, hi: 6 }, TIMESTAMP: { lo: 0, hi: 6 }, TIME: { lo: 0, hi: 6 },
+  },
+};
+
+const RULE_TPL_RE = /^([A-Za-z][A-Za-z0-9_ ]*?)\s*(?:\((n|p|p,s|\d+)\))?$/;
+const words = (s: string): string => s.trim().replace(/\s+/g, ' ').toUpperCase();
+
+/**
+ * 이 시스템(DBMS)의 물리 타입 — 쓰는 논리 타입마다 시스템 매핑 규칙(없으면 DBMS 기본 규칙)의 물리 타입(physType과 같은 규칙 선택)을 이름별 인수 모양 · 범위로.
+ * F-1773: 가져온 속성은 파일의 물리 타입(VARCHAR2 등)을 그대로 둔다(목업 import-excel.html 542 · import.html 255 attrOf t: c.tn) — 여기 있는 타입이면 검증해 DDL에 쓴다.
+ */
+function physTypeSpecs(types: readonly LogicalType[], dbms: string, systemMap?: SystemTypeMap): PhysTypeSpecs {
+  const out: PhysTypeSpecs = new Map();
+  const table = ARG_RANGES[dbmsKey(dbms)];
+  for (const lt of types) {
+    if (systemMap && !typeFits(lt, systemMap.code, dbms)) continue;
+    const saved = systemMap?.rules[lt.ab];
+    for (const r of Array.isArray(saved) ? saved : defaultTypeRules(dbms, lt)) {
+      const m = RULE_TPL_RE.exec(String(r.t ?? '').trim());
+      if (!m) continue;
+      const arg = m[2];
+      const name = words(m[1]!);
+      const range = table[name]; // 범위 표(공식 문서, 이름은 대문자라 Object 원형 키와 겹치지 않음) — 없으면 매핑 규칙 범위
+      const spec: PhysTypeSpec = !arg ? { shape: 'none', lo: 0, hi: null }
+        : /^\d+$/.test(arg) ? { shape: 'n', lo: Number(arg), hi: Number(arg) } // 고정 매핑(TIMESTAMP(0)) — 그 값만
+        : range ? { shape: arg === 'p,s' ? 'ps' : 'n', ...range, hi: Math.min(range.hi, r.hi ?? range.hi) }
+        : arg === 'p,s' ? { shape: 'ps', lo: Math.max(1, r.lo ?? 1), hi: r.hi ?? null }
+        : { shape: 'n', lo: r.lo ?? 0, hi: r.hi ?? null };
+      out.set(name, [...(out.get(name) ?? []), spec]);
+    }
+  }
+  return out;
+}
+
+/** DBMS별 허용 수식어 — 괄호 안 BYTE · CHAR(Oracle 계열 문자 타입), 뒤 TIME ZONE(TIMESTAMP · TIME), UNSIGNED(MySQL 수 타입) */
+const ORACLE_LIKE = new Set(['Oracle', 'Tibero']);
+const TAIL_RE = / (WITH(?: LOCAL)? TIME ZONE|WITHOUT TIME ZONE|UNSIGNED)$/;
+const BODY_RE = /^([A-Z][A-Z0-9_]*(?: [A-Z][A-Z0-9_]*)*)(?: ?\( ?(\d{1,9})(?: ?, ?(-?\d{1,9}))?(?: (BYTE|CHAR))? ?\))?$/;
+function tailAllowed(tail: string, name: string, dbms: string, spec: PhysTypeSpec): boolean {
+  if (tail === 'UNSIGNED') return dbms === 'MySQL' && spec.shape === 'ps';
+  if (!/^TIMESTAMP$|^TIME$/.test(name)) return false;
+  if (ORACLE_LIKE.has(dbms)) return name === 'TIMESTAMP' && tail !== 'WITHOUT TIME ZONE';
+  return dbms === 'PostgreSQL' && !tail.includes('LOCAL');
+}
+
+/**
+ * 가져온 물리 타입 검증 · 다시 조립(F-1773, 리뷰 TP6R05-01) — 원문을 그대로 넣지 않는다.
+ * 이름이 이 시스템 매핑에 없으면 nomap, 이름은 있지만 인수 개수 · 숫자 · 범위 · 수식어가 맞지 않거나 뒤에 다른 글자(; · 주석 · SQL)가 붙으면 badtype.
+ * 통과하면 검증된 이름 · 인수 · 수식어로 다시 만든다 — 인수는 괄호 안 값, 없으면 속성의 길이 · 소수(목업 typeStr). 인수 없는 타입(DATE)은 길이를 무시한다(physType과 같음).
+ */
+function physTypeOut(raw: string, len: number | null | undefined, scale: number | null | undefined, dbms: string, specs: PhysTypeSpecs): { t: string | null; why: '' | 'nomap' | 'badtype' } {
+  const all = raw.trim().replace(/\s+/g, ' ');
+  const up = all.toUpperCase();
+  const tail = TAIL_RE.exec(up)?.[1] ?? '';
+  const body = tail ? all.slice(0, all.length - tail.length - 1) : all;
+  const head = words(body.replace(/\(.*$/s, ''));
+  const cands = specs.get(head);
+  if (!cands) return { t: null, why: 'nomap' };
+  const bad = { t: null, why: 'badtype' as const };
+  const m = BODY_RE.exec(body.toUpperCase());
+  if (!m || words(m[1]!) !== head) return bad;
+  const inParen = m[2] != null;
+  const p = inParen ? Number(m[2]) : len;
+  const s = inParen ? (m[3] != null ? Number(m[3]) : null) : scale;
+  const unit = m[4] ?? '';
+  const isInt = (v: number | null | undefined): v is number => typeof v === 'number' && Number.isInteger(v);
+  const argFits = (c: PhysTypeSpec): boolean => {
+    if (p == null) return s == null && !unit; // 길이 없음 — 이름만(목업 typeStr)
+    if (!isInt(p) || p < c.lo || (c.hi != null && p > c.hi)) return false;
+    if (c.shape === 'n') return (inParen ? m[3] == null : true) && (!unit || (ORACLE_LIKE.has(dbms) && head.includes('CHAR')));
+    if (unit || s == null) return !unit;
+    if (!isInt(s)) return false;
+    return c.slo != null ? s >= c.slo && s <= (c.shi ?? s) && (!c.sLeP || s <= p) : s >= 0 && s <= p; // 범위 표 없으면 0 ~ p
+  };
+  // 재리뷰 TP6R05-RR1-01: 길이 · 소수가 있고 인수를 받는 매핑이 있으면 그것만(DATETIME + 3 → DATETIME(3), DATETIME + 7은 범위 밖 차단).
+  // 인수를 받는 매핑이 없는 이름만 길이를 무시한다(DATE + 7 → DATE, physType과 같음)
+  const withArg = p != null && cands.some((c) => c.shape !== 'none');
+  const spec = cands.find((c) => (c.shape === 'none' ? !withArg && !inParen && !unit : argFits(c)));
+  if (!spec || (tail && !tailAllowed(tail, head, dbms, spec))) return bad;
+  const name = m[1]!; // 검증된 영문 · 숫자 · _ 낱말(대문자)
+  const args = spec.shape === 'none' || p == null ? '' : `(${p}${spec.shape === 'ps' && s != null ? ',' + s : ''}${unit ? ' ' + unit : ''})`;
+  return { t: `${name}${args}${tail ? ' ' + tail : ''}`, why: '' };
+}
 
 /**
  * DDL 변환(T-P2-701) — 설계 §5.5 `rules.ddl(snapshot, dbms, 명명 템플릿, 타입 매핑)`, 목업 ddl.html draw() 202 ~ 299줄.
@@ -190,7 +303,7 @@ function orderRenames(list: ReadonlyArray<{ from: string; to: string }>, taken: 
   return { out, fail: null };
 }
 
-type TypeOut = { t: string | null; why: '' | 'none' | 'nomap' | 'nolen' };
+type TypeOut = { t: string | null; why: '' | 'none' | 'nomap' | 'nolen' | 'badtype' };
 
 /** FK 판정(목업 fkOf 760줄 — 스냅샷의 fk 짝으로). ca · pa = 짝지은 자식 · 부모 속성(같은 순서 — modelCheck fkType이 다시 찾지 않고 쓴다) */
 export type FkJudge = { st: 'none' | 'mn' } | { st: 'ex' | 'miss'; why: string } | { st: 'ok'; cols: string[]; pcols: string[]; ca: DdlAttr[]; pa: DdlAttr[] };
@@ -256,6 +369,7 @@ export function buildDdl(i: DdlInput): DdlResult {
   const defOf = (a: DdlAttr, x: DdlExtra = M.extra) => a.defaultValue ?? ex(a, x).def;
 
   const typeCache = new Map<string, TypeOut>();
+  let physSpecs: PhysTypeSpecs | null = null;
   const typeOf = (a: DdlAttr): TypeOut => {
     const k = JSON.stringify([a.type, a.len, a.scale]);
     const hit = typeCache.get(k);
@@ -264,8 +378,14 @@ export function buildDdl(i: DdlInput): DdlResult {
     if (!a.type) r = { t: null, why: 'none' };
     else {
       const lt = logicalTypeOf(i.types, a.type);
-      const p = lt ? physType(lt, a.len, a.scale, i.dbms, i.typeMap) : null;
-      r = !p || p.type === null ? { t: null, why: 'nomap' } : { t: p.type, why: p.reason === 'NO_LENGTH' ? 'nolen' : '' };
+      if (lt) {
+        const p = physType(lt, a.len, a.scale, i.dbms, i.typeMap);
+        r = p.type === null ? { t: null, why: 'nomap' } : { t: p.type, why: p.reason === 'NO_LENGTH' ? 'nolen' : '' };
+      } else {
+        // F-1773: 논리 타입이 아니면 이 시스템 매핑의 물리 타입일 때만 검증해 다시 조립(가져온 속성 — 목업 typeStr), 그 밖의 이름은 매핑 없음 · 형식 오류 차단
+        physSpecs ??= physTypeSpecs(i.types, i.dbms, i.typeMap);
+        r = physTypeOut(a.type, a.len, a.scale, dbmsKey(i.dbms), physSpecs);
+      }
     }
     typeCache.set(k, r);
     return r;
@@ -328,7 +448,7 @@ export function buildDdl(i: DdlInput): DdlResult {
       if (!colOk) F('GB-COL-PHYS', 'block', 'GB-COL-PHYS', { entity: e.name, attr: a.name, state: bad(a.phys) ? '없음' : `무효(${a.phys})` }, 'std', at);
       else {
         const t = typeOf(a);
-        if (t.why) F('GB-COL-TYPE', 'block', 'GB-COL-TYPE', { entity: e.name, attr: a.name, detail: t.why === 'nomap' ? ` — 매핑 없음(${a.type})` : t.why === 'nolen' ? ` — 길이 없음(${a.type})` : '' }, 'model', at);
+        if (t.why) F('GB-COL-TYPE', 'block', 'GB-COL-TYPE', { entity: e.name, attr: a.name, detail: t.why === 'nomap' ? ` — 매핑 없음(${a.type})` : t.why === 'nolen' ? ` — 길이 없음(${a.type})` : t.why === 'badtype' ? ` — 물리 타입 형식 오류(${oneLine(a.type)})` : '' }, 'model', at);
         else if (x.s === 'ex') F('GB-STD-EXC', 'warn', 'GB-STD-EXC', { entity: e.name, attr: a.name }, 'model', at);
         else if (x.s === 'comb' || x.s === 'unreg') F('GB-STD-NONCOMP', 'warn', 'GB-STD-NONCOMP', { entity: e.name, attr: a.name }, 'std', at);
         lenCheck(a.phys, `${e.name}.${a.name}`, 'std', at);

@@ -2,7 +2,8 @@ import { describe, expect, it } from 'vitest';
 import { stdJudge, type CheckCtxInput } from '@neodb/rules';
 import { defaultCheckPolicy } from '@neodb/domain';
 import { importStdOf, stdEstColumns, stdEstOf } from '../../src/model-imports/std-est.js';
-import { stdMarkOf } from '../../src/model-imports/ddl-upload.service.js';
+import { pickStdTerm, stdMarkOf, stdPickOf, type StdTermRef, type StdTerms } from '../../src/model-imports/ddl-upload.service.js';
+import { importStdKey } from '@neodb/model-doc';
 
 const word = (name: string, abbr: string, status: 'active' | 'retired' = 'active') => ({ id: `W-${name}`, kind: 'word' as const, name, abbr, ver: 1, status, syn: [], forbid: [], isFormat: false });
 const ctx = (open: string[] = []): CheckCtxInput => ({
@@ -62,15 +63,47 @@ describe('stdEst — 사전 기준 표준 예상(F-735 ①)', () => {
 });
 
 describe('importStdOf — 가져온 속성의 표준 상태(T-P5-G6F6 · BH-import-021 · 목업 import.html 253줄 stdOf)', () => {
+  const ref = (id: string, abbr: string, system = false): StdTermRef => ({ id, abbr, system });
+  const terms = (m: Record<string, StdTermRef[]>): StdTerms => new Map(Object.entries(m));
+  const k = importStdKey;
+
   it('[BH-import-021] 사용 용어 = ok · 단어로 모두 나뉨 = comb · 그 밖 unreg — DDL 리버스 점검 stdMarkOf와 같은 규칙', () => {
-    const names = ['고객명', '부서코드', '빙글코드', '고객명'];
-    const r = importStdOf(names, new Set(['고객명']), ctx());
-    expect(r).toEqual({ 고객명: 'ok', 부서코드: 'comb', 빙글코드: 'unreg' });
-    const same = stdMarkOf(new Set(['고객명']), ctx());
-    for (const n of names) expect(r[n]).toBe(same(n));
+    const cols = [{ logical: '고객명', phys: 'CUST_NM' }, { logical: '부서코드', phys: 'DEPT_CD' }, { logical: '빙글코드', phys: 'BG_CD' }, { logical: '고객명', phys: 'cust_nm' }];
+    const tm = terms({ 고객명: [ref('T-고객명', 'CUST_NM')] });
+    const r = importStdOf(cols, tm, ctx());
+    expect(r).toEqual({ [k('고객명', 'CUST_NM')]: { s: 'ok', term: 'T-고객명' }, [k('부서코드', 'DEPT_CD')]: { s: 'comb' }, [k('빙글코드', 'BG_CD')]: { s: 'unreg' } });
+    const same = stdMarkOf(tm, ctx());
+    for (const c of cols) expect(r[k(c.logical, c.phys)]!.s).toBe(same(c.logical, c.phys));
   });
 
   it('[BH-import-021] 결재 중 신규 단어로만 나뉘면 unreg(아직 사용 단어 아님)', () => {
-    expect(importStdOf(['빙글코드'], new Set(), ctx(['빙글']))).toEqual({ 빙글코드: 'unreg' });
+    expect(importStdOf([{ logical: '빙글코드', phys: 'BG_CD' }], new Map(), ctx(['빙글']))).toEqual({ [k('빙글코드', 'BG_CD')]: { s: 'unreg' } });
+  });
+
+  it('[D-182] 물리명 비교 경계 — 대소문자 무시 ok · 용어에 물리명 없음 ok · 이름만 같고 물리명 다름 comb(단어 분해가 안 돼도 — 목업 ph.length) · 컬럼 물리명 없음 ok', () => {
+    const tm = terms({ 고객명: [ref('T1', 'CUST_NM')], 미상명: [ref('T2', 'MS_NM')], 비고: [ref('T3', '')] });
+    const pick = stdPickOf(tm, ctx());
+    expect(pick('고객명', 'cust_nm')).toEqual({ s: 'ok', term: 'T1' });
+    expect(pick('고객명', ' Cust_Nm ')).toEqual({ s: 'ok', term: 'T1' });
+    expect(pick('고객명', 'CUST_NAME')).toEqual({ s: 'comb' });
+    expect(pick('미상명', 'MISANG_NM')).toEqual({ s: 'comb' }); // ‘미상’은 모르는 단어지만 같은 이름 용어가 있어 comb(사전에 있음)
+    expect(pick('비고', 'RMK')).toEqual({ s: 'ok', term: 'T3' });
+    expect(pick('고객명', '')).toEqual({ s: 'ok', term: 'T1' });
+    expect(pick('고객명')).toEqual({ s: 'ok', term: 'T1' });
+    // DDL 리버스 점검 판정(stdMarkOf)도 같다 — 이름만 같으면 표준 미매핑(comb)
+    expect(stdMarkOf(tm, ctx())('고객명', 'CUST_NAME')).toBe('comb');
+  });
+
+  it('[D-181] 같은 이름 용어가 여럿이면 물리명 일치 > 물리명 없음, 같은 순위면 대상 시스템 전용 > 기관 공통 > id 순', () => {
+    expect(pickStdTerm([ref('C1', 'CUST_NM'), ref('S1', 'CUST_NM', true)], 'CUST_NM')?.id).toBe('S1');
+    expect(pickStdTerm([ref('S0', '', true), ref('C1', 'CUST_NM')], 'CUST_NM')?.id).toBe('C1');
+    expect(pickStdTerm([ref('C2', 'CUST_NM'), ref('C1', 'cust_nm')], 'CUST_NM')?.id).toBe('C1');
+    expect(pickStdTerm([ref('C1', 'CUST_NAME'), ref('S1', 'CUST_NO', true)], 'CUST_NM')).toBeUndefined();
+    expect(pickStdTerm([ref('C1', 'CUST_NAME'), ref('S1', 'CUST_NO', true)], null)?.id).toBe('S1');
+    expect(pickStdTerm([], 'X')).toBeUndefined();
+  });
+
+  it('이름만 아는 입력(Set — 계획 미리 보기와 같은 입력)은 물리명 · 용어 id 없이 이름만 본다', () => {
+    expect(stdPickOf(new Set(['고객명']), ctx())('고객명', 'ANY')).toEqual({ s: 'ok' });
   });
 });

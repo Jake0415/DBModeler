@@ -6,8 +6,10 @@
  * 사전은 바뀌므로 저장하지 않고 응답 때마다 계산한다(호출자마다 pend가 다르다).
  *
  * 두 경로 맞춤 규칙(F-1727 · D-180 — 가져온 속성 이름 기준 · 목업 우선):
- *  - 가져오기(importStdOf · stdMarkOf)는 속성의 저장 표시 s만 정한다 — 목업 import.html 253 · import-excel stdOf 그대로: 사용 용어 이름 = ok, 사전 단어(결재 중 신규 단어 제외)로
+ *  - 가져오기(importStdOf · stdPickOf)는 속성의 저장 표시 s와 ok의 연결 용어 id(term — D-181)만 정한다 — 목업 import.html 145 · import-excel 264 stdOf(n, p) 그대로(D-182):
+ *    같은 이름 사용 용어의 물리명이 컬럼 물리명과 같거나(대소문자 무시) 물리명이 없으면 ok, 이름만 같으면 comb, 사전 단어(결재 중 신규 단어 제외)로
  *    모두 나뉨 = comb, 아니면 unreg. 비대상 규칙 · 결재 중 용어 · 결재 중 단어 · 후보 단어는 보지 않는다(목업 stdOf에 없다).
+ *    계획 미리 보기 stdEst는 목업 drawStd(useTerms.has(c.n) — 이름만)대로 둔다.
  *  - 화면 상태(판정 행 st · code)는 api · worker 모두 @neodb/rules stdJudge가 그 s를 입력으로 다시 정한다(같은 함수): ok는 살아 있는 같은 이름 용어가 확인될 때만 OK,
  *    comb는 사전에 있음(T-HAVE) → 신청 중(T-WAIT, 같은 이름 용어 신청) → 조합(T-COMB) 순, unreg는 비대상 규칙(X-NA-RULE — 예 REG_DT · 등록일시)이 먼저,
  *    아니면 결재 중 단어(W-PEND) · 후보(W-CAND) · 미등록(W-UNREG).
@@ -16,12 +18,13 @@
  */
 import { and, eq, inArray } from 'drizzle-orm';
 import { schema, type DbTx } from '@neodb/db';
-import { APPR_REVIEW_STEPS, IMPORT_STD_EST_WORDS_MAX, type Actor, type ImportStdEst, type ModelDefDraft, type ModelDefPlan, type StdMark } from '@neodb/domain';
+import { APPR_REVIEW_STEPS, IMPORT_STD_EST_WORDS_MAX, type Actor, type ImportStdEst, type ModelDefDraft, type ModelDefPlan } from '@neodb/domain';
+import { importStdKey } from '@neodb/model-doc';
 import { canUserSeeDoc, type CheckCtxInput } from '@neodb/rules';
 import { decomposeIndex } from '../common/decompose-index.js';
 import type { Db } from '../common/db.provider.js';
 import { DOC_COLS, loadHist, loadRulesCtx, toApprovalDoc, type DocRow } from '../approvals/approvals.sql.js';
-import { loadStdInput, loadStdMark, stdMarkOf } from './ddl-upload.service.js';
+import { loadStdInput, loadStdPick, stdPickOf, type StdPick, type StdTerms } from './ddl-upload.service.js';
 
 type Q = Db | DbTx;
 
@@ -66,28 +69,38 @@ export async function visiblePendDocs(db: Q, actor: Actor): Promise<number> {
   return rows.filter((r) => canUserSeeDoc(ctx, me, toApprovalDoc(r, hist.get(r.id) ?? []))).length;
 }
 
+/** 반영 가능한 테이블의 컬럼(논리명 · 물리명) — stdEstColumns와 같은 대상 · 같은 순서(D-182 — 판정이 물리명도 본다) */
+export function importStdColumns(draft: Pick<ModelDefDraft, 'tables'>, plan: Pick<ModelDefPlan, 'tables'> & { summary?: Pick<ModelDefPlan['summary'], 'blocking'> }): Array<{ logical: string; phys: string }> {
+  if ((plan.summary?.blocking ?? 0) > 0) return [];
+  const take = new Set(plan.tables.filter((t) => t.action === 'add' || t.action === 'revive').map((t) => t.phys));
+  return draft.tables.filter((t) => take.has(t.phys)).flatMap((t) => t.columns.map((c) => ({ logical: c.logical, phys: c.phys })));
+}
+
 /**
- * 가져온 속성의 표준 상태(T-P5-G6F6 · D-178 · 목업 import.html 253줄 attrOf s: stdOf) — 논리명 → ok(사용 용어) · comb(사용 단어로 모두 나뉨) · unreg.
- * 규칙은 DDL 리버스 점검의 stdMarkOf 그대로(같은 함수를 쓴다) — 빌더(@neodb/model-doc buildImport std)가 속성 s에 쓴다
+ * 가져온 속성의 표준 판정(T-P5-G6F6 · D-178 · D-181 · D-182 · 목업 import.html 253줄 attrOf s: stdOf(n, p)) — importStdKey(논리명, 물리명) → { s, term? }.
+ * ok = 같은 이름 사용 용어의 물리명이 컬럼 물리명과 같거나(대소문자 무시) 용어에 물리명이 없음(+ 그 용어 id) · comb = 이름만 같음 또는 사용 단어로 모두 나뉨 · unreg.
+ * 규칙은 DDL 리버스 점검의 stdMarkOf 그대로(같은 함수 stdPickOf) — 빌더(@neodb/model-doc buildImport std)가 속성 s · term에 쓴다
  */
-export function importStdOf(names: readonly string[], useTerms: ReadonlySet<string>, ctx: CheckCtxInput): Record<string, StdMark> {
-  const mark = stdMarkOf(useTerms, ctx);
-  const out: Record<string, StdMark> = {};
-  for (const n of names) if (!Object.prototype.hasOwnProperty.call(out, n)) out[n] = mark(n);
+export function importStdOf(cols: ReadonlyArray<{ logical: string; phys: string }>, terms: StdTerms | ReadonlySet<string>, ctx: CheckCtxInput): Record<string, StdPick> {
+  return importStdWith(cols, stdPickOf(terms, ctx));
+}
+function importStdWith(cols: ReadonlyArray<{ logical: string; phys: string }>, pick: (logical: string, phys?: string | null) => StdPick): Record<string, StdPick> {
+  const out: Record<string, StdPick> = {};
+  for (const c of cols) {
+    const k = importStdKey(c.logical, c.phys);
+    if (!Object.prototype.hasOwnProperty.call(out, k)) out[k] = pick(c.logical, c.phys);
+  }
   return out;
 }
 
 /**
- * 적용 때 표준 상태 — 반영 가능한 테이블의 컬럼 논리명을 지금 사전(사용 용어 · 단어 · 결재 중 신규 단어)으로 판정.
- * 사전은 ‘기관 공통 + 대상 시스템(system — 묶음의 시스템) 전용’만(TP5G6F6-02) — DDL 리버스 점검과 같은 로더(loadStdMark)
+ * 적용 때 표준 판정 — 반영 가능한 테이블의 컬럼(논리명 · 물리명)을 지금 사전(사용 용어 · 단어 · 결재 중 신규 단어)으로 판정. 엑셀 · DDL 가져오기가 같은 함수(커밋 model-imports.service).
+ * 사전은 ‘기관 공통 + 대상 시스템(system — 묶음의 시스템) 전용’만(TP5G6F6-02) — DDL 리버스 점검과 같은 로더(loadStdPick)
  */
-export async function loadImportStd(db: Q, draft: Pick<ModelDefDraft, 'tables'>, plan: Pick<ModelDefPlan, 'tables' | 'summary'>, system: string): Promise<Record<string, StdMark>> {
-  const uniq = [...new Set(stdEstColumns(draft, plan))];
-  if (!uniq.length) return {};
-  const mark = await loadStdMark(db, uniq, system);
-  const out: Record<string, StdMark> = {};
-  for (const n of uniq) out[n] = mark(n);
-  return out;
+export async function loadImportStd(db: Q, draft: Pick<ModelDefDraft, 'tables'>, plan: Pick<ModelDefPlan, 'tables' | 'summary'>, system: string): Promise<Record<string, StdPick>> {
+  const cols = importStdColumns(draft, plan);
+  if (!cols.length) return {};
+  return importStdWith(cols, await loadStdPick(db, cols.map((c) => c.logical), system));
 }
 
 /**
