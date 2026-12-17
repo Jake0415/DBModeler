@@ -154,6 +154,7 @@ export const moveInKind: BatchKindHandler = {
       checkpointLabel: `엔터티 영역 이동 전 — ${name}`,
       auditAfter: { move: 'in', entityId: p.entityId, from: p.source.areaId, id: res.id, promoted: res.promoted, outBatchId: p.outBatchId },
       validate: { refPromote: res.promoted ? [res.id] : [], libChange: [res.id] }, // TP5403-01 옮겨 온 엔터티의 등록(lib)은 그대로 따라온다
+      secInherited: [res.id], // F-1701 — 옮겨 온 엔터티의 속성 보안 값은 원본에서 승계(이동 감사에만)
       moveHold: { key: p.moveKey, release: true },
     };
   },

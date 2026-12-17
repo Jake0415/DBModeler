@@ -49,6 +49,11 @@ export interface BuildResult {
   notice?: { mode?: 'pick' | 'all' };
   /** (선택 · checkpoint_restore mode all) 커밋과 함께 outbox model.restore_all — label = 되돌린 시점 이름(T-P3-704 F-811) */
   restoreAll?: { label: string };
+  /**
+   * (선택 · F-1701) 이 묶음이 다른 영역에서 승계한 엔터티 id — 그 속성의 보안 값 바뀜은 속성마다 보안 감사(직접 지정 · 되돌림)가 아니라
+   * 묶음 감사 after.secInherited에 남긴다(move_in이 실체화한 참조 사본은 기존 속성 ID를 재사용해 ‘앞에 있던 속성’으로 보이므로).
+   */
+  secInherited?: readonly string[];
   /** (선택 · T-P5-103 이동) 쓰기 검증 선택 — move_in refPromote · move_follow refRepoint */
   validate?: ValidateOptions;
   /**

@@ -208,6 +208,7 @@ describe('[ERD-06] 이동 묶음 처리기 build — 두 문서 순서 · 막기
     const r = moveInKind.build(t, req('move_in', p), ctxOf(TGT, '44444444-4444-4444-8444-444444444444'), docs([SRC, s]));
     expect(r).toMatchObject({ createdIds: ['e-cust'], linkedRelIds: [], validate: { refPromote: ['e-cust'] }, moveHold: { key: KEY, release: true }, auditAfter: { move: 'in', promoted: true, id: 'e-cust' } });
     expect(entitiesMap(t).get('e-cust')!.get('ref')).toBeUndefined();
+    expect(r.secInherited).toEqual(['e-cust']); // F-1701 — 실체화한 엔터티의 보안 값은 이동 승계(속성 보안 감사가 아니라 이동 감사에)
     const t2 = tgtDoc(false);
     expect(moveInKind.build(t2, req('move_in', p), ctxOf(TGT), docs([SRC, s])).validate).toEqual({ refPromote: [], libChange: ['e-cust'] }); // TP5403-01 등록(lib)은 따라온다
     throwsCode(() => moveInKind.build(tgtDoc(), req('move_in', { ...p, outBatchId: '55555555-5555-4555-8555-555555555555' }), ctxOf(TGT), docs([SRC, s])), 'stale');

@@ -19,11 +19,18 @@ import type { RpcReply } from '../rpc/server.js';
 import type { Store } from '../store.js';
 import type { MoveHoldChange, MoveHolds } from '../move-hold.js';
 import { runBatchTx, type BatchTxInput } from './tx.js';
-import { secChangesBetween } from '../sec-audit.js';
+import { secChangesBetween, splitInheritedSec } from '../sec-audit.js';
 import { beginMoveIn, type MoveRefs } from './move-follow.js';
 import { BatchError, CommitUnknownError, type BatchKindHandler, type BatchWhere, type BuildResult, type ExtraDocRef } from './types.js';
 
-export interface BatchDeps {
+/** 이동 실행이 잡은 잠금 연결과 그 잠금의 검사 함수. */
+export interface MoveWrite {
+  leaseDb?: Pick<Db, 'transaction'>;
+  leaseGuard(tx: DbTx): Promise<void>;
+}
+export type MoveTurn = (() => void) & { write?: MoveWrite };
+
+export interface BatchDeps extends Partial<MoveWrite> {
   store: Store;
   cfg: CollabConfig;
   ctls: Map<string, DocCtl>;
@@ -43,23 +50,37 @@ export interface BatchDeps {
   moveRecovery?: MoveRecoveryPort;
 }
 
+/** (TP6301-RR1-01) 트랜잭션 본문이 끝난 뒤 커밋 전에 guard를 같은 트랜잭션으로 부르는 db */
+export function leaseGuarded(db: Pick<Db, 'transaction'>, guard: (tx: DbTx) => Promise<void>): Pick<Db, 'transaction'> {
+  const transaction = (<T>(fn: (tx: DbTx) => Promise<T>) => db.transaction(async (tx) => {
+    const r = await fn(tx);
+    await guard(tx);
+    return r;
+  })) as Db['transaction'];
+  return { transaction };
+}
+
 /** runMove가 쓰는 미완료 복구 포트(move-recover.ts MoveRecovery가 구현) */
 export interface MoveRecoveryPort {
   /** 이 이동을 이 프로세스가 처리 중 — 주기 처리 · 문서 열기가 건너뛴다. 돌려준 함수로 끝 */
-  begin(moveKey: string): (() => void) | Promise<() => void>;
+  begin(moveKey: string): MoveTurn | Promise<MoveTurn>;
   /** 이 이동 키의 미완료 복구 또는 되돌리기 커밋과 처음 실패 응답 */
   pending(moveKey: string): Promise<PendingMove | null>;
   /** 실행자 재판정(원본 영역의 시스템 기준) — 통과면 null */
   judge(areaId: string, actor: BatchRequest['actor']): Promise<'revoked' | 'forbidden' | null>;
   /** 시스템 복구를 이어서 한다 */
-  recover(p: PendingMove): Promise<RecoverOutcome>;
+  recover(p: PendingMove, write?: MoveWrite): Promise<RecoverOutcome>;
   /** 복구 실패 — 원본 막기를 기한 없이 붙든다 */
   keep(moveKey: string): void;
+  /** (F-1616) 다른 인스턴스가 처리 중일 수 있는 미완료 이동 — 되돌리지 않고 열린 원본 문서에 막기만 건다 */
+  hold?(p: PendingMove): unknown;
   rememberFailure(moveKey: string, outBatchId: string, actor: BatchRequest['actor'], failure: RpcReply): Promise<void>;
 }
 
 /** 미완료 복구 기록 — 근거는 빼기 묶음 행(change_batches kind move · request_key move:<이동 키>:out) */
-export interface PendingMove { moveKey: string; areaId: string; ver: number; outBatchId: string; by: string; byName?: string; fp: string | null; at: Date; failure?: RpcReply; revertBatchId?: string | null }
+export interface PendingMove { moveKey: string; areaId: string; ver: number; outBatchId: string; by: string; byName?: string; fp: string | null; at: Date; failure?: RpcReply; revertBatchId?: string | null;
+  /** (F-1616) 빼기 뒤 COLLAB_MOVE_RECOVER_AGE_MS가 지났는가(DB 시계) — false면 다른 인스턴스가 아직 처리 중일 수 있다. 없으면(나이를 묻지 않은 조회) 지난 것으로 본다 */
+  aged?: boolean }
 /** recovered = 되돌리기 커밋 · resolved = 넣기 커밋 · failed = 미완료(막기 유지) */
 export type RecoverOutcome = 'recovered' | 'resolved' | 'failed';
 
@@ -106,9 +127,12 @@ export async function readExtraDocs(deps: BatchDeps, refs: readonly ExtraDocRef[
     limit.signal?.addEventListener('abort', cancel, { once: true });
     stop = () => { clearTimeout(timer); limit.signal?.removeEventListener('abort', cancel); };
   });
-  const work = readDocs(deps, refs, () => cut);
+  // F-1674: 타이머만 믿지 않는다 — 조회마다(앞 · 뒤) · 반환 직전에 남은 기한 · 종료 신호를 다시 본다(이벤트 루프가 밀려 타이머가 늦거나 신호가 이벤트 없이 바뀐 경우)
+  const work = readDocs(deps, refs, () => cut, () => { left(); });
   try {
-    return await Promise.race([work, guard]);
+    const out = await Promise.race([work, guard]);
+    left(); // 넘었으면 아래 catch가 읽은 복제를 버린다
+    return out;
   } catch (e) {
     cut = true;
     void work.then((m) => { for (const d of m.values()) d.destroy(); }, () => undefined);
@@ -118,16 +142,30 @@ export async function readExtraDocs(deps: BatchDeps, refs: readonly ExtraDocRef[
   }
 }
 
-async function readDocs(deps: BatchDeps, refs: readonly ExtraDocRef[], cut: () => boolean): Promise<Map<string, Y.Doc>> {
+async function readDocs(deps: BatchDeps, refs: readonly ExtraDocRef[], cut: () => boolean, check: () => void = () => undefined): Promise<Map<string, Y.Doc>> {
   const out = new Map<string, Y.Doc>();
+  try {
+    await readEach(deps, refs, cut, check, out);
+  } catch (e) {
+    for (const d of out.values()) d.destroy();
+    throw e;
+  }
+  return out;
+}
+
+async function readEach(deps: BatchDeps, refs: readonly ExtraDocRef[], cut: () => boolean, check: () => void, out: Map<string, Y.Doc>): Promise<void> {
   for (const r of refs) {
     const name = docName(r.areaId, r.ver);
     if (out.has(name)) continue;
     if (cut()) break;
+    check();
     const t = await deps.store.readTarget(r.areaId, r.ver);
-    if (!t || cut()) continue;
+    if (cut()) continue;
+    check();
+    if (!t) continue;
     const conn = await deps.openDoc(name, { areaId: r.areaId, ver: r.ver, systemCode: t.systemCode, state: t.state } as Ctx);
     try {
+      check();
       const ctl = deps.ctls.get(name);
       if (!ctl || ctl.dead) continue;
       const d = new Y.Doc();
@@ -137,7 +175,6 @@ async function readDocs(deps: BatchDeps, refs: readonly ExtraDocRef[], cut: () =
       void conn.disconnect().catch(() => undefined);
     }
   }
-  return out;
 }
 
 /** 재응답한 묶음이 열린 문서에 없다(문서 순번이 그 묶음보다 뒤처짐) — 메모리가 DB보다 뒤라 무효화한다(TP2403b-01) */
@@ -347,6 +384,7 @@ async function apply(
     plan = result;
     input = plan.input;
   }
+  if (deps.leaseGuard) input = { ...input, db: leaseGuarded(deps.leaseDb ?? input.db, deps.leaseGuard) };
   let res;
   try {
     res = await (deps.runTx ?? runBatchTx)(input);
@@ -407,7 +445,10 @@ export function planBatch(
     let sec;
     try {
       Y.applyUpdate(prior, before);
-      sec = secChangesBetween(prior, copy);
+      // F-1701 — 이동이 승계한 엔터티(실체화한 참조 사본)의 보안 값은 속성 보안 감사가 아니라 이동 감사 행(auditAfter.secInherited)에만
+      const split = splitInheritedSec(secChangesBetween(prior, copy), built.secInherited);
+      sec = split.direct;
+      if (split.inherited.length > 0) built.auditAfter = { ...(built.auditAfter ?? {}), secInherited: split.inherited };
     } finally {
       prior.destroy();
     }

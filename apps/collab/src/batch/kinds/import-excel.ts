@@ -84,6 +84,8 @@ export const importExcelKind: BatchKindHandler = {
     const attrsBefore = new Set<string>();
     ents.forEach((_e, id) => attrsOf(id)?.forEach((_a, aid) => attrsBefore.add(aid)));
     // T-P5-G6F6(D-178): 분류 · 표준 상태(p.std — api 판정) · FK 깊이별 배치는 목업 import · import-excel build대로. DB 카탈로그(import_dbcat)는 가져온 테이블 보기 격자를 따로 쓰므로 배치하지 않는다
+    // F-1730: DB 카탈로그 가져오기도 분류(cls)를 쓴다 — 목업 assets/dbcat.js 875줄 `c: clsOf(r.t)`(808줄 _M → M · _D → A · _R → R · 그 밖 K, import와 같은 규칙).
+    // 배치만 다르다(가져온 테이블 보기 격자) — p5-214 시험이 격자 · 분류를 함께 본다
     const built = buildImport(doc, {
       batchId: p.batchId, draft: p.draft, plan: p.plan, otherEntities: p.otherEntities, reviveEntities: p.reviveEntities, by: req.actor.id,
       ...(p.std ? { std: p.std } : {}), place: req.kind !== 'import_dbcat',

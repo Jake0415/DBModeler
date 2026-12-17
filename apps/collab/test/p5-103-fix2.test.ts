@@ -291,7 +291,7 @@ describe('[ERD-06] 수정 2 TP5103-01 — MoveRecovery: 저장된 미완료 복�
     const s = setup({ move_revert: [u503(), u503(), u503()] });
     const r = await s.rec.onOpen(SRC, 1);
     expect(r).toEqual({ found: 1, recovered: 0, failed: 1 });
-    expect(s.queries[0]).toEqual({ areaId: SRC, ver: 1 });
+    expect(s.queries[0]).toEqual({ areaId: SRC, ver: 1, agedMs: 1000 }); // F-1616 — 나이를 DB 시계로 함께 읽는다(나이가 없는 행 = 지난 것)
     expect(s.holds.blocked(docName(SRC, 1), ['e-cust'])).toBe(KEY);
   });
 });

@@ -78,6 +78,9 @@ export const PG_TIMEOUT_MAX_MS = 2_147_483_647;
 
 type Env = Record<string, string | undefined>;
 
+/** COLLAB_MOVE_RECOVER_AGE_MS 최소값(ms) */
+export const MOVE_RECOVER_AGE_MIN_MS = 1_000;
+
 function num(env: Env, key: string, def: number, min: number, max = Number.MAX_SAFE_INTEGER): number {
   const raw = env[key];
   if (raw === undefined || raw.trim() === '') return def;
@@ -85,6 +88,15 @@ function num(env: Env, key: string, def: number, min: number, max = Number.MAX_S
   if (!Number.isFinite(v) || !Number.isInteger(v) || v < min || v > max) throw new Error(`${key} 값이 올바르지 않습니다(${min} ~ ${max} 정수): ${raw}`);
   return v;
 }
+
+/**
+ * SESSION_IDLE_MIN → 유휴 분(F-1415) — api(apps/api auth/session.service.ts idleMinOf)와 같은 값: 정수 5 ~ 480으로 맞추고 숫자가 아니면 30.
+ * 거부하지 않고 맞춘다 — api가 받는 값(예: 1 → 5)으로 collab이 멈추거나 두 프로세스의 유휴 판정이 어긋나지 않게.
+ */
+export const sessionIdleMinOf = (raw: string | undefined): number => {
+  const v = Number(raw ?? 30);
+  return Number.isFinite(v) ? Math.min(480, Math.max(5, Math.floor(v))) : 30;
+};
 
 /**
  * DB 주소에 연결 시작 매개변수 statement_timeout을 싣는다(F-495) — 연결마다 SET을 따로 보내면 실패해도 그 연결이 기한 없이 쓰인다.
@@ -116,7 +128,9 @@ export function loadConfig(env: Env = process.env): CollabConfig {
     rateStrikeWindowMs: num(env, 'COLLAB_RATE_STRIKE_WINDOW_MS', 10_000, 1),
     checkpointEvery: num(env, 'COLLAB_CHECKPOINT_EVERY', 500, 1),
     checkpointIntervalMs: num(env, 'COLLAB_CHECKPOINT_INTERVAL_MS', 600_000, 1),
-    unloadIdleMs: num(env, 'COLLAB_UNLOAD_IDLE_MS', 60_000, 0),
+    // F-1123(TP3013-R1-01): 0이면 마지막 연결이 떠나자마자 내려 내림과 이어 쓰기가 겹친다 — 언제나 0보다 크게(0은 1ms로 올림, 기본 60초 그대로).
+    // 거부하지 않고 올린다: api 통합 시험(apps/api model-versions.collab) · collab 통합 설정이 0을 ‘바로 내림’ 뜻으로 쓴다
+    unloadIdleMs: Math.max(1, num(env, 'COLLAB_UNLOAD_IDLE_MS', 60_000, 0)),
     saveFailMs: num(env, 'COLLAB_SAVE_FAIL_MS', 30_000, 1),
     retryBaseMs: num(env, 'COLLAB_RETRY_BASE_MS', 100, 1),
     retryMaxMs: num(env, 'COLLAB_RETRY_MAX_MS', 5_000, 1),
@@ -125,7 +139,7 @@ export function loadConfig(env: Env = process.env): CollabConfig {
     dbStatementTimeoutMs: num(env, 'COLLAB_DB_STATEMENT_TIMEOUT_MS', 15_000, 1, PG_TIMEOUT_MAX_MS),
     authVerifyTimeoutMs,
     shutdownMs: num(env, 'COLLAB_SHUTDOWN_MS', 10_000, 1),
-    sessionIdleMin: num(env, 'SESSION_IDLE_MIN', 30, 1),
+    sessionIdleMin: sessionIdleMinOf(env.SESSION_IDLE_MIN),
     loadTimeoutMs: num(env, 'COLLAB_LOAD_TIMEOUT_MS', authVerifyTimeoutMs, 1, PG_TIMEOUT_MAX_MS),
     rpcPort: num(env, COLLAB_RPC_PORT_ENV, COLLAB_RPC_PORT_DEFAULT, 0, 65_535),
     rpcHost: env.COLLAB_RPC_HOST?.trim() || env.COLLAB_HOST?.trim() || '0.0.0.0',
@@ -134,7 +148,8 @@ export function loadConfig(env: Env = process.env): CollabConfig {
     maxBatchBytes: num(env, 'COLLAB_MAX_BATCH_BYTES', BATCH_MAX_BYTES_DEFAULT, 1),
     moveHoldMs: num(env, 'COLLAB_MOVE_HOLD_MS', MOVE_HOLD_MS_DEFAULT, 1, PG_TIMEOUT_MAX_MS),
     moveRecoverMs: num(env, 'COLLAB_MOVE_RECOVER_MS', 60_000, 1, PG_TIMEOUT_MAX_MS),
-    moveRecoverAgeMs: num(env, 'COLLAB_MOVE_RECOVER_AGE_MS', Math.min(batchTimeoutMs * 6, PG_TIMEOUT_MAX_MS), 0, PG_TIMEOUT_MAX_MS),
+    // (TP6301-03) 0 같은 무의미한 값은 거부 — 최소 1초(실행 중 판정은 이동 키 DB 잠금이 하고, 나이는 덜 찬 것을 막기만 하는 보조 기준)
+    moveRecoverAgeMs: num(env, 'COLLAB_MOVE_RECOVER_AGE_MS', Math.max(MOVE_RECOVER_AGE_MIN_MS, Math.min(batchTimeoutMs * 6, PG_TIMEOUT_MAX_MS)), MOVE_RECOVER_AGE_MIN_MS, PG_TIMEOUT_MAX_MS),
     checkNewRefs: ['1', 'true', 'on'].includes((env.COLLAB_CHECK_NEW_REFS ?? '').trim().toLowerCase()),
     freezeMemoryTtlMs: num(env, 'COLLAB_FREEZE_MEMORY_TTL_MS', modelFreezeTtlSec(env.MODEL_FREEZE_TTL_SEC) * 1000, 1, PG_TIMEOUT_MAX_MS),
     freezeSweepMs: num(env, 'COLLAB_FREEZE_SWEEP_MS', MODEL_FREEZE_SWEEP_SEC * 1000, 1, PG_TIMEOUT_MAX_MS),

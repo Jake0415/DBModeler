@@ -15,6 +15,11 @@ import {
 import { moveFollowKind, moveInKind, moveRevertKind } from '../../src/batch/kinds/move.js';
 import { BatchError, type BatchKindHandler } from '../../src/batch/types.js';
 import { startCollab, type CollabServer } from '../../src/server.js';
+import { pendingMovesSql, pgMoveLocks, type MoveLease } from '../../src/batch/move-recover.js';
+import { moveKeyFor } from '../../src/batch/move-run.js';
+import type { SQL } from 'drizzle-orm';
+import { PgDialect } from 'drizzle-orm/pg-core';
+import { createDb } from '@neodb/db';
 import { TestClient, waitFor } from './client.js';
 import { startWorld, type World } from './setup.js';
 import { rememberActor, startApi, type TestApi } from '../../../api/test/integration/api.js';
@@ -640,14 +645,31 @@ describe('통합: 엔터티 영역 이동 · 참조 가져오기 · 자동 배�
     expect(await verRev(tgt)).toBe(t0);
     const [au] = await w.sql<{ after: Record<string, unknown> }>(`select after from audit.events where after->>'move' = 'revert' and after->>'changeBatchId' = (select id::text from model.change_batches where area_id = $1 and request_key like '%:revert')`, [src]);
     expect(au?.after).toMatchObject({ freezeVoided: true });
-    // 고정이 없던 원본의 복구는 rev를 바꾸지 않는다
+    // (F-1615) 이 인스턴스에 고정이 보이지 않던 원본의 복구도 rev를 올린다 — 다른 인스턴스가 메모리 고정한 뒤 · 고정 칸 기록 전일 수 있어서(기록이 rev 대조로 409).
+    // 감사 freezeVoided는 이 인스턴스가 본 고정만 — 여기서는 없다
     const p2 = await pair();
     const s2 = await verRev(p2.src);
     beforeIn = async () => { await freeze(p2.tgt, `k-tgt2-${n}`); };
     const r2 = await post(await moveBody(p2.src, p2.tgt));
     beforeIn = null;
     expect(r2.body).toMatchObject({ reverted: true });
-    expect(await verRev(p2.src)).toBe(s2);
+    expect(await verRev(p2.src)).toBe(s2 + 1);
+    const [au2] = await w.sql<{ after: Record<string, unknown> }>(`select after from audit.events where after->>'move' = 'revert' and after->>'changeBatchId' = (select id::text from model.change_batches where area_id = $1 and request_key like '%:revert')`, [p2.src]);
+    expect(au2?.after).toBeDefined();
+    expect(au2!.after.freezeVoided).toBeUndefined();
+  });
+
+  it('[ERD-06] F-1615 다른 인스턴스의 메모리 고정(이 인스턴스에 안 보임) 뒤 복구가 커밋되면 그 고정의 기록(rev = 고정 전 rev)은 맞지 않는다 — 복구와 고정 기록이 버전 rev로 직렬화', async () => {
+    const { src, tgt } = await pair();
+    const before = await verRev(src); // 다른 인스턴스의 고정이 기대하는 rev(api expectedRev)
+    beforeIn = async () => { await freeze(tgt, `k-tgt3-${n}`); };
+    const r = await post(await moveBody(src, tgt));
+    beforeIn = null;
+    expect(r.body).toMatchObject({ reverted: true });
+    // api recordFreeze와 같은 조건부 기록 — rev = expectedRev가 아니면 0행(409 CONFLICT_STALE_REVISION)
+    const upd = await w.sql<{ ver: number }>(`update model.model_versions set freeze_key = 'k-other', frozen_seq = 0, frozen_hash = $3, frozen_at = now(), frozen_by = 'mod', freeze_expires_at = now() + interval '1 hour'
+      where area_id = $1 and ver = 1 and state = 'edit' and rev = $2 returning ver`, [src, before, 'b'.repeat(64)]);
+    expect(upd).toHaveLength(0);
   });
 
   /** 확정본 v1이 있는 원본 영역(엔터티 e-src) */
@@ -687,5 +709,194 @@ describe('통합: 엔터티 영역 이동 · 참조 가져오기 · 자동 배�
     expect(await lastSeq(src)).toBe(before + 1);
     const pos = () => (b.doc.getMap('views').get(ALL_VIEW) as Y.Map<unknown> | undefined)?.get('pos') as Y.Map<{ x: number }> | undefined;
     await waitFor(() => pos()?.get('e-ord')?.x === 300 && pos()?.get('e-cust')?.x === 0, 10_000, '다른 접속자 반영');
+  });
+
+  // T-P6-301 수정 1 — 같은 DB를 쓰는 두 인스턴스(A = srv가 이동 실행 · B = 원본을 빼기 전부터 연 인스턴스)
+  it('[ERD-06] TP6301-01 · 03 빼기 커밋 전에 원본을 연 다른 인스턴스(B)도 DB 대조로 막기를 걸어 편집을 거절하고, 나이 기준을 넘긴 B의 복구는 A가 실행 중(이동 키 잠금)인 이동을 되돌리지 않는다', async () => {
+    const { src, tgt } = await pair();
+    const srvB = await startCollab(w.cfg({ COLLAB_RPC_PORT: '0', COLLAB_RPC_HOST: '127.0.0.1', COLLAB_RPC_SECRET_FILE: secretFile, COLLAB_BATCH_TIMEOUT_MS: '8000', COLLAB_MOVE_HOLD_MS: '600000' }), () => undefined, { kinds: [latchedIn, flakyRevert] });
+    const bc = await TestClient.open({ url: srvB.url, name: docName(src, 1), cookie: w.tok.mod });
+    clients.push(bc);
+    let release!: () => void;
+    latch = new Promise<void>((res) => { release = res; });
+    const body = await moveBody(src, tgt);
+    const pending = post(body);
+    try {
+      expect(isLive(entitiesMap(bc.doc).get('e-cust'))).toBe(true); // B 메모리에는 빼기가 없다
+      const t0 = Date.now();
+      while ((await count('model.change_batches', `area_id = $1 and request_key like 'move:%:out'`, [src])) !== 1) {
+        if (Date.now() - t0 > 10_000) throw new Error('A 빼기 커밋을 10초 안에 보지 못함');
+        await new Promise((res) => setTimeout(res, 50));
+      }
+      await srvB.moveRecovery.syncHolds();
+      await waitFor(() => bc.of('moving').some((m) => m.on && m.entity === 'e-cust'), 10_000, 'B 막기 알림');
+      await waitFor(() => !isLive(entitiesMap(bc.doc).get('e-cust')), 10_000, 'B 문서가 DB와 맞춰짐');
+      bc.doc.transact(() => { entitiesMap(bc.doc).get('e-cust')!.delete('del'); });
+      await waitFor(() => bc.of('reject').length > 0, 10_000, 'B 편집 거절');
+      expect(bc.of('reject')[0]).toMatchObject({ reason: 'moving' });
+      // 나이 기준(0)을 넘긴 복구 — A가 이동 키 잠금을 쥐고 있어 되돌리지 않는다(막기만)
+      expect(await srvB.moveRecovery.sweep(0)).toMatchObject({ recovered: 0 });
+      expect(await srvB.moveRecovery.onOpen(src, 1)).toMatchObject({ recovered: 0 });
+      expect(await count('model.change_batches', `area_id = $1 and request_key like 'move:%:revert'`, [src])).toBe(0);
+    } finally {
+      latch = null;
+      release();
+    }
+    const r = await pending;
+    expect(r.status, JSON.stringify(r.body)).toBe(200);
+    expect(await count('model.change_batches', `area_id = $1 and request_key like 'move:%:revert'`, [src])).toBe(0);
+    // 넣기 커밋 뒤 B의 DB 대조가 막기를 푼다
+    await srvB.moveRecovery.syncHolds();
+    await waitFor(() => bc.of('moving').some((m) => !m.on && m.entity === 'e-cust'), 10_000, 'B 막기 풂');
+    // 이동이 끝나 잠금이 풀렸으므로 B도 같은 키 잠금을 잡을 수 있다(재요청은 정상 재응답)
+    const again = await fetch(`${srv.rpcUrl}${movePath(COLLAB_RPC_PREFIX)}`, { method: 'POST', headers: { 'content-type': 'application/json', 'x-neodb-rpc-secret': SECRET }, body: JSON.stringify(body) });
+    expect(again.status).toBe(200);
+    bc.destroy();
+    await srvB.shutdown();
+  });
+
+  it('[ERD-06] TP6301-03 pgMoveLocks(실제 Postgres) — 한 연결이 쥔 이동 키 잠금은 다른 연결이 못 잡고(null) · 기다리다 풀리면 잡는다 · TP6301-02 쪽 넘김 조회가 실행된다', async () => {
+    const p1 = createDb(w.appUrl, 2).pool, p2 = createDb(w.appUrl, 2).pool;
+    try {
+      const l1 = pgMoveLocks(p1, 10), l2 = pgMoveLocks(p2, 10);
+      const r1 = await l1.acquire('it-key', 0);
+      expect(r1).not.toBeNull();
+      expect(await l2.acquire('it-key', 0)).toBeNull();
+      const other = await l2.acquire('other-key', 0);
+      expect(other).not.toBeNull();
+      await other!();
+      const waiting = l2.acquire('it-key', 5_000);
+      await new Promise((res) => setTimeout(res, 50));
+      await r1!();
+      const r2 = await waiting;
+      expect(r2).not.toBeNull();
+      await r2!();
+      const q = new PgDialect().sqlToQuery(pendingMovesSql({ docs: [{ areaId: w.areas.hr, ver: 1 }], moveKeys: ['k'], afterId: '00000000-0000-4000-8000-000000000000' }));
+      expect(await w.sql(q.sql, q.params)).toEqual([]);
+    } finally {
+      await p1.end();
+      await p2.end();
+    }
+  });
+
+  // 이 시험 컨테이너에서 해당 요청의 세션만 끊고 잠금이 풀릴 때까지 기다린다.
+  async function cutMove(key: string) {
+    const { rows } = await w.pg.pool.query<{ cut: boolean }>(`select pg_terminate_backend(pid, 3000) as cut from pg_locks
+      where locktype = 'advisory' and granted and objsubid = 1 and database = (select oid from pg_database where datname = current_database())
+      and classid = ((hashtextextended($1, 0) >> 32) & 4294967295)::oid and objid = (hashtextextended($1, 0) & 4294967295)::oid`, ['neodb:move:' + key]);
+    expect(rows).toEqual([{ cut: true }]);
+  }
+
+  it('[ERD-06][TP6301-RR2-01] 마지막 확인 뒤 COMMIT 직전에 잠금 연결을 끊고 다른 세션이 같은 키를 잡으면 이전 넣기와 되돌리기는 저장되지 않는다', async () => {
+    const { src, tgt } = await pair();
+    const body = await moveBody(src, tgt);
+    const key = moveKeyFor(body.requestKey);
+    const { pool } = createDb(w.appUrl, 1);
+    let next: MoveLease | null = null;
+    const hook = vi.spyOn(latchedIn, 'businessTx').mockImplementationOnce(async (tx, req, ctx) => {
+      await moveInKind.businessTx(tx, req, ctx);
+      const execute = tx.execute.bind(tx);
+      vi.spyOn(tx, 'execute').mockImplementation(((q: SQL) => {
+        if (new PgDialect().sqlToQuery(q).sql !== 'commit') return execute(q);
+        return (async () => {
+          await cutMove(key);
+          next = await pgMoveLocks(pool).acquire(key, 1000);
+          return execute(q);
+        })();
+      }) as typeof tx.execute);
+    });
+    try {
+      const r = await post(body);
+      expect(next).not.toBeNull();
+      expect(r).toMatchObject({ status: 503, body: { step: 'in', reverted: false } });
+      expect(await moveRows(tgt)).toBe(0);
+      expect(await moveRows(src)).toBe(1);
+      expect(await lastSeq(tgt)).toBe(0);
+    } finally {
+      hook.mockRestore();
+      await (next as MoveLease | null)?.();
+      await pool.end();
+      await srv.moveRecovery.sweep(0);
+    }
+  });
+
+  it('[ERD-06][TP6301-RR2-02] sweep 도중 끊긴 잠금을 onOpen이 다시 잡아도 복구가 커밋되지 않고 다음 sweep만 한 번 되돌린다', async () => {
+    const { src, tgt } = await pair();
+    await open(src);
+    const body = await moveBody(src, tgt);
+    beforeIn = () => freeze(tgt, 'rr2-target').then(() => undefined);
+    revertFails = 3;
+    expect(await post(body)).toMatchObject({ status: 423, body: { reverted: false } });
+    await w.sql(`update model.change_batches set at = now() - interval '1 hour' where area_id = $1 and kind = 'move'`, [src]);
+    const gate = Promise.withResolvers<void>();
+    const prepare = vi.spyOn(flakyRevert, 'prepare').mockImplementationOnce(async () => { await gate.promise; });
+    const recover = vi.spyOn(srv.moveRecovery, 'recover');
+    const sweep = srv.moveRecovery.sweep(0);
+    try {
+      await vi.waitFor(() => expect(prepare).toHaveBeenCalledOnce());
+      await cutMove(moveKeyFor(body.requestKey));
+      const openRecovery = srv.moveRecovery.onOpen(src, 1);
+      await vi.waitFor(() => expect(recover).toHaveBeenCalledTimes(2));
+      gate.resolve();
+      for (const r of await Promise.all([sweep, openRecovery])) expect(r).toMatchObject({ recovered: 0, failed: 1 });
+      expect(await moveRows(src)).toBe(1);
+      expect(srvLive(src)).toBe(false);
+      expect(await srv.moveRecovery.sweep(0)).toMatchObject({ recovered: 1, failed: 0 });
+      expect(await moveRows(src)).toBe(2);
+      expect(srvLive(src)).toBe(true);
+    } finally {
+      gate.resolve();
+      prepare.mockRestore();
+      recover.mockRestore();
+      await sweep;
+    }
+  });
+
+  it('[ERD-06][TP6301-RR2-03] 조회가 기한보다 늦게 끝나도 Postgres에 잠금이 남지 않는다', async () => {
+    const { pool } = createDb(w.appUrl, 2);
+    const c = await pool.connect();
+    const { pid } = (await c.query('select pg_backend_pid() as pid')).rows[0];
+    const query = c.query.bind(c);
+    vi.spyOn(c, 'query').mockImplementationOnce(((text: string, params: unknown[]) =>
+      query(text + ' from pg_sleep(0.3)', params)) as typeof c.query);
+    let late: MoveLease | null = null;
+    try {
+      late = await pgMoveLocks({ connect: async () => c }).acquire('rr2-late', 80);
+      expect(late).toBeNull();
+      await vi.waitFor(async () => expect(await w.sql('select pid from pg_stat_activity where pid = $1', [pid])).toEqual([]));
+      const next = await pgMoveLocks(pool).acquire('rr2-late', 0);
+      expect(next).not.toBeNull();
+      await next!();
+    } finally {
+      await late?.();
+      await pool.end();
+    }
+  });
+
+  it('[ERD-06] TP6301-RR1-01 쓰기 경계(실제 Postgres) — 쥔 잠금은 다른 연결의 트랜잭션에서 pg_locks로 보이고 · 잠금 연결이 끊기면(서버가 끊음) 잃음 · 프로세스 유지 · 다른 연결이 잡는다', async () => {
+    const lp = createDb(w.appUrl, 2).pool;
+    const { db, pool: tp } = createDb(w.appUrl, 2);
+    try {
+      const locks = pgMoveLocks(lp, 10);
+      const lease = await locks.acquire('rr1-key', 0);
+      expect(lease).not.toBeNull();
+      expect(await db.transaction((tx) => lease!.held!(tx))).toBe(true);
+      const other = await locks.acquire('rr1-other', 0);
+      expect(await db.transaction((tx) => other!.held!(tx))).toBe(true);
+      await other!();
+      expect(await db.transaction((tx) => other!.held!(tx))).toBe(false);
+      // 잠금 연결을 서버 쪽에서 끊는다(이 시험이 만든 연결만)
+      await tp.query(`select pg_terminate_backend(pid) from pg_locks where locktype = 'advisory' and granted and objsubid = 1
+        and classid = ((hashtextextended($1, 0) >> 32) & 4294967295)::oid and objid = (hashtextextended($1, 0) & 4294967295)::oid`, ['neodb:move:rr1-key']);
+      await waitFor(() => lease!.lost!() === true, 5_000);
+      expect(await db.transaction((tx) => lease!.held!(tx))).toBe(false);
+      await lease!(); // 이미 버린 연결 — 다시 돌려주지 않는다(던지지 않음)
+      const again = await locks.acquire('rr1-key', 0);
+      expect(again).not.toBeNull();
+      await again!();
+    } finally {
+      await lp.end();
+      await tp.end();
+    }
   });
 });

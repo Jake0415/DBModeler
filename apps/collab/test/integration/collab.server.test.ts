@@ -485,9 +485,9 @@ describe('수정 3 — 재판정 한 스냅샷 · 재판정 중 문서 유지(TP
     w.tok.mod3 = await w.newSession('mod3');
   });
 
-  it('[RP-R02][ARCH-13.1] 같은 문서 동시 허용 · 거부(COLLAB_UNLOAD_IDLE_MS=0) — 거부 연결이 문서를 내리지 않고, 허용 연결은 재판정한 그 인스턴스에 등록된다', async () => {
+  it('[RP-R02][ARCH-13.1] 같은 문서 동시 허용 · 거부(COLLAB_UNLOAD_IDLE_MS=1 — F-1123 최소값) — 거부 연결이 문서를 내리지 않고, 허용 연결은 재판정한 그 인스턴스에 등록된다', async () => {
     const logs: string[] = [];
-    const own = await startCollab(w.cfg({ COLLAB_UNLOAD_IDLE_MS: '0' }), (m) => logs.push(m));
+    const own = await startCollab(w.cfg({ COLLAB_UNLOAD_IDLE_MS: '1' }), (m) => logs.push(m));
     const area = await w.newArea('HR', '동시허용거부');
     const name = docName(area, 1);
     const tokA = await w.newSession('mod2');
@@ -578,7 +578,7 @@ describe('수정 4 — 끝나지 않는 재판정 조회(TP2403R3-01)', () => {
 
   async function scenario(env: Record<string, string>, act: (c: TestClient) => Promise<void>, check: (c: TestClient) => void) {
     const logs: string[] = [];
-    const own = await startCollab(w.cfg({ COLLAB_UNLOAD_IDLE_MS: '0', ...env }), (m) => logs.push(m));
+    const own = await startCollab(w.cfg({ COLLAB_UNLOAD_IDLE_MS: '1', ...env }), (m) => logs.push(m)); // F-1123 최소값(0은 1ms로 올림)
     const area = await w.newArea('HR', `재판정멈춤${Object.keys(env).length}`);
     const name = docName(area, 1);
     const tok = await w.newSession('mod2');
@@ -595,7 +595,7 @@ describe('수정 4 — 끝나지 않는 재판정 조회(TP2403R3-01)', () => {
       await waitFor(() => h.st.reached, 5000, '재판정 조회에서 멈춤');
       expect(own.ctls.has(name)).toBe(true); // 적재는 됐다
       await act(c);
-      // 재판정 중 수가 풀려 문서를 내린다(유휴 0)
+      // 재판정 중 수가 풀려 문서를 내린다(유휴 1ms)
       await waitFor(() => !own.ctls.has(name), 5000, '문서 내림');
       // 늦게 도착한 재판정 결과 — 등록 · 다시 적재 없음
       h.open();
