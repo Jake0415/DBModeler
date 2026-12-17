@@ -161,6 +161,12 @@ describe('T-P6-101 스키마 = domain · rules 출력', () => {
     const cl = areaLifePreviewGate('clone', { ...i, target: t });
     expect(cl).toBeNull();
     expect(areaLifeGate('clone', { ...i, target: t })?.reason).toBe('name_required');
+    // TP6101-RR1-02: 원본 이름이 대상에 있어도 복제 미리보기는 막지 않는다 — 실행(areasClone)이 제출한 이름으로 name_taken_clone
+    expect(areaLifePreviewGate('clone', { ...i, target: t, nameTaken: true })).toBeNull();
+    expect(areaLifeGate('clone', { ...i, target: t, cloneName: '정산', nameTaken: true })?.reason).toBe('name_taken_clone');
+    expect(opOf('areasMovePreview').description).not.toContain('기본 복제 이름(원본 이름 — 목업 am-name)으로 본다');
+    expect(opOf('areasMovePreview').description).toContain('복제 미리보기는 이름 겹침으로 막지 않는다');
+    expect(opOf('areasClone').description).toContain('제출한 이름');
     for (const id of ['areasCleanupPreview', 'areasMovePreview']) expect(opOf(id).description, id).toContain('areaLifePreviewGate');
   });
 

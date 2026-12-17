@@ -67,9 +67,9 @@ export function areaLifeGate(act: AreaLifeAct, i: AreaLifeGateInput): AreaLifeDe
 }
 
 /**
- * 미리보기(GET — 정리 창 · 옮기기 · 복제 창을 열 때) 판정(TP6101-05): 권한 · 결재 중 · 상태 · 이력 · 대상 · 이름 겹침만 본다.
+ * 미리보기(GET — 정리 창 · 옮기기 · 복제 창을 열 때) 판정(TP6101-05): 권한 · 결재 중 · 상태 · 이력 · 대상 · 이름 겹침(되돌리기 · 옮기기)만 본다.
  * 사유 · 복제 이름 · 확인 체크는 GET에 없으므로 실행 판정(areaLifeGate)에서만 본다 — 목업 system.html 209 · 226 · 263줄(창은 입력란을 열고 제출 때 검사).
- * 복제 미리보기의 nameTaken은 기본 복제 이름(원본 이름 — 목업 am-name)으로 채운다
+ * 복제 미리보기는 이름 겹침으로 막지 않는다(TP6101-RR1-02 — 목업 210줄 nameHit = !copy): 겹침은 실행 때 제출한 복제 이름으로 name_taken_clone(254줄)
  */
 export function areaLifePreviewGate(act: AreaLifeAct, i: AreaLifeGateInput): AreaLifeDeny | null {
   return gate(act, i, true);
@@ -120,6 +120,8 @@ function gate(act: AreaLifeAct, i: AreaLifeGateInput, preview: boolean): AreaLif
       const nm = (i.cloneName ?? '').trim();
       if (!preview && !nm) return deny('name_required');
       if (!preview && nm.length > AREA_NAME_MAX) return deny('name_too_long');
+      // TP6101-RR1-02: 복제 이름 겹침은 실행 때 제출한 이름(cloneName)으로만 — 미리보기는 고친 이름이 없어 막지 않는다(목업 system.html 210 · 254줄)
+      if (preview) return null;
       return i.nameTaken ? deny('name_taken_clone', p) : null;
     }
   }

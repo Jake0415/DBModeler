@@ -182,7 +182,12 @@ describe('[TP6101-05] areaLifePreviewGate — 미리보기(GET)는 권한 · 상
     expect(reason(areaLifeGate('clone', i))).toBe('name_required');
     expect(reason(areaLifePreviewGate('clone', { ...i, target: null }))).toBe('no_target');
     expect(reason(areaLifePreviewGate('clone', { ...i, target: { ...t, active: false } }))).toBe('target_inactive');
-    expect(reason(areaLifePreviewGate('clone', { ...i, nameTaken: true }))).toBe('name_taken_clone');
+    // TP6101-RR1-02: 복제 미리보기는 이름 겹침으로 막지 않는다(GET에 고친 이름이 없음 — 목업 system.html 210줄 nameHit = !copy) · 실행 판정이 제출 이름으로 본다(254줄)
+    expect(areaLifePreviewGate('clone', { ...i, nameTaken: true })).toBeNull();
+    expect(reason(areaLifeGate('clone', { ...i, cloneName: '인사', nameTaken: true }))).toBe('name_taken_clone');
+    expect(areaLifeGate('clone', { ...i, cloneName: '인사2', nameTaken: false })).toBeNull();
+    // 옮기기 미리보기는 이름 겹침으로 막는다(이름을 바꿀 칸 없음)
+    expect(reason(areaLifePreviewGate('move', base({ target: t, nameTaken: true })))).toBe('name_taken_move');
     // 옮기기 미리보기는 실행 판정과 같다(입력 칸 없음)
     expect(reason(areaLifePreviewGate('move', i))).toBe('needs_clone');
     expect(areaLifePreviewGate('move', base({ target: t }))).toBeNull();

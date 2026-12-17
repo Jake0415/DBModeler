@@ -149,6 +149,46 @@ describe('T-P6-101 0047 — 업무 영역 정리 · 시스템 영구 삭제 막�
     expect(await pgErr(sys('OLD'))).toBe('ok');
   });
 
+  it('[TP6101-RR1-01] 겹친 트랜잭션 — 묶음 넣기가 커밋 전이어도 같은 코드의 시스템 등록 · 코드 바꾸기 · 영구 삭제와 직렬화된다(반대 순서 포함)', async () => {
+    await owner.pool.query("insert into catalog.systems (code, name, dbms, schema_name) values ('RA', '경합A', 'Oracle', 'RA'), ('RB', '경합B', 'Oracle', 'RB'), ('RC', '경합C', 'Oracle', 'RC'), ('RD', '경합D', 'Oracle', 'RD')");
+    type Q = [string, unknown[]?];
+    // 연결 둘: 먼저 쪽(first)을 커밋하지 않은 채 나중 쪽(second)을 시작하고, 잠시 뒤 먼저 쪽을 커밋한다. 나중 쪽의 마지막 문장 결과를 돌려주고 나중 쪽은 커밋한다
+    const overlap = async (first: Q[], second: Q[]): Promise<string> => {
+      const c1 = await app.pool.connect();
+      const c2 = await app.pool.connect();
+      try {
+        await c1.query('begin');
+        for (const [s, p] of first) await c1.query(s, p);
+        await c2.query('begin');
+        const late = (async () => { for (const [s, p] of second) await c2.query(s, p); })();
+        const res = pgErr(late);
+        await new Promise((r) => setTimeout(r, 300));
+        await c1.query('commit');
+        const out = await res;
+        await c2.query(out === 'ok' ? 'commit' : 'rollback');
+        return out;
+      } finally {
+        c1.release();
+        c2.release();
+      }
+    };
+    const newSys = (code: string): Q => ["insert into catalog.systems (code, name, dbms, schema_name) values ($1, '새시스템', 'Oracle', $1)", [code]];
+    // 1) 묶음 먼저(미커밋) → 옛 시스템 영구 삭제 + 같은 코드로 새 시스템 등록: 묶음 커밋을 기다린 뒤 23505
+    expect(await overlap([[BATCH, batch('RA')]], [["delete from catalog.systems where code = 'RA'"], newSys('RA')])).toBe('23505 systems_code_batch_kept');
+    // 2) 묶음 먼저(미커밋) → 그 시스템의 코드 바꾸기: 23503(묶음이 고아가 됨)
+    expect(await overlap([[BATCH, batch('RB')]], [["update catalog.systems set code = 'RB2' where code = 'RB'"]])).toBe('23503 batches_system_fk');
+    // 3) 반대 순서 — 시스템 영구 삭제 먼저(미커밋) → 그 코드로 묶음 넣기: 삭제 커밋을 기다린 뒤 시스템이 없어 23503
+    expect(await overlap([["delete from catalog.systems where code = 'RC'"]], [[BATCH, batch('RC')]])).toBe('23503 batches_system_fk');
+    // 4) 반대 순서 — 코드 바꾸기 먼저(미커밋) → 옛 코드로 묶음 넣기: 23503(옛 코드의 묶음이 남지 않는다)
+    expect(await overlap([["update catalog.systems set code = 'RD2' where code = 'RD'"]], [[BATCH, batch('RD')]])).toBe('23503 batches_system_fk');
+    // 끝 상태: 묶음이 있는 코드마다 시스템은 묶음보다 먼저 있던 그 시스템 하나뿐(새로 등록된 같은 코드 시스템 없음)
+    const r = await app.pool.query<{ code: string; batches: number; systems: number }>("select c.code, (select count(*)::int from intake.batches b where b.system_code = c.code) batches, (select count(*)::int from catalog.systems s where s.code = c.code) systems from unnest(array['RA', 'RB', 'RB2', 'RC', 'RD', 'RD2']) c(code) order by 1");
+    expect(r.rows).toEqual([
+      { code: 'RA', batches: 1, systems: 1 }, { code: 'RB', batches: 1, systems: 1 }, { code: 'RB2', batches: 0, systems: 0 },
+      { code: 'RC', batches: 0, systems: 0 }, { code: 'RD', batches: 0, systems: 0 }, { code: 'RD2', batches: 0, systems: 1 },
+    ]);
+  });
+
   it('[F-1608] 시점 종류 before_move를 넣을 수 있다 — 모르는 종류는 거절', async () => {
     const ck = await owner.pool.query<{ def: string }>("select pg_get_constraintdef(oid) def from pg_constraint where conname = 'ydoc_checkpoints_kind_ck'");
     expect(ck.rows[0]!.def).toContain("'before_move'");

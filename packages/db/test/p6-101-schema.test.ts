@@ -58,7 +58,11 @@ describe('0047 업무 영역 정리 계약', () => {
   });
 
   it('[TP6101-01 · TP6101-02] 묶음이 남은 코드의 재사용 거절 · 삭제가 사용 중지를 겸하는 트리거', () => {
-    expect(SQL).toContain('CREATE TRIGGER systems_code_batch_kept BEFORE INSERT OR UPDATE OF code ON catalog.systems');
+    expect(SQL).toContain('CREATE TRIGGER systems_code_batch_kept BEFORE INSERT OR UPDATE OF code OR DELETE ON catalog.systems');
+    // TP6101-RR1-01: 묶음 쓰기 · 시스템 코드 등록 · 변경 · 영구 삭제가 같은 코드 잠금을 공유한다
+    expect(SQL).toContain('pg_advisory_xact_lock');
+    expect(SQL.match(/PERFORM intake\.system_code_lock\(/g)?.length).toBe(4);
+    expect(SQL).toContain('GRANT EXECUTE ON FUNCTION intake.system_code_lock(text[]) TO neodb_app');
     expect(SQL).toContain("CONSTRAINT = 'systems_code_batch_kept'");
     expect(SQL).toContain('CREATE TRIGGER areas_delete_is_off BEFORE INSERT OR UPDATE ON catalog.areas');
   });
