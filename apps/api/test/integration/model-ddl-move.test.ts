@@ -7,7 +7,7 @@ import { and, eq, like } from 'drizzle-orm';
 import * as Y from 'yjs';
 import { schema } from '@neodb/db';
 import { DDL_LIMITS, defaultCheckPolicy, type Actor, type Role } from '@neodb/domain';
-import { addEntity, addRelation, createDoc, SCHEMA_VER, toSnapshot, type BatchFailure } from '@neodb/model-doc';
+import { addEntity, addRelation, createDoc, liveItems, SCHEMA_VER, toSnapshot, type BatchFailure } from '@neodb/model-doc';
 import { seedCatalogDefaults } from '../../../../packages/db/src/catalog-seed.js';
 import { DdlUploadService } from '../../src/model-imports/ddl-upload.service.js';
 import { CrossAreaService } from '../../src/model-cross-area/cross-area.service.js';
@@ -152,6 +152,34 @@ describe('통합: DDL 가져오기 · 엔터티 영역 이동 · 참조 후보 �
     expect(un.status, JSON.stringify(un.body)).toBe(200);
     expect(un.body).toMatchObject({ areaDeleted: true });
     expect((await pg.db.select({ act: AE.act }).from(AE).where(like(AE.target, `%${areaId}%`))).map((a) => a.act)).toContain('모델 DDL 가져오기 취소');
+  });
+
+  it('[D-182][D-181][TP6R05-02] DDL 리버스 점검은 컬럼 물리명을 판정에 넘긴다 — 같은 논리명 · 다른 물리명이면 올리기 응답 std_unmapped comb, 확정 문서도 s comb(term 없음) · 물리명 같은 컬럼은 ok + 용어 id', async () => {
+    await pg.owner.db.insert(schema.domains).values({ id: 'D-R05D', src: 'org', name: '번호R05D', chosung: '', dataType: 'V', length: 10 } as never).onConflictDoNothing();
+    await pg.owner.db.insert(schema.terms).values({ id: 'T-R05D1', src: 'org', name: '알디번호', abbr: 'RD_NO', chosung: '', domainId: 'D-R05D' } as never).onConflictDoNothing();
+    const sql = [
+      'CREATE TABLE TB_RD_A (RD_NO VARCHAR2(10) PRIMARY KEY);',
+      'CREATE TABLE TB_RD_B (RD_NUM VARCHAR2(10) PRIMARY KEY);',
+      "COMMENT ON COLUMN TB_RD_A.RD_NO IS '알디번호';",
+      "COMMENT ON COLUMN TB_RD_B.RD_NUM IS '알디번호';",
+    ].join('\n');
+    const u = await ddl('tmod', { sql, fileName: 'rd.sql', areaName: 'R05 DDL 판정' });
+    expect(u.status, JSON.stringify(u.body)).toBe(201);
+    const rev = (u.body.ddl as { reverse: { items: Array<{ kind: string; table: string; column?: string; logical?: string; std?: string }> } }).reverse;
+    // 논리명만 넘기면 두 컬럼 모두 ok(항목 없음) — 물리명까지 넘겨야 RD_NUM이 comb로 잡힌다
+    expect(rev.items.filter((x) => x.kind === 'std_unmapped')).toEqual([expect.objectContaining({ kind: 'std_unmapped', table: 'TB_RD_B', column: 'RD_NUM', logical: '알디번호', std: 'comb' })]);
+    const id = (u.body.batch as { id: string }).id;
+    const plan = await req('GET', `/model-imports/${id}/plan`, { who: 'tmod' });
+    expect(plan.status, JSON.stringify(plan.body)).toBe(200);
+    const c = await req('POST', `/model-imports/${id}/commit`, { who: 'tmod', body: { planSeq: plan.body.planSeq }, ifMatch: 1, idem: `c-${randomUUID()}` });
+    expect(c.status, JSON.stringify(c.body)).toBe(200);
+    const areaId = c.body.areaId as string;
+    const d = new Y.Doc();
+    const [cp] = await pg.db.select().from(CP).where(eq(CP.areaId, areaId));
+    Y.applyUpdate(d, new Uint8Array(cp!.state));
+    for (const x of await pg.db.select().from(schema.ydocUpdates).where(eq(schema.ydocUpdates.areaId, areaId))) Y.applyUpdate(d, new Uint8Array(x.update));
+    const attrs = liveItems(d).entities.flatMap((e) => e.attrs.map((a) => [e.phys, a.phys, a.s, a.term]));
+    expect(attrs.sort()).toEqual([['TB_RD_A', 'RD_NO', 'ok', 'T-R05D1'], ['TB_RD_B', 'RD_NUM', 'comb', undefined]]);
   });
 
   it('테이블이 없는 DDL은 failed(DDL_NO_TABLE) — 문제 1행 전체 막음 · 미리보기 409, 방언을 주면 그 방언으로 읽는다', async () => {

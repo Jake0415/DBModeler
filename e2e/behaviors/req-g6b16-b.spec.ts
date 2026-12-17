@@ -64,7 +64,8 @@ const HR_ROWS: DefRow[] = [
   col('G16_DEPT_M', '부서', 'DEPT_NM', '부서명', 'V', { length: '100' }),
   col('G16_EMP_M', '사원', 'EMP_NO', '사원번호', 'V', { length: '10', pk_yn: 'Y', required: 'Y' }),
   col('G16_EMP_M', '사원', 'EMP_NM', '사원명', 'V', { length: '100' }),
-  col('G16_EMP_M', '사원', 'SAL_AMT', '급여금액', 'N', { length: '15' }),
+  // D-182: 가져온 속성은 이름과 물리명이 모두 사전 용어(급여금액 · SLRY_AMT)와 같아야 표준(s=ok) — PH-R04가 표준 속성의 도메인 고정을 본다
+  col('G16_EMP_M', '사원', 'SLRY_AMT', '급여금액', 'N', { length: '15' }),
   col('G16_EMP_M', '사원', 'DEPT_CD', '부서코드', 'VARCHAR2', { length: '10', fk_ref_table: 'G16_DEPT_M', fk_ref_column: 'DEPT_CD' }),
   // 타입이 시스템 매핑에 없는 컬럼 — 게이트 A ‘타입 미정’
   col('G16_EMP_M', '사원', 'ETC_TXT', '기타내용', 'VARCHAR2', { length: '20' }),

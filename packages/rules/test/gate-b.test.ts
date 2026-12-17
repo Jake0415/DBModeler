@@ -27,12 +27,55 @@ describe('[F-1773] 게이트 B — 가져온 물리 타입(VARCHAR2 등)은 이 
     expect(g.block.filter((f) => f.id === 'GB-COL-TYPE')).toEqual([]);
     const text = ddl(input('Oracle', { model: { ...m(), entities: [{ ...m().entities[0]!, attrs: m().entities[0]!.attrs.slice(0, 3) }] } })).text;
     expect(text).toMatch(/CUST_NO\s+VARCHAR2\(10\)/);
-    expect(text).toMatch(/AMT\s+number\(15,2\)/);
+    expect(text).toMatch(/AMT\s+NUMBER\(15,2\)/); // 검증된 조각으로 다시 조립 — 이름은 대문자(TP6R05-01)
     expect(text).toMatch(/REG_DT\s+DATE\b/);
   });
   it('[F-1773] 다른 DBMS의 매핑에 없는 물리 이름(PostgreSQL에서 VARCHAR2)은 지금처럼 매핑 없음 차단 · 빈 타입은 타입 없음', () => {
     const g = gateB(input('PostgreSQL', { model: { entities: [E('t1', '고객', 'CUST_M', [A('c1', '고객번호', 'CUST_NO', 'VARCHAR2', 10, { pk: true }), A('c2', '빈', 'EMPTY', null, null)])], relations: [] } }));
     expect(g.block.filter((f) => f.id === 'GB-COL-TYPE').map((f) => f.msg)).toEqual(['고객.고객번호: 타입 없음 — 매핑 없음(VARCHAR2)', '고객.빈: 타입 없음']);
+  });
+
+  // 리뷰 TP6R05-01: 원문을 그대로 넣지 않고 DBMS별로 이름 · 인수 개수 · 숫자 인수 · 수식어를 검증한 뒤 다시 조립한다
+  const run = (dbms: string, rows: [string, number | null, number | null][]) => {
+    const attrs = rows.map(([t, len, scale], k) => A(`c${k}`, `열${k}`, `COL_${k}`, t, len, scale != null ? { scale } : {}));
+    const r = ddl(input(dbms, { model: { entities: [E('t1', '표', 'T1', attrs)], relations: [] } }));
+    const blocked = r.gate.block.filter((f) => f.id === 'GB-COL-TYPE').map((f) => f.msg);
+    const col = (k: number): string => new RegExp(`COL_${k}\\s+([^\\n]*?),?\\n`).exec(r.text + '\n')?.[1] ?? '';
+    return { blocked, col, text: r.text };
+  };
+  it('[F-1773] 정상 물리 타입 — 괄호 안 인수 · 속성 길이 · BYTE/CHAR · TIME ZONE 수식어는 검증된 조각으로 다시 조립(공백 정리 · 대문자)', () => {
+    const o = run('Oracle', [
+      ['varchar2( 20  char )', null, null], ['NUMBER(10, 2)', null, null], ['TIMESTAMP(6) WITH TIME ZONE', null, null],
+      ['timestamp  with local time zone', 6, null], ['DATE', 7, null], ['NUMBER', 12, null], ['CHAR', null, null],
+    ]);
+    expect(o.blocked).toEqual([]);
+    expect([0, 1, 2, 3, 4, 5, 6].map(o.col)).toEqual([
+      'VARCHAR2(20 CHAR)', 'NUMBER(10,2)', 'TIMESTAMP(6) WITH TIME ZONE', 'TIMESTAMP(6) WITH LOCAL TIME ZONE', 'DATE', 'NUMBER(12)', 'CHAR',
+    ]);
+    const p = run('PostgreSQL', [['TIMESTAMP(3) WITHOUT TIME ZONE', null, null], ['NUMERIC(12,3)', null, null], ['timestamp with time zone', null, null]]);
+    expect(p.blocked).toEqual([]);
+    expect([0, 1, 2].map(p.col)).toEqual(['TIMESTAMP(3) WITHOUT TIME ZONE', 'NUMERIC(12,3)', 'TIMESTAMP WITH TIME ZONE']);
+    const my = run('MySQL', [['DECIMAL(10,2) UNSIGNED', null, null], ['DATETIME(3)', null, null]]);
+    expect(my.blocked).toEqual([]);
+    expect([0, 1].map(my.col)).toEqual(["DECIMAL(10,2) UNSIGNED COMMENT '열0'", "DATETIME(3) COMMENT '열1'"]); // MySQL은 열 설명이 같은 줄
+  });
+  it('[F-1773] 잘못된 괄호 · 뒤에 붙은 SQL · 세미콜론 · 주석 · 인수 개수 · 범위 · 수식어 오류는 형식 오류로 차단하고 DDL에 원문이 들어가지 않는다', () => {
+    const bad: [string, number | null, number | null][] = [
+      ['VARCHAR2(10', null, null], ['VARCHAR2(10))', null, null], ['VARCHAR2(10); DROP TABLE T1', null, null], ['VARCHAR2(10) -- 주석', null, null],
+      ['VARCHAR2(10) /* x */', null, null], ['VARCHAR2(10) DEFAULT 1', null, null], ['NUMBER(10,2,3)', null, null], ['VARCHAR2(10,2)', null, null],
+      ['DATE(7)', null, null], ['VARCHAR2(5000)', null, null], ['NUMBER(5,9)', null, null], ['VARCHAR2(abc)', null, null], ['CLOB WITH TIME ZONE', null, null],
+      ['NUMBER(10 CHAR)', null, null], ['TIMESTAMP WITHOUT TIME ZONE', null, null], ['VARCHAR2', 0, null], ['NUMBER', 10, 11],
+    ];
+    const o = run('Oracle', bad);
+    expect(o.blocked).toEqual(bad.map(([t], k) => `표.열${k}: 타입 없음 — 물리 타입 형식 오류(${t})`));
+    expect(o.text).not.toMatch(/DROP TABLE|--\s*주석|\/\*\s*x|DEFAULT 1\b/);
+    const my = run('MySQL', [['VARCHAR(10) UNSIGNED', null, null], ['DATETIME WITH TIME ZONE', null, null]]);
+    expect(my.blocked).toEqual(['표.열0: 타입 없음 — 물리 타입 형식 오류(VARCHAR(10) UNSIGNED)', '표.열1: 타입 없음 — 물리 타입 형식 오류(DATETIME WITH TIME ZONE)']);
+    const pg = run('PostgreSQL', [['TIMESTAMP WITH LOCAL TIME ZONE', null, null], ['NUMERIC(10,2) UNSIGNED', null, null]]);
+    expect(pg.blocked).toHaveLength(2);
+    // 줄바꿈이 든 원문도 메시지는 한 줄
+    const nl = run('Oracle', [['VARCHAR2(10)\n;DROP TABLE X', null, null]]);
+    expect(nl.blocked).toEqual(['표.열0: 타입 없음 — 물리 타입 형식 오류(VARCHAR2(10) ;DROP TABLE X)']);
   });
 });
 

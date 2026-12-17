@@ -7,32 +7,85 @@ import { DDL_DIALECTS, onDeleteClause, type DdlDialect } from './ddl-dialects.js
 import { isDbmsReserved, modelRuleProblems } from './dict-check.js';
 import { physName } from './naming.js';
 import { logicalTypeOf } from './datatype.js';
-import { defaultTypeRules, physType, typeFits, type SystemTypeMap } from './type-map.js';
-
-/** 타입 바탕 이름(괄호 앞 · 대문자) — model-def-check baseType과 같은 정의 */
-const typeBase = (t: string): string => t.replace(/\(.*$/, '').trim().toUpperCase();
+import { dbmsKey, defaultTypeRules, physType, typeFits, type SystemTypeMap } from './type-map.js';
 
 /**
- * 이 시스템(DBMS)의 물리 타입 바탕 이름 — 쓰는 논리 타입마다 시스템 매핑 규칙(없으면 DBMS 기본 규칙)의 물리 타입(physType과 같은 규칙 선택).
- * F-1773: 가져온 속성은 파일의 물리 타입(VARCHAR2 등)을 그대로 둔다(목업 import-excel.html 542 · import.html 255 attrOf t: c.tn) — 그 이름이 여기 있으면 DDL은 그대로 쓴다.
+ * 물리 타입 한 가지의 인수 모양 — 매핑 규칙 형식(type-map PH_RE: 이름 + (n) · (p,s) · (숫자))에서 온다.
+ * none = 인수 없음(DATE · CLOB) · n = 인수 하나(VARCHAR2(n) · TIMESTAMP(n)) · ps = 정밀도와 소수(NUMBER(p,s)). lo · hi = 첫 인수 범위(hi null = 끝없음)
  */
-function physTypeNames(types: readonly LogicalType[], dbms: string, systemMap?: SystemTypeMap): Set<string> {
-  const out = new Set<string>();
+interface PhysTypeSpec { shape: 'none' | 'n' | 'ps'; lo: number; hi: number | null }
+type PhysTypeSpecs = Map<string, PhysTypeSpec[]>;
+
+const RULE_TPL_RE = /^([A-Za-z][A-Za-z0-9_ ]*?)\s*(?:\((n|p|p,s|\d+)\))?$/;
+const words = (s: string): string => s.trim().replace(/\s+/g, ' ').toUpperCase();
+
+/**
+ * 이 시스템(DBMS)의 물리 타입 — 쓰는 논리 타입마다 시스템 매핑 규칙(없으면 DBMS 기본 규칙)의 물리 타입(physType과 같은 규칙 선택)을 이름별 인수 모양 · 범위로.
+ * F-1773: 가져온 속성은 파일의 물리 타입(VARCHAR2 등)을 그대로 둔다(목업 import-excel.html 542 · import.html 255 attrOf t: c.tn) — 여기 있는 타입이면 검증해 DDL에 쓴다.
+ */
+function physTypeSpecs(types: readonly LogicalType[], dbms: string, systemMap?: SystemTypeMap): PhysTypeSpecs {
+  const out: PhysTypeSpecs = new Map();
   for (const lt of types) {
     if (systemMap && !typeFits(lt, systemMap.code, dbms)) continue;
     const saved = systemMap?.rules[lt.ab];
-    for (const r of Array.isArray(saved) ? saved : defaultTypeRules(dbms, lt)) { const b = typeBase(String(r.t ?? '')); if (b) out.add(b); }
+    for (const r of Array.isArray(saved) ? saved : defaultTypeRules(dbms, lt)) {
+      const m = RULE_TPL_RE.exec(String(r.t ?? '').trim());
+      if (!m) continue;
+      const arg = m[2];
+      const spec: PhysTypeSpec = !arg ? { shape: 'none', lo: 0, hi: null }
+        : arg === 'p,s' ? { shape: 'ps', lo: Math.max(1, r.lo ?? 1), hi: r.hi ?? null }
+        : arg === 'n' || arg === 'p' ? { shape: 'n', lo: r.lo ?? 0, hi: r.hi ?? null }
+        : { shape: 'n', lo: 0, hi: Math.max(9, Number(arg)) }; // 고정 정밀도(TIMESTAMP(0)) — 같은 이름의 정밀도 0 ~ 9
+      const name = words(m[1]!);
+      out.set(name, [...(out.get(name) ?? []), spec]);
+    }
   }
   return out;
 }
 
-/** 물리 타입 그대로 쓰기(목업 app.js typeStr) — 길이 · 소수는 첫 낱말 뒤에(TIMESTAMP(6) WITH TIME ZONE). 이미 괄호가 있으면 값 그대로 */
-function physTypeText(type: string, len: number | null | undefined, scale: number | null | undefined): string {
-  const t = type.trim();
-  if (t.includes('(') || len == null) return t;
-  const arg = `(${len}${scale != null ? ',' + scale : ''})`;
-  const m = /^(\S+)(\s+(?:WITH|WITHOUT)\b.*)$/i.exec(t);
-  return m ? m[1] + arg + m[2] : t + arg;
+/** DBMS별 허용 수식어 — 괄호 안 BYTE · CHAR(Oracle 계열 문자 타입), 뒤 TIME ZONE(TIMESTAMP · TIME), UNSIGNED(MySQL 수 타입) */
+const ORACLE_LIKE = new Set(['Oracle', 'Tibero']);
+const TAIL_RE = / (WITH(?: LOCAL)? TIME ZONE|WITHOUT TIME ZONE|UNSIGNED)$/;
+const BODY_RE = /^([A-Z][A-Z0-9_]*(?: [A-Z][A-Z0-9_]*)*)(?: ?\( ?(\d{1,9})(?: ?, ?(\d{1,9}))?(?: (BYTE|CHAR))? ?\))?$/;
+function tailAllowed(tail: string, name: string, dbms: string, spec: PhysTypeSpec): boolean {
+  if (tail === 'UNSIGNED') return dbms === 'MySQL' && spec.shape === 'ps';
+  if (!/^TIMESTAMP$|^TIME$/.test(name)) return false;
+  if (ORACLE_LIKE.has(dbms)) return name === 'TIMESTAMP' && tail !== 'WITHOUT TIME ZONE';
+  return dbms === 'PostgreSQL' && !tail.includes('LOCAL');
+}
+
+/**
+ * 가져온 물리 타입 검증 · 다시 조립(F-1773, 리뷰 TP6R05-01) — 원문을 그대로 넣지 않는다.
+ * 이름이 이 시스템 매핑에 없으면 nomap, 이름은 있지만 인수 개수 · 숫자 · 범위 · 수식어가 맞지 않거나 뒤에 다른 글자(; · 주석 · SQL)가 붙으면 badtype.
+ * 통과하면 검증된 이름 · 인수 · 수식어로 다시 만든다 — 인수는 괄호 안 값, 없으면 속성의 길이 · 소수(목업 typeStr). 인수 없는 타입(DATE)은 길이를 무시한다(physType과 같음).
+ */
+function physTypeOut(raw: string, len: number | null | undefined, scale: number | null | undefined, dbms: string, specs: PhysTypeSpecs): { t: string | null; why: '' | 'nomap' | 'badtype' } {
+  const all = raw.trim().replace(/\s+/g, ' ');
+  const up = all.toUpperCase();
+  const tail = TAIL_RE.exec(up)?.[1] ?? '';
+  const body = tail ? all.slice(0, all.length - tail.length - 1) : all;
+  const head = words(body.replace(/\(.*$/s, ''));
+  const cands = specs.get(head);
+  if (!cands) return { t: null, why: 'nomap' };
+  const bad = { t: null, why: 'badtype' as const };
+  const m = BODY_RE.exec(body.toUpperCase());
+  if (!m || words(m[1]!) !== head) return bad;
+  const inParen = m[2] != null;
+  const p = inParen ? Number(m[2]) : len;
+  const s = inParen ? (m[3] != null ? Number(m[3]) : null) : scale;
+  const unit = m[4] ?? '';
+  const isInt = (v: number | null | undefined): v is number => typeof v === 'number' && Number.isInteger(v) && v >= 0;
+  const spec = cands.find((c) => {
+    if (c.shape === 'none') return !inParen && !unit;
+    if (p == null) return s == null && !unit; // 길이 없음 — 이름만(목업 typeStr)
+    if (!isInt(p) || p < c.lo || (c.hi != null && p > c.hi)) return false;
+    if (c.shape === 'n') return (inParen ? m[3] == null : true) && (!unit || (ORACLE_LIKE.has(dbms) && head.includes('CHAR')));
+    return !unit && (s == null || (isInt(s) && s <= p));
+  });
+  if (!spec || (tail && !tailAllowed(tail, head, dbms, spec))) return bad;
+  const name = m[1]!; // 검증된 영문 · 숫자 · _ 낱말(대문자)
+  const args = spec.shape === 'none' || p == null ? '' : `(${p}${spec.shape === 'ps' && s != null ? ',' + s : ''}${unit ? ' ' + unit : ''})`;
+  return { t: `${name}${args}${tail ? ' ' + tail : ''}`, why: '' };
 }
 
 /**
@@ -216,7 +269,7 @@ function orderRenames(list: ReadonlyArray<{ from: string; to: string }>, taken: 
   return { out, fail: null };
 }
 
-type TypeOut = { t: string | null; why: '' | 'none' | 'nomap' | 'nolen' };
+type TypeOut = { t: string | null; why: '' | 'none' | 'nomap' | 'nolen' | 'badtype' };
 
 /** FK 판정(목업 fkOf 760줄 — 스냅샷의 fk 짝으로). ca · pa = 짝지은 자식 · 부모 속성(같은 순서 — modelCheck fkType이 다시 찾지 않고 쓴다) */
 export type FkJudge = { st: 'none' | 'mn' } | { st: 'ex' | 'miss'; why: string } | { st: 'ok'; cols: string[]; pcols: string[]; ca: DdlAttr[]; pa: DdlAttr[] };
@@ -282,7 +335,7 @@ export function buildDdl(i: DdlInput): DdlResult {
   const defOf = (a: DdlAttr, x: DdlExtra = M.extra) => a.defaultValue ?? ex(a, x).def;
 
   const typeCache = new Map<string, TypeOut>();
-  let physNames: Set<string> | null = null;
+  let physSpecs: PhysTypeSpecs | null = null;
   const typeOf = (a: DdlAttr): TypeOut => {
     const k = JSON.stringify([a.type, a.len, a.scale]);
     const hit = typeCache.get(k);
@@ -295,9 +348,9 @@ export function buildDdl(i: DdlInput): DdlResult {
         const p = physType(lt, a.len, a.scale, i.dbms, i.typeMap);
         r = p.type === null ? { t: null, why: 'nomap' } : { t: p.type, why: p.reason === 'NO_LENGTH' ? 'nolen' : '' };
       } else {
-        // F-1773: 논리 타입이 아니면 이 시스템 매핑의 물리 타입일 때만 그대로(가져온 속성 — 목업 typeStr), 그 밖의 이름은 매핑 없음 차단
-        physNames ??= physTypeNames(i.types, i.dbms, i.typeMap);
-        r = physNames.has(typeBase(a.type)) ? { t: physTypeText(a.type, a.len, a.scale), why: '' } : { t: null, why: 'nomap' };
+        // F-1773: 논리 타입이 아니면 이 시스템 매핑의 물리 타입일 때만 검증해 다시 조립(가져온 속성 — 목업 typeStr), 그 밖의 이름은 매핑 없음 · 형식 오류 차단
+        physSpecs ??= physTypeSpecs(i.types, i.dbms, i.typeMap);
+        r = physTypeOut(a.type, a.len, a.scale, dbmsKey(i.dbms), physSpecs);
       }
     }
     typeCache.set(k, r);
@@ -361,7 +414,7 @@ export function buildDdl(i: DdlInput): DdlResult {
       if (!colOk) F('GB-COL-PHYS', 'block', 'GB-COL-PHYS', { entity: e.name, attr: a.name, state: bad(a.phys) ? '없음' : `무효(${a.phys})` }, 'std', at);
       else {
         const t = typeOf(a);
-        if (t.why) F('GB-COL-TYPE', 'block', 'GB-COL-TYPE', { entity: e.name, attr: a.name, detail: t.why === 'nomap' ? ` — 매핑 없음(${a.type})` : t.why === 'nolen' ? ` — 길이 없음(${a.type})` : '' }, 'model', at);
+        if (t.why) F('GB-COL-TYPE', 'block', 'GB-COL-TYPE', { entity: e.name, attr: a.name, detail: t.why === 'nomap' ? ` — 매핑 없음(${a.type})` : t.why === 'nolen' ? ` — 길이 없음(${a.type})` : t.why === 'badtype' ? ` — 물리 타입 형식 오류(${oneLine(a.type)})` : '' }, 'model', at);
         else if (x.s === 'ex') F('GB-STD-EXC', 'warn', 'GB-STD-EXC', { entity: e.name, attr: a.name }, 'model', at);
         else if (x.s === 'comb' || x.s === 'unreg') F('GB-STD-NONCOMP', 'warn', 'GB-STD-NONCOMP', { entity: e.name, attr: a.name }, 'std', at);
         lenCheck(a.phys, `${e.name}.${a.name}`, 'std', at);
