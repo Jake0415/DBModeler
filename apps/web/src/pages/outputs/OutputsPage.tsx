@@ -1038,13 +1038,18 @@ function ApxPreview(p: { on: readonly ('rate' | 'unmap')[]; comp: CompSum | unde
   const rows = typeof p.unmap === 'string' ? null : p.unmap;
   const heads = p.comp ? apxHeadsOf(p.on, p.comp, rows?.length ?? 0) : null;
   /** 머리를 못 그림 — 오류면 안내 + [다시 시도](미매핑 표의 오류 줄과 같은 재시도, TP5302-05), 아니면 불러오는 중 */
-  const wait = (failed: boolean) =>
+  const wait = (failed: boolean, retry = true) =>
     failed ? (
       <span role="alert">
-        {failureSentence('준수율을 불러오지 못했습니다')}{' '}
-        <button type="button" className="btn sm ghost" onClick={p.onRetry}>
-          다시 시도
-        </button>
+        {failureSentence('준수율을 불러오지 못했습니다')}
+        {retry ? (
+          <>
+            {' '}
+            <button type="button" className="btn sm ghost" onClick={p.onRetry}>
+              다시 시도
+            </button>
+          </>
+        ) : null}
       </span>
     ) : (
       '불러오는 중…'
@@ -1054,7 +1059,8 @@ function ApxPreview(p: { on: readonly ('rate' | 'unmap')[]; comp: CompSum | unde
       {p.on.includes('rate') ? <div className="ph">{heads?.rate ?? wait(p.compError)}</div> : null}
       {p.on.includes('unmap') ? (
         <>
-          <div className="ph">{rows && heads ? heads.unmap : wait(p.compError)}</div>
+          {/* 표 오류 행이 [다시 시도]를 이미 보이면 머리는 안내만(F-1686 · TP5302-06) */}
+          <div className="ph">{rows && heads ? heads.unmap : wait(p.compError, p.unmap !== 'error')}</div>
           <table>
             <thead>
               <tr>

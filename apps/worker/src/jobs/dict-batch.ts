@@ -18,7 +18,7 @@ import {
 import { abbrAfterEdit, dictAbbrMark, dictNameKept, fileValuesOf, mapHeaders, packThree, pickRow, type DictBatchKindR, type DictRowInput, type DictRowJudgement, type DictRowStateR, type DictRowValuesR, type HeaderMap } from '@neodb/rules';
 import { keyPath } from '../intake/read-model-def.js';
 import { CsvReadError, streamCsvRows, type CsvEncoding } from '../intake/csv-reader.js';
-import { streamXlsxRows, XlsxReadError } from '../intake/xlsx-reader.js';
+import { denseCells, streamXlsxRows, XlsxReadError } from '../intake/xlsx-reader.js';
 import { putJobDone } from '../notify/job-done.js';
 import { loadDictBatchEnvSnapshot, type DictBatchJudgeEnv } from './dict-batch-ctx.js';
 import { releaseFinishedWaits } from './dict-batch-holds.js';
@@ -225,7 +225,8 @@ export async function runDictBatch(deps: DictBatchDeps, batchId: string, o: { si
       await readRows(file, b, limits, o.signal, (r) => {
         if (!map) {
           headerN = r.n;
-          try { map = mapHeaders(r.cells, spec, overrides); } catch { map = mapHeaders(r.cells, spec); }
+          const head = denseCells(r.cells);
+          try { map = mapHeaders(head, spec, overrides); } catch { map = mapHeaders(head, spec); }
           const m: HeaderMap = map;
           // 머리글을 읽은 즉시 저장(T-P3-111) — 검증이 끝나기 전에 열 매핑을 확인하게. 이 읽기의 회차(rev)일 때만, rev는 올리지 않는다(진행률과 같음)
           return db.execute(sql`update intake.dict_batches set header_map = ${JSON.stringify({ ...m, overrides })}::jsonb, updated_at = now() where id = ${batchId} and status = 'reading' and rev = ${Number(b.rev)}`).then(() => {

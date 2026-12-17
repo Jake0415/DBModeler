@@ -9,6 +9,7 @@ import { WORD_HEAD, readXlsx, smallXlsx } from '../fixtures/dict-batch-xlsx';
 import { startImportWorker, stopImportWorker } from '../fixtures/import-worker';
 import { acct, apiLogin, makeSystem, ok, requestDict } from '../fixtures/p3cov-data';
 import { resetScenarioBeforeAll } from '../fixtures/scenario-db';
+import { TEST_ACCOUNTS } from '../../packages/domain/src/test-accounts';
 
 test.use({ trace: 'off', screenshot: 'off', video: 'off', viewport: { width: 1920, height: 1080 } });
 test.describe.configure({ mode: 'serial' });
@@ -208,13 +209,19 @@ test('[BH-excel-import-003] 1단계 ‘편집용 파일 다시 올리기’(기�
   const c = await apiLogin(baseURL!, 'tmod');
   const whole = await exportWords(c, '');
   const narrowed = await exportWords(c, NARROW_Q);
-  const latest = await ok<{ id: string; byName: string; itemsN: number; scopeLabel: string }>(await c.get('/api/v1/dict-baselines/latest?kind=word'), '최근 기준본');
+  const latest = await ok<{ id: string; at: string; byName: string; itemsN: number; scopeLabel: string }>(await c.get('/api/v1/dict-baselines/latest?kind=word'), '최근 기준본');
   await c.dispose();
   expect(narrowed.bl).not.toBe(whole.bl);
-  expect(latest).toMatchObject({ id: narrowed.bl, itemsN: 2, scopeLabel: NARROW_LABEL });
-  expect(latest.byName).toBeTruthy();
-  const esc = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-  await expect(await toStep2()).toHaveText(new RegExp(`^${esc(`기준본 ${narrowed.bl} — `)}\\d{2}/\\d{2} \\d{2}:\\d{2} ${esc(`${latest.byName}이 내려받은 편집용 파일 기준입니다(${NARROW_LABEL} · 2건).${TAIL}`)}$`));
+  // F-1717: 이름은 같은 API 값이 아니라 시험 계정 이름(시드 정의)으로, 시각은 기준본 at을 화면 형식(목업 b.at ‘MM/DD HH:mm’ — 브라우저 시간대)으로 바꿔 비교
+  const tmodName = TEST_ACCOUNTS.find((x) => x.id === 'tmod')!.name;
+  expect(latest).toMatchObject({ id: narrowed.bl, itemsN: 2, scopeLabel: NARROW_LABEL, byName: tmodName });
+  const atTxt = await page.evaluate((iso) => {
+    const d = new Date(iso);
+    const p2 = (n: number) => String(n).padStart(2, '0');
+    return `${p2(d.getMonth() + 1)}/${p2(d.getDate())} ${p2(d.getHours())}:${p2(d.getMinutes())}`;
+  }, latest.at);
+  expect(atTxt).toMatch(/^\d{2}\/\d{2} \d{2}:\d{2}$/);
+  await expect(await toStep2()).toHaveText(`기준본 ${narrowed.bl} — ${atTxt} ${tmodName}이 내려받은 편집용 파일 기준입니다(${NARROW_LABEL} · 2건).${TAIL}`);
   // ③ 다른 사람(tmodin)은 내 기준본을 보지 않는다 — 기록 없음 안내
   await login(page, accountAuth, 'tmodin');
   await expect(await toStep2()).toContainText('편집용 파일을 먼저 내려받으세요');
@@ -264,7 +271,11 @@ test('[BH-excel-import-052] 필터를 걸어 내려받은 기준본으로 올리
   const rows = await getRows(c2, id);
   expect(rows).toHaveLength(2);
   expect(JSON.stringify(rows)).not.toContain(BW.c.name);
-  const plan = await ok<{ items: unknown[] }>(await c2.get(`/api/v1/dict-batches/${id}/plan`), '신청 계획');
+  const plan = await ok<{ items: Array<{ kind: string; op: string; name: string; desc?: string }> }>(await c2.get(`/api/v1/dict-batches/${id}/plan`), '신청 계획');
   expect(JSON.stringify(plan.items)).not.toContain(BW.c.name);
+  // F-1716: 범위 밖 이름이 없다는 것만으로는 빈 계획도 통과한다 — 범위 안 갑의 설명 변경 1건이 계획에 있어야 한다
+  const changes = plan.items.filter((x) => x.op === 'change');
+  expect(changes, JSON.stringify(plan.items)).toHaveLength(1);
+  expect(changes[0]).toMatchObject({ kind: 'word', name: BW.a.name, desc: '범위 안 설명 고침' });
   await c2.dispose();
 });

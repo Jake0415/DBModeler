@@ -302,6 +302,41 @@ describe('기준 시각 비교', () => {
     expect(s.files).toEqual([{ a: 'start', b: 'now' }]);
   });
 
+  it('[BH-dict-history-027] F-1683 — 조회 중에 내려받기를 눌러 남은 ‘비교하는 중’ 안내는 결과가 오면 지워진다', async () => {
+    let release: (r: R) => void = () => {};
+    const s = server('tda', {
+      cmp: (q) => (q.get('a') === 'd30' ? (new Promise<R>((ok) => (release = ok)) as unknown as R) : { status: 200, body: result() }),
+    });
+    renderApp('/dict-history', s.responder);
+    fireEvent.click(await screen.findByRole('button', { name: '기준 시각 비교' }));
+    const d = await dlg();
+    await waitFor(() => expect(d.querySelector('#cmp-sum')).not.toBeNull());
+    fireEvent.change(sel('시점 A (앞)'), { target: { value: 'd30' } });
+    await waitFor(() => expect(s.cmps.some((q) => q.get('a') === 'd30')).toBe(true));
+    fireEvent.click(dlBtn());
+    expect(within(d).getByRole('status').textContent).toBe('비교하는 중입니다 — 결과가 나오면 내려받을 수 있습니다');
+    release({ status: 200, body: result({ a: P.d30, total: 3 }) });
+    await waitFor(() => expect(dlBtn().getAttribute('aria-disabled')).toBeNull());
+    await waitFor(() => expect(within(d).getByRole('status').textContent).toBe(''));
+    expect(s.files).toEqual([]);
+  });
+
+  it('[BH-dict-history-026] F-1681 — 내려받기 400 VALIDATION_FORMAT(field b)은 그 시점 칸 오류로(aria-invalid · 서버 문구), 칸을 고치면 지워진다', async () => {
+    const msg = '내려받지 않았습니다. 시점 값이 올바르지 않습니다 — 목록에서 고르세요';
+    const s = server('tda', { file: () => ({ status: 400, body: { code: 'VALIDATION_FORMAT', message: msg, field: 'b' } }) });
+    renderApp('/dict-history', s.responder);
+    fireEvent.click(await screen.findByRole('button', { name: '기준 시각 비교' }));
+    const d = await dlg();
+    await waitFor(() => expect(d.querySelector('#cmp-sum')).not.toBeNull());
+    fireEvent.click(dlBtn());
+    await waitFor(() => expect(sel('시점 B (뒤)').getAttribute('aria-invalid')).toBe('true'));
+    expect(within(d).getByText(msg).id).toBe(sel('시점 B (뒤)').getAttribute('aria-describedby'));
+    expect(sel('시점 A (앞)').getAttribute('aria-invalid')).toBeNull();
+    expect(within(d).getByRole('status').textContent).toBe('');
+    fireEvent.change(sel('시점 B (뒤)'), { target: { value: 'd30' } });
+    await waitFor(() => expect(sel('시점 B (뒤)').getAttribute('aria-invalid')).toBeNull());
+  });
+
   it('[BH-dict-history-027] 409 order · empty는 그 이유를, 500 SERVER_AUDIT_FAILED는 감사 실패를 알리고 파일은 없다', async () => {
     const urls = vi.fn(() => 'blob:x');
     vi.stubGlobal('URL', Object.assign(URL, { createObjectURL: urls, revokeObjectURL: vi.fn() }));

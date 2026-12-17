@@ -13,6 +13,7 @@ import { startRolePg, type RolePg } from '../../../api/test/integration/pg.js';
 import { loadCommonEdition } from '../../../../packages/db/src/dict-seed.js';
 import { runCommonApply, createCommonWatchJob, createCommonApplyJob, writeCodeValues } from '../../src/jobs/common-apply.js';
 import { runCommonRead } from '../../src/jobs/common-read.js';
+import { createLogger } from '../../src/log.js';
 import { bookRows, seedEdition, writeCommonBook, type BookRows } from '../common-book.js';
 import { tmpDir } from '../xlsx-helpers.js';
 
@@ -374,11 +375,15 @@ describe('공통표준 새 판 worker', () => {
     const t1 = Date.now();
     await submitApproved(id, 14, (x) => x.change === 'add');
     const t2 = Date.now();
-    const res = await apply(id);
+    const logged: Array<Record<string, unknown>> = [];
+    const res = await apply(id, 1, { log: createLogger({ write: (s: string) => { logged.push(JSON.parse(s) as Record<string, unknown>); return true; } }) });
     expect((await batch(id)).apply_error).toBeNull();
     expect(res).toBe('done');
     const b = await batch(id);
-    console.info(`공통표준 3만 행: ${n}행 · 읽기+비교 ${t1 - t0}ms · 반영 ${b.apply_done}건 ${Date.now() - t2}ms`);
+    // F-1249 — 반영 구간별 시간(잠금 · 재검사 · 종류별 쓰기 · 판 · 결재 · 커밋)
+    const phases = logged.find((x) => x.msg === '공통표준 새 판 반영')?.phases as Record<string, number> | undefined;
+    expect(Object.keys(phases ?? {})).toEqual(expect.arrayContaining(['lock', 'recheck', 'write.word', 'write.term', 'edition', 'approval', 'commit']));
+    console.info(`공통표준 3만 행: ${n}행 · 읽기+비교 ${t1 - t0}ms · 반영 ${b.apply_done}건 ${Date.now() - t2}ms · 구간 ${JSON.stringify(phases)}`);
     expect(Number(b.rows_total)).toBeGreaterThanOrEqual(30_000);
     expect(t1 - t0).toBeLessThan(120_000);
     expect(Date.now() - t2).toBeLessThan(300_000);

@@ -3,7 +3,7 @@
 // 원본에 없는 칸은 싣지 않는다(null이 아니라 생략 — 비교하지 않음, 05 §4-10). 코드값의 상위 값 · 유효기간도 원본에 열이 없어 생략한다.
 import { COMMON_HEADER_SPECS, COMMON_LIMITS, COMMON_SHEETS, IMPORT_ISSUE_CODES, type CommonCodeValueIn, type CommonFileItem, type CommonSheet, type CommonValue, type HeaderSpec } from '@neodb/domain';
 import { mapHeaders, parseCodeLines, pickRow, type HeaderMap } from '@neodb/rules';
-import { countXlsxRows, streamXlsxRows, type ReadLimits } from './xlsx-reader.js';
+import { countXlsxRows, denseCells, streamXlsxRows, type ReadLimits } from './xlsx-reader.js';
 
 const SHEET_NAME: Readonly<Record<CommonSheet, string>> = { word: '단어', domain: '도메인', term: '용어' };
 /** 머리글을 찾는 범위 — 표 위에 제목 줄이 있을 수 있다 */
@@ -100,7 +100,7 @@ export async function readCommonFile(file: string, o: { limits: ReadLimits; sign
       if (!map) {
         if (tried >= HEAD_ROWS) return tick;
         tried += 1;
-        const m = mapHeaders(r.cells, spec);
+        const m = mapHeaders(denseCells(r.cells), spec);
         if (!m.missing.length) map = m;
         else if (!best || m.missing.length < best.missing.length) best = m;
         return tick;

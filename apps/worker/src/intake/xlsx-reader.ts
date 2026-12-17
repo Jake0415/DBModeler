@@ -297,8 +297,14 @@ export async function readModelDefXlsx(file: string, o: ReadOptions): Promise<Re
 
 /* ---------- 사전 엑셀 일괄 — 한 시트를 행마다 흘려 읽기(T-P3-102) ---------- */
 
-/** 읽은 행 — cells = 0부터 열 번호(값 없는 칸 null, 마지막 값 칸까지), num = 숫자 셀로 저장된 열(앞자리 0 제거 판정 X-ZERO) */
+/**
+ * 읽은 행 — cells = 0부터 열 번호의 희소 배열(값 있는 칸만 들고, 빈 칸은 구멍 — 읽으면 undefined. F-996: 먼 열(XFD) 하나만 있는 행이 앞 빈 칸 16,383개를 채우지 않게),
+ * num = 숫자 셀로 저장된 열(앞자리 0 제거 판정 X-ZERO). 순서대로 훑을 때(머리글 짝짓기 · 미리보기)는 denseCells로 펼친다.
+ */
 export interface XlsxRow { n: number; cells: Array<string | null>; num?: ReadonlySet<number> }
+
+/** 희소 행 → 0부터 마지막 값 칸까지 빈 칸 null(머리글 짝짓기 · 미리보기처럼 열을 차례로 훑는 쪽 — 행 하나만 펼친다) */
+export const denseCells = (cells: ReadonlyArray<string | null | undefined>): Array<string | null> => Array.from(cells, (c) => c ?? null);
 export interface StreamXlsxOptions extends ReadOptions {
   /** 읽을 시트(워크북 순서 이름 → 번호). 기본 첫 시트. 범위 밖이면 아무 행도 읽지 않는다(sheet null) */
   sheet?: (names: string[]) => number;
@@ -388,7 +394,7 @@ export async function streamXlsxRows(file: string, o: StreamXlsxOptions, onRow: 
               cells += 1;
               if (cells > o.limits.cells) throw fail('FILE_TOO_MANY_CELLS', `셀 ${cells} — 상한 ${o.limits.cells}`);
               row.filled += 1;
-              while (row.cells.length < c.i) row.cells.push(null);
+              // F-996: 앞 빈 칸을 null로 채우지 않는다(희소 배열 — 구멍)
               row.cells[c.i] = val;
               if (c.t === 'n') (row.num ??= new Set()).add(c.i);
             }

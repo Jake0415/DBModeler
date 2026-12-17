@@ -12,10 +12,19 @@ import { LIVE_NO } from './rules';
 /**
  * 이번 방문(이 화면이 붙은 뒤)에 난 조회 실패만 — 캐시에 남은 이전 방문의 실패(성공한 자료와 함께 남은 403 · 503 포함)는 없는 것으로 본다.
  * 이전 실패로 접근 거부 · 오류 화면을 먼저 고정하지 않고, 다시 받은 결과로 판단한다(C3 §1 · F-1667 · TP5216-02 · 04).
+ * 새 실패는 방문 시작 때의 오류 갱신 횟수(errorUpdateCount)보다 늘었을 때만 — 시각 비교는 같은 밀리초의 이전 실패를 섞는다(F-1684 · TP5216-06).
+ * 기준은 쿼리(key)마다 — 방문 중 쿼리가 바뀌면(스냅샷 전환) 바뀐 쿼리의 지금 횟수로 다시 잡는다(TP6403-03).
  */
-export function useVisitError<E>(q: { error: E | null; errorUpdatedAt: number }): E | null {
-  const [since] = useState(() => Date.now());
-  return q.error && q.errorUpdatedAt >= since ? q.error : null;
+export function useVisitError<E>(q: { error: E | null; errorUpdateCount: number }, key: unknown = null): E | null {
+  const id = JSON.stringify(key);
+  const [base, setBase] = useState(() => ({ id, since: q.errorUpdateCount }));
+  let since = base.since;
+  if (base.id !== id) {
+    // 렌더 중 기준 다시 잡기(React 권장 — 이전 값에서 파생) — 이번 렌더부터 새 기준으로 본다
+    since = q.errorUpdateCount;
+    setBase({ id, since });
+  }
+  return q.error && q.errorUpdateCount > since ? q.error : null;
 }
 
 export class DbcatError extends Error {

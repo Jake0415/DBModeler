@@ -3,7 +3,8 @@
 import { act, cleanup, fireEvent, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { TYPE_CONFLICT_MSG } from '@neodb/domain';
-import { ME_QUERY_KEY, applyIdentity } from '../src/session/sessionIdentity';
+import { ME_QUERY_KEY, applyIdentity, bumpEpoch, identityEpochNow } from '../src/session/sessionIdentity';
+import { pinsFor } from '../src/pages/datatypes/send';
 import { TYPES, dt, fakeTypes, logRow, reqRow } from './datatypesServer';
 import { meOf } from './fixtures';
 import { renderApp } from './render';
@@ -299,6 +300,32 @@ describe('타입 등록 · 수정', () => {
     expect([$<HTMLInputElement>('#t-n')!.value, $<HTMLButtonElement>('#t-go')!.disabled]).toEqual(['', false]);
     expect(s.of('POST', '/api/v1/types')).toHaveLength(1);
   });
+  it('F-1185 — 보내는 중에 다른 화면에 갔다 와도 같은 보내기를 잇는다(다시 보낼 수 없음) · 성공하면 비운다', async () => {
+    const s = fakeTypes('tda');
+    const { go } = renderApp('/datatypes?add=1', s.responder);
+    await waitFor(() => expect($('#mo-type')).toBeTruthy());
+    fillAdd();
+    click('#t-go');
+    await waitFor(() => expect(text('#t-go')).toBe('확인하고 저장'));
+    let answer!: (x: { status: number; body: unknown }) => void;
+    s.queue['POST /api/v1/types'] = [new Promise((r) => (answer = r))];
+    click('#t-go');
+    await waitFor(() => expect(s.of('POST', '/api/v1/types')).toHaveLength(1));
+    await go('/');
+    await waitFor(() => expect($('#rows')).toBeNull());
+    await go('/datatypes');
+    await ready();
+    click('#b-add');
+    expect([$<HTMLInputElement>('#t-n')!.value, $<HTMLButtonElement>('#t-go')!.disabled, $<HTMLInputElement>('#t-n')!.closest('fieldset')!.disabled]).toEqual(['새 타입', true, true]);
+    click('#t-go');
+    expect(s.of('POST', '/api/v1/types')).toHaveLength(1);
+    const z = dt({ ab: 'ZZ', name: '새 타입' });
+    s.st.types.push(z);
+    await act(async () => answer({ status: 201, body: { type: z, ver: 5, noMap: [], remapped: [], request: null } }));
+    await waitFor(() => expect($('#mo-type')).toBeNull());
+    click('#b-add');
+    expect([$<HTMLInputElement>('#t-n')!.value, $<HTMLButtonElement>('#t-go')!.disabled]).toEqual(['', false]);
+  });
   it('보내는 중에 닫았다 연 창에도 실패가 반영된다 — rev 충돌이면 새 rev로 다시 낸다', async () => {
     const s = fakeTypes('tda');
     renderApp('/datatypes?sel=JS', s.responder);
@@ -355,6 +382,92 @@ describe('타입 등록 · 수정', () => {
     await ready();
     expect(toasts()).not.toContain('등록');
     expect($<HTMLInputElement>('#t-n')?.value ?? '').toBe('');
+  });
+  it('TP6403-01 — 같은 브라우저에서 로그아웃 뒤 다른 계정으로 들어오면 앞 계정의 보내는 중 상태 · 늦은 응답이 남지 않는다', async () => {
+    const s = fakeTypes('tda');
+    const { go } = renderApp('/datatypes?add=1', s.responder);
+    await waitFor(() => expect($('#mo-type')).toBeTruthy());
+    fillAdd();
+    click('#t-go');
+    await waitFor(() => expect(text('#t-go')).toBe('확인하고 저장'));
+    let answer!: (x: { status: number; body: unknown }) => void;
+    s.queue['POST /api/v1/types'] = [new Promise((r) => (answer = r))];
+    click('#t-go');
+    await waitFor(() => expect(s.of('POST', '/api/v1/types')).toHaveLength(1));
+    await go('/');
+    await waitFor(() => expect($('#mo-type')).toBeNull());
+    // 로그아웃 = 로그인 화면으로(캐시를 비운다) — 그 뒤 다른 계정(tda2, 같은 역할)으로 들어온다
+    await go('/login');
+    s.cat.me = meOf('tda2');
+    await go('/datatypes');
+    await ready();
+    click('#b-add');
+    expect([$<HTMLInputElement>('#t-n')!.value, $<HTMLButtonElement>('#t-go')!.disabled, $<HTMLInputElement>('#t-n')!.closest('fieldset')!.disabled]).toEqual(['', false, false]);
+    const z = dt({ ab: 'ZZ', name: '새 타입' });
+    await act(async () => answer({ status: 201, body: { type: z, ver: 5, noMap: [], remapped: [], request: null } }));
+    expect(toasts()).not.toContain('등록');
+    expect([$('#mo-type'), $<HTMLInputElement>('#t-n')!.value]).toEqual([expect.anything(), '']);
+  });
+  /** 실제 로그아웃(사용자 메뉴 → POST /auth/logout 성공 → 로그아웃 안내)까지 — 앞 계정(tda)이 타입 등록을 보내는 중인 채로 */
+  const logoutWhileSending = async () => {
+    const s = fakeTypes('tda');
+    const auth = { logout: 0, login: 0 };
+    const responder = (url: string, init: RequestInit) => {
+      const method = init.method ?? 'GET';
+      if (url.endsWith('/api/v1/auth/logout') && method === 'POST') {
+        auth.logout += 1;
+        return { status: 200, body: { ok: true } };
+      }
+      if (url.endsWith('/api/v1/auth/login') && method === 'POST') {
+        auth.login += 1;
+        return { status: 200, body: { ok: true, pwChangeRequired: false } };
+      }
+      return s.responder(url, init);
+    };
+    const v = renderApp('/datatypes?add=1', responder);
+    await waitFor(() => expect($('#mo-type')).toBeTruthy());
+    fillAdd();
+    click('#t-go');
+    await waitFor(() => expect(text('#t-go')).toBe('확인하고 저장'));
+    let answer!: (x: { status: number; body: unknown }) => void;
+    s.queue['POST /api/v1/types'] = [new Promise((r) => (answer = r))];
+    click('#t-go');
+    await waitFor(() => expect(s.of('POST', '/api/v1/types')).toHaveLength(1));
+    await v.go('/');
+    await waitFor(() => expect($('#mo-type')).toBeNull());
+    fireEvent.click(await screen.findByRole('button', { name: /^사용자 메뉴/ }));
+    fireEvent.click(within(screen.getByRole('menu', { name: '사용자 메뉴' })).getByRole('menuitem', { name: '로그아웃' }));
+    await waitFor(() => expect(loc()).toBe('/error?code=logout'));
+    expect([auth.logout, v.queryClient.getQueryData(ME_QUERY_KEY)]).toEqual([1, undefined]);
+    return { s, v, auth, answer: (x: { status: number; body: unknown }) => answer(x) };
+  };
+  /** 다음 계정(tda2) 화면에 앞 계정의 보내는 중 상태가 없고, 앞 계정의 늦은 응답이 반영 · 알림되지 않는다 */
+  const nothingCarried = async (answer: (x: { status: number; body: unknown }) => void) => {
+    await ready();
+    click('#b-add');
+    expect([$<HTMLInputElement>('#t-n')!.value, $<HTMLButtonElement>('#t-go')!.disabled, $<HTMLInputElement>('#t-n')!.closest('fieldset')!.disabled]).toEqual(['', false, false]);
+    await act(async () => answer({ status: 201, body: { type: dt({ ab: 'ZZ', name: '새 타입' }), ver: 5, noMap: [], remapped: [], request: null } }));
+    expect(toasts()).not.toContain('등록');
+    expect([$('#mo-type'), $<HTMLInputElement>('#t-n')!.value, rows()]).toEqual([expect.anything(), '', expect.not.arrayContaining(['ZZ'])]);
+  };
+  it('TP6403-RR1-01 — 실제 로그아웃 뒤 로그인 화면을 거치지 않고(다른 탭에서 다른 계정 로그인) 보호 화면으로 돌아와도 앞 계정 상태 · 늦은 응답이 남지 않는다', async () => {
+    const { s, v, auth, answer } = await logoutWhileSending();
+    s.cat.me = meOf('tda2');
+    await v.go('/datatypes');
+    await nothingCarried(answer);
+    expect(auth.login).toBe(0);
+  });
+  it('TP6403-RR1-01 — 같은 QueryClient에서 실제 로그아웃 → 로그인 요청(성공)을 거쳐 다른 계정으로 들어와도 앞 계정 상태 · 늦은 응답이 남지 않는다', async () => {
+    const { s, v, auth, answer } = await logoutWhileSending();
+    await v.go('/login?from=%2Fdatatypes');
+    await waitFor(() => expect($('#lg-id')).toBeTruthy());
+    s.cat.me = meOf('tda2');
+    set('lg-id', 'tda2');
+    set('lg-pw', 'pw-1234');
+    fireEvent.submit($('#lg-form')!);
+    await waitFor(() => expect(auth.login).toBe(1));
+    await waitFor(() => expect(loc()).toBe('/datatypes'));
+    await nothingCarried(answer);
   });
 });
 
@@ -566,6 +679,116 @@ describe('시스템별 매핑', () => {
     await waitFor(() => expect(toasts()).toContain('통합ERP 매핑 1건을 저장했습니다'));
     const [a, b] = s.of('PUT', '/api/v1/systems/ERP/type-map');
     expect(b!.body).toEqual(a!.body);
+  });
+  it('[TP6403-RR2-01] 첫 저장 직전 행위자가 화면의 계정과 달라지면 PUT을 보내지 않는다', async () => {
+    const s = fakeTypes('tda');
+    const { queryClient } = renderApp('/datatypes#map', s.responder, undefined, undefined, { appApi: true });
+    await waitFor(() => expect($<HTMLInputElement>('#tm-D-0-t')?.value).toBe('DATE'));
+    set('tm-D-0-t', 'DATE2');
+    act(() => {
+      queryClient.setQueryData(ME_QUERY_KEY, meOf('tda2'));
+      click('#tm-save');
+    });
+    expect(s.of('PUT', '/api/v1/systems/ERP/type-map')).toHaveLength(0);
+  });
+  it.each(['계정', '행위자만', '세션만'])('[TP6403-RR2-01] 매핑 재시도 GET 대기 중 %s 변경 시 PUT 없이 고정 본문을 버린다', async (change) => {
+    const s = fakeTypes('tda');
+    const { queryClient } = renderApp('/datatypes#map', s.responder, undefined, undefined, { appApi: true });
+    await waitFor(() => expect($<HTMLInputElement>('#tm-D-0-t')?.value).toBe('DATE'));
+    const pins = pinsFor(queryClient, identityEpochNow());
+    const path = '/api/v1/systems/ERP/type-map';
+    set('tm-D-0-t', 'DATE2');
+    s.queue[`PUT ${path}`] = ['network'];
+    click('#tm-save');
+    await waitFor(() => expect(toasts()).toContain('결과를 확인하지 못했습니다'));
+    expect(s.of('PUT', path)[0]!.headers.get('X-NeoDB-Actor')).toBe('tda');
+    let answer!: (x: { status: number; body: unknown }) => void;
+    s.queue[`GET ${path}`] = [new Promise((r) => (answer = r))];
+    click('#tm-save');
+    await waitFor(() => expect(s.queue[`GET ${path}`]).toHaveLength(0));
+    expect(pins.get('map/ERP').busy).toBe(true);
+    act(() => {
+      if (change === '세션만') bumpEpoch();
+      else {
+        s.cat.me = meOf('tda2');
+        if (change === '계정') applyIdentity(queryClient, s.cat.me);
+        queryClient.setQueryData(ME_QUERY_KEY, s.cat.me);
+      }
+    });
+    await act(async () => answer({ status: 200, body: s.cat.maps.ERP }));
+    await waitFor(() => expect(pins.get('map/ERP').busy).toBe(false));
+    expect(s.of('PUT', path).slice(1)).toHaveLength(0);
+    expect(pins.get('map/ERP').sent).toBeNull();
+  });
+  it('[TP6403-RR2-03] 응답의 규칙 속성 순서가 달라도 이미 반영된 매핑은 다시 보내지 않는다', async () => {
+    const s = await open();
+    const path = '/api/v1/systems/ERP/type-map';
+    set('tm-V-1-t', 'NCLOB');
+    s.queue[`PUT ${path}`] = ['network'];
+    click('#tm-save');
+    await waitFor(() => expect(toasts()).toContain('결과를 확인하지 못했습니다'));
+    const m = s.cat.maps.ERP!;
+    s.cat.maps.ERP = { ...m, rev: m.rev + 1, rules: { ...m.rules, V: [{ t: 'VARCHAR2(n)', hi: 4000, lo: 1 }, { t: 'NCLOB', hi: null, lo: 4001 }] } };
+    click('#tm-save');
+    await waitFor(() => expect($<HTMLInputElement>('#tm-V-1-t')!.disabled).toBe(false));
+    expect(s.of('PUT', path)).toHaveLength(1);
+    expect(toasts()).toContain('통합ERP 매핑 1건을 저장했습니다');
+  });
+  it('TP6403-02 — 결과를 모르는 저장 뒤 다른 화면에 갔다 와도 고정한 본문으로 다시 보낼 수 있다(F-1185)', async () => {
+    const s = fakeTypes('tda');
+    const { go } = renderApp('/datatypes#map', s.responder);
+    await waitFor(() => expect($<HTMLInputElement>('#tm-D-0-t')?.value).toBeTruthy());
+    const rev0 = s.cat.maps.ERP!.rev;
+    set('tm-D-0-t', 'DATE2');
+    s.queue['PUT /api/v1/systems/ERP/type-map'] = [{ status: 503, body: { code: 'SERVER_INTERNAL', message: 'x' } }];
+    click('#tm-save');
+    await waitFor(() => expect(toasts()).toContain('결과를 확인하지 못했습니다'));
+    await go('/');
+    const leave = screen.queryByText('버리고 이동');
+    if (leave) fireEvent.click(leave);
+    await waitFor(() => expect($('#tm-rows')).toBeNull());
+    await go('/datatypes#map');
+    await waitFor(() => expect($<HTMLInputElement>('#tm-D-0-t')?.value).toBe('DATE2'));
+    expect([$<HTMLInputElement>('#tm-D-0-t')!.disabled, $<HTMLButtonElement>('#tm-save')!.disabled, text('#tm-save')]).toEqual([true, false, '저장 (1)']);
+    click('#tm-save');
+    await waitFor(() => expect(toasts()).toContain('통합ERP 매핑 1건을 저장했습니다'));
+    const [a, b] = s.of('PUT', '/api/v1/systems/ERP/type-map');
+    // 매핑 PUT 계약(typesUpdateSystemMap)에는 멱등 키가 없다 — 같은 본문 · 같은 If-Match(읽은 rev)로 다시 보내 두 번 반영되지 않는다
+    expect([b!.body, b!.headers.get('if-match')]).toEqual([a!.body, String(rev0)]);
+    expect(a!.headers.get('if-match')).toBe(String(rev0));
+  });
+  it('TP6403-RR1-02 — 첫 저장이 서버에 반영된 뒤 응답만 유실되면, 화면을 떠났다 와도 결과를 확인할 수 있고 두 번 반영하지 않는다', async () => {
+    const s = fakeTypes('tda');
+    const { go } = renderApp('/datatypes#map', s.responder);
+    await waitFor(() => expect($<HTMLInputElement>('#tm-D-0-t')?.value).toBeTruthy());
+    const m0 = s.cat.maps.ERP!;
+    set('tm-D-0-t', 'DATE2');
+    // 서버는 받은 요청을 반영하고(rev + 1) 응답만 잃는다
+    const lost = {
+      then: (_ok: unknown, fail: (e: unknown) => void) => {
+        s.cat.maps.ERP = { ...m0, rev: m0.rev + 1, rules: { ...m0.rules, D: [{ lo: null, hi: null, t: 'DATE2' }] } };
+        fail(new TypeError('Failed to fetch'));
+      },
+    };
+    s.queue['PUT /api/v1/systems/ERP/type-map'] = [lost as unknown as Promise<{ status: number }>];
+    click('#tm-save');
+    await waitFor(() => expect(toasts()).toContain('결과를 확인하지 못했습니다'));
+    expect(s.cat.maps.ERP!.rev).toBe(m0.rev + 1);
+    await go('/');
+    const leave = screen.queryByText('버리고 이동');
+    if (leave) fireEvent.click(leave);
+    await waitFor(() => expect($('#tm-rows')).toBeNull());
+    await go('/datatypes#map');
+    await waitFor(() => expect($<HTMLInputElement>('#tm-D-0-t')?.value).toBe('DATE2'));
+    // 서버 값 = 고정한 본문 → 바꾼 칸은 0개여도 결과 확인(다시 누르기)은 막히지 않는다
+    expect([$<HTMLInputElement>('#tm-D-0-t')!.disabled, $<HTMLButtonElement>('#tm-save')!.disabled]).toEqual([true, false]);
+    click('#tm-save');
+    await waitFor(() => expect(toasts()).toContain('통합ERP 매핑 1건을 저장했습니다'));
+    expect(toasts()).not.toContain('앞 요청이 이미 반영됐을 수 있습니다');
+    // 두 번 반영하지 않는다 — 첫 요청 한 번뿐 · rev는 첫 반영 그대로
+    expect([s.of('PUT', '/api/v1/systems/ERP/type-map').length, s.cat.maps.ERP!.rev]).toEqual([1, m0.rev + 1]);
+    await waitFor(() => expect($<HTMLInputElement>('#tm-D-0-t')!.disabled).toBe(false));
+    expect([text('#tm-save'), $<HTMLButtonElement>('#tm-save')!.disabled]).toEqual(['저장', true]);
   });
 });
 

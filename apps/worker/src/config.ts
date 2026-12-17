@@ -48,10 +48,36 @@ const fail = (problems: string[], hint: string) => {
   if (problems.length) throw new ConfigError(`worker 설정 오류: ${problems.join(' · ')} (${hint})`);
 };
 
+/**
+ * F-1019 — worker 프로세스 하나가 동시에 열 수 있는 DB 연결(풀 최대치 합). 풀 크기는 이 값을 jobs/index.ts · boss.ts가 그대로 쓴다.
+ * - boss: pg-boss 런타임 풀(boss.ts max)
+ * - listen: 깨우기 LISTEN 연결 5개(outbox · 테이블 정의서 · 판정 · 검수 기준 영향 · 메일)
+ * - fixed: 동시성과 상관없는 풀 — 작업 공용 2 · 엑셀 정의서 읽기 2 · 판정 4 · 알림 2 · 메일 2
+ * - perConcurrency: 동시성 1당 — 테이블 정의서 1 · 사전 일괄 검증 1 + 진행률 1 · 검수 기준 영향 2
+ */
+export const WORKER_POOLS = Object.freeze({
+  boss: 10, listen: 5, jobs: 2, intake: 2, judge: 4, notify: 2, mail: 2, fixed: 12, perConcurrency: 5,
+});
+export const workerDbConnections = (concurrency: number): number =>
+  WORKER_POOLS.boss + WORKER_POOLS.listen + WORKER_POOLS.fixed + WORKER_POOLS.perConcurrency * concurrency;
+/**
+ * 기본 연결 예산 — 설계 서버(docs/arch/03 §DB) max_connections 100에서 api 2×20 · collab 10을 빼고 남은 50.
+ * 넘으면 경고가 아니라 시작 실패로 막는다: 몰릴 때 ‘too many clients’로 작업이 중간에 실패해 재시도 횟수를 쓰고 api까지 연결을 못 얻는 것보다,
+ * 시작 때 이유를 보이고 멈추는 편이 고치기 쉽다. max_connections를 늘린 서버는 WORKER_DB_CONN_BUDGET로 예산을 올린다.
+ */
+export const WORKER_CONN_BUDGET_DEFAULT = 50;
+
 export function loadWorkerConfig(env: Env): WorkerConfig {
   const problems: string[] = [];
   const url = pgUrl(env, 'DATABASE_URL', problems);
   const concurrency = int(env, 'WORKER_CONCURRENCY', WORKER_DEFAULTS.concurrency, 1, 16, problems);
+  // 예산 하한 = 동시성 1의 연결 수(32)
+  const budget = int(env, 'WORKER_DB_CONN_BUDGET', WORKER_CONN_BUDGET_DEFAULT, workerDbConnections(1), 1000, problems);
+  const need = workerDbConnections(concurrency);
+  if (need > budget) {
+    const maxC = Math.floor((budget - workerDbConnections(0)) / WORKER_POOLS.perConcurrency);
+    problems.push(`WORKER_CONCURRENCY=${concurrency} — DB 연결 최대 ${need}개가 worker 예산 ${budget}개를 넘습니다(이 예산에서 동시성 최대 ${maxC}, 예산은 WORKER_DB_CONN_BUDGET)`);
+  }
   const healthPort = int(env, 'WORKER_HEALTH_PORT', WORKER_DEFAULTS.healthPort, 0, 65535, problems);
   const shutdownTimeoutSec = int(env, 'WORKER_SHUTDOWN_TIMEOUT_SEC', WORKER_DEFAULTS.shutdownTimeoutSec, 1, 300, problems);
   fail(problems, '.env.example · docs/arch/02-dev-setup.md 참고');

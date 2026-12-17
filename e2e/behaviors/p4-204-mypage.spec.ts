@@ -200,11 +200,14 @@ test('[BH-mypage-040] 앱 알림을 끈 종류(내 신청 결과)는 새 알림�
   await p.locator('#sb-save').click();
   await expect(p.locator('#nt-state')).toHaveText('모든 앱 알림 받음');
   const on = await requestAndReject('알림 켬 동안의 요청');
-  // 거절 알림 한 건 = 제목 접두 · href /mypage · 본문이 그 거절 사유로 끝남
-  const rejectedOf = (list: Array<{ title: string; body: string; href: string }>, why: string) =>
-    list.filter((x) => x.title.startsWith('역할 변경 요청 거절 — ') && x.href === '/mypage' && x.body.endsWith(` · ${why}`));
-  await expect.poll(async () => rejectedOf(await noticesOf(me), on).length, { timeout: 30_000 }).toBe(1);
-  expect(rejectedOf(await noticesOf(me), off), '끈 동안 거절된 요청의 알림은 없다').toEqual([]);
+  // 거절 알림은 고유한 거절 사유(본문 끝)로 찾는다 — 켬 동안 1건 · 끔 동안 0건(F-1718)
+  const byWhy = (list: Array<{ title: string; body: string; href: string }>, why: string) => list.filter((x) => x.body.endsWith(` · ${why}`));
+  await expect.poll(async () => byWhy(await noticesOf(me), on).length, { timeout: 30_000 }).toBe(1);
+  const [hit] = byWhy(await noticesOf(me), on);
+  // 켬 알림 전체 제목(역할 DA 요청 — 목업 settings.html 772줄 ‘역할 변경 요청 거절 — {역할}’) · 링크를 따로 단언
+  expect(hit!.title, '거절 알림 제목').toBe('역할 변경 요청 거절 — DA 추가');
+  expect(hit!.href, '거절 알림 링크').toBe('/mypage');
+  expect(byWhy(await noticesOf(me), off), '끈 동안 거절된 요청의 알림은 없다').toEqual([]);
   // 끈 동안의 요청 사유 · 거절 사유가 어떤 알림에도 없다(다른 모양으로 와도 잡는다)
   expect((await noticesOf(me)).filter((x) => x.body.includes(off)), '끈 동안 거절 사유가 담긴 알림 없음').toEqual([]);
 });

@@ -7,7 +7,7 @@ import { startOutboxWake, type OutboxWake } from '../intake/wake.js';
 import { createTableDefJob, TABLE_DEF_JOB } from '../outputs/table-def.js';
 import { startExportWake, type ChannelWake } from '../outputs/table-def-wake.js';
 import { createLogger } from '../log.js';
-import { loadJudgeConfig, loadWorkerConfig, WORKER_DEFAULTS } from '../config.js';
+import { loadJudgeConfig, loadWorkerConfig, WORKER_DEFAULTS, WORKER_POOLS } from '../config.js';
 import { createJudgeBuildJob, JUDGE_BUILD, judgeBuildKey } from '../judge/build.js';
 import { createJudgeScanJob } from '../judge/scan.js';
 import { createJudgeOutboxHandler, startJudgeWake, type JudgeWake } from '../judge/wake.js';
@@ -40,12 +40,12 @@ const dbUrl = (): string => {
 /** 작업이 쓰는 앱 계정 풀 — 처음 쓸 때 DATABASE_URL(neodb_app)로 만든다. 놀면 프로세스 종료를 막지 않는다 */
 let pool: pg.Pool | undefined;
 const appPool = (): pg.Pool => {
-  pool ??= new pg.Pool({ connectionString: dbUrl(), max: 2, allowExitOnIdle: true, application_name: 'neodb-worker-jobs' });
+  pool ??= new pg.Pool({ connectionString: dbUrl(), max: WORKER_POOLS.jobs, allowExitOnIdle: true, application_name: 'neodb-worker-jobs' });
   return pool;
 };
 /** 엑셀 정의서 읽기가 쓰는 drizzle(앱 계정) */
 let intakeDb: Db | undefined;
-const appDb = (): Db => (intakeDb ??= createDb(dbUrl(), 2).db);
+const appDb = (): Db => (intakeDb ??= createDb(dbUrl(), WORKER_POOLS.intake).db);
 
 /** 시작된 pg-boss — 런타임이 bind로 넘긴다(outbox 처리기가 읽기 작업을 넣는다) */
 let sender: JobSender | undefined;
@@ -73,7 +73,7 @@ const tableDef = createTableDefJob(() => ({ db: tableDefDb(), filesDir: filesDir
 
 /** 판정 투영(T-P2-502) 전용 drizzle(앱 계정) — 훑기 · 짓기가 함께 쓴다(읽기 트랜잭션 + 쓰기 트랜잭션 = 동시 2개) */
 let judgeDbInst: Db | undefined;
-const judgeDb = (): Db => (judgeDbInst ??= createDb(dbUrl(), 4).db);
+const judgeDb = (): Db => (judgeDbInst ??= createDb(dbUrl(), WORKER_POOLS.judge).db);
 const judgeLog = createLogger();
 const judgeBuild = createJudgeBuildJob(() => ({ db: judgeDb(), log: judgeLog }));
 const judgeScan = createJudgeScanJob(() => ({ db: judgeDb(), log: judgeLog, sendBuild: (d) => getSender().send(JUDGE_BUILD, d, { singletonKey: judgeBuildKey(d) }) }));
@@ -102,7 +102,7 @@ const ruleImpact = createRuleImpactJob(() => ({ db: (ruleImpactDb ??= createDb(d
 
 /** 알림(T-P3-702) 전용 drizzle(앱 계정) — outbox 처리기 · 보관 정리 */
 let notifyDbInst: ReturnType<typeof createDb> | undefined;
-const notifyDb = (): Db => (notifyDbInst ??= createDb(dbUrl(), 2)).db;
+const notifyDb = (): Db => (notifyDbInst ??= createDb(dbUrl(), WORKER_POOLS.notify)).db;
 /** 알림 · 메일 줄 · 비상 로그인 공지 처리기 풀 닫기(종료 정리 · 시험 — 다음에 쓰면 다시 만든다) */
 export async function closeNotifyDb(): Promise<void> {
   const x = notifyDbInst;
@@ -113,7 +113,7 @@ const notify = createNotifyHandlers({ getDb: notifyDb });
 /** 메일(T-P4-303) — outbox 처리기가 notify.mails 줄을 넣고(결재선 · 관리 변경 확인 요청), notify.mail_send가 SMTP로 보낸다. 만료 정기 작업 4개도 같은 풀 */
 const mailLog = createLogger();
 let mailDbInst: Db | undefined;
-const mailDb = (): Db => (mailDbInst ??= createDb(dbUrl(), 2).db);
+const mailDb = (): Db => (mailDbInst ??= createDb(dbUrl(), WORKER_POOLS.mail).db);
 const mail = createMailHandlers({ getDb: notifyDb });
 const mailSend = createMailSendJob({ getDb: mailDb, log: mailLog });
 const expiryJobs = createExpiryJobs({ getDb: mailDb, log: mailLog });
@@ -180,17 +180,24 @@ export const productionRegistry = () => createRegistry(productionJobs, {
     // T-P4-303 — 메일 줄을 넣은 트랜잭션(worker outbox 처리기 · api 테스트 발송)의 pg_notify를 받아 바로 보낸다(1분 cron은 안전망)
     mailWake ??= startExportWake({ url: dbUrl(), channel: MAIL_WAKE_CHANNEL, label: '메일', appName: 'neodb-worker-mail-wake', onWake: () => s.send(EXPIRY_JOBS.mailSend, {}, {}), log: mailLog });
   },
+  // F-423 — 종료 시작: 깨우기만 닫는다(새 작업을 넣지 않게). 보내기는 실행 중 작업(outbox 전달 → intake.read 보내기)이 끝날 때까지 남긴다
+  quiesce: () => stopWakes(),
+  // F-423 — 실행 중 작업이 끝난 뒤(boss.stop graceful 뒤): 보내기 해제
   unbind: async () => {
-    await wake?.stop();
-    wake = undefined;
-    await exportWake?.stop();
-    exportWake = undefined;
-    await judgeWake?.stop();
-    judgeWake = undefined;
-    await impactWake?.stop();
-    impactWake = undefined;
-    await mailWake?.stop();
-    mailWake = undefined;
+    await stopWakes();
     sender = undefined;
   },
 });
+
+async function stopWakes(): Promise<void> {
+  await wake?.stop();
+  wake = undefined;
+  await exportWake?.stop();
+  exportWake = undefined;
+  await judgeWake?.stop();
+  judgeWake = undefined;
+  await impactWake?.stop();
+  impactWake = undefined;
+  await mailWake?.stop();
+  mailWake = undefined;
+}

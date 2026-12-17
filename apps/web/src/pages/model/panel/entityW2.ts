@@ -166,9 +166,10 @@ export const stratGoWhy = (blocked: string | null, cur: SubtypeStrategy, pick: S
  * 고른 전략으로 저장하면 서버가 거부할 이유(TP5405-02) — 화면 정의(지운 하위는 빠진 것 — collab supersOf와 같은 입력)에 전략만 바꿔
  * rules subtypeSaveBlock을 그대로 부른다(검증식을 화면에 따로 두지 않는다). 문제 없으면 null
  */
-export function stratSaveWhy(sup: EntitySnap, entities: readonly EntitySnap[], pick: SubtypeStrategy): string | null {
+export function stratSaveWhy(sup: EntitySnap, entities: readonly EntitySnap[], pick: SubtypeStrategy, kids?: readonly string[]): string | null {
   if (!sup.sub) return null;
-  const { phys: _was, ...rest } = sup.sub;
+  // kids: collab supersOf와 같은 하위 목록(문서에 없는 id는 남기고 지운 하위만 뺀 것 — F-1679). 없으면 화면 정의 그대로
+  const { phys: _was, ...rest } = kids ? { ...sup.sub, kids: [...kids] } : sup.sub;
   const def = pick === 'one' ? rest : { ...rest, phys: pick };
   return subtypeSaveBlock(toW2(sup), def, entities.map(toW2))?.msg ?? null;
 }
@@ -181,6 +182,14 @@ export function stratNextDef(stored: unknown, pick: SubtypeStrategy): SubtypeDef
   if (!d) return null;
   const { phys: _was, ...rest } = d;
   return pick === 'one' ? rest : { ...rest, phys: pick };
+}
+/**
+ * 저장 검증에 넣을 하위 목록(F-1679 · TP5405-06) — collab supersOf와 같이 문서에 저장된 하위 중 ‘있는데 지운’ 것만 뺀다.
+ * 문서에 없는 id는 남겨 서버처럼 missing으로 잡히게 한다. 저장된 정의가 없거나 형식이 틀리면 undefined(화면 정의 사용)
+ */
+export function stratSaveKids(stored: unknown, exists: (id: string) => boolean, live: (id: string) => boolean): string[] | undefined {
+  const d = subtypeDefFrom(stored);
+  return d ? d.kids.filter((k) => !exists(k) || live(k)) : undefined;
 }
 /** 정하기 토스트(BH-model-546) */
 export const stratToast = (name: string, s: SubtypeStrategy): string =>

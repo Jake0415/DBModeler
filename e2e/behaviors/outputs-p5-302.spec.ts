@@ -200,7 +200,7 @@ test.beforeAll('준비 — collab · worker · 영역 v1 확정본', async ({ br
 });
 
 // ── 서버 값 ──
-interface Comp { rate: number | null; bad: number; ex: number; req: number; na: number; off: number; tot: number; entities?: Array<{ entityId: string; name: string; tot: number; bad: number }> }
+interface Comp { rate: number | null; bad: number; gone: number; ex: number; req: number; na: number; off: number; tot: number; entities?: Array<{ entityId: string; name: string; tot: number; bad: number }> }
 interface Apx { rate: boolean; unmap: boolean; dropped: { rate?: string; unmap?: string } }
 interface Exp { id: string; status: string; kind: string; format: string; appendix?: Apx; renderMeta: { pages?: number } | null }
 async function compOf(c: APIRequestContext, q: string): Promise<Comp> {

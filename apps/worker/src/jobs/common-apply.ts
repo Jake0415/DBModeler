@@ -128,19 +128,25 @@ export async function runCommonApply(deps: CommonApplyDeps, id: string, o: { run
     done += n;
     if (deps.progressDb) await deps.progressDb.execute(sql`update intake.common_batches set apply_done = ${done} where id = ${id} and apply_run = ${o.run} and apply_state = 'running'`);
   };
+  // F-1249 — 구간별 시간(ms): 잠금 · 재검사 · 종류별 쓰기 · 결재 마감. 반영 로그에 남긴다
+  const phases: Record<string, number> = {};
+  let tp = Date.now();
+  const mark = (name: string) => { const now = Date.now(); phases[name] = (phases[name] ?? 0) + now - tp; tp = now; };
   try {
     const n = await db.transaction(async (tx) => {
       await tx.execute(sql`select pg_advisory_xact_lock(hashtextextended(${`common.apply:${id}`}, 0))`);
       const [b] = rowsOf<Batch>(await tx.execute(sql`select ver, round, file_sha256, apply_state, apply_run, no from intake.common_batches where id = ${id}`));
       if (!b || Number(b.apply_run) !== o.run || !['queued', 'running'].includes(b.apply_state)) throw new NotMine();
-      const total = await applyAll(tx, id, b, o.signal, progress);
+      tp = Date.now();
+      const total = await applyAll(tx, id, b, o.signal, progress, mark);
       await deps.beforeCommit?.();
       const ended = await tx.execute(sql`update intake.common_batches set apply_state = 'done', applied_at = now(), apply_done = ${total}, apply_error = null, updated_at = now()
         where id = ${id} and apply_run = ${o.run} and apply_state in ('queued', 'running') returning id`);
       if (!ended.rows.length) throw new NotMine();
       return total;
     });
-    deps.log?.info('공통표준 새 판 반영', { batchId: id, run: o.run, items: n, ms: Date.now() - t0 });
+    mark('commit');
+    deps.log?.info('공통표준 새 판 반영', { batchId: id, run: o.run, items: n, ms: Date.now() - t0, phases });
     return 'done';
   } catch (e) {
     if (e instanceof NotMine) return 'skipped';
@@ -153,7 +159,7 @@ export async function runCommonApply(deps: CommonApplyDeps, id: string, o: { run
 
 /* ---------- 반영 트랜잭션 ---------- */
 
-async function applyAll(tx: DbTx, batchId: string, b: Batch, signal: AbortSignal | undefined, progress: (n: number) => Promise<void>): Promise<number> {
+async function applyAll(tx: DbTx, batchId: string, b: Batch, signal: AbortSignal | undefined, progress: (n: number) => Promise<void>, mark: (phase: string) => void = () => {}): Promise<number> {
   const [doc] = rowsOf<Doc>(await tx.execute(sql`select id, title, step, rev, req from appr.documents where common_batch_id = ${batchId} and step = any(${arr(APPR_REVIEW_STEPS)})`));
   if (!doc) throw new NotMine();
   const items = rowsOf<Item>(await tx.execute(sql`select key, seq, kind, op, item_id, item_ver, name, abbr, after from appr.doc_items where doc_id = ${doc.id} and status = 'pending' order by seq`));
@@ -170,6 +176,7 @@ async function applyAll(tx: DbTx, batchId: string, b: Batch, signal: AbortSignal
   const domNames = [...new Set(items.flatMap((x) => (typeof x.after?.dom === 'string' && x.after.dom ? [x.after.dom] : [])))];
   if (domNames.length) await tx.execute(sql`select id from dict.domains where name = any(${arr(domNames)}) order by id for key share`);
   signal?.throwIfAborted();
+  mark('lock');
 
   // ② 재검사
   const basis = await loadEditionBasis(tx);
@@ -185,6 +192,7 @@ async function applyAll(tx: DbTx, batchId: string, b: Batch, signal: AbortSignal
   problems.push(...(await checkItems(tx, doc.id, items, current)));
   if (problems.length) throw new RecheckFail(problems, items);
   signal?.throwIfAborted();
+  mark('recheck');
 
   // ③ 새 판(항목의 edition_ver가 가리킨다 — 수는 ④에서) → 사전: 단어 → 도메인 → 코드 → 용어
   await tx.execute(sql`insert into dict.common_editions (ver, round, base_date, words, terms, entity_terms, domains, codes, source_hash, doc_id)
@@ -196,12 +204,14 @@ async function applyAll(tx: DbTx, batchId: string, b: Batch, signal: AbortSignal
     applied.push(...(await writeKind(tx, k, xs, current, b.ver)));
     await progress(xs.length);
     signal?.throwIfAborted();
+    mark(`write.${k}`);
   }
 
   // ④ 판의 수 · 판 보관
   await tx.execute(sql`update dict.common_editions set words = (select count(*) from dict.words where src = 'common'), terms = (select count(*) from dict.terms where src = 'common'),
     entity_terms = (select count(*) from dict.entity_terms where src = 'common'), domains = (select count(*) from dict.domains where src = 'common'), codes = (select count(*) from dict.codes where src = 'common') where ver = ${b.ver}`);
   await tx.execute(sql`select dict.archive_edition(${b.ver})`);
+  mark('edition');
 
   // ⑤ 결재 — 항목 · 예약 · 문서 · 감사 · outbox
   for (let i = 0; i < applied.length; i += CHUNK) {
@@ -224,6 +234,7 @@ async function applyAll(tx: DbTx, batchId: string, b: Batch, signal: AbortSignal
   for (let i = DICT_REDIAG_MAX, c = 2; i < refs.length; i += DICT_REDIAG_MAX, c++) await writeOutbox(tx, dictRediagOutbox(`${key}:${c}`, refs.slice(i, i + DICT_REDIAG_MAX)));
   await writeOutbox(tx, { bizKey: `appr:${doc.id}:${Number(doc.rev)}:notify`, topic: 'appr.notify', payload: { docId: doc.id, act: 'approve', from: doc.step, to: 'done', rev: Number(doc.rev), req: doc.req } });
   await tx.execute(sql`select pg_notify(${OUTBOX_WAKE_CHANNEL}, '')`);
+  mark('approval');
   return applied.length;
 }
 

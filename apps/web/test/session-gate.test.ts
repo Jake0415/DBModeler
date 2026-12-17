@@ -8,6 +8,7 @@ import { fakeAuth as fakeAuthOnly } from './authServer';
 import { fakeCatalog, sys } from './catalogServer';
 import { meOf } from './fixtures';
 import { useTreeMin } from '../src/shell/treeMin';
+import { SESSION_KEY } from '../src/shell/idleRules';
 import { IMPORT_TITLE } from '../src/pages/import/ImportPage';
 
 const location = () => screen.getByTestId('location').textContent;
@@ -196,6 +197,26 @@ describe('앱 안 이동 때 세션 다시 확인(BH-_shell-059)', () => {
     act(async () => {
       await new Promise((r) => setTimeout(r, 20));
     });
+
+  it('[TP6403-RR2-02] 다른 탭 로그아웃 즉시 열린 보호 화면을 닫고 같은 경로에서 세션을 다시 확인해 401이면 로그인으로 간다', async () => {
+    const { ctl, responder } = heldMe(fakeAuth(meOf('tda')));
+    const view = renderApp('/dict-history', responder);
+    const heading = await screen.findByRole('heading', { name: '표준 사전 변경 내역' });
+    const base = meCalls(view.calls);
+    ctl.hold = true;
+    act(() => {
+      window.dispatchEvent(new StorageEvent('storage', { key: SESSION_KEY, oldValue: 'mine', newValue: null, storageArea: localStorage }));
+    });
+    expect(heading.isConnected).toBe(false);
+    noShell();
+    await waitFor(() => expect(ctl.held).toHaveLength(1));
+    expect(location()).toBe('/dict-history');
+    await act(async () => ctl.held[0]!({ status: 401, body: { code: 'unauthenticated', message: 'x' } }));
+    await waitFor(() => expect(location()).toBe('/login?from=%2Fdict-history'));
+    expect(await screen.findByRole('heading', { name: '로그인' })).toBeTruthy();
+    expect(meCalls(view.calls)).toBe(base + 1);
+    noShell();
+  });
 
   it('[BH-_shell-059][TP113F-01] A → B 확인 중 A로 돌아가면 A도 다시 확인한다 — 이전 확인값(A)으로 본문을 바로 열지 않고, 이번 확인이 401이면 로그인으로', async () => {
     const f = fakeAuth(meOf('tda'));

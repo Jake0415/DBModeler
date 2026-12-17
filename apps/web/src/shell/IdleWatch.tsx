@@ -13,6 +13,7 @@ import { useNavigate } from 'react-router';
 import { useQueryClient } from '@tanstack/react-query';
 import { MeContext, useApi } from '../context';
 import { exitState } from '../session/sessionExit';
+import { endSession as endQuerySession } from '../session/sessionIdentity';
 import { useToastCtl } from './Toast';
 import { AUTO_KEY, FIRST_TICK_MS, KEEP_LABEL, claimOnce, keepText, timingOf, trackTouch, touchInFlight, SHARED_KEY, TICK_MS, TOUCH_KEY, endSession, expiredPath, idleWatch, readSession, readShared, writeShared, type TouchResult } from './idleRules';
 
@@ -81,7 +82,8 @@ export function IdleWatch() {
         const to = expiredPath(window.location);
         const { api: a, qc: q, nav: n } = L.current;
         const leave = () => {
-          q.clear();
+          // 캐시와 계정 정체 epoch를 함께 버린다 — 만료 화면에서 로그인 화면을 거치지 않고 돌아와도 앞 세션 것이 남지 않게(TP6403-RR1-01)
+          endQuerySession(q);
           void n(to, { replace: true, state: exitState(null) });
         };
         // 서버가 이미 끝냈다(401) · 다른 탭이 새로 로그인했다 — 지금 쿠키는 다른 세션일 수 있으니 로그아웃하지 않는다

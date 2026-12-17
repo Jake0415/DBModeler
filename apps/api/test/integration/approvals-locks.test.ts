@@ -7,7 +7,8 @@ import { seedCatalogDefaults } from '../../../../packages/db/src/catalog-seed.js
 import { PW, addUser, appUrl, startApi, type Reply, type TestApi } from './api.js';
 import { startMigratedPg, type TestPg } from './pg.js';
 import { ApprovalsService } from '../../src/approvals/approvals.service.js';
-import { loadFacts, lockApply } from '../../src/approvals/apply.sql.js';
+import { loadFacts, lockApply, lockRows } from '../../src/approvals/apply.sql.js';
+import { factKey } from '../../src/approvals/apply-recheck.js';
 import { APPLY_LOCK_CLASS, LOCK_BUCKETS, RESERVE_LOCK_CLASS, lockBuckets } from '../../src/approvals/lock-buckets.js';
 
 /*
@@ -165,6 +166,56 @@ describe('통합: 결재 권고 잠금 버킷(T-P3-112)', () => {
     expect([...facts.words]).toEqual([['사실단어', 'W-FACT']]);
     expect([...facts.domains]).toEqual([['사실V10', 'D-FACT']]);
   }, 300_000);
+
+  it('[F-1249] 반영 행 잠금 · 의존 항목 사실 — 문장 수가 행 수에 비례하지 않고(묶음 문장), 잠금 · 결과는 그대로', async () => {
+    const N = 1000;
+    const pad = (i: number) => String(i).padStart(4, '0');
+    await pg.owner.db.insert(schema.words).values(Array.from({ length: N }, (_, i) => ({ id: `W-LK${pad(i)}`, src: 'org', name: `잠금단어${i}`, abbr: `LKW${i}`, chosung: '' })) as never);
+    await pg.owner.db.insert(schema.domains).values(Array.from({ length: 10 }, (_, i) => ({ id: `D-LK${pad(i)}`, src: 'org', name: `잠금V${i}`, chosung: '', dataType: 'V' })) as never);
+    // W-LK0000을 쓰는 용어 7개(이름 순 5개 + 수) · D-LK0000을 쓰는 용어 2개
+    await pg.owner.db.insert(schema.terms).values(Array.from({ length: 7 }, (_, i) => ({ id: `T-LK${pad(i)}`, src: 'org', name: `잠금용어${6 - i}`, abbr: `LKT${i}`, chosung: '', domainId: i < 2 ? 'D-LK0000' : 'D-LK0001', wordIds: ['W-LK0000'] })) as never);
+    const rows = [
+      ...Array.from({ length: N }, (_, i) => ({ kind: 'word' as const, id: `W-LK${pad(i)}`, update: i % 2 === 0 })).filter((x) => x.update),
+      ...Array.from({ length: N }, (_, i) => ({ kind: 'word' as const, id: `W-LK${pad(i)}`, update: false })).filter((_, i) => i % 2 === 1),
+      ...Array.from({ length: 10 }, (_, i) => ({ kind: 'domain' as const, id: `D-LK${pad(i)}`, update: false })),
+    ];
+    const changes = Array.from({ length: 500 }, (_, i) => ({ key: `w${i}`, seq: i + 1, kind: 'word' as const, op: 'change' as const, itemId: `W-LK${pad(i)}`, itemVer: 1, name: `잠금단어${i}`, abbr: `LKW${i}`, after: { description: '설명' } }));
+    const domChange = { key: 'd0', seq: 501, kind: 'domain' as const, op: 'change' as const, itemId: 'D-LK0000', itemVer: 1, name: '잠금V0', abbr: '', after: { description: '설명' } };
+    let release!: () => void;
+    const held = new Promise<void>((ok) => { release = ok; });
+    let locked!: () => void;
+    const ready = new Promise<void>((ok) => { locked = ok; });
+    const counts = { lock: 0, facts: 0 };
+    const run = db.transaction(async (tx) => {
+      let n = 0;
+      const counted = new Proxy(tx, { get: (o, p) => (p === 'execute' ? (x: never) => { n += 1; return o.execute(x); } : Reflect.get(o, p, o)) });
+      await lockRows(counted, rows);
+      counts.lock = n;
+      n = 0;
+      const { facts } = await loadFacts(counted, [...changes, domChange]);
+      counts.facts = n;
+      locked();
+      await held;
+      return facts;
+    });
+    await ready;
+    // 잠금이 잡혀 있다 — 고칠 행(FOR UPDATE)은 다른 연결의 FOR KEY SHARE도 막고, 참조 행(FOR KEY SHARE)은 FOR UPDATE만 막는다
+    const nowait = async (q: string) => { try { await pg.owner.pool.query(q); return 'ok'; } catch (e) { return (e as { code?: string }).code; } };
+    expect(await nowait(`select 1 from dict.words where id = 'W-LK0998' for key share nowait`)).toBe('55P03');
+    expect(await nowait(`select 1 from dict.words where id = 'W-LK0999' for update nowait`)).toBe('55P03');
+    expect(await nowait(`select 1 from dict.words where id = 'W-LK0999' for key share nowait`)).toBe('ok');
+    expect(await nowait(`select 1 from dict.domains where id = 'D-LK0009' for update nowait`)).toBe('55P03');
+    release();
+    const facts = await run;
+    // 1,010행 · 3묶음(단어 고칠 행 · 단어 참조 행 · 도메인 참조 행) — 행마다 문장이면 1,010
+    expect(counts.lock).toBeLessThanOrEqual(3);
+    // 의존 항목 사실은 종류마다 한 문장(옛: 고친 단어 · 도메인마다 한 문장 = 501)
+    expect(counts.facts).toBeLessThan(10);
+    expect(facts.dependents.get(factKey('word', 'W-LK0000'))).toEqual({ n: 7, names: ['잠금용어0', '잠금용어1', '잠금용어2', '잠금용어3', '잠금용어4'] });
+    expect(facts.dependents.get(factKey('domain', 'D-LK0000'))).toEqual({ n: 2, names: ['잠금용어5', '잠금용어6'] });
+    expect(facts.dependents.has(factKey('word', 'W-LK0001'))).toBe(false);
+    expect(facts.dependents.size).toBe(2);
+  }, 180_000);
 
   it('[T-P3-112][§13.4] 일괄 먼저 → 낱개: 같은 항목 낱개 신청이 예약 버킷에서 기다렸다가 409 · 예약 하나, 다른 항목은 201', async () => {
     let pending!: Promise<Reply>;

@@ -2,9 +2,9 @@
 // PN-33(모델 화면 표준 판정) — 열린 엔터티 상태 점(stdAlignList?entityId=) · 이름 입력 멈춘 뒤 한 번 판정(stdAlignJudgeNames) · 조회 전용이면 판정 없음 ·
 // 표준 맞추기 주소(맥락 · 돌아올 주소) · 돌아왔을 때 남은 할 일 안내(목업 model.html 2788 ~ 2795줄).
 import { afterEach, describe, expect, it } from 'vitest';
-import { act, cleanup, screen, waitFor } from '@testing-library/react';
+import { act, cleanup, fireEvent, screen, waitFor } from '@testing-library/react';
 import { nextNote, stdUrl, JUDGE_DELAY_MS } from '../../src/pages/standardize/pn33';
-import { dotUi, harness, nameUi, returnUi, sigUi } from './pn33Harness';
+import { dotUi, harness, nameUi, returnUi, sigUi, switchUi } from './pn33Harness';
 import { row } from './stdServer';
 
 afterEach(() => cleanup());
@@ -57,6 +57,21 @@ describe('PN-33', () => {
     await screen.findByText('probe');
     await act(async () => new Promise((r) => setTimeout(r, 30)));
     expect(screen.queryByText(/남은 할 일/)).toBeNull();
+  });
+});
+
+describe('PN-33 열린 엔터티를 바꿀 때(F-1720 · TP5G6F4-02)', () => {
+  it('[PN-33][BH-model-014] 속성 ID가 겹쳐도 앞 엔터티의 판정을 다음 엔터티에 잠깐이라도 보이지 않는다 — 다음 엔터티 응답이 오면 그 판정', async () => {
+    let release: () => void = () => {};
+    const gate = new Promise<void>((ok) => (release = ok));
+    const rows = () => [row({ itemId: 'at1', s: 'comb', st: 'comb' }), row({ itemId: 'at1', s: 'ok', entityId: 'E2' })];
+    harness(switchUi(), { rows, hold: (e) => (e === 'E2' ? gate : undefined) });
+    await waitFor(() => expect(screen.getByTestId('sw').textContent).toBe('E1/at1:comb'));
+    fireEvent.click(screen.getByRole('button', { name: '다음 엔터티' }));
+    await act(async () => new Promise((r) => setTimeout(r, 30)));
+    expect(screen.getByTestId('sw').textContent).toBe('없음');
+    release();
+    await waitFor(() => expect(screen.getByTestId('sw').textContent).toBe('E2/at1:ok'));
   });
 });
 

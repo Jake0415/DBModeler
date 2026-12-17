@@ -1,7 +1,7 @@
 import { afterAll, describe, expect, it } from 'vitest';
 import { MODEL_DEF_LIMITS } from '@neodb/domain';
-import { readModelDefXlsx, sheetNames, streamXlsxRows, XlsxReadError, type ReadLimits, type XlsxRow } from '../src/intake/xlsx-reader.js';
-import { tmpDir, writeBigBook, writeBook, writePrefixedBook } from './xlsx-helpers.js';
+import { denseCells, readModelDefXlsx, sheetNames, streamXlsxRows, XlsxReadError, type ReadLimits, type XlsxRow } from '../src/intake/xlsx-reader.js';
+import { tmpDir, writeBigBook, writeBook, writePrefixedBook, writeZip } from './xlsx-helpers.js';
 
 // T-P3-102 — 정의서 읽기 F-424(네임스페이스 접두 · 작은따옴표) · F-418 ②(행 상한 = 데이터 행) · F-977(머리글 1 + 데이터 100,000 경계) · 사전 일괄 스트리밍 읽기.
 const t = tmpDir('neodb-xlsx-p3-');
@@ -94,5 +94,48 @@ describe('streamXlsxRows — 사전 일괄(T-P3-102)', () => {
     expect(rows).toEqual([]);
     const none = await streamXlsxRows(f, { limits: BIG, sheet: () => 5 }, () => {});
     expect(none.sheet).toBeNull();
+  });
+});
+
+/** 칸 참조를 직접 적는 시트(인라인 문자열) — 희소 행(F-996) */
+const writeSparseBook = (f: string, rows: Array<Array<[string, string]>>) => {
+  const NS = 'http://schemas.openxmlformats.org/spreadsheetml/2006/main';
+  const RNS = 'http://schemas.openxmlformats.org/officeDocument/2006/relationships';
+  const sheet = `<?xml version="1.0"?><worksheet xmlns="${NS}"><sheetData>${rows
+    .map((r, ri) => `<row r="${ri + 1}">${r.map(([ref, v]) => `<c r="${ref}${ri + 1}" t="inlineStr"><is><t>${v}</t></is></c>`).join('')}</row>`).join('')}</sheetData></worksheet>`;
+  return writeZip(f, [
+    { name: '[Content_Types].xml', data: '<?xml version="1.0"?><Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"/>' },
+    { name: 'xl/workbook.xml', data: `<?xml version="1.0"?><workbook xmlns="${NS}" xmlns:r="${RNS}"><sheets><sheet name="S" sheetId="1" r:id="rId1"/></sheets></workbook>` },
+    { name: 'xl/_rels/workbook.xml.rels', data: `<?xml version="1.0"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="${RNS}/worksheet" Target="worksheets/sheet1.xml"/></Relationships>` },
+    { name: 'xl/worksheets/sheet1.xml', data: sheet },
+  ]);
+};
+
+describe('[F-996] 희소 시트 — 값 있는 열만 보관', () => {
+  it('[F-996] 셀 수 · 열 위치는 그대로(빈 칸은 읽으면 비어 있음), 머리글 짝짓기 · 행 고르기 결과도 같다', async () => {
+    const f = writeSparseBook(t.file(), [[['A', '용어명'], ['C', '도메인명']], [['A', '고객번호'], ['C', '번호N10']]]);
+    const { r, rows } = await collect(f);
+    expect(r.cells).toBe(4);
+    expect(rows.map((x) => [x.n, x.cells[0], x.cells[1] ?? null, x.cells[2]])).toEqual([[1, '용어명', null, '도메인명'], [2, '고객번호', null, '번호N10']]);
+    // 값 있는 칸만 들고 있다(빈 B는 null로 채우지 않는다)
+    expect(Object.keys(rows[0]!.cells)).toEqual(['0', '2']);
+    expect(denseCells(rows[0]!.cells)).toEqual(['용어명', null, '도메인명']);
+  });
+
+  it('[F-996] 먼 열(XFD) 하나만 있는 행 — 보관한 칸은 하나, 그 열 번호(16383)에 값', async () => {
+    const f = writeSparseBook(t.file(), [[['XFD', '끝']]]);
+    const { r, rows } = await collect(f);
+    expect(r.cells).toBe(1);
+    expect(Object.keys(rows[0]!.cells)).toEqual(['16383']);
+    expect(rows[0]!.cells[16383]).toBe('끝');
+  });
+
+  it('[F-996] XFD 하나만 있는 행 1,000개를 모두 들고 있어도 힙이 64MB 넘게 늘지 않는다(앞 빈 칸까지 채우면 행마다 128KB — 약 128MB)', async () => {
+    const f = writeSparseBook(t.file(), Array.from({ length: 1000 }, () => [['XFD', 'v'] as [string, string]]));
+    const before = process.memoryUsage().heapUsed;
+    const { rows } = await collect(f);
+    const grown = process.memoryUsage().heapUsed - before;
+    expect(rows).toHaveLength(1000);
+    expect(grown).toBeLessThan(64 * 1024 * 1024);
   });
 });

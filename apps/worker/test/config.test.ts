@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
-import { ConfigError, WORKER_DEFAULTS, loadInstallConfig, loadWorkerConfig } from '../src/config.js';
+import { runtimeBossOptions } from '../src/boss.js';
+import { ConfigError, WORKER_CONN_BUDGET_DEFAULT, WORKER_DEFAULTS, WORKER_POOLS, loadInstallConfig, loadWorkerConfig, workerDbConnections } from '../src/config.js';
 
 const APP = 'postgres://neodb_app:pw@localhost:55432/neodb';
 const OWNER = 'postgres://neodb_owner:pw@localhost:55432/neodb';
@@ -41,6 +42,29 @@ describe('worker 설정', () => {
     expect(WORKER_DEFAULTS).toEqual({ concurrency: 2, healthPort: 4330, shutdownTimeoutSec: 30 });
     expect(loadWorkerConfig({ DATABASE_URL: APP, WORKER_CONCURRENCY: '4', WORKER_HEALTH_PORT: '0', WORKER_SHUTDOWN_TIMEOUT_SEC: ' 5 ' }))
       .toEqual({ databaseUrl: APP, concurrency: 4, healthPort: 0, shutdownTimeoutSec: 5 });
+  });
+});
+
+describe('[F-1019] DB 연결 예산', () => {
+  it('[F-1019] 연결 최대 수 = pg-boss 풀 + 깨우기(LISTEN) + 고정 풀 + 동시성 비례 풀 — 기본 동시성 2는 37개', () => {
+    expect(workerDbConnections(1)).toBe(WORKER_POOLS.boss + WORKER_POOLS.listen + WORKER_POOLS.fixed + WORKER_POOLS.perConcurrency);
+    expect(workerDbConnections(2)).toBe(37);
+    expect(WORKER_CONN_BUDGET_DEFAULT).toBe(50);
+    // 고정 풀 합 = 각 풀 크기 합 · pg-boss 런타임 풀은 예산의 값 그대로
+    expect(WORKER_POOLS.fixed).toBe(WORKER_POOLS.jobs + WORKER_POOLS.intake + WORKER_POOLS.judge + WORKER_POOLS.notify + WORKER_POOLS.mail);
+    expect(runtimeBossOptions(APP).max).toBe(WORKER_POOLS.boss);
+  });
+
+  it('[F-1019] 기본 예산(50)에서 동시성 4까지는 시작, 5 이상은 이유(연결 수 · 예산 · 허용 최대)를 보이며 시작 실패', () => {
+    expect(loadWorkerConfig({ DATABASE_URL: APP, WORKER_CONCURRENCY: '4' }).concurrency).toBe(4);
+    expect(() => loadWorkerConfig({ DATABASE_URL: APP, WORKER_CONCURRENCY: '5' })).toThrow(/WORKER_CONCURRENCY=5 — DB 연결 최대 52개가 worker 예산 50개를 넘습니다.*최대 4/);
+    expect(() => loadWorkerConfig({ DATABASE_URL: APP, WORKER_CONCURRENCY: '16' })).toThrow(/DB 연결 최대 107개/);
+  });
+
+  it('[F-1019] 예산을 올리면(WORKER_DB_CONN_BUDGET — max_connections를 늘린 서버) 그만큼 동시성을 올릴 수 있다 · 예산 값 범위 검사', () => {
+    expect(loadWorkerConfig({ DATABASE_URL: APP, WORKER_CONCURRENCY: '16', WORKER_DB_CONN_BUDGET: '107' }).concurrency).toBe(16);
+    expect(() => loadWorkerConfig({ DATABASE_URL: APP, WORKER_DB_CONN_BUDGET: '10' })).toThrow(/WORKER_DB_CONN_BUDGET=10 — 32 ~ 1000/);
+    expect(() => loadWorkerConfig({ DATABASE_URL: APP, WORKER_DB_CONN_BUDGET: 'x' })).toThrow(/WORKER_DB_CONN_BUDGET/);
   });
 });
 

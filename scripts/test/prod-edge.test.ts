@@ -137,7 +137,9 @@ describe('[T-P6-701] nginx 인쇄 입구(8082) 정적 검사', () => {
     expect(block).toMatch(/listen 8082;/);
     expect(block).toMatch(/include \/tmp\/neodb-runtime\/print\/\*\.conf;\n\s+deny all;/);
     expect(block).toMatch(/location \^~ \/print\/erd\/ \{[\s\S]*?try_files \/index\.html =404;/);
-    expect(block).toMatch(/location ~ \^\/api\/v1\/exports\/\[\^\/\]\+\/render-input\$ \{\s*limit_except GET \{ deny all; \}/);
+    // F-1760 — 정확히 GET만: limit_except GET은 HEAD도 허용하고 Fastify는 GET 라우트에 HEAD를 자동 등록한다 → HEAD로 일회 토큰이 소모될 수 있다
+    expect(block).toMatch(/location ~ \^\/api\/v1\/exports\/\[\^\/\]\+\/render-input\$ \{\s*if \(\$request_method != GET\) \{ return 405; \}/);
+    expect(block).not.toMatch(/render-input\$ \{[^}]*limit_except/);
     expect(block).not.toMatch(/ssl|access_log|log_format/);
     expect(check(files())).toEqual([]);
   });
@@ -156,7 +158,9 @@ describe('[T-P6-701] nginx 인쇄 입구(8082) 정적 검사', () => {
     ['allow 조각 include 없음', 'include /tmp/neodb-runtime/print/*.conf;', '', /인쇄 입구: include \/tmp\/neodb-runtime\/print/],
     ['TLS로 바꿈', 'listen 8082;', 'listen 8082 ssl;', /인쇄 입구: listen이 8082 평문/],
     ['/api 전체를 엶', /location ~ \^\/api\/v1\/exports\/\[\^\/\]\+\/render-input\$ \{/, 'location /api/ {', /인쇄 입구: 위치 \/api\/이 api로 보냅니다/],
-    ['렌더 입력에 GET 제한 없음', /(render-input\$ \{\n\s+)limit_except GET \{ deny all; \}/, '$1', /인쇄 입구: [^\n]*limit_except GET/],
+    ['렌더 입력에 GET 제한 없음', /(render-input\$ \{\n\s+)if \(\$request_method != GET\) \{ return 405; \}/, '$1', /인쇄 입구: [^\n]*정확히 GET만/],
+    ['렌더 입력을 limit_except GET으로(HEAD 허용 — F-1760)', /(render-input\$ \{\n\s+)if \(\$request_method != GET\) \{ return 405; \}/, '$1limit_except GET { deny all; }', /인쇄 입구: [^\n]*HEAD/],
+    ['렌더 입력 조건이 GET 아님(HEAD도 통과)', 'if ($request_method != GET) { return 405; }', 'if ($request_method !~ ^(GET|HEAD)$) { return 405; }', /인쇄 입구: [^\n]*정확히 GET만/],
     ['나머지를 화면으로', /(\n {8}location \/ \{\n {12})return 404;(\n {8}\}\n {4}\}\n\}\s*$)/, '$1try_files $uri /index.html;$2', /인쇄 입구: 나머지 경로\(location \/\)가 404가 아닙니다/],
     ['접근 로그 형식을 바꿈(질의 포함)', 'listen 8082;', 'listen 8082;\n        access_log /dev/stdout combined;', /인쇄 입구: 접근 로그 형식을 바꿉니다/],
     ['위치에 add_header(보안 헤더 끊김)', /(location \^~ \/print\/erd\/ \{\n)/, '$1            add_header Cache-Control no-store;\n', /인쇄 입구: 위치 \^~ \/print\/erd\/이 add_header를 씁니다/],

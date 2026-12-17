@@ -354,7 +354,7 @@ test('[PH-R05][BH-model-561] 물리 · 통합 노드 ‘시스템 컬럼 <n> · 
   await toView(p, 'P');
   await expect(node(p, '주문').locator('.sysc')).toHaveText(want);
   await expect(node(p, '외부연계').locator('.sysc')).toHaveText('시스템 컬럼 제외 · 유형 외부');
-  await tab(p, `${TAG}_ORD_M`, `속성 ${ORD.attrs.length}`);
+  await tab(p, `${TAG}_ORD_M`, `속성 ${ORD.attrs!.length}`);
   const sys = rp(p).locator('tr.ag-sys');
   await expect(sys).toHaveCount(cols.length);
   await expect(sys.first().locator('.badge')).toHaveText('시스템');
@@ -373,7 +373,7 @@ test('[PH-R05][BH-model-561] 물리 · 통합 노드 ‘시스템 컬럼 <n> · 
   await expect(node(p, '주문').locator('.sysc')).toHaveText(lessText);
   await toView(p, 'P');
   await expect(node(p, '주문').locator('.sysc')).toHaveText(lessText);
-  await tab(p, `${TAG}_ORD_M`, `속성 ${ORD.attrs.length}`);
+  await tab(p, `${TAG}_ORD_M`, `속성 ${ORD.attrs!.length}`);
   await expect(rp(p).locator('tr.ag-sys')).toHaveCount(less.length);
   // 같은 브라우저의 다른 탭(설정)에서 [용어로 추가]하면 열린 모델이 바로 따른다(새로 고침 · 다시 열기 없음) — 방금 뺀 용어를 다시 더한다
   expect(lastCol.termId, '160이 사전 용어로 더한 줄').toBeTruthy();
@@ -381,7 +381,7 @@ test('[PH-R05][BH-model-561] 물리 · 통합 노드 ‘시스템 컬럼 <n> · 
   await openModel(a, use, ORD.id!);
   await toView(a, 'P');
   await expect(node(a, '주문').locator('.sysc')).toHaveText(lessText);
-  await tab(a, `${TAG}_ORD_M`, `속성 ${ORD.attrs.length}`);
+  await tab(a, `${TAG}_ORD_M`, `속성 ${ORD.attrs!.length}`);
   await expect(rp(a).locator('tr.ag-sys')).toHaveCount(less.length);
   const s = await a.context().newPage();
   await openSys(s);
@@ -591,7 +591,7 @@ test('[LG-R10][BH-model-555][BH-model-556][BH-model-557] 보안 탭 ‘변경’
   const body = await tab(p, '주문', '보안');
   const tel = body.locator(`tr[data-sec-row="${id('o3')}"]`);
   await expect(tel).toContainText('일반 개인정보', { timeout: 15_000 });
-  await expect(body.getByRole('button', { name: /보안 속성 변경$/ })).toHaveCount(ORD.attrs.length);
+  await expect(body.getByRole('button', { name: /보안 속성 변경$/ })).toHaveCount(ORD.attrs!.length);
   await tel.getByRole('button', { name: '전화번호 보안 속성 변경' }).click();
   const d = p.getByRole('dialog', { name: '전화번호 보안 속성 직접 지정' });
   await expect(d.locator('#secd-sec')).toBeFocused();
@@ -837,7 +837,14 @@ test('[R-17][BH-model-548][BH-model-550][BH-model-551][BH-model-553][BH-model-55
   // 서버도 같은 권한을 다시 검사 — 등록 API 403 · 공동 편집 쓰기(UK) 거부 사유
   const r = await v.request.put(`/api/v1/areas/${use}/entity-library/${ORD.id}`, { headers: { 'idempotency-key': randomUUID() } });
   expect(r.status()).toBe(403);
-  expect(((await r.json()) as { code: string }).code).toMatch(/^FORBIDDEN/);
+  // F-1691: 넓은 ^FORBIDDEN 대신 정확한 거부 코드 · 안내 문구(권한 model.edit = 모델러 · 업무 담당자, PERMS 명사구 그대로 — guards.ts 판정 ②)
+  expect(await r.json()).toMatchObject({ code: 'FORBIDDEN', message: '모델러 · 업무 담당자만 할 수 있습니다 — 모델 편집 · 표준 맞추기 · DDL 가져오기' });
+  // 같은 역할(조회)은 시스템 설정도 열 수 없다 — 403 화면(need=Admin)
+  const s = await newPage(browser, 'tview');
+  await s.goto('/settings#sys');
+  await expect(s).toHaveURL(/\/error\?code=403&need=Admin&what=/);
+  await expect(s.locator('.st-pane')).toHaveCount(0);
+  await s.close();
   const c = await docClient(v, use);
   try {
     transactAtomic(c.doc, (w) => setEntityKeys(w, ORD.id!, { uks: [[id('o2')]] }));

@@ -64,6 +64,8 @@ export function CompareDialog(props: { init: Partial<CmpPair>; deny: { need: str
   const err = cmp.error;
   const data = cmp.isError ? undefined : cmp.data;
   const fieldErr = err && err.status === 400 && err.error.code === 'VALIDATION_FORMAT' && (err.error.field === 'a' || err.error.field === 'b') ? { field: err.error.field, text: err.error.message } : null;
+  /** 내려받기가 받은 칸 오류(400 VALIDATION_FORMAT field a | b — F-1681). 시점을 다시 고르면 지운다 */
+  const [dlErr, setDlErr] = useState<{ field: 'a' | 'b'; text: string } | null>(null);
   /** 시점 목록 — 마지막으로 받은 것. 처음부터 칸 오류면 기본값으로 목록만 받아 고칠 수 있게 한다 */
   const lastPoints = useRef<DictComparePoint[] | null>(null);
   if (data) lastPoints.current = data.points;
@@ -92,6 +94,7 @@ export function CompareDialog(props: { init: Partial<CmpPair>; deny: { need: str
   };
   const choose = (side: 'a' | 'b', v: string) => {
     setMsg('');
+    setDlErr(null);
     setPick({ a: cur.a, b: cur.b, [side]: v });
   };
 
@@ -100,12 +103,17 @@ export function CompareDialog(props: { init: Partial<CmpPair>; deny: { need: str
   const settled = data && !cmp.isPlaceholderData && !cmp.isFetching ? data : null;
   const shown = settled ? { a: pick.a ?? settled.a.v, b: pick.b ?? settled.b.v } : null;
   const block = data && !settled ? COMPARING : downloadBlock(settled);
+  // 조회 중에 눌러 남은 ‘비교하는 중’ 안내는 결과가 오면 지운다(F-1683)
+  useEffect(() => {
+    if (settled) setMsg((m) => (m === COMPARING ? '' : m));
+  }, [settled]);
   const busy = useRef(false);
   const download = async () => {
     if (block) return setMsg(block);
     if (busy.current || !shown || !settled) return;
     busy.current = true;
     setMsg('');
+    setDlErr(null);
     try {
       const r = await downloadCompare(api, shown);
       if (!r.ok) {
@@ -116,6 +124,7 @@ export function CompareDialog(props: { init: Partial<CmpPair>; deny: { need: str
           void qc.invalidateQueries({ queryKey: ['dict-compare'] });
           return setMsg(conflictText(r.error.detail) ?? failureSentence('내려받지 못했습니다', r.error));
         }
+        if (r.status === 400 && r.error.code === 'VALIDATION_FORMAT' && (r.error.field === 'a' || r.error.field === 'b')) return setDlErr({ field: r.error.field, text: r.error.message });
         if (r.error.code === 'SERVER_AUDIT_FAILED') return setMsg(AUDIT_FAILED);
         return setMsg(r.status === 403 ? r.error.message : failureSentence('내려받지 못했습니다', r.status >= 500 || r.status === 0 ? undefined : r.error));
       }
@@ -129,7 +138,8 @@ export function CompareDialog(props: { init: Partial<CmpPair>; deny: { need: str
 
   const select = (side: 'a' | 'b', label: string) => {
     const v = cur[side] ?? '';
-    const bad = fieldErr?.field === side;
+    const fe = fieldErr?.field === side ? fieldErr : dlErr?.field === side ? dlErr : null;
+    const bad = fe !== null;
     const known = points.some((p) => p.v === v);
     return (
       <div className="field">
@@ -151,7 +161,7 @@ export function CompareDialog(props: { init: Partial<CmpPair>; deny: { need: str
         </select>
         {bad ? (
           <div className="caption danger" id={`cmp-${side}-err`}>
-            {fieldErr.text}
+            {fe.text}
           </div>
         ) : null}
       </div>

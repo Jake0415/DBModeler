@@ -61,6 +61,56 @@ describe('[T-P2-203] 설치의 예약 등록(syncSchedules)', () => {
   });
 });
 
+/** pg-boss 12 그대로 — 예약 행은 (이름, 키) 하나, unschedule(name)은 빈 키 행만 지운다(key 인자로 그 키 행) */
+class KeyedBoss implements ScheduleBoss {
+  rows = new Map<string, { name: string; key: string; cron: string }>();
+  async schedule(name: string, cron: string) { this.rows.set(`${name}\u0000`, { name, key: '', cron }); }
+  async unschedule(name: string, key = '') { this.rows.delete(`${name}\u0000${key}`); }
+  async getSchedules() { return [...this.rows.values()]; }
+  put(name: string, key: string, cron = '0 * * * *') { this.rows.set(`${name}\u0000${key}`, { name, key, cron }); }
+  keys() { return [...this.rows.values()].map((r) => `${r.name}|${r.key}`).sort(); }
+}
+
+describe('[F-368] 키 있는 옛 예약 정리', () => {
+  const cronJob = defineJob({ name: 'outbox.dispatch', timeoutSec: 10, handler: ok, cron: '* * * * *' });
+  const plain = defineJob({ name: 'test.plain', timeoutSec: 10, handler: ok });
+
+  it('[F-368] 예약을 뺀 등록표 작업의 키 있는 옛 예약까지 지우고, 지운 것만 removed로 알린다', async () => {
+    const b = new KeyedBoss();
+    b.put('test.plain', 'old-key');
+    b.put('test.plain', '');
+    const r = await syncSchedules(b, createRegistry([cronJob, plain]));
+    expect(b.keys()).toEqual(['outbox.dispatch|']);
+    expect(r).toEqual({ scheduled: ['outbox.dispatch'], removed: ['test.plain', 'test.plain#old-key'] });
+  });
+
+  it('[F-368] 예약 작업에 남은 키 있는 옛 예약(같은 이름 다른 키)도 지운다 — 등록표가 정본이라 예약은 빈 키 하나', async () => {
+    const b = new KeyedBoss();
+    b.put('outbox.dispatch', 'v1', '*/5 * * * *');
+    const r = await syncSchedules(b, createRegistry([cronJob, plain]));
+    expect(b.keys()).toEqual(['outbox.dispatch|']);
+    expect(r.removed).toEqual(['outbox.dispatch#v1']);
+  });
+
+  it('[F-368] 지우기가 행을 남기면(지우지 못하면) removed에 넣지 않는다', async () => {
+    class StubbornBoss extends KeyedBoss { override async unschedule() { /* 빈 키만 지우던 옛 동작처럼 아무것도 못 지움 */ } }
+    const b = new StubbornBoss();
+    b.put('test.plain', 'old-key');
+    const r = await syncSchedules(b, createRegistry([cronJob, plain]));
+    expect(r.removed).toEqual([]);
+    expect(b.keys()).toEqual(['outbox.dispatch|', 'test.plain|old-key']);
+  });
+
+  it('[F-368] 등록표에서 아예 빠진 이름의 예약은(키가 있어도) 건드리지 않고 removed에도 없다 — 다른 설치가 쓰는 예약일 수 있다', async () => {
+    const b = new KeyedBoss();
+    b.put('gone.job', '');
+    b.put('gone.job', 'k');
+    const r = await syncSchedules(b, createRegistry([cronJob, plain]));
+    expect(r.removed).toEqual([]);
+    expect(b.keys()).toEqual(['gone.job|', 'gone.job|k', 'outbox.dispatch|']);
+  });
+});
+
 describe('[F-570] 예약에도 작업의 singletonKey', () => {
   /** 넘긴 옵션을 그대로 기록하는 pg-boss */
   class OptsBoss extends FakeBoss {

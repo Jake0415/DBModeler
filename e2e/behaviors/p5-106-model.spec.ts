@@ -132,7 +132,7 @@ test.beforeAll('준비 — collab · 시스템 · 영역 · 작업본(엔터티 
     transactAtomic(c.doc, (w) => {
       const ents = [E.stu, E.sub, E.dept, E.prj, E.tch, E.room];
       for (const e of [...ents, E.shop, E.item, E.lec, E.enr]) addEntity(w, e);
-      addRelation(w, { id: R_LE, from: E.lec.id, to: E.enr.id, kind: 'id', fk: [{ child: E.enr.attrs[0]!.id, parent: E.lec.attrs[0]!.id }] });
+      addRelation(w, { id: R_LE, from: E.lec.id, to: E.enr.id, kind: 'id', fk: [{ child: E.enr.attrs[0]!.id!, parent: E.lec.attrs[0]!.id! }] });
       addRelation(w, { id: R_DP, from: E.dept.id, to: E.prj.id, kind: 'mn', fk: [] });
       addRelation(w, { id: R_TR, from: E.tch.id, to: E.room.id, kind: 'mn', fk: [] });
       addRelation(w, { id: R_SI, from: E.shop.id, to: E.item.id, kind: 'mn', fk: [] });
