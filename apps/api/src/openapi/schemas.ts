@@ -5,6 +5,7 @@ import { CANDIDATES_SCHEMAS } from '../candidates/candidates-contract.js';
 import { CATALOG_SCHEMAS } from '../catalog/catalog-contract.js';
 import { SYSTEM_LIFE_SCHEMAS } from '../catalog/system-life-contract.js';
 import { AREA_LIFE_SCHEMAS } from '../area-life/area-life-contract.js';
+import { OPS_SCHEMAS } from '../ops/ops-contract.js';
 import { DICT_SCHEMAS } from '../dict/dict-schemas.js';
 import { DICT_CHANGES_SCHEMAS } from '../dict/dict-changes-contract.js';
 import { DICT_CHECK_CONTEXT_SCHEMAS } from '../dict/dict-check-context-contract.js';
@@ -120,6 +121,7 @@ export const SCHEMAS = {
   },
   // ---- 감사 로그 목록 · 내보내기(T-P6-102 · F-1412) — 계약 조각 audit-log.openapi.json 그대로(F-1698 required에 sec)
   AuditListItem: AUDIT_LOG_SCHEMAS.AuditListItem,
+  AuditExportTooManyDetail: AUDIT_LOG_SCHEMAS.AuditExportTooManyDetail,
   AuditEventPage: {
     ...AUDIT_LOG_SCHEMAS.AuditEventPage,
     // x-adds-to(iam-me 조각 AuditViewScope — T-P4-202 · F-003): 보는 사람의 감사 조회 범위(감리 보기 띠 · 내보내기 범위 표기)
@@ -249,6 +251,7 @@ export const SCHEMAS = {
   ...SYSTEM_LIFE_SCHEMAS,
   // ---- 업무 영역 정리(T-P6-202) — 계약 조각 area-life.openapi.json 그대로(T-P6-101)
   ...AREA_LIFE_SCHEMAS,
+  ...OPS_SCHEMAS,
   // T-P4-102 — org 조각 PendingAdminRequest(x-adds-to catalog System): 모델 확정 최종 승인 끄기가 확인 대기로 간 요청
   System: { ...CATALOG_SCHEMAS.System, properties: { ...CATALOG_SCHEMAS.System.properties, adminRequest: { $ref: '#/components/schemas/PendingAdminRequest' } } },
   // ---- 결재(T-P2-202) — 계약 조각 approvals.openapi.json 그대로(DictKind는 dict 조각 것)

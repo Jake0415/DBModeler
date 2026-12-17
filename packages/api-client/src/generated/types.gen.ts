@@ -1195,6 +1195,15 @@ export type AuditEventPage = {
     scope?: AuditViewScope;
 };
 
+/**
+ * F-1421 계약 자리 — 422 AUDIT_EXPORT_TOO_MANY의 detail(@neodb/domain AuditExportTooManyDetail): 맞은 행 수 · 한 번 상한(AUDIT_EXPORT_MAX) · 나눌 수(auditExportParts). 화면(T-P6-401)은 안내 문구 + [n번째 받기]
+ */
+export type AuditExportTooManyDetail = {
+    max: number;
+    parts: number;
+    total: number;
+};
+
 export type AuditListItem = {
     /**
      * 내용(동작)
@@ -7549,6 +7558,157 @@ export type Ok = {
 };
 
 /**
+ * 알림 확인 — 계정을 지우면 byId null(이름 · 시각은 남음)
+ */
+export type OpsAck = {
+    at: string;
+    byId: string | null;
+    byName: string;
+};
+
+/**
+ * @neodb/rules OPS_ACK_DENY — 확인 막는 이유(403 · 404 · 409 · 409)
+ */
+export type OpsAckDenyReason = 'no_perm' | 'not_found' | 'resolved' | 'acked';
+
+/**
+ * 운영 알림 한 발생(ops.alerts 한 줄 — 같은 key 열린 행은 하나). what = domain opsAlertWhat 글(무엇이 · 무엇을 할지), since 처음 발생 · last 마지막 확인, to = 받는 사람 역할(rules opsRecipients — 화면은 ROLE_NAME을 ‘ · ’로: ‘Admin · 기관 담당자’)
+ */
+export type OpsAlert = {
+    ack: OpsAck | null;
+    count: number;
+    id: string;
+    key: string;
+    last: string;
+    level: OpsAlertLevel;
+    resolvedAt: string | null;
+    rev: number;
+    since: string;
+    state: OpsAlertState;
+    to: Array<'admin' | 'owner'>;
+    what: string;
+};
+
+/**
+ * 알림 수준 — 주의 · 장애만(domain OPS_ALERT_LEVELS)
+ */
+export type OpsAlertLevel = 'warn' | 'fail';
+
+export type OpsAlertPage = {
+    items: Array<OpsAlert>;
+    nextCursor: string | null;
+};
+
+/**
+ * 열림 · 해결(ok 3회 연속 — rules opsAlertStep)
+ */
+export type OpsAlertState = 'open' | 'resolved';
+
+/**
+ * 백업(04 §8.4 — 넷을 따로): 마지막 성공(전체 · 차등) · 마지막 시도 수준(rules opsBackupLevel) · WAL 마지막 보관(pg_stat_archiver — 10분 넘으면 장애, rules opsWalLevel) · 검증된 복구점 · 마지막 복구 시험 · 백업 저장소 남은 공간. 복구 가능 시점(recoverPoint · recoverWhy)은 rules opsRecoverPoint로만 채운다(§8.10 T-06, 리뷰 TP6102-04): 복구 시험으로 확인된 시각이 있고 WAL 보관이 정상(walLevel ok)일 때만 시각 + verified. WAL 보관이 끊기면(walLevel fail) 과거 복구 시험이 성공했어도 recoverPoint null + wal-fail, WAL 상태를 모르면 null + wal-unk, 복구 시험 기록이 없으면 null + not-tested — 화면은 null이면 ‘확인 안 됨’ + domain OPS_RECOVER_WHY_TIP 툴팁(추정 시각 금지). 아래 allOf가 이 조합 밖의 값을 거절한다.
+ */
+export type OpsBackup = unknown & {
+    lastOkAt: string | null;
+    lastOkKind: 'full' | 'diff' | null;
+    level: OpsLevel;
+    recoverPoint: string | null;
+    recoverWhy: OpsRecoverWhy;
+    repoFreeBytes: number | null;
+    repoFreePct: number | null;
+    restoreTestAt: string | null;
+    walLastAt: string | null;
+    walLevel: OpsLevel;
+};
+
+/**
+ * 최근 실행 한 줄(전체 · 차등만 — 시각 · 종류 · 결과 · 걸린 시간 · 크기, BH-ops-status-025)
+ */
+export type OpsBackupRun = {
+    at: string;
+    durationSec: number | null;
+    id: string;
+    kind: 'full' | 'diff';
+    ok: boolean;
+    sizeBytes: number | null;
+};
+
+/**
+ * 설치 묶음 이름 · 서명 확인(모르면 null)
+ */
+export type OpsBundle = {
+    name: string;
+    signed: boolean;
+} | null;
+
+/**
+ * 카드 하나의 측정 시각 · 신선도(BH-ops-status-022 — 카드 머리 ‘마지막 확인 {시각}’ + 오래됨 · 측정 안 됨 · 읽기 실패 배지). fresh · stale이면 at 필수, none이면 at null, error는 마지막으로 읽은 시각이 있으면 그 시각(없으면 null)
+ */
+export type OpsCard = unknown & {
+    at: string | null;
+    fresh: OpsFreshness;
+};
+
+/**
+ * @neodb/domain OPS_CARD_KEYS — 화면 카드(서비스 · 백업 · 저장 공간 · 작업 대기열 · 정기 작업 · 인증서 · 시각 · 버전)
+ */
+export type OpsCardKey = 'svc' | 'backup' | 'disk' | 'queue' | 'jobs' | 'etc';
+
+/**
+ * 카드마다 측정 시각 · 신선도(값의 출처가 다르면 따로 — 저장 공간은 호스트 요약 60분 기준, 그 밖 15분). 상태 API가 요청 때 rules opsFreshness로 판단한다
+ */
+export type OpsCards = {
+    backup: OpsCard;
+    disk: OpsCard;
+    etc: OpsCard;
+    jobs: OpsCard;
+    queue: OpsCard;
+    svc: OpsCard;
+};
+
+/**
+ * HTTPS 인증서 — 사용자가 실제로 받는 인증서 기준(worker가 https://neodb-web에 접속해 잰다, §8.5). 60일 전 주의 · 30일 전 장애
+ */
+export type OpsCert = {
+    daysLeft: number | null;
+    level: OpsLevel;
+    until: string | null;
+};
+
+/**
+ * 서버 시각 — 앱 시각과 DB clock_timestamp() 차(2초 주의 · 30초 장애) · 호스트 NTP 동기화(호스트 요약)
+ */
+export type OpsClock = {
+    driftMs: number | null;
+    level: OpsLevel;
+    ntpSynced: boolean | null;
+};
+
+/**
+ * DB 연결 · 크기(서비스 카드 머리 — ‘DB 연결 18 / 200’ · ‘DB 크기 42.6 GB’)
+ */
+export type OpsDb = {
+    connMax: number | null;
+    connUsed: number | null;
+    sizeBytes: number | null;
+};
+
+/**
+ * 저장 공간 한 칸(호스트 요약 — domain OPS_DISKS 순서, 70% 주의 · 80% 장애)
+ */
+export type OpsDisk = {
+    key: 'data' | 'pgwal' | 'log';
+    name: string;
+    pct: number;
+    totalBytes: number;
+    usedBytes: number;
+};
+
+/**
+ * @neodb/domain OPS_FRESHNESS — 15분 안 · 오래됨 · 측정 안 됨 · 읽기 실패(rules opsFreshness, 04 §8.6)
+ */
+export type OpsFreshness = 'fresh' | 'stale' | 'none' | 'error';
+
+/**
  * 운영 목표(F-1357 · D-132 ① · 목업 settings.html 85 ~ 88줄) — ApprovalPolicy 응답에 더하는 칸. 저장 = appr.org_policies goal_pct · sla_days(0038, 판마다). 정책 판이 없으면(ver 0) domain OPS_GOAL_DEFAULT(90 · 3). 홈 현황 · 통계의 목표선 · ‘기한 넘김’ 기준(rules apprStats slaDays). 결재 기한은 지금 최신 판의 값 하나를 진행 중 문서 모두에 적용한다(문서별 정책 판을 쓰지 않음 — D-144 ⑥ · 목업 app.js 2708줄)
  */
 export type OpsGoal = {
@@ -7575,6 +7735,80 @@ export type OpsGoalFields = {
 export type OpsGoalUpdate = {
     goalPct?: number;
     slaDays?: number;
+};
+
+/**
+ * 정기 작업 한 줄(domain OPS_JOBS — 이름 · 주기 글은 목업 그대로). level = rules opsJobLevel, at = 마지막 실행 시각, note = ‘1건 다시 시도’ · ‘백업 저장소 연결 실패’ 같은 정해진 요약(없으면 null)
+ */
+export type OpsJob = {
+    at: string | null;
+    cycle: string;
+    key: string;
+    level: OpsLevel;
+    name: string;
+    note: string | null;
+};
+
+/**
+ * @neodb/domain OPS_LEVELS — 정상 · 주의 · 장애 · 확인 안 됨
+ */
+export type OpsLevel = 'ok' | 'warn' | 'fail' | 'unk';
+
+/**
+ * 작업 대기열(pg-boss) — 대기 · 실행 중 · 24시간 실패(rules opsQueueLevel)
+ */
+export type OpsQueue = {
+    fail24: number;
+    run: number;
+    wait: number;
+};
+
+/**
+ * @neodb/domain OPS_RECOVER_WHYS — 복구 가능 시점을 보여 주는지 · 못 보여 주면 왜: verified 확인됨(시각 표시) · not-tested 복구 시험 기록 없음 · wal-fail WAL 보관 끊김 · wal-unk WAL 보관 상태 모름
+ */
+export type OpsRecoverWhy = 'verified' | 'not-tested' | 'wal-fail' | 'wal-unk';
+
+/**
+ * 서비스(컨테이너) 한 줄 — domain OPS_SERVICES 순서 · 이름. level: 응답함 ok · 응답 없음 fail · 확인 안 됨 unk(2초 안 답 없음). restarts1h = 1시간 안 재시작(호스트 요약 — 1 ~ 3 주의 · 3 초과 장애, rules opsRestartLevel)
+ */
+export type OpsService = {
+    level: 'ok' | 'fail' | 'unk';
+    name: string;
+    restarts1h: number;
+    role: string;
+    uptimeSec: number | null;
+    version: string | null;
+};
+
+/**
+ * @neodb/domain OpsStatus — 시스템 상태 화면 한 장. at = 마지막 점검 시각(없으면 null), fresh = 점검 전체 신선도, cards = 카드마다 측정 시각 · 신선도(disk · queue는 값을 못 읽으면 null + 카드 none · error). 요약 칸 · 배너는 화면이 rules opsTiles · opsBanner로 만든다 — 신선하지 않은 카드의 마지막 값은 정상으로 보이지 않고(오래됨 = 확인 안 됨, 마지막 값이 장애면 장애), 배너는 오래됨 · 측정 안 됨 · 읽기 실패 · 일부 카드 확인 안 됨을 서로 다른 글로 보인다(리뷰 TP6102-02)
+ */
+export type OpsStatus = {
+    alerts: Array<OpsAlert>;
+    at: string | null;
+    backup: OpsBackup;
+    bundle: OpsBundle;
+    cards: OpsCards;
+    cert: OpsCert;
+    clock: OpsClock;
+    db: OpsDb;
+    disk: Array<OpsDisk> | null;
+    fresh: OpsFreshness;
+    jobs: Array<OpsJob>;
+    nextCheckAt: string | null;
+    queue: OpsQueue | null;
+    runs: Array<OpsBackupRun>;
+    services: Array<OpsService>;
+    version: OpsVersion;
+};
+
+/**
+ * 버전 — 설치 묶음 매니페스트의 서비스별 기대 버전 · 스키마 호환과 대조(§8.5)
+ */
+export type OpsVersion = {
+    level: OpsLevel;
+    same: boolean | null;
+    version: string | null;
 };
 
 export type OrgInfo = {
@@ -14633,13 +14867,17 @@ export type AuditLogExportEventsData = {
          * 기간 — 목록과 같다
          */
         period?: '30' | '365' | 'all';
+        /**
+         * F-1421 계약 자리(T-P6-201이 auditLogExportEvents에 붙인다) — 나눠 받기 몇 번째(1 ~ parts, 최근 순 — 1번째가 가장 최근 10000행, @neodb/domain auditExportPartRange). 없고 맞은 행이 10000을 넘으면 422 AUDIT_EXPORT_TOO_MANY, parts 밖이면 400 VALIDATION_FORMAT(field part). 조각마다 따로 감사(몇 번째 포함)
+         */
+        part?: number;
     };
     url: '/api/v1/audit/events/export';
 };
 
 export type AuditLogExportEventsErrors = {
     /**
-     * 오류 — VALIDATION_MALFORMED
+     * 오류 — VALIDATION_FORMAT · VALIDATION_MALFORMED
      */
     400: ApiError;
     /**
@@ -14650,6 +14888,10 @@ export type AuditLogExportEventsErrors = {
      * 오류 — SESSION_PASSWORD_CHANGE_REQUIRED · SESSION_PASSWORD_EXPIRED · FORBIDDEN
      */
     403: ApiError;
+    /**
+     * 오류 — AUDIT_EXPORT_TOO_MANY
+     */
+    422: ApiError;
     /**
      * 오류 — SERVER_INTERNAL · SERVER_AUDIT_FAILED
      */
@@ -21419,6 +21661,165 @@ export type NotifySetPrefsResponses = {
 };
 
 export type NotifySetPrefsResponse = NotifySetPrefsResponses[keyof NotifySetPrefsResponses];
+
+export type OpsListAlertsData = {
+    body?: never;
+    path?: never;
+    query?: {
+        /**
+         * 한 번에 받을 수(기본 50 · 최대 200 — domain OPS_LIMITS.alertsList)
+         */
+        limit?: number;
+        /**
+         * 앞 응답의 nextCursor(첫 쪽은 비움)
+         */
+        cursor?: string;
+        /**
+         * open 열린 알림(기본) · resolved 해결된 알림
+         */
+        state?: 'open' | 'resolved';
+    };
+    url: '/api/v1/ops/alerts';
+};
+
+export type OpsListAlertsErrors = {
+    /**
+     * 오류 — VALIDATION_MALFORMED
+     */
+    400: ApiError;
+    /**
+     * 오류 — AUTH_REQUIRED · SESSION_EXPIRED · SESSION_REVOKED
+     */
+    401: ApiError;
+    /**
+     * 오류 — SESSION_PASSWORD_CHANGE_REQUIRED · SESSION_PASSWORD_EXPIRED · FORBIDDEN
+     */
+    403: ApiError;
+    /**
+     * 오류 — SERVER_INTERNAL
+     */
+    500: ApiError;
+};
+
+export type OpsListAlertsError = OpsListAlertsErrors[keyof OpsListAlertsErrors];
+
+export type OpsListAlertsResponses = {
+    /**
+     * 알림 한 쪽
+     */
+    200: OpsAlertPage;
+};
+
+export type OpsListAlertsResponse = OpsListAlertsResponses[keyof OpsListAlertsResponses];
+
+export type OpsAckAlertData = {
+    body?: never;
+    headers: {
+        /**
+         * 읽을 때 받은 알림 rev. 다르면 409 CONFLICT_STALE_REVISION
+         */
+        'If-Match': string;
+        /**
+         * 행위자 확인(F-721 · D-077 · @neodb/domain ACTOR_HEADER) — 화면이 알고 있는 계정 id(/auth/me의 id). 공용 클라이언트가 쓰기 요청에 붙인다. 세션 계정과 다르거나 없으면 쓰기 전에 409 SESSION_ACTOR_MISMATCH(detail.reason = mismatch · missing). 설정으로 끄지 않는다
+         */
+        'X-NeoDB-Actor': string;
+    };
+    path: {
+        /**
+         * 알림 발생 id(ops.alerts.id)
+         */
+        alertId: string;
+    };
+    query?: never;
+    url: '/api/v1/ops/alerts/{alertId}/ack';
+};
+
+export type OpsAckAlertErrors = {
+    /**
+     * 오류 — VALIDATION_MALFORMED
+     */
+    400: ApiError;
+    /**
+     * 오류 — AUTH_REQUIRED · SESSION_EXPIRED · SESSION_REVOKED
+     */
+    401: ApiError;
+    /**
+     * 오류 — SESSION_PASSWORD_CHANGE_REQUIRED · SESSION_PASSWORD_EXPIRED · SESSION_ORIGIN_MISMATCH · FORBIDDEN · FORBIDDEN_STALE_PERMISSION
+     */
+    403: ApiError;
+    /**
+     * 오류 — NOT_FOUND
+     */
+    404: ApiError;
+    /**
+     * 오류 — SESSION_ACTOR_MISMATCH · CONFLICT_STALE_REVISION · CONFLICT_STATE
+     */
+    409: ApiError;
+    /**
+     * 오류 — VALIDATION_MALFORMED
+     */
+    413: ApiError;
+    /**
+     * 오류 — VALIDATION_MALFORMED
+     */
+    415: ApiError;
+    /**
+     * 오류 — SERVER_INTERNAL · SERVER_AUDIT_FAILED
+     */
+    500: ApiError;
+};
+
+export type OpsAckAlertError = OpsAckAlertErrors[keyof OpsAckAlertErrors];
+
+export type OpsAckAlertResponses = {
+    /**
+     * 확인한 알림
+     */
+    200: OpsAlert;
+};
+
+export type OpsAckAlertResponse = OpsAckAlertResponses[keyof OpsAckAlertResponses];
+
+export type OpsGetStatusData = {
+    body?: never;
+    path?: never;
+    query?: never;
+    url: '/api/v1/ops/status';
+};
+
+export type OpsGetStatusErrors = {
+    /**
+     * 오류 — VALIDATION_MALFORMED
+     */
+    400: ApiError;
+    /**
+     * 오류 — AUTH_REQUIRED · SESSION_EXPIRED · SESSION_REVOKED
+     */
+    401: ApiError;
+    /**
+     * 오류 — SESSION_PASSWORD_CHANGE_REQUIRED · SESSION_PASSWORD_EXPIRED · FORBIDDEN
+     */
+    403: ApiError;
+    /**
+     * 오류 — SERVER_INTERNAL
+     */
+    500: ApiError;
+    /**
+     * 오류 — SERVER_UNAVAILABLE
+     */
+    503: ApiError;
+};
+
+export type OpsGetStatusError = OpsGetStatusErrors[keyof OpsGetStatusErrors];
+
+export type OpsGetStatusResponses = {
+    /**
+     * 시스템 상태
+     */
+    200: OpsStatus;
+};
+
+export type OpsGetStatusResponse = OpsGetStatusResponses[keyof OpsGetStatusResponses];
 
 export type OrgGetInfoData = {
     body?: never;

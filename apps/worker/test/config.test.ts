@@ -48,22 +48,23 @@ describe('worker 설정', () => {
 describe('[F-1019] DB 연결 예산', () => {
   it('[F-1019] 연결 최대 수 = pg-boss 풀 + 깨우기(LISTEN) + 고정 풀 + 동시성 비례 풀 — 기본 동시성 2는 37개', () => {
     expect(workerDbConnections(1)).toBe(WORKER_POOLS.boss + WORKER_POOLS.listen + WORKER_POOLS.fixed + WORKER_POOLS.perConcurrency);
-    expect(workerDbConnections(2)).toBe(37);
+    // T-P6-201 — 운영 쓰기 역할 풀 2개(ops)가 더해졌다(37 → 39)
+    expect(workerDbConnections(2)).toBe(39);
     expect(WORKER_CONN_BUDGET_DEFAULT).toBe(50);
     // 고정 풀 합 = 각 풀 크기 합 · pg-boss 런타임 풀은 예산의 값 그대로
-    expect(WORKER_POOLS.fixed).toBe(WORKER_POOLS.jobs + WORKER_POOLS.intake + WORKER_POOLS.judge + WORKER_POOLS.notify + WORKER_POOLS.mail);
+    expect(WORKER_POOLS.fixed).toBe(WORKER_POOLS.jobs + WORKER_POOLS.intake + WORKER_POOLS.judge + WORKER_POOLS.notify + WORKER_POOLS.mail + WORKER_POOLS.ops);
     expect(runtimeBossOptions(APP).max).toBe(WORKER_POOLS.boss);
   });
 
   it('[F-1019] 기본 예산(50)에서 동시성 4까지는 시작, 5 이상은 이유(연결 수 · 예산 · 허용 최대)를 보이며 시작 실패', () => {
     expect(loadWorkerConfig({ DATABASE_URL: APP, WORKER_CONCURRENCY: '4' }).concurrency).toBe(4);
-    expect(() => loadWorkerConfig({ DATABASE_URL: APP, WORKER_CONCURRENCY: '5' })).toThrow(/WORKER_CONCURRENCY=5 — DB 연결 최대 52개가 worker 예산 50개를 넘습니다.*최대 4/);
-    expect(() => loadWorkerConfig({ DATABASE_URL: APP, WORKER_CONCURRENCY: '16' })).toThrow(/DB 연결 최대 107개/);
+    expect(() => loadWorkerConfig({ DATABASE_URL: APP, WORKER_CONCURRENCY: '5' })).toThrow(/WORKER_CONCURRENCY=5 — DB 연결 최대 54개가 worker 예산 50개를 넘습니다.*최대 4/);
+    expect(() => loadWorkerConfig({ DATABASE_URL: APP, WORKER_CONCURRENCY: '16' })).toThrow(/DB 연결 최대 109개/);
   });
 
   it('[F-1019] 예산을 올리면(WORKER_DB_CONN_BUDGET — max_connections를 늘린 서버) 그만큼 동시성을 올릴 수 있다 · 예산 값 범위 검사', () => {
-    expect(loadWorkerConfig({ DATABASE_URL: APP, WORKER_CONCURRENCY: '16', WORKER_DB_CONN_BUDGET: '107' }).concurrency).toBe(16);
-    expect(() => loadWorkerConfig({ DATABASE_URL: APP, WORKER_DB_CONN_BUDGET: '10' })).toThrow(/WORKER_DB_CONN_BUDGET=10 — 32 ~ 1000/);
+    expect(loadWorkerConfig({ DATABASE_URL: APP, WORKER_CONCURRENCY: '16', WORKER_DB_CONN_BUDGET: '109' }).concurrency).toBe(16);
+    expect(() => loadWorkerConfig({ DATABASE_URL: APP, WORKER_DB_CONN_BUDGET: '10' })).toThrow(/WORKER_DB_CONN_BUDGET=10 — 34 ~ 1000/);
     expect(() => loadWorkerConfig({ DATABASE_URL: APP, WORKER_DB_CONN_BUDGET: 'x' })).toThrow(/WORKER_DB_CONN_BUDGET/);
   });
 });

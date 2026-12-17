@@ -56,7 +56,8 @@ const fail = (problems: string[], hint: string) => {
  * - perConcurrency: 동시성 1당 — 테이블 정의서 1 · 사전 일괄 검증 1 + 진행률 1 · 검수 기준 영향 2
  */
 export const WORKER_POOLS = Object.freeze({
-  boss: 10, listen: 5, jobs: 2, intake: 2, judge: 4, notify: 2, mail: 2, fixed: 12, perConcurrency: 5,
+  // ops — 운영 쓰기 역할 연결(T-P6-201 — neodb_ops_worker, ops.check · ops.retention · 정기 작업 기록)
+  boss: 10, listen: 5, jobs: 2, intake: 2, judge: 4, notify: 2, mail: 2, ops: 2, fixed: 14, perConcurrency: 5,
 });
 export const workerDbConnections = (concurrency: number): number =>
   WORKER_POOLS.boss + WORKER_POOLS.listen + WORKER_POOLS.fixed + WORKER_POOLS.perConcurrency * concurrency;

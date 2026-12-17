@@ -1,7 +1,7 @@
 import { HttpStatus, Injectable } from '@nestjs/common';
 import { and, desc, eq, gte, inArray, lt, or, sql, type SQL } from 'drizzle-orm';
 import { insertAudit, schema } from '@neodb/db';
-import { ATTR_SECURITY_AUDIT, AUDIT_EXPORT_MAX, ROLE_NAME, apiError, attrSecurityFrom, type Actor, type AttrSecurity } from '@neodb/domain';
+import { ATTR_SECURITY_AUDIT, AUDIT_EXPORT_MAX, ROLE_NAME, apiError, attrSecurityFrom, auditExportPartRange, auditExportParts, type Actor, type AttrSecurity, type AuditExportTooManyDetail } from '@neodb/domain';
 import { permOf } from '@neodb/rules';
 import { baseCtx } from '../auth/guards.js';
 import { InjectDb, type Db } from '../common/db.provider.js';
@@ -18,8 +18,16 @@ const t = schema.auditEvents;
 
 /** 내보내기 감사 act(kinds.ts 종류 set — 사전 변경 내역 내려받기와 같은 자리) · 한 번에 내보내는 최대 행 수 */
 export const AUDIT_EXPORT_ACT = '내려받기 — 감사 로그';
-// 한 번 최대 행 수는 @neodb/domain 한 곳(F-1421 계약 자리 — 넘을 때 422 AUDIT_EXPORT_TOO_MANY · part 나눠 받기는 201이 붙인다)
+// 한 번 최대 행 수는 @neodb/domain 한 곳(F-1421 — 넘을 때 422 AUDIT_EXPORT_TOO_MANY · part 나눠 받기, T-P6-201)
 export { AUDIT_EXPORT_MAX };
+
+const partOutOfRange = () => fail('VALIDATION_FORMAT', { label: '나눠 받기 순번(part)' }, { field: 'part' });
+/** part 질의 — 없으면 null, 1 이상 정수(글자 그대로 — ‘01’ · ‘1.0’ · 음수는 400 VALIDATION_FORMAT field part). 상한(parts)은 맞은 행 수를 센 뒤 서비스가 본다 */
+export function parseAuditExportPart(raw: unknown): number | null {
+  if (raw === undefined) return null;
+  if (typeof raw !== 'string' || !/^[1-9]\d{0,8}$/.test(raw)) throw partOutOfRange();
+  return Number(raw);
+}
 /** 파일 첫 줄 필터 · 칸 이름(목업 audit.html PN · KN) */
 const AUDIT_PERIOD_NAME: Record<AuditPeriod, string> = { '30': '최근 30일', '365': '최근 1년', all: '전체 기간' };
 const AUDIT_KIND_NAME: Record<string, string> = { self: '자기 승인', purge: '영구 삭제', appr: '결재', role: '역할·권한', set: '설정', dict: '사전 반영', model: '모델 확정' };
@@ -245,23 +253,37 @@ export class AuditLogService {
    * 감사 로그 내보내기(F-195 · T-P4-202 · D-150) — 목록과 같은 쿼리(기간 · 종류 · 검색) · 같은 범위 판정 · 같은 순서(최근 순), 커서 없이 맞은 행 전부(AUDIT_EXPORT_MAX까지).
    * 파일 첫 줄에 필터(목업 audit.html L-12 ‘파일 첫 줄에 기록’). 내보내기 자체를 감사에 남긴 뒤에만 파일을 준다(누가 · 어떤 필터 · 행 수).
    */
-  async exportCsv(actor: Actor, q: AuditListQuery, qText: string, ip: string | null, now: Date = new Date()): Promise<{ body: string; disposition: string; rows: number }> {
+  /**
+   * 내보내기(F-195 · D-150) + 나눠 받기(F-1421 · T-P6-201): 맞은 행 수와 그 조각을 한 시점(반복 읽기)에서. part 없음 + 상한 초과 = 422 AUDIT_EXPORT_TOO_MANY detail { total, max, parts },
+   * part가 parts 밖 = 400 VALIDATION_FORMAT(field part). 조각마다 따로 감사(몇 번째 · 몇 개 중).
+   */
+  async exportCsv(actor: Actor, q: AuditListQuery, qText: string, ip: string | null, part: number | null = null, now: Date = new Date()): Promise<{ body: string; disposition: string; rows: number }> {
     const scope = this.scopeOf(actor, '감사 로그 내보내기');
     const { matched } = this.conds(scope, q, now);
-    const rows = await this.db.transaction(
-      async (tx) => (await tx.select(ROW_SELECT).from(t).where(matched).orderBy(desc(t.at), desc(t.id)).limit(AUDIT_EXPORT_MAX)).map((r) => toItem(r as RawRow, scope)),
+    const { rows, total } = await this.db.transaction(
+      async (tx) => {
+        const n = (await tx.select({ n: sql<number>`count(*)::int` }).from(t).where(matched))[0]!.n;
+        const parts = auditExportParts(n);
+        if (part == null && n > AUDIT_EXPORT_MAX) throw fail('AUDIT_EXPORT_TOO_MANY', { total: n, max: AUDIT_EXPORT_MAX, parts }, { detail: { total: n, max: AUDIT_EXPORT_MAX, parts } satisfies AuditExportTooManyDetail });
+        if (part != null && part > parts) throw partOutOfRange();
+        const r = auditExportPartRange(part ?? 1);
+        const list = await tx.select(ROW_SELECT).from(t).where(matched).orderBy(desc(t.at), desc(t.id)).limit(r.limit).offset(r.offset);
+        return { rows: list.map((x) => toItem(x as RawRow, scope)), total: n };
+      },
       { isolationLevel: 'repeatable read', accessMode: 'read only' },
     );
+    const parts = auditExportParts(total);
     const sd = auditScopeDto(scope);
     const flt = [
       AUDIT_PERIOD_NAME[q.period], q.kind && `종류 ${AUDIT_KIND_NAME[q.kind]}`, qText && `검색 ‘${qText}’`,
       q.act && `내용 ‘${q.act}’`, q.target && `대상 ‘${q.target}’`,
       sd.kind === 'auditor' && `감리 범위(${sd.systems ? sd.systems.join(' · ') : '기관 전체'} · 승인 완료 문서)`,
+      part != null && `${parts}개 중 ${part}번째(전체 ${total}건)`,
     ].filter(Boolean).join(' · ');
     try {
       await this.db.transaction((tx) => insertAudit(tx, {
         actor: { id: actor.id, name: actor.name }, ip, ...exportRecordScope(scope), act: AUDIT_EXPORT_ACT, target: `감사 로그 ${rows.length}건`, why: flt, before: null,
-        after: { filter: flt, rows: rows.length, scope: sd.kind },
+        after: { filter: flt, rows: rows.length, scope: sd.kind, ...(part != null ? { part, parts, total } : {}) },
       }));
     } catch {
       throw fail('SERVER_AUDIT_FAILED', { verb: '내보내기' });
@@ -272,7 +294,8 @@ export class AuditLogService {
       r.doc ? AUDIT_DOC_TYPE_NAME[r.doc.type] ?? r.doc.type : '', r.doc ? AUDIT_DOC_STEP_NAME[r.doc.step] ?? r.doc.step : '', tailText(r),
     ]);
     const body = `\ufeff${[csvCell(`필터: ${flt}`), ...[AUDIT_EXPORT_HEAD, ...lines].map((l) => l.map(csvCell).join(','))].join('\r\n')}\r\n`;
-    return { body, disposition: attachment(`감사로그_${AUDIT_PERIOD_NAME[q.period].replace(/ /g, '')}_${rows.length}건.csv`), rows: rows.length };
+    const tail = part != null ? `_${part}-${parts}` : '';
+    return { body, disposition: attachment(`감사로그_${AUDIT_PERIOD_NAME[q.period].replace(/ /g, '')}_${rows.length}건${tail}.csv`), rows: rows.length };
   }
 
   async list(actor: Actor, q: AuditListQuery, now: Date = new Date()): Promise<AuditListPage> {

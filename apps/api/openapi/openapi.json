@@ -3497,6 +3497,30 @@
         ],
         "type": "object"
       },
+      "AuditExportTooManyDetail": {
+        "additionalProperties": false,
+        "description": "F-1421 계약 자리 — 422 AUDIT_EXPORT_TOO_MANY의 detail(@neodb/domain AuditExportTooManyDetail): 맞은 행 수 · 한 번 상한(AUDIT_EXPORT_MAX) · 나눌 수(auditExportParts). 화면(T-P6-401)은 안내 문구 + [n번째 받기]",
+        "properties": {
+          "max": {
+            "minimum": 1,
+            "type": "integer"
+          },
+          "parts": {
+            "minimum": 1,
+            "type": "integer"
+          },
+          "total": {
+            "minimum": 0,
+            "type": "integer"
+          }
+        },
+        "required": [
+          "total",
+          "max",
+          "parts"
+        ],
+        "type": "object"
+      },
       "AuditListItem": {
         "properties": {
           "act": {
@@ -21566,6 +21590,647 @@
         ],
         "type": "object"
       },
+      "OpsAck": {
+        "additionalProperties": false,
+        "description": "알림 확인 — 계정을 지우면 byId null(이름 · 시각은 남음)",
+        "properties": {
+          "at": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "byId": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "byName": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "byId",
+          "byName",
+          "at"
+        ],
+        "type": "object"
+      },
+      "OpsAckDenyReason": {
+        "description": "@neodb/rules OPS_ACK_DENY — 확인 막는 이유(403 · 404 · 409 · 409)",
+        "enum": [
+          "no_perm",
+          "not_found",
+          "resolved",
+          "acked"
+        ],
+        "type": "string"
+      },
+      "OpsAlert": {
+        "additionalProperties": false,
+        "description": "운영 알림 한 발생(ops.alerts 한 줄 — 같은 key 열린 행은 하나). what = domain opsAlertWhat 글(무엇이 · 무엇을 할지), since 처음 발생 · last 마지막 확인, to = 받는 사람 역할(rules opsRecipients — 화면은 ROLE_NAME을 ‘ · ’로: ‘Admin · 기관 담당자’)",
+        "properties": {
+          "ack": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/OpsAck"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "count": {
+            "minimum": 1,
+            "type": "integer"
+          },
+          "id": {
+            "format": "uuid",
+            "type": "string"
+          },
+          "key": {
+            "maxLength": 100,
+            "pattern": "^[a-z][a-z0-9-]*(\\.[a-z0-9-]+)*$",
+            "type": "string"
+          },
+          "last": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "level": {
+            "$ref": "#/components/schemas/OpsAlertLevel"
+          },
+          "resolvedAt": {
+            "format": "date-time",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "rev": {
+            "minimum": 1,
+            "type": "integer"
+          },
+          "since": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "state": {
+            "$ref": "#/components/schemas/OpsAlertState"
+          },
+          "to": {
+            "items": {
+              "enum": [
+                "admin",
+                "owner"
+              ],
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "what": {
+            "maxLength": 500,
+            "minLength": 1,
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "key",
+          "level",
+          "state",
+          "what",
+          "since",
+          "last",
+          "to",
+          "count",
+          "ack",
+          "resolvedAt",
+          "rev"
+        ],
+        "type": "object"
+      },
+      "OpsAlertLevel": {
+        "description": "알림 수준 — 주의 · 장애만(domain OPS_ALERT_LEVELS)",
+        "enum": [
+          "warn",
+          "fail"
+        ],
+        "type": "string"
+      },
+      "OpsAlertPage": {
+        "additionalProperties": false,
+        "properties": {
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/OpsAlert"
+            },
+            "type": "array"
+          },
+          "nextCursor": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "items",
+          "nextCursor"
+        ],
+        "type": "object"
+      },
+      "OpsAlertState": {
+        "description": "열림 · 해결(ok 3회 연속 — rules opsAlertStep)",
+        "enum": [
+          "open",
+          "resolved"
+        ],
+        "type": "string"
+      },
+      "OpsBackup": {
+        "additionalProperties": false,
+        "allOf": [
+          {
+            "else": {
+              "properties": {
+                "recoverPoint": {
+                  "type": "null"
+                }
+              }
+            },
+            "if": {
+              "properties": {
+                "recoverWhy": {
+                  "const": "verified"
+                }
+              },
+              "required": [
+                "recoverWhy"
+              ]
+            },
+            "then": {
+              "properties": {
+                "recoverPoint": {
+                  "type": "string"
+                },
+                "walLevel": {
+                  "const": "ok"
+                }
+              }
+            }
+          },
+          {
+            "if": {
+              "properties": {
+                "walLevel": {
+                  "const": "fail"
+                }
+              },
+              "required": [
+                "walLevel"
+              ]
+            },
+            "then": {
+              "properties": {
+                "recoverWhy": {
+                  "const": "wal-fail"
+                }
+              }
+            }
+          },
+          {
+            "if": {
+              "properties": {
+                "walLevel": {
+                  "enum": [
+                    "warn",
+                    "unk"
+                  ]
+                }
+              },
+              "required": [
+                "walLevel"
+              ]
+            },
+            "then": {
+              "properties": {
+                "recoverWhy": {
+                  "const": "wal-unk"
+                }
+              }
+            }
+          },
+          {
+            "if": {
+              "properties": {
+                "recoverWhy": {
+                  "const": "not-tested"
+                }
+              },
+              "required": [
+                "recoverWhy"
+              ]
+            },
+            "then": {
+              "properties": {
+                "walLevel": {
+                  "const": "ok"
+                }
+              }
+            }
+          }
+        ],
+        "description": "백업(04 §8.4 — 넷을 따로): 마지막 성공(전체 · 차등) · 마지막 시도 수준(rules opsBackupLevel) · WAL 마지막 보관(pg_stat_archiver — 10분 넘으면 장애, rules opsWalLevel) · 검증된 복구점 · 마지막 복구 시험 · 백업 저장소 남은 공간. 복구 가능 시점(recoverPoint · recoverWhy)은 rules opsRecoverPoint로만 채운다(§8.10 T-06, 리뷰 TP6102-04): 복구 시험으로 확인된 시각이 있고 WAL 보관이 정상(walLevel ok)일 때만 시각 + verified. WAL 보관이 끊기면(walLevel fail) 과거 복구 시험이 성공했어도 recoverPoint null + wal-fail, WAL 상태를 모르면 null + wal-unk, 복구 시험 기록이 없으면 null + not-tested — 화면은 null이면 ‘확인 안 됨’ + domain OPS_RECOVER_WHY_TIP 툴팁(추정 시각 금지). 아래 allOf가 이 조합 밖의 값을 거절한다.",
+        "properties": {
+          "lastOkAt": {
+            "format": "date-time",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "lastOkKind": {
+            "enum": [
+              "full",
+              "diff",
+              null
+            ],
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "level": {
+            "$ref": "#/components/schemas/OpsLevel"
+          },
+          "recoverPoint": {
+            "format": "date-time",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "recoverWhy": {
+            "$ref": "#/components/schemas/OpsRecoverWhy"
+          },
+          "repoFreeBytes": {
+            "minimum": 0,
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "repoFreePct": {
+            "maximum": 100,
+            "minimum": 0,
+            "type": [
+              "number",
+              "null"
+            ]
+          },
+          "restoreTestAt": {
+            "format": "date-time",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "walLastAt": {
+            "format": "date-time",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "walLevel": {
+            "$ref": "#/components/schemas/OpsLevel"
+          }
+        },
+        "required": [
+          "lastOkAt",
+          "lastOkKind",
+          "level",
+          "walLastAt",
+          "walLevel",
+          "recoverPoint",
+          "recoverWhy",
+          "restoreTestAt",
+          "repoFreeBytes",
+          "repoFreePct"
+        ],
+        "type": "object"
+      },
+      "OpsBackupRun": {
+        "additionalProperties": false,
+        "description": "최근 실행 한 줄(전체 · 차등만 — 시각 · 종류 · 결과 · 걸린 시간 · 크기, BH-ops-status-025)",
+        "properties": {
+          "at": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "durationSec": {
+            "minimum": 0,
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "id": {
+            "type": "string"
+          },
+          "kind": {
+            "enum": [
+              "full",
+              "diff"
+            ],
+            "type": "string"
+          },
+          "ok": {
+            "type": "boolean"
+          },
+          "sizeBytes": {
+            "minimum": 0,
+            "type": [
+              "integer",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "id",
+          "at",
+          "kind",
+          "ok",
+          "durationSec",
+          "sizeBytes"
+        ],
+        "type": "object"
+      },
+      "OpsBundle": {
+        "additionalProperties": false,
+        "description": "설치 묶음 이름 · 서명 확인(모르면 null)",
+        "properties": {
+          "name": {
+            "type": "string"
+          },
+          "signed": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "name",
+          "signed"
+        ],
+        "type": [
+          "object",
+          "null"
+        ]
+      },
+      "OpsCard": {
+        "additionalProperties": false,
+        "allOf": [
+          {
+            "if": {
+              "properties": {
+                "fresh": {
+                  "enum": [
+                    "fresh",
+                    "stale"
+                  ]
+                }
+              },
+              "required": [
+                "fresh"
+              ]
+            },
+            "then": {
+              "properties": {
+                "at": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          {
+            "if": {
+              "properties": {
+                "fresh": {
+                  "const": "none"
+                }
+              },
+              "required": [
+                "fresh"
+              ]
+            },
+            "then": {
+              "properties": {
+                "at": {
+                  "type": "null"
+                }
+              }
+            }
+          }
+        ],
+        "description": "카드 하나의 측정 시각 · 신선도(BH-ops-status-022 — 카드 머리 ‘마지막 확인 {시각}’ + 오래됨 · 측정 안 됨 · 읽기 실패 배지). fresh · stale이면 at 필수, none이면 at null, error는 마지막으로 읽은 시각이 있으면 그 시각(없으면 null)",
+        "properties": {
+          "at": {
+            "format": "date-time",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "fresh": {
+            "$ref": "#/components/schemas/OpsFreshness"
+          }
+        },
+        "required": [
+          "at",
+          "fresh"
+        ],
+        "type": "object"
+      },
+      "OpsCardKey": {
+        "description": "@neodb/domain OPS_CARD_KEYS — 화면 카드(서비스 · 백업 · 저장 공간 · 작업 대기열 · 정기 작업 · 인증서 · 시각 · 버전)",
+        "enum": [
+          "svc",
+          "backup",
+          "disk",
+          "queue",
+          "jobs",
+          "etc"
+        ],
+        "type": "string"
+      },
+      "OpsCards": {
+        "additionalProperties": false,
+        "description": "카드마다 측정 시각 · 신선도(값의 출처가 다르면 따로 — 저장 공간은 호스트 요약 60분 기준, 그 밖 15분). 상태 API가 요청 때 rules opsFreshness로 판단한다",
+        "properties": {
+          "backup": {
+            "$ref": "#/components/schemas/OpsCard"
+          },
+          "disk": {
+            "$ref": "#/components/schemas/OpsCard"
+          },
+          "etc": {
+            "$ref": "#/components/schemas/OpsCard"
+          },
+          "jobs": {
+            "$ref": "#/components/schemas/OpsCard"
+          },
+          "queue": {
+            "$ref": "#/components/schemas/OpsCard"
+          },
+          "svc": {
+            "$ref": "#/components/schemas/OpsCard"
+          }
+        },
+        "required": [
+          "svc",
+          "backup",
+          "disk",
+          "queue",
+          "jobs",
+          "etc"
+        ],
+        "type": "object"
+      },
+      "OpsCert": {
+        "additionalProperties": false,
+        "description": "HTTPS 인증서 — 사용자가 실제로 받는 인증서 기준(worker가 https://neodb-web에 접속해 잰다, §8.5). 60일 전 주의 · 30일 전 장애",
+        "properties": {
+          "daysLeft": {
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "level": {
+            "$ref": "#/components/schemas/OpsLevel"
+          },
+          "until": {
+            "format": "date",
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "level",
+          "until",
+          "daysLeft"
+        ],
+        "type": "object"
+      },
+      "OpsClock": {
+        "additionalProperties": false,
+        "description": "서버 시각 — 앱 시각과 DB clock_timestamp() 차(2초 주의 · 30초 장애) · 호스트 NTP 동기화(호스트 요약)",
+        "properties": {
+          "driftMs": {
+            "type": [
+              "number",
+              "null"
+            ]
+          },
+          "level": {
+            "$ref": "#/components/schemas/OpsLevel"
+          },
+          "ntpSynced": {
+            "type": [
+              "boolean",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "level",
+          "driftMs",
+          "ntpSynced"
+        ],
+        "type": "object"
+      },
+      "OpsDb": {
+        "additionalProperties": false,
+        "description": "DB 연결 · 크기(서비스 카드 머리 — ‘DB 연결 18 / 200’ · ‘DB 크기 42.6 GB’)",
+        "properties": {
+          "connMax": {
+            "minimum": 1,
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "connUsed": {
+            "minimum": 0,
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "sizeBytes": {
+            "minimum": 0,
+            "type": [
+              "integer",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "connUsed",
+          "connMax",
+          "sizeBytes"
+        ],
+        "type": "object"
+      },
+      "OpsDisk": {
+        "additionalProperties": false,
+        "description": "저장 공간 한 칸(호스트 요약 — domain OPS_DISKS 순서, 70% 주의 · 80% 장애)",
+        "properties": {
+          "key": {
+            "enum": [
+              "data",
+              "pgwal",
+              "log"
+            ],
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          },
+          "pct": {
+            "maximum": 100,
+            "minimum": 0,
+            "type": "integer"
+          },
+          "totalBytes": {
+            "minimum": 1,
+            "type": "integer"
+          },
+          "usedBytes": {
+            "minimum": 0,
+            "type": "integer"
+          }
+        },
+        "required": [
+          "key",
+          "name",
+          "usedBytes",
+          "totalBytes",
+          "pct"
+        ],
+        "type": "object"
+      },
+      "OpsFreshness": {
+        "description": "@neodb/domain OPS_FRESHNESS — 15분 안 · 오래됨 · 측정 안 됨 · 읽기 실패(rules opsFreshness, 04 §8.6)",
+        "enum": [
+          "fresh",
+          "stale",
+          "none",
+          "error"
+        ],
+        "type": "string"
+      },
       "OpsGoal": {
         "additionalProperties": false,
         "description": "운영 목표(F-1357 · D-132 ① · 목업 settings.html 85 ~ 88줄) — ApprovalPolicy 응답에 더하는 칸. 저장 = appr.org_policies goal_pct · sla_days(0038, 판마다). 정책 판이 없으면(ver 0) domain OPS_GOAL_DEFAULT(90 · 3). 홈 현황 · 통계의 목표선 · ‘기한 넘김’ 기준(rules apprStats slaDays). 결재 기한은 지금 최신 판의 값 하나를 진행 중 문서 모두에 적용한다(문서별 정책 판을 쓰지 않음 — D-144 ⑥ · 목업 app.js 2708줄)",
@@ -21635,6 +22300,275 @@
         "x-adds-to": [
           "ApprovalPolicyUpdate"
         ]
+      },
+      "OpsJob": {
+        "additionalProperties": false,
+        "description": "정기 작업 한 줄(domain OPS_JOBS — 이름 · 주기 글은 목업 그대로). level = rules opsJobLevel, at = 마지막 실행 시각, note = ‘1건 다시 시도’ · ‘백업 저장소 연결 실패’ 같은 정해진 요약(없으면 null)",
+        "properties": {
+          "at": {
+            "format": "date-time",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "cycle": {
+            "type": "string"
+          },
+          "key": {
+            "type": "string"
+          },
+          "level": {
+            "$ref": "#/components/schemas/OpsLevel"
+          },
+          "name": {
+            "type": "string"
+          },
+          "note": {
+            "maxLength": 500,
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "key",
+          "name",
+          "cycle",
+          "level",
+          "at",
+          "note"
+        ],
+        "type": "object"
+      },
+      "OpsLevel": {
+        "description": "@neodb/domain OPS_LEVELS — 정상 · 주의 · 장애 · 확인 안 됨",
+        "enum": [
+          "ok",
+          "warn",
+          "fail",
+          "unk"
+        ],
+        "type": "string"
+      },
+      "OpsQueue": {
+        "additionalProperties": false,
+        "description": "작업 대기열(pg-boss) — 대기 · 실행 중 · 24시간 실패(rules opsQueueLevel)",
+        "properties": {
+          "fail24": {
+            "minimum": 0,
+            "type": "integer"
+          },
+          "run": {
+            "minimum": 0,
+            "type": "integer"
+          },
+          "wait": {
+            "minimum": 0,
+            "type": "integer"
+          }
+        },
+        "required": [
+          "wait",
+          "run",
+          "fail24"
+        ],
+        "type": "object"
+      },
+      "OpsRecoverWhy": {
+        "description": "@neodb/domain OPS_RECOVER_WHYS — 복구 가능 시점을 보여 주는지 · 못 보여 주면 왜: verified 확인됨(시각 표시) · not-tested 복구 시험 기록 없음 · wal-fail WAL 보관 끊김 · wal-unk WAL 보관 상태 모름",
+        "enum": [
+          "verified",
+          "not-tested",
+          "wal-fail",
+          "wal-unk"
+        ],
+        "type": "string"
+      },
+      "OpsService": {
+        "additionalProperties": false,
+        "description": "서비스(컨테이너) 한 줄 — domain OPS_SERVICES 순서 · 이름. level: 응답함 ok · 응답 없음 fail · 확인 안 됨 unk(2초 안 답 없음). restarts1h = 1시간 안 재시작(호스트 요약 — 1 ~ 3 주의 · 3 초과 장애, rules opsRestartLevel)",
+        "properties": {
+          "level": {
+            "enum": [
+              "ok",
+              "fail",
+              "unk"
+            ],
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          },
+          "restarts1h": {
+            "minimum": 0,
+            "type": "integer"
+          },
+          "role": {
+            "type": "string"
+          },
+          "uptimeSec": {
+            "minimum": 0,
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "version": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "name",
+          "role",
+          "level",
+          "uptimeSec",
+          "restarts1h",
+          "version"
+        ],
+        "type": "object"
+      },
+      "OpsStatus": {
+        "additionalProperties": false,
+        "description": "@neodb/domain OpsStatus — 시스템 상태 화면 한 장. at = 마지막 점검 시각(없으면 null), fresh = 점검 전체 신선도, cards = 카드마다 측정 시각 · 신선도(disk · queue는 값을 못 읽으면 null + 카드 none · error). 요약 칸 · 배너는 화면이 rules opsTiles · opsBanner로 만든다 — 신선하지 않은 카드의 마지막 값은 정상으로 보이지 않고(오래됨 = 확인 안 됨, 마지막 값이 장애면 장애), 배너는 오래됨 · 측정 안 됨 · 읽기 실패 · 일부 카드 확인 안 됨을 서로 다른 글로 보인다(리뷰 TP6102-02)",
+        "properties": {
+          "alerts": {
+            "items": {
+              "$ref": "#/components/schemas/OpsAlert"
+            },
+            "type": "array"
+          },
+          "at": {
+            "format": "date-time",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "backup": {
+            "$ref": "#/components/schemas/OpsBackup"
+          },
+          "bundle": {
+            "$ref": "#/components/schemas/OpsBundle"
+          },
+          "cards": {
+            "$ref": "#/components/schemas/OpsCards"
+          },
+          "cert": {
+            "$ref": "#/components/schemas/OpsCert"
+          },
+          "clock": {
+            "$ref": "#/components/schemas/OpsClock"
+          },
+          "db": {
+            "$ref": "#/components/schemas/OpsDb"
+          },
+          "disk": {
+            "oneOf": [
+              {
+                "items": {
+                  "$ref": "#/components/schemas/OpsDisk"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "fresh": {
+            "$ref": "#/components/schemas/OpsFreshness"
+          },
+          "jobs": {
+            "items": {
+              "$ref": "#/components/schemas/OpsJob"
+            },
+            "type": "array"
+          },
+          "nextCheckAt": {
+            "format": "date-time",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "queue": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/OpsQueue"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "runs": {
+            "items": {
+              "$ref": "#/components/schemas/OpsBackupRun"
+            },
+            "maxItems": 5,
+            "type": "array"
+          },
+          "services": {
+            "items": {
+              "$ref": "#/components/schemas/OpsService"
+            },
+            "type": "array"
+          },
+          "version": {
+            "$ref": "#/components/schemas/OpsVersion"
+          }
+        },
+        "required": [
+          "at",
+          "fresh",
+          "nextCheckAt",
+          "services",
+          "db",
+          "backup",
+          "runs",
+          "disk",
+          "queue",
+          "jobs",
+          "cert",
+          "clock",
+          "version",
+          "bundle",
+          "alerts",
+          "cards"
+        ],
+        "type": "object"
+      },
+      "OpsVersion": {
+        "additionalProperties": false,
+        "description": "버전 — 설치 묶음 매니페스트의 서비스별 기대 버전 · 스키마 호환과 대조(§8.5)",
+        "properties": {
+          "level": {
+            "$ref": "#/components/schemas/OpsLevel"
+          },
+          "same": {
+            "type": [
+              "boolean",
+              "null"
+            ]
+          },
+          "version": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "level",
+          "version",
+          "same"
+        ],
+        "type": "object"
       },
       "OrgInfo": {
         "additionalProperties": false,
@@ -48003,6 +48937,16 @@
               ],
               "type": "string"
             }
+          },
+          {
+            "description": "F-1421 계약 자리(T-P6-201이 auditLogExportEvents에 붙인다) — 나눠 받기 몇 번째(1 ~ parts, 최근 순 — 1번째가 가장 최근 10000행, @neodb/domain auditExportPartRange). 없고 맞은 행이 10000을 넘으면 422 AUDIT_EXPORT_TOO_MANY, parts 밖이면 400 VALIDATION_FORMAT(field part). 조각마다 따로 감사(몇 번째 포함)",
+            "in": "query",
+            "name": "part",
+            "required": false,
+            "schema": {
+              "minimum": 1,
+              "type": "integer"
+            }
           }
         ],
         "responses": {
@@ -48020,6 +48964,12 @@
             "content": {
               "application/json": {
                 "examples": {
+                  "VALIDATION_FORMAT": {
+                    "value": {
+                      "code": "VALIDATION_FORMAT",
+                      "message": "저장하지 않았습니다. {label} 형식이 맞지 않습니다. 고친 뒤 다시 저장하세요"
+                    }
+                  },
                   "VALIDATION_MALFORMED": {
                     "value": {
                       "code": "VALIDATION_MALFORMED",
@@ -48032,7 +48982,7 @@
                 }
               }
             },
-            "description": "오류 — VALIDATION_MALFORMED"
+            "description": "오류 — VALIDATION_FORMAT · VALIDATION_MALFORMED"
           },
           "401": {
             "content": {
@@ -48094,6 +49044,24 @@
             },
             "description": "오류 — SESSION_PASSWORD_CHANGE_REQUIRED · SESSION_PASSWORD_EXPIRED · FORBIDDEN"
           },
+          "422": {
+            "content": {
+              "application/json": {
+                "examples": {
+                  "AUDIT_EXPORT_TOO_MANY": {
+                    "value": {
+                      "code": "AUDIT_EXPORT_TOO_MANY",
+                      "message": "내려받지 않았습니다. 맞은 기록 {total}건이 한 번에 받을 수 있는 {max}건을 넘습니다. 기간 · 종류 · 검색으로 좁히거나 {parts}번에 나눠 받으세요"
+                    }
+                  }
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            },
+            "description": "오류 — AUDIT_EXPORT_TOO_MANY"
+          },
           "500": {
             "content": {
               "application/json": {
@@ -48130,7 +49098,9 @@
           "SESSION_PASSWORD_CHANGE_REQUIRED",
           "SESSION_PASSWORD_EXPIRED",
           "FORBIDDEN",
+          "VALIDATION_FORMAT",
           "VALIDATION_MALFORMED",
+          "AUDIT_EXPORT_TOO_MANY",
           "SERVER_INTERNAL",
           "SERVER_AUDIT_FAILED"
         ],
@@ -74719,6 +75689,587 @@
           "SERVER_INTERNAL"
         ],
         "x-perm": "@session"
+      }
+    },
+    "/api/v1/ops/alerts": {
+      "get": {
+        "description": "권한: settings. state = open(기본 — 처음 발생 순, 시스템 상태 화면과 같은 목록) · resolved(해결 시각 최근 순). 보관 1년(OPS_LIMITS.keepDays — 정리는 worker 정기 작업 ops.retention). cursor = 앞 응답의 nextCursor(같은 state에서만 — 다르면 400 VALIDATION_MALFORMED).",
+        "operationId": "opsListAlerts",
+        "parameters": [
+          {
+            "description": "한 번에 받을 수(기본 50 · 최대 200 — domain OPS_LIMITS.alertsList)",
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "default": 50,
+              "maximum": 200,
+              "minimum": 1,
+              "type": "integer"
+            }
+          },
+          {
+            "description": "앞 응답의 nextCursor(첫 쪽은 비움)",
+            "in": "query",
+            "name": "cursor",
+            "required": false,
+            "schema": {
+              "maxLength": 200,
+              "type": "string"
+            }
+          },
+          {
+            "description": "open 열린 알림(기본) · resolved 해결된 알림",
+            "in": "query",
+            "name": "state",
+            "required": false,
+            "schema": {
+              "default": "open",
+              "enum": [
+                "open",
+                "resolved"
+              ],
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/OpsAlertPage"
+                }
+              }
+            },
+            "description": "알림 한 쪽"
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "examples": {
+                  "VALIDATION_MALFORMED": {
+                    "value": {
+                      "code": "VALIDATION_MALFORMED",
+                      "message": "요청을 처리하지 않았습니다. 요청 내용이 올바르지 않습니다. 새로고침한 뒤 다시 시도하세요"
+                    }
+                  }
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            },
+            "description": "오류 — VALIDATION_MALFORMED"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "examples": {
+                  "AUTH_REQUIRED": {
+                    "value": {
+                      "code": "AUTH_REQUIRED",
+                      "message": "요청을 처리하지 않았습니다. 로그인이 필요합니다. 로그인한 뒤 다시 시도하세요"
+                    }
+                  },
+                  "SESSION_EXPIRED": {
+                    "value": {
+                      "code": "SESSION_EXPIRED",
+                      "message": "요청을 처리하지 않았습니다. 세션이 만료됐습니다. 다시 로그인하세요"
+                    }
+                  },
+                  "SESSION_REVOKED": {
+                    "value": {
+                      "code": "SESSION_REVOKED",
+                      "message": "요청을 처리하지 않았습니다. 이 기기의 세션이 로그아웃됐습니다. 다시 로그인하세요"
+                    }
+                  }
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            },
+            "description": "오류 — AUTH_REQUIRED · SESSION_EXPIRED · SESSION_REVOKED"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "examples": {
+                  "FORBIDDEN": {
+                    "value": {
+                      "code": "FORBIDDEN",
+                      "message": "{roles}만 {action}할 수 있습니다"
+                    }
+                  },
+                  "SESSION_PASSWORD_CHANGE_REQUIRED": {
+                    "value": {
+                      "code": "SESSION_PASSWORD_CHANGE_REQUIRED",
+                      "message": "요청을 처리하지 않았습니다. 임시 비밀번호로 로그인했습니다. 새 비밀번호를 먼저 정하세요"
+                    }
+                  },
+                  "SESSION_PASSWORD_EXPIRED": {
+                    "value": {
+                      "code": "SESSION_PASSWORD_EXPIRED",
+                      "message": "요청을 처리하지 않았습니다. 비밀번호를 바꾼 지 {days}일이 지났습니다. 새 비밀번호를 먼저 정하세요"
+                    }
+                  }
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            },
+            "description": "오류 — SESSION_PASSWORD_CHANGE_REQUIRED · SESSION_PASSWORD_EXPIRED · FORBIDDEN"
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "examples": {
+                  "SERVER_INTERNAL": {
+                    "value": {
+                      "code": "SERVER_INTERNAL",
+                      "message": "요청을 처리하지 못했습니다. 일시적인 오류입니다. 잠시 후 다시 시도하세요"
+                    }
+                  }
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            },
+            "description": "오류 — SERVER_INTERNAL"
+          }
+        },
+        "summary": "운영 알림 목록 — 열린 것 또는 해결된 것(1년 보관)",
+        "tags": [
+          "ops"
+        ],
+        "x-errors": [
+          "AUTH_REQUIRED",
+          "SESSION_EXPIRED",
+          "SESSION_REVOKED",
+          "SESSION_PASSWORD_CHANGE_REQUIRED",
+          "SESSION_PASSWORD_EXPIRED",
+          "FORBIDDEN",
+          "VALIDATION_MALFORMED",
+          "SERVER_INTERNAL"
+        ],
+        "x-perm": "settings"
+      }
+    },
+    "/api/v1/ops/alerts/{alertId}/ack": {
+      "post": {
+        "description": "권한: settings(BH-ops-status-018 · 019). 본문 없음. 순서: 행 잠금 → rules opsAckGate(권한 → 있는지 → 열린 알림인지 → 이미 확인했는지) → If-Match(알림 rev) → acked_by · acked_by_name(당시 이름) · acked_at = now · rev + 1 → 감사 ‘운영 알림 확인’(domain OPS_ALERT_ACK_ACT · 관리 기록 kind admin · 대상 = 알림 key · 사유 = 알림 글)을 **같은 트랜잭션**으로(04 §8.7 — 감사를 못 남기면 500 SERVER_AUDIT_FAILED, 확인도 남지 않음). 막힘: 권한 없음 403 FORBIDDEN · 없는 알림 404 NOT_FOUND · 해결된 알림 · 이미 확인한 알림 409 CONFLICT_STATE — 막힘이면 detail.reason = OpsAckDenyReason(no_perm · not_found · resolved · acked). rev가 다르면 409 CONFLICT_STALE_REVISION(화면은 다시 읽는다). 확인은 다시 알림(24시간마다)만 멈춘다 — 수준이 올라가면(warn → fail) 수준 상승 알림은 간다. 응답 = 바뀐 알림(ack 칸 · rev) + ETag. 화면: 조치 칸이 ‘{이름} · HH:MM 확인함’(domain OPS_TEXT.ackedBy)으로, 토스트 OPS_TEXT.ackDone.",
+        "operationId": "opsAckAlert",
+        "parameters": [
+          {
+            "description": "알림 발생 id(ops.alerts.id)",
+            "in": "path",
+            "name": "alertId",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          },
+          {
+            "description": "읽을 때 받은 알림 rev. 다르면 409 CONFLICT_STALE_REVISION",
+            "in": "header",
+            "name": "If-Match",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "$ref": "#/components/parameters/ActorId"
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/OpsAlert"
+                }
+              }
+            },
+            "description": "확인한 알림",
+            "headers": {
+              "ETag": {
+                "description": "알림 rev",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "examples": {
+                  "VALIDATION_MALFORMED": {
+                    "value": {
+                      "code": "VALIDATION_MALFORMED",
+                      "message": "요청을 처리하지 않았습니다. 요청 내용이 올바르지 않습니다. 새로고침한 뒤 다시 시도하세요"
+                    }
+                  }
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            },
+            "description": "오류 — VALIDATION_MALFORMED"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "examples": {
+                  "AUTH_REQUIRED": {
+                    "value": {
+                      "code": "AUTH_REQUIRED",
+                      "message": "요청을 처리하지 않았습니다. 로그인이 필요합니다. 로그인한 뒤 다시 시도하세요"
+                    }
+                  },
+                  "SESSION_EXPIRED": {
+                    "value": {
+                      "code": "SESSION_EXPIRED",
+                      "message": "요청을 처리하지 않았습니다. 세션이 만료됐습니다. 다시 로그인하세요"
+                    }
+                  },
+                  "SESSION_REVOKED": {
+                    "value": {
+                      "code": "SESSION_REVOKED",
+                      "message": "요청을 처리하지 않았습니다. 이 기기의 세션이 로그아웃됐습니다. 다시 로그인하세요"
+                    }
+                  }
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            },
+            "description": "오류 — AUTH_REQUIRED · SESSION_EXPIRED · SESSION_REVOKED"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "examples": {
+                  "FORBIDDEN": {
+                    "value": {
+                      "code": "FORBIDDEN",
+                      "message": "{roles}만 {action}할 수 있습니다"
+                    }
+                  },
+                  "FORBIDDEN_STALE_PERMISSION": {
+                    "value": {
+                      "code": "FORBIDDEN_STALE_PERMISSION",
+                      "message": "권한이 바뀌었습니다 — 새로고침한 뒤 다시 하세요"
+                    }
+                  },
+                  "SESSION_ORIGIN_MISMATCH": {
+                    "value": {
+                      "code": "SESSION_ORIGIN_MISMATCH",
+                      "message": "요청을 처리하지 않았습니다. 다른 출처에서 온 요청입니다. NeoDB 화면에서 다시 시도하세요"
+                    }
+                  },
+                  "SESSION_PASSWORD_CHANGE_REQUIRED": {
+                    "value": {
+                      "code": "SESSION_PASSWORD_CHANGE_REQUIRED",
+                      "message": "요청을 처리하지 않았습니다. 임시 비밀번호로 로그인했습니다. 새 비밀번호를 먼저 정하세요"
+                    }
+                  },
+                  "SESSION_PASSWORD_EXPIRED": {
+                    "value": {
+                      "code": "SESSION_PASSWORD_EXPIRED",
+                      "message": "요청을 처리하지 않았습니다. 비밀번호를 바꾼 지 {days}일이 지났습니다. 새 비밀번호를 먼저 정하세요"
+                    }
+                  }
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            },
+            "description": "오류 — SESSION_PASSWORD_CHANGE_REQUIRED · SESSION_PASSWORD_EXPIRED · SESSION_ORIGIN_MISMATCH · FORBIDDEN · FORBIDDEN_STALE_PERMISSION"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "examples": {
+                  "NOT_FOUND": {
+                    "value": {
+                      "code": "NOT_FOUND",
+                      "message": "요청을 처리하지 않았습니다. 찾는 대상이 없습니다 — 삭제됐거나 다른 곳으로 옮겨졌을 수 있습니다. 목록을 새로고침하거나 홈에서 다시 시작하세요"
+                    }
+                  }
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            },
+            "description": "오류 — NOT_FOUND"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "examples": {
+                  "CONFLICT_STALE_REVISION": {
+                    "value": {
+                      "code": "CONFLICT_STALE_REVISION",
+                      "message": "저장하지 않았습니다. 그사이 다른 사람이 먼저 바꿨습니다. 최신 상태를 다시 불러온 뒤 고치세요"
+                    }
+                  },
+                  "CONFLICT_STATE": {
+                    "value": {
+                      "code": "CONFLICT_STATE",
+                      "message": "{action}하지 않았습니다. 그사이 상태가 바뀌었습니다. 최신 상태로 다시 불러온 뒤 다시 하세요"
+                    }
+                  },
+                  "SESSION_ACTOR_MISMATCH": {
+                    "value": {
+                      "code": "SESSION_ACTOR_MISMATCH",
+                      "detail": {
+                        "reason": "mismatch"
+                      },
+                      "message": "요청을 처리하지 않았습니다. 이 화면을 연 뒤 로그인한 계정이 바뀌었습니다. 화면을 새로 고친 뒤 다시 하세요"
+                    }
+                  }
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            },
+            "description": "오류 — SESSION_ACTOR_MISMATCH · CONFLICT_STALE_REVISION · CONFLICT_STATE"
+          },
+          "413": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            },
+            "description": "오류 — VALIDATION_MALFORMED"
+          },
+          "415": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            },
+            "description": "오류 — VALIDATION_MALFORMED"
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "examples": {
+                  "SERVER_AUDIT_FAILED": {
+                    "value": {
+                      "code": "SERVER_AUDIT_FAILED",
+                      "message": "감사 로그를 남기지 못했습니다 — {verb}지 않았습니다(원래대로 되돌렸습니다)"
+                    }
+                  },
+                  "SERVER_INTERNAL": {
+                    "value": {
+                      "code": "SERVER_INTERNAL",
+                      "message": "요청을 처리하지 못했습니다. 일시적인 오류입니다. 잠시 후 다시 시도하세요"
+                    }
+                  }
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            },
+            "description": "오류 — SERVER_INTERNAL · SERVER_AUDIT_FAILED"
+          }
+        },
+        "summary": "[확인] — 열린 알림을 내가 보고 있다고 표시(다시 알림 멈춤, 원인이 해결되기 전에는 닫히지 않음)",
+        "tags": [
+          "ops"
+        ],
+        "x-errors": [
+          "AUTH_REQUIRED",
+          "SESSION_EXPIRED",
+          "SESSION_REVOKED",
+          "SESSION_PASSWORD_CHANGE_REQUIRED",
+          "SESSION_PASSWORD_EXPIRED",
+          "SESSION_ORIGIN_MISMATCH",
+          "SESSION_ACTOR_MISMATCH",
+          "FORBIDDEN",
+          "FORBIDDEN_STALE_PERMISSION",
+          "VALIDATION_MALFORMED",
+          "NOT_FOUND",
+          "CONFLICT_STALE_REVISION",
+          "CONFLICT_STATE",
+          "SERVER_INTERNAL",
+          "SERVER_AUDIT_FAILED"
+        ],
+        "x-perm": "settings"
+      }
+    },
+    "/api/v1/ops/status": {
+      "get": {
+        "description": "권한: settings(Admin — 목업 can('settings'), 그 밖은 403 FORBIDDEN → 화면은 error.html?code=403&need=Admin&what=시스템 상태로 바꿈, BH-ops-status-001). [새로 고침](BH-ops-status-004)은 이 요청을 다시 보낼 뿐 — 서버는 ops 표의 마지막 확인 결과를 읽기만 하고 점검을 새로 돌리지 않는다. 서비스 준비 상태(/readyz)만 그 자리에서 묻는다: 전체 2초 제한(domain OPS_LIMITS.statusTimeoutMs), 답이 없는 서비스는 level 'unk'(‘확인 안 됨’)로 두고 나머지를 보여 준다(04 §8.5 부분 응답). 신선도(fresh · 카드마다 cards.{svc · backup · disk · queue · jobs · etc}.at · fresh)는 요청 때 rules opsFreshness로 판단한다(15분 — 저장 공간 요약은 60분, §8.6): 오래된 값을 ‘정상’으로 보여 주지 않는다. 마지막 점검이 30분(OPS_LIMITS.checksStoppedMin)보다 오래되면 이 요청이 ‘점검 멈춤’ 알림(key checks.stale)을 연다(worker가 죽어도 열림, §8.6 — 같은 키 열린 행 유일이라 여러 번 와도 하나). 백업 recoverPoint는 복구 시험으로 확인된 시각이고 WAL 보관이 정상일 때만(§8.4 ③ · §8.10 T-06 — rules opsRecoverPoint, 아니면 null + recoverWhy, 화면 ‘확인 안 됨’). runs = 전체 · 차등 최근 5회(OPS_LIMITS.backupRuns). alerts = 열린 알림(처음 발생 순). DB에 닿지 못하면 503 SERVER_UNAVAILABLE(평소에는 nginx가 /readyz로 먼저 막는다). 응답은 저장하지 않는다(Cache-Control: no-store).",
+        "operationId": "opsGetStatus",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/OpsStatus"
+                }
+              }
+            },
+            "description": "시스템 상태",
+            "headers": {
+              "Cache-Control": {
+                "description": "no-store",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "examples": {
+                  "VALIDATION_MALFORMED": {
+                    "value": {
+                      "code": "VALIDATION_MALFORMED",
+                      "message": "요청을 처리하지 않았습니다. 요청 내용이 올바르지 않습니다. 새로고침한 뒤 다시 시도하세요"
+                    }
+                  }
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            },
+            "description": "오류 — VALIDATION_MALFORMED"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "examples": {
+                  "AUTH_REQUIRED": {
+                    "value": {
+                      "code": "AUTH_REQUIRED",
+                      "message": "요청을 처리하지 않았습니다. 로그인이 필요합니다. 로그인한 뒤 다시 시도하세요"
+                    }
+                  },
+                  "SESSION_EXPIRED": {
+                    "value": {
+                      "code": "SESSION_EXPIRED",
+                      "message": "요청을 처리하지 않았습니다. 세션이 만료됐습니다. 다시 로그인하세요"
+                    }
+                  },
+                  "SESSION_REVOKED": {
+                    "value": {
+                      "code": "SESSION_REVOKED",
+                      "message": "요청을 처리하지 않았습니다. 이 기기의 세션이 로그아웃됐습니다. 다시 로그인하세요"
+                    }
+                  }
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            },
+            "description": "오류 — AUTH_REQUIRED · SESSION_EXPIRED · SESSION_REVOKED"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "examples": {
+                  "FORBIDDEN": {
+                    "value": {
+                      "code": "FORBIDDEN",
+                      "message": "{roles}만 {action}할 수 있습니다"
+                    }
+                  },
+                  "SESSION_PASSWORD_CHANGE_REQUIRED": {
+                    "value": {
+                      "code": "SESSION_PASSWORD_CHANGE_REQUIRED",
+                      "message": "요청을 처리하지 않았습니다. 임시 비밀번호로 로그인했습니다. 새 비밀번호를 먼저 정하세요"
+                    }
+                  },
+                  "SESSION_PASSWORD_EXPIRED": {
+                    "value": {
+                      "code": "SESSION_PASSWORD_EXPIRED",
+                      "message": "요청을 처리하지 않았습니다. 비밀번호를 바꾼 지 {days}일이 지났습니다. 새 비밀번호를 먼저 정하세요"
+                    }
+                  }
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            },
+            "description": "오류 — SESSION_PASSWORD_CHANGE_REQUIRED · SESSION_PASSWORD_EXPIRED · FORBIDDEN"
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "examples": {
+                  "SERVER_INTERNAL": {
+                    "value": {
+                      "code": "SERVER_INTERNAL",
+                      "message": "요청을 처리하지 못했습니다. 일시적인 오류입니다. 잠시 후 다시 시도하세요"
+                    }
+                  }
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            },
+            "description": "오류 — SERVER_INTERNAL"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "examples": {
+                  "SERVER_UNAVAILABLE": {
+                    "value": {
+                      "code": "SERVER_UNAVAILABLE",
+                      "message": "요청을 처리하지 못했습니다. DB에 연결하지 못했습니다. 잠시 후 다시 시도하세요"
+                    }
+                  }
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            },
+            "description": "오류 — SERVER_UNAVAILABLE"
+          }
+        },
+        "summary": "시스템 상태 — 마지막 점검 결과 · 열린 알림 · 서비스 준비 상태(목업 ops-status.html 전체)",
+        "tags": [
+          "ops"
+        ],
+        "x-errors": [
+          "AUTH_REQUIRED",
+          "SESSION_EXPIRED",
+          "SESSION_REVOKED",
+          "SESSION_PASSWORD_CHANGE_REQUIRED",
+          "SESSION_PASSWORD_EXPIRED",
+          "FORBIDDEN",
+          "VALIDATION_MALFORMED",
+          "SERVER_INTERNAL",
+          "SERVER_UNAVAILABLE"
+        ],
+        "x-perm": "settings"
       }
     },
     "/api/v1/org/info": {

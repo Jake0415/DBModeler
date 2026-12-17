@@ -25,6 +25,10 @@ const params = (op: Json) =>
     .sort((a, b) => String(a.name).localeCompare(String(b.name)));
 const OPS = Object.entries(paths(fragment)).flatMap(([path, item]) => Object.entries(item).map(([method, op]) => ({ path, method, op })));
 const got = (o: { path: string; method: string }) => paths(doc)[o.path]?.[o.method];
+/** F-1421(T-P6-201) — 조각의 계약 자리(components.parameters.AuditExportPart · 422 AUDIT_EXPORT_TOO_MANY · parts 밖 400 VALIDATION_FORMAT)를 앱이 내보내기에 붙였다 */
+const F1421_ERRORS = ['AUDIT_EXPORT_TOO_MANY', 'VALIDATION_FORMAT'];
+const wantErrors = (op: Json) => [...(op['x-errors'] as string[]), ...(op.operationId === 'auditLogExportEvents' ? F1421_ERRORS : [])].sort();
+const wantParams = (op: Json) => params(op.operationId === 'auditLogExportEvents' ? { parameters: [...(op.parameters as Json[]), comps(fragment).parameters!.AuditExportPart] } : op);
 
 describe('[F-1412][F-1698] audit-log 계약 조각 ↔ 앱 OpenAPI 문서', () => {
   it('[F-1412] 조각의 operation 2개가 같은 경로 · 메서드 · operationId · x-perm · x-errors로 있다', () => {
@@ -34,15 +38,24 @@ describe('[F-1412][F-1698] audit-log 계약 조각 ↔ 앱 OpenAPI 문서', () =
       expect(g, `${o.method} ${o.path}`).toBeDefined();
       expect(g.operationId).toBe(o.op.operationId);
       expect(g['x-perm']).toEqual(o.op['x-perm']);
-      expect([...(g['x-errors'] as string[])].sort(), String(o.op.operationId)).toEqual([...(o.op['x-errors'] as string[])].sort());
+      expect([...(g['x-errors'] as string[])].sort(), String(o.op.operationId)).toEqual(wantErrors(o.op));
     }
+  });
+
+  it('[F-1421] 내보내기에 part 매개변수(조각 AuditExportPart 그대로) · 422(detail AuditExportTooManyDetail) · 400 — 앱 사본에 detail 스키마', () => {
+    const ex = paths(doc)['/api/v1/audit/events/export']!.get!;
+    const part = (ex.parameters as Json[]).find((p) => p.name === 'part');
+    expect(part).toEqual(comps(fragment).parameters!.AuditExportPart);
+    expect(Object.keys(ex.responses as Json)).toEqual(expect.arrayContaining(['400', '422']));
+    expect(comps(doc).schemas.AuditExportTooManyDetail).toEqual(comps(fragment).schemas.AuditExportTooManyDetail);
+    expect((AUDIT_LOG_SCHEMAS as Record<string, unknown>).AuditExportTooManyDetail).toEqual(comps(fragment).schemas.AuditExportTooManyDetail);
   });
 
   it('[F-1412] 매개변수 · 성공 응답 · summary · description이 같고, 앱 사본(audit-log-contract.ts)이 조각 글 그대로다', () => {
     for (const o of OPS) {
       const g = got(o)!;
       const id = String(o.op.operationId) as keyof typeof AUDIT_LOG_OPS;
-      expect(params(g), id).toEqual(params(o.op));
+      expect(params(g), id).toEqual(wantParams(o.op));
       expect((g.responses as Json)['200'], id).toEqual((o.op.responses as Json)['200']);
       expect(g.summary, id).toBe(o.op.summary);
       expect(g.description, id).toBe(o.op.description);
