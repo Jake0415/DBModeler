@@ -8,8 +8,10 @@
 //   tmodin도 ERP 담당이라 같은 영역에서는 ‘담당 시스템 아님’이 될 수 없다 — ERP 영역에서는 ‘다른 모델러’(같은 판정 · 동시 편집 상대)로,
 //   ‘담당 시스템 아님’(BH-047) 거부는 tadm이 만든 SCM(공급망 — 시험 모델러 누구의 담당도 아님) 영역에서 본다(스스로 정한 것 — 보고).
 // 데이터: 시드에는 시스템이 없다 — tadm이 API로 ERP · SCM · SCM 영역을 만든다(D-043). 모델 내용은 엑셀 정의서 파일(실행 중에 만듦)을 화면으로 가져와서만.
-//   사전(공통표준 2025.11)에 있는 용어(고객번호 · 고객명 · 주문일자 · 주문금액 — 등록일자는 비대상 규칙에 걸려 관찰만) · 사전 단어로만 분해되는 이름(부서코드 = 부서 + 코드) ·
-//   사전에 없는 단어가 든 이름(빙글코드 · 사원번호 — ‘빙글’ · ‘사원’ 미등록) · 물리명이 바뀌는 행(CUST_NAME → CUST_NM 등)을 섞었다.
+//   사전(공통표준 2025.11)에 있는 용어(고객번호 · 등록일자 — 가져올 때 이미 표준) · 사전 단어로만 분해되는 이름(부서코드 = 부서 + 코드) ·
+//   사전에 없는 단어가 든 이름(빙글코드 · 사원번호 — ‘빙글’ · ‘사원’ 미등록) · 물리명이 바뀌는 행(CUST_NAME → CUST_FLNM 등)을 섞었다.
+//   가져온 속성의 표준 상태는 그때 사전 기준 이름 판정이다(목업 import.html 143 · 253 · import-excel stdOf — D-180: 용어 이름 그대로면 이미 표준).
+//   그래서 ‘사전에 있음’ 행(고객성명 · 고객주문일자 · 고객주문금액)은 가져올 때 조합 가능(사전 단어로만 된 이름)이고, 가져온 뒤 ② 앞에서 그 용어를 사전에 넣는다(결재 API — 준비).
 // collab: 엑셀 반영 · 표준 맞추기 적용은 collab 내부 RPC로 모델에 쓴다. s25와 같이 실행 환경 변수 COLLAB_PORT · COLLAB_RPC_URL · COLLAB_RPC_SECRET_FILE(test-results/ 아래)을
 //   받아 이 파일이 collab을 띄운다. 변수가 없으면 준비 단계가 ‘환경: collab RPC 미설정’으로 실패한다(skip 아님).
 // 배정 단계로 미룬 칸(시험을 만들지 않음): BH-standardize-054 진행 띠(‘처음 표준화’ 띠 — apps/web에 구현이 없음, 띠를 만드는 작업 배정이 없어 S-18 · T-P2-705에서 확인 예정 — 보고).
@@ -23,6 +25,7 @@ import { expect, test, type APIRequestContext, type APIResponse, type Browser, t
 import { attrsOf, liveItems, transactAtomic } from '../../packages/model-doc/src/index';
 import { startImportWorker, stopImportWorker } from '../fixtures/import-worker';
 import { XLSX_MIME, defXlsx, type DefRow } from '../fixtures/model-def-data';
+import { requestDict } from '../fixtures/p3cov-data';
 import { resetScenarioBeforeAll } from '../fixtures/scenario-db';
 import { CollabClient, sidOf, stopCollab, waitUntil, type CollabHandle } from './collab-server';
 import { collabEnvProblem, gapExpect, loginWith, startFixedCollab, testPassword } from './support';
@@ -49,18 +52,27 @@ const col = (t: string, tl: string, c: string, cl: string, type: string, o: DefR
 /** 시험 정의서 — 테이블 2 · 컬럼 8(등록일자는 사전 용어지만 비대상 규칙(X-NA-RULE)에 걸리는 행 — 판정은 단언하지 않고 관찰) */
 const ROWS: DefRow[] = [
   col('S16_CUST_M', '고객', 'CUST_NO', '고객번호', 'VARCHAR2', { length: '10', pk_yn: 'Y', required: 'Y' }),
-  col('S16_CUST_M', '고객', 'CUST_NAME', '고객명', 'VARCHAR2', { length: '100' }),
-  col('S16_CUST_M', '고객', 'ORD_DT', '주문일자', 'VARCHAR2', { length: '8' }),
-  col('S16_CUST_M', '고객', 'ORD_AMT', '주문금액', 'NUMBER', { length: '15' }),
+  col('S16_CUST_M', '고객', 'CUST_NAME', '고객성명', 'VARCHAR2', { length: '100' }),
+  col('S16_CUST_M', '고객', 'ORD_DT', '고객주문일자', 'VARCHAR2', { length: '8' }),
+  col('S16_CUST_M', '고객', 'ORD_AMT', '고객주문금액', 'NUMBER', { length: '15' }),
   col('S16_CUST_M', '고객', 'DEPT_CD', '부서코드', 'VARCHAR2', { length: '10' }),
   col('S16_CUST_M', '고객', 'BG_CD', '빙글코드', 'VARCHAR2', { length: '10' }),
   col('S16_EMP_M', '사원', 'EMP_NO', '사원번호', 'VARCHAR2', { length: '10', pk_yn: 'Y', required: 'Y' }),
   col('S16_EMP_M', '사원', 'REG_DT', '등록일자', 'VARCHAR2', { length: '8' }),
 ];
-/** 사전(공통표준) 근거 — 용어 고객명 CUST_NM · 주문일자 ORDR_YMD · 주문금액 ORDR_AMT · 고객번호 CUST_NO, 단어 부서 · 코드(용어 부서코드는 없음), ‘빙글’ · ‘사원’은 단어 없음 */
-const HAVE_PHYS: Record<string, { cur: string; next: string }> = { 고객명: { cur: 'CUST_NAME', next: 'CUST_NM' }, 주문일자: { cur: 'ORD_DT', next: 'ORDR_YMD' }, 주문금액: { cur: 'ORD_AMT', next: 'ORDR_AMT' } };
+/**
+ * 가져온 뒤 사전에 넣는 용어 — 사전 단어(고객 CUST · 성명 FLNM · 주문 ORDR · 일자 YMD · 금액 AMT)로만 된 이름이라 가져올 때는 조합 가능(comb),
+ * 용어가 들어온 뒤 판정은 ‘사전에 있음’(T-HAVE). 도메인은 같은 끝 단어의 사전 용어(고객명 · 주문일자 · 주문금액)와 같게.
+ */
+const NEW_TERMS = [
+  { name: '고객성명', abbr: 'CUST_FLNM', dom: '명V100', parts: ['고객', '성명'] },
+  { name: '고객주문일자', abbr: 'CUST_ORDR_YMD', dom: '연월일C8', parts: ['고객', '주문', '일자'] },
+  { name: '고객주문금액', abbr: 'CUST_ORDR_AMT', dom: '금액N15', parts: ['고객', '주문', '금액'] },
+] as const;
+/** 사전(공통표준) 근거 — 용어 고객번호 CUST_NO, 단어 부서 · 코드(용어 부서코드는 없음), ‘빙글’ · ‘사원’은 단어 없음 + 가져온 뒤 넣는 용어(NEW_TERMS) */
+const HAVE_PHYS: Record<string, { cur: string; next: string }> = { 고객성명: { cur: 'CUST_NAME', next: 'CUST_FLNM' }, 고객주문일자: { cur: 'ORD_DT', next: 'CUST_ORDR_YMD' }, 고객주문금액: { cur: 'ORD_AMT', next: 'CUST_ORDR_AMT' } };
 /** 동시 편집으로 tmodin이 바꿀 대상(⑤) */
-const RACE = { name: '주문일자', phys: 'ORDER_DT' };
+const RACE = { name: '고객주문일자', phys: 'ORDER_DT' };
 
 type Id = 'tmod' | 'tmodin' | 'tview' | 'tadm';
 const gaps: string[] = [];
@@ -228,8 +240,20 @@ test('[S-16][BH-standardize-006] ① 가져오기 → 연결 — tmod: 로그인
 
 let before: List;
 test('[S-16][BH-standardize-012][BH-standardize-013][BH-standardize-014][BH-standardize-016][BH-standardize-023][BH-standardize-024][BH-standardize-025] ② 판정 — tmod: 행별 판정 · 제안 · 기본 선택 · 일괄 처리 줄 계산', async () => {
-  test.setTimeout(120_000);
+  test.setTimeout(240_000);
   const p = P.tmod;
+  // 가져올 때 판정(이름 기준 — D-180): 고객번호 = 사전 용어 이름 → 이미 표준, NEW_TERMS 이름 = 조합 가능(사전 단어로만)
+  const imported = await freshList('tmod');
+  await sx(byName(imported, '고객번호').st, '② 가져온 고객번호 = 이미 표준(목업 import-excel stdOf — 용어 이름 그대로)').toBe('ok');
+  for (const t of NEW_TERMS) await sx(byName(imported, t.name).st, `② 가져온 ${t.name} = 조합 가능(용어 넣기 전)`).toBe('comb');
+  // 준비 — 가져온 뒤 사전에 그 용어를 넣는다(사전 신청 → 결재 API). 판정은 지금 사전 기준이라 ‘사전에 있음’이 된다
+  await requestDict(BASE, 'S-16 가져온 뒤 용어', NEW_TERMS.map((t, i) => ({ key: `t${i}`, kind: 'term' as const, op: 'add' as const, name: t.name, abbr: t.abbr, dom: t.dom, parts: [...t.parts] })));
+  await expect
+    .poll(async () => {
+      const l = await freshList('tmod');
+      return NEW_TERMS.map((t) => byName(l, t.name).st).join(',');
+    }, { timeout: 120_000, message: '② 용어를 넣은 뒤 판정 — 사전에 있음' })
+    .toBe(NEW_TERMS.map(() => 'okapply').join(','));
   before = await freshList('tmod');
   note(`② API 판정 = ${attrRows(before).map((r) => `${r.name}:${r.st}:${r.code}${r.proposal ? `→${r.proposal.name}/${r.proposal.phys ?? ''}` : ''}`).join(' · ')} · 엔터티 ${before.items.filter((r) => r.kind === 'entity').map((r) => `${r.name}:${r.st}`).join(' · ')}`);
   note(`② API 칩 수 = ${JSON.stringify(before.head.counts)}`);
@@ -378,11 +402,11 @@ test('[S-16][BH-standardize-042][BH-standardize-067] ③ 적용 → 결과 — t
   // BH-042 — 넘기는 결과 left(적용 뒤 공용 판정으로 다시 센 남는 할 일 todo)가 모델 화면 복귀 안내에 쓰인다
   await sx(p.getByText(/남은 할 일 \d+건/).first(), `③ 모델 화면 복귀 안내 ‘남은 할 일 ${body.counts?.todo}건’(BH-042 left)`).toContainText(`남은 할 일 ${body.counts?.todo}건`);
   await shot('tmod', '03-applied-model');
-  // 서버본 — 이름 · 물리명이 바뀌어 있음(재검토로 남긴 주문일자는 tmodin 값 그대로)
+  // 서버본 — 이름 · 물리명이 바뀌어 있음(재검토로 남긴 고객주문일자는 tmodin 값 그대로)
   const srv = await serverAttrs('tmod');
   note(`③ 서버본 속성 = ${JSON.stringify(srv)}`);
-  await sx(srv['고객명'], '③ 서버본 고객명 물리명 CUST_NM').toBe('CUST_NM');
-  await sx(srv['주문금액'], '③ 서버본 주문금액 물리명 ORDR_AMT').toBe('ORDR_AMT');
+  await sx(srv['고객성명'], '③ 서버본 고객성명 물리명 CUST_FLNM').toBe('CUST_FLNM');
+  await sx(srv['고객주문금액'], '③ 서버본 고객주문금액 물리명 CUST_ORDR_AMT').toBe('CUST_ORDR_AMT');
   await sx(srv['등록일자'], '③ 서버본 등록일자 그대로(비대상 — 고르지 않음)').toBe('REG_DT');
   await sx(srv[RACE.name], `③ 서버본 ${RACE.name} = tmodin 저장값(재검토로 남김)`).toBe(RACE.phys);
   await sx(srv['부서코드'], '③ 서버본 부서코드 그대로(고르지 않음)').toBe('DEPT_CD');
@@ -390,15 +414,15 @@ test('[S-16][BH-standardize-042][BH-standardize-067] ③ 적용 → 결과 — t
   const both = p.locator('#lp button[data-v="A"]');
   await expect(both).toBeEnabled({ timeout: 30_000 });
   await both.click();
-  await sx(p.locator('body'), '③ 모델 화면(새로고침 없이 · 통합) CUST_NM').toContainText('CUST_NM', { timeout: 15_000 });
-  await sx(p.locator('body'), '③ 모델 화면(새로고침 없이 · 통합) ORDR_AMT').toContainText('ORDR_AMT');
+  await sx(p.locator('body'), '③ 모델 화면(새로고침 없이 · 통합) CUST_FLNM').toContainText('CUST_FLNM', { timeout: 15_000 });
+  await sx(p.locator('body'), '③ 모델 화면(새로고침 없이 · 통합) CUST_ORDR_AMT').toContainText('CUST_ORDR_AMT');
   await shot('tmod', '03-applied-model-both');
   // 새로 열어서
   await p.goto(`/model?area=${areaId}`);
   await expect(both).toBeEnabled({ timeout: 30_000 });
   if ((await both.getAttribute('aria-pressed')) !== 'true') await both.click();
-  await sx(p.locator('body'), '③ 모델 화면(새로 열기 · 통합) CUST_NM').toContainText('CUST_NM', { timeout: 30_000 });
-  await sx(p.locator('body'), '③ 모델 화면(새로 열기 · 통합) ORDR_AMT').toContainText('ORDR_AMT');
+  await sx(p.locator('body'), '③ 모델 화면(새로 열기 · 통합) CUST_FLNM').toContainText('CUST_FLNM', { timeout: 30_000 });
+  await sx(p.locator('body'), '③ 모델 화면(새로 열기 · 통합) CUST_ORDR_AMT').toContainText('CUST_ORDR_AMT');
   await sx(p.locator('body'), `③ 모델 화면(새로 열기 · 통합) ${RACE.phys}(재검토로 남긴 행 = tmodin 값)`).toContainText(RACE.phys);
   await shot('tmod', '03-model-reopen');
   // API 판정 수치가 바뀜 — 사전에 있음 감소 · 표준 증가, 적용 응답 counts와 같음
@@ -418,7 +442,7 @@ test('[S-16][BH-standardize-042][BH-standardize-067] ③ 적용 → 결과 — t
   await sx(after.head.counts.okapply, '③ 적용 뒤 사전에 있음 수 감소').toBe(before.head.counts.okapply - (have.length - 1));
   await sx(after.head.counts.ok, '③ 적용 뒤 표준 수 증가').toBe(before.head.counts.ok + (have.length - 1));
   await sx(after.head.counts, '③ 목록 머리 수 = 적용 응답 counts(공용 판정)').toEqual(body.counts);
-  for (const n of ['고객명', '주문금액']) await sx(byName(after, n).st, `③ 적용 뒤 ${n} = 표준`).toBe('ok');
+  for (const n of ['고객성명', '고객주문금액']) await sx(byName(after, n).st, `③ 적용 뒤 ${n} = 표준`).toBe('ok');
 });
 
 test('[S-16][BH-standardize-059] ④ 다른 사람 화면 같은 판정 — tview · tmodin: 열어 둔 화면(기록) · 새로 연 화면의 칩 수 · 행 판정 = tmod', async () => {

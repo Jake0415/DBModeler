@@ -320,8 +320,12 @@ test.describe.serial('흐름 — 차단 → 고친 뒤 → 조회만 → 범위 
     const d = await ddlOf('tmod', fixAreaId);
     expect(d.gate.counts.block, `고친 영역 차단 0 — ${d.gate.block.map((f) => f.msg).join(' / ')}`).toBe(0);
     await gap('2 화면 요약 차단 0', () => expect(countOf(p, '차단')).toHaveText('0'));
-    await gap('2 점검 표 ‘문제 없음’', () => expect(p.locator('#gb-body tbody')).toContainText('문제 없음'));
-    await gap('2 배너 ‘출력 전 점검: 차단 0 · 경고 0.’', () => expect(p.locator('#gb-text')).toContainText('출력 전 점검: 차단 0 · 경고 0.'));
+    // 가져온 속성의 표준 상태는 이름 기준(목업 import-excel stdOf — D-180): 사전 용어 이름(주문번호 · 주문순서 · 주문일시 · 품목명)은 표준(ok),
+    // 사전 용어가 아닌 품목아이디 · 품목위치는 comb · unreg → 경고 GB-STD-NONCOMP ‘{엔터티}.{속성}: 미준수’(rules ddl.ts · 목업 ddl.html 307줄 경고 행)
+    const nonComp = ['품목.품목아이디: 미준수', '품목.품목위치: 미준수'];
+    expect(d.gate.counts.warn, `고친 영역 경고 = 표준 미준수 ${nonComp.length}건`).toBe(nonComp.length);
+    for (const w of nonComp) await gap(`2 점검 표 경고 행 ‘${w}’(목업 307줄)`, () => expect(p.locator('#gb-body tbody tr', { hasText: w })).toContainText('경고'));
+    await gap(`2 배너 ‘출력 전 점검: 차단 0 · 경고 ${nonComp.length}.’`, () => expect(p.locator('#gb-text')).toContainText(`출력 전 점검: 차단 0 · 경고 ${nonComp.length}.`));
     // BH-036 — 작업본 머리 주석
     const lines = await screenSql(p);
     await gap('2 화면 SQL = API sql(줄 번호 제외)', async () => expect(lines.join('\n')).toBe(d.sql.replace(/\n$/, '')));
