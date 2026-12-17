@@ -139,12 +139,6 @@ export class SessionService {
     if (s) await sendEventsSignal(tx, { t: 'session', userId: s.userId });
   }
 
-  /** 지금 비밀번호 기한 일수(NEODB_PW_DAYS → iam.auth_policy 행 → 기본 90) — 가드의 기한 지남 문구(SESSION_PASSWORD_EXPIRED {days}) */
-  async pwDays(): Promise<number> {
-    const [r] = await this.db.select({ d: schema.authPolicy.pwDays }).from(schema.authPolicy).where(eq(schema.authPolicy.id, 1));
-    return effectivePwDays({ pwDays: r?.d ?? AUTH_POLICY_DEFAULTS.pwDays });
-  }
-
   /** SSO 시작 때 실려 온 세션 쿠키 → 세션 행 ID(토큰 원문이 아니라 해시 — 흐름 쿠키에 묶는다, TP4302-04) */
   sessionIdOf(token: string | undefined): string | null {
     return token ? sha(token) : null;
@@ -170,7 +164,7 @@ export class SessionService {
     /** false면 마지막 사용 시각을 늘리지 않는다(passive-session.ts) */ touch?: boolean;
     /** 이 트랜잭션에서 읽고 쓴다(요청 마감 안 — 아래 deadlineAt). 없으면 요청 풀 */ db?: Db | Tx;
     /**
-     * 요청 마감(ms 시각, TP6201-RR1-03 — @RequestDeadline 핸들러의 가드): 한 트랜잭션에서 확인하고, 마감이 오면 DeadlineError로 거절하며
+     * 요청 마감(ms 시각, TP6201-RR1-03 — @RequestDeadline 핸들러의 가드): 한 트랜잭션에서 확인하고, 마감이 오면 503으로 거절하며
      * 진행 중 질의를 서버에서 취소한다(common/request-deadline.ts runWithDeadline). 마감 전에 끝나면 결과는 같다.
      */
     deadlineAt?: number;

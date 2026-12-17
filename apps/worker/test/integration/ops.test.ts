@@ -111,12 +111,21 @@ describe('[T-P6-201] 운영 쓰기 역할 · 알림 전이', () => {
 });
 
 describe('[T-P6-201] 정기 작업 기록 · 보존 · 알림 전달', () => {
+  const prepareQueue = async () => {
+    await sql(`create schema if not exists pgboss`);
+    await sql(`create table if not exists pgboss.job (id uuid primary key default gen_random_uuid(), name text not null, state text not null, retry_count int not null default 0, retry_limit int not null default 0,
+      started_on timestamptz, completed_on timestamptz, created_on timestamptz not null default now())`);
+    await sql(`grant usage on schema pgboss to neodb_app; grant select on pgboss.job to neodb_app`);
+  };
+
   it('[T-09] 재시도 남은 실패 retry → 성공 ok, 소진 fail — 같은 예약 칸 · 시도 번호, 점검은 소진만 알림 입력 fail', async () => {
     const rec = createJobRunRecorder(() => ops.db);
     let fail = true;
     const def = defineJob<Record<string, never>>({ name: 'iam.users_expire', timeoutSec: 60, retry: { limit: 1, delaySec: 1, backoff: false }, cron: '5 15 * * *', handler: async () => { if (fail) throw new Error('x'); } });
     const w = withJobRuns(def, 'iam.expire-accounts', rec, { now: () => new Date('2026-12-18T15:06:00Z') });
-    const ctx = (n: number) => ({ id: 'j', name: def.name, retryCount: n, signal: new AbortController().signal });
+    await prepareQueue();
+    const [job] = (await sql(`insert into pgboss.job (name, state) values ($1, 'active') returning id`, [def.name])).rows;
+    const ctx = (n: number) => ({ id: job.id, name: def.name, retryCount: n, signal: new AbortController().signal });
     await expect(w.handler({}, ctx(0))).rejects.toThrow();
     fail = false;
     await w.handler({}, ctx(1));
@@ -133,12 +142,15 @@ describe('[T-P6-201] 정기 작업 기록 · 보존 · 알림 전달', () => {
     expect((await sql(`select id, queue_job_id from ops.job_runs where id in ($1, $2) order by scheduled_for desc`, [sid, nid])).rows.map((r) => r.queue_job_id)).toEqual([qid, null]);
     await sql(`delete from ops.job_runs where id in ($1, $2)`, [sid, nid]);
     fail = true;
+    const [next] = (await sql(`insert into pgboss.job (name, state) values ($1, 'active') returning id`, [def.name])).rows;
     const w2 = withJobRuns(def, 'iam.expire-accounts', rec, { now: () => new Date('2026-12-19T15:06:00Z') });
-    await expect(w2.handler({}, ctx(0))).rejects.toThrow();
-    await expect(w2.handler({}, ctx(1))).rejects.toThrow();
-    const m = await measureOps({ appDb: app.db, now: () => new Date('2026-12-19T15:10:00Z'), hostSummaryPath: null, tlsUrl: null, retryLimits: { 'iam.expire-accounts': 1 } });
+    await expect(w2.handler({}, { ...ctx(0), id: next.id })).rejects.toThrow();
+    await expect(w2.handler({}, { ...ctx(1), id: next.id })).rejects.toThrow();
+    await sql(`update pgboss.job set state = 'failed', retry_count = 1 where id = $1`, [next.id]);
+    const m = await measureOps({ appDb: app.db, now: () => new Date('2026-12-19T15:10:00Z'), hostSummaryPath: null, tlsUrl: null, retryLimits: { 'iam.expire-accounts': 1 }, jobQueues: { 'iam.expire-accounts': def.name } });
     expect(m.jobs['iam.expire-accounts']).toMatchObject({ lastResult: 'fail', retryExhausted: true, note: '재시도 소진' });
     expect(m.jobs['iam.expire-accounts']!.lastOkAt).not.toBeNull();
+    await sql(`drop schema pgboss cascade`);
   });
 
   it('[§3.3] 보존 1년 — 오래된 정기 작업 · 시작 기록 · 해결된 알림만 지운다(열린 알림 · 1년 안은 그대로)', async () => {
@@ -222,10 +234,7 @@ describe('[T-P6-201] 정기 작업 기록 · 보존 · 알림 전달', () => {
   });
 
   it('[TP6201-03 · §8.10 T-09] 강제 종료로 끝 기록이 없는 시도(running) — 제한 시간이 지나면 점검이 큐 상태와 대조해 killed로 확정, 큐가 소진(failed)이면 알림 입력 fail', async () => {
-    await sql(`create schema if not exists pgboss`);
-    await sql(`create table if not exists pgboss.job (id uuid primary key default gen_random_uuid(), name text not null, state text not null, retry_count int not null default 0, retry_limit int not null default 0,
-      started_on timestamptz, completed_on timestamptz, created_on timestamptz not null default now())`);
-    await sql(`grant usage on schema pgboss to neodb_app; grant select on pgboss.job to neodb_app`);
+    await prepareQueue();
     await sql(`delete from ops.job_runs where job = 'org.expire-admin-requests'`);
     const queue = 'org.admin_requests_expire';
     // 재시도 남은 첫 시도가 강제 종료 — 큐는 그 작업(id)을 다시 시도 대기(retry). 시도 기록에는 그 작업 id가 있다(TP6201-RR1-02)
@@ -239,14 +248,25 @@ describe('[T-P6-201] 정기 작업 기록 · 보존 · 알림 전달', () => {
     expect((await sql(`select result, error, ended_at is not null as ended from ops.job_runs where id = $1`, [r1.id])).rows[0]).toEqual({ result: 'killed', error: 'killed', ended: true });
     let m = await measureOps({ appDb: app.db, now: () => new Date(), hostSummaryPath: null, tlsUrl: null, retryLimits: { 'org.expire-admin-requests': 2 }, jobQueues: { 'org.expire-admin-requests': queue } });
     expect(m.jobs['org.expire-admin-requests']).toMatchObject({ lastResult: 'killed', retryExhausted: false });
-    // 큐 작업 id가 없는 시도(기록 전 판 · id 못 받음) — 같은 큐에 실패가 있어도 소진으로 확정하지 않는다(확인 안 됨)
-    const [r0] = (await sql(`insert into ops.job_runs (job, scheduled_for, attempt, started_at, result) values ('org.expire-admin-requests', now() - interval '5 hours', 1, now() - interval '5 hours', 'running') returning id`)).rows;
-    expect(await reconcileJobRuns({ opsDb: ops.db, appDb: app.db, jobs, now: new Date() })).toEqual({ killed: 1, exhausted: 0 });
-    await sql(`delete from ops.job_runs where id = $1`, [r0.id]);
+    // TP6201-RR2-01 — 큐 작업 id가 없으면 한도 전 · 한도 도달 모두 미확인, 연속 두 번 점검해도 열리지 않는다.
+    for (const attempt of [1, 3]) {
+      const [r0] = (await sql(`insert into ops.job_runs (job, scheduled_for, attempt, started_at, result) values ('org.expire-admin-requests', now() - interval '1 hour', $1, now() - interval '1 hour', 'running') returning id`, [attempt])).rows;
+      expect.soft(await reconcileJobRuns({ opsDb: ops.db, appDb: app.db, jobs, now: new Date() })).toEqual({ killed: 0, exhausted: 0 });
+      expect.soft((await sql('select result, ended_at, error from ops.job_runs where id = $1', [r0.id])).rows[0]).toEqual({ result: 'running', ended_at: null, error: null });
+      const facts = await measureOps({ appDb: app.db, now: () => new Date(), hostSummaryPath: null, tlsUrl: null, retryLimits: { 'org.expire-admin-requests': 2 }, jobQueues: { 'org.expire-admin-requests': queue } });
+      const check = evaluateChecks(facts).find((x) => x.key === 'jobs.org.expire-admin-requests')!;
+      expect.soft(check.input).toBe('unk');
+      await applyCheckResult(ops.db, check, () => ['admin'], facts.now);
+      await applyCheckResult(ops.db, check, () => ['admin'], new Date(facts.now.getTime() + 300_000));
+      expect.soft(await alerts(check.key)).toEqual([]);
+      await sql(`delete from ops.job_runs where id = $1`, [r0.id]);
+    }
     // 큐가 그 작업을 아직 이 시도로 실행 중(active · retry_count = 시도 - 1)이면 강제 종료로 확정하지 않는다
     const [qc] = (await sql(`insert into pgboss.job (name, state, retry_count, retry_limit, started_on) values ($1, 'active', 0, 2, now() - interval '4 hours') returning id`, [queue])).rows;
     const [rc] = (await sql(`insert into ops.job_runs (job, scheduled_for, attempt, started_at, result, queue_job_id) values ('org.expire-admin-requests', now() - interval '4 hours', 1, now() - interval '4 hours', 'running', $1) returning id`, [qc.id])).rows;
     expect(await reconcileJobRuns({ opsDb: ops.db, appDb: app.db, jobs, now: new Date() })).toEqual({ killed: 0, exhausted: 0 });
+    await sql(`update pgboss.job set retry_count = 1 where id = $1`, [qc.id]);
+    expect(await reconcileJobRuns({ opsDb: ops.db, appDb: app.db, jobs: { 'org.expire-admin-requests': { ...jobs['org.expire-admin-requests'], retryLimit: 0 } }, now: new Date() })).toEqual({ killed: 1, exhausted: 0 });
     await sql(`delete from ops.job_runs where id = $1`, [rc.id]);
     // 마지막 시도도 강제 종료 — 큐는 그 작업을 소진 실패(failed). 아직 제한 시간 안인 running은 건드리지 않는다
     const [r2] = (await sql(`insert into ops.job_runs (job, scheduled_for, attempt, started_at, result, queue_job_id) values ('org.expire-admin-requests', now() - interval '3 hours', 2, now() - interval '2 hours', 'running', $1) returning id`, [qa.id])).rows;
@@ -261,6 +281,9 @@ describe('[T-P6-201] 정기 작업 기록 · 보존 · 알림 전달', () => {
     const ck = evaluateChecks(m).find((x) => x.key === 'jobs.org.expire-admin-requests')!;
     expect(ck.input).toBe('fail');
     expect(ck.what).toContain('강제 종료된 뒤 재시도가 모두 끝났습니다');
+    await applyCheckResult(ops.db, ck, () => ['admin'], m.now);
+    await applyCheckResult(ops.db, ck, () => ['admin'], new Date(m.now.getTime() + 300_000));
+    expect(await alerts(ck.key)).toMatchObject([{ state: 'open' }]);
     await sql(`drop schema pgboss cascade`);
   });
 

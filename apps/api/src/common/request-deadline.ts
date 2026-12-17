@@ -1,13 +1,15 @@
 /**
  * 요청 마감(TP6201-RR1-03 · 설계 04 §8.5) — 표시한 핸들러(@RequestDeadline(ms))는 요청이 들어온 순간(Fastify 수신 시각)부터 마감 하나를
- * 가드(세션 조회) · 서비스(DB 읽기)가 같이 쓴다. DB 작업은 runWithDeadline으로: 트랜잭션 시작 때 statement_timeout = 남은 시간, 그리고 마감이 오면
- * 기다림을 끝내는 것과 함께 그 트랜잭션의 진행 중 질의를 서버에서 취소한다(pg_cancel_backend — 같은 연결 · 같은 트랜잭션일 때만).
- * 그래서 503을 돌려준 뒤에 질의가 남아 잠금을 기다리지 않는다.
+ * 가드(세션 조회) · 서비스(DB 읽기)가 같이 쓴다. 풀 대기부터 세고, DB의 제한은 이 요청의 트랜잭션 안에서만 건다.
  */
 import { SetMetadata } from '@nestjs/common';
-import { sql } from 'drizzle-orm';
+import { schema } from '@neodb/db';
+import { OPS_MAINTENANCE } from '@neodb/domain';
+import { drizzle } from 'drizzle-orm/node-postgres';
 import type { FastifyReply, FastifyRequest } from 'fastify';
+import type { Pool, PoolClient, QueryConfig } from 'pg';
 import type { Db } from './db.provider.js';
+import { AppError, fail } from './errors.js';
 
 declare module 'fastify' {
   interface FastifyRequest { deadlineAt?: number }
@@ -30,48 +32,73 @@ export function armRequestDeadline(ms: number | undefined, req: FastifyRequest, 
   return req.deadlineAt;
 }
 
-/** 마감 지남 — 부르는 쪽이 503 SERVER_UNAVAILABLE 등으로 바꾼다 */
-export class DeadlineError extends Error {
-  constructor() { super('요청 마감'); this.name = 'DeadlineError'; }
-}
-
 type Tx = Parameters<Parameters<Db['transaction']>[0]>[0];
 type TxConfig = Parameters<Db['transaction']>[1];
 
-/**
- * 마감 안에서 트랜잭션 하나 — 시작 문장에서 이 트랜잭션의 statement_timeout(남은 시간 − margin) · 연결 pid · 트랜잭션 시작 시각을 함께 얻는다.
- * 마감이 오면 DeadlineError로 바로 거절하고, 아직 끝나지 않은 그 트랜잭션의 질의를 취소한다(pid + xact_start가 같을 때만 — 풀에 돌아가
- * 다른 요청이 쓰는 연결은 건드리지 않는다). 남은 시간이 없으면 시작하지 않는다.
- */
+const unavailable = () => fail('SERVER_UNAVAILABLE', undefined, { detail: { retryAfter: OPS_MAINTENANCE.retryAfterSec } });
+// PostgreSQL query_canceled · idle_in_transaction_session_timeout · transaction_timeout. Drizzle은 원인을 cause로 감싼다.
+const timeoutCodes = new Set(['57014', '25P03', '25P04']);
+function deadlineFailure(error: unknown): unknown {
+  for (let e = error; e instanceof Error; e = e.cause) {
+    if (e instanceof AppError) return e;
+    if (timeoutCodes.has((e as { code?: string }).code ?? '')) return unavailable();
+  }
+  return error;
+}
+
+/** Drizzle의 select · update · execute가 모두 거치는 이 트랜잭션 전용 query. 풀의 원래 연결은 수정하지 않는다. */
 export async function runWithDeadline<T>(db: Db, deadlineAt: number, fn: (tx: Tx) => Promise<T>, config?: TxConfig, marginMs = 0): Promise<T> {
-  const left = () => deadlineAt - Date.now();
-  if (left() - marginMs < 1) throw new DeadlineError();
-  let live: { pid: number; xs: string } | null = null;
-  let done = false;
-  let timer: NodeJS.Timeout | undefined;
-  const cancel = async () => {
-    const t = live;
-    if (done || !t) return;
-    try {
-      await db.execute(sql`select pg_cancel_backend(pid) as c from pg_stat_activity where pid = ${t.pid} and xact_start = ${t.xs}::timestamptz`);
-    } catch { /* 취소를 보내지 못해도 statement_timeout이 남은 시간 뒤 끊는다 */ }
+  let expired = false;
+  const remaining = () => {
+    const ms = Math.floor(deadlineAt - Date.now() - marginMs);
+    if (expired || ms < 1) throw unavailable();
+    return ms;
   };
-  const work = db.transaction(async (tx) => {
-    const ms = Math.floor(left() - marginMs);
-    if (ms < 1) throw new DeadlineError();
-    const [r] = (await tx.execute(sql`select set_config('statement_timeout', ${String(ms)}, true) as st, pg_backend_pid() as pid, now()::text as xs`)).rows as Array<{ pid: unknown; xs: unknown }>;
-    live = { pid: Number(r!.pid), xs: String(r!.xs) };
-    if (done) throw new DeadlineError();
-    return fn(tx);
-  }, config);
+  const ms = remaining();
+  let timer: NodeJS.Timeout | undefined;
   const expire = new Promise<never>((_, rej) => {
-    timer = setTimeout(() => { void cancel(); rej(new DeadlineError()); }, Math.max(0, left()));
+    timer = setTimeout(() => { expired = true; rej(unavailable()); }, ms);
   });
+  const pool = (db as Db & { $client: Pool }).$client;
+  const work = async () => {
+    const client = await pool.connect().catch(() => { throw unavailable(); });
+    // 트랜잭션 기한은 세션도 종료한다. 질의 사이에 온 오류도 받고 끊긴 연결을 풀에 돌려주지 않는다.
+    let disconnected: Error | undefined;
+    const onError = (e: Error) => { disconnected ??= e; };
+    client.on('error', onError);
+    let discard = false;
+    try {
+      remaining(); // 풀을 기다리는 동안 마감됐으면 BEGIN도 보내지 않는다.
+      let pending: Promise<unknown> = Promise.resolve();
+      const query = (statement: QueryConfig, params: unknown[]) => {
+        // 권한 재검사는 Promise.all도 쓴다. 설정과 본 문장을 한 쌍으로 직렬화하고, 실행 직전에 다시 센다.
+        pending = pending.then(async () => {
+          if (disconnected) throw disconnected;
+          if (!/^begin\b|^rollback\b/i.test(statement.text)) {
+            await client.query(`SET LOCAL statement_timeout = ${remaining()}`);
+          }
+          remaining();
+          return client.query(statement, params);
+        });
+        return pending;
+      };
+      const scoped = drizzle({ client: { query } as PoolClient, schema });
+      return await scoped.transaction(async (tx) => {
+        await client.query(`SET LOCAL transaction_timeout = ${remaining()}`);
+        return fn(tx);
+      }, config).catch((e: unknown) => {
+        // 질의 실패 뒤에는 대기 중인 문장도 실행하지 않는다. 열린 트랜잭션은 연결 폐기로 롤백한다.
+        discard = true;
+        throw deadlineFailure(e);
+      });
+    } finally {
+      client.off('error', onError);
+      client.release(discard || !!disconnected);
+    }
+  };
   try {
-    return await Promise.race([work, expire]);
+    return await Promise.race([work(), expire]);
   } finally {
     clearTimeout(timer);
-    done = true;
-    work.catch(() => {});
   }
 }

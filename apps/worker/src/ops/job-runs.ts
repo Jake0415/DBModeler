@@ -99,10 +99,8 @@ export const KILLED_ERROR = 'killed';
 
 /**
  * 끝 기록이 없는 시도 대조(§8.10 T-09 · TP6201-03) — 프로세스가 강제 종료되면 withJobRuns의 끝 기록(rec.end)이 돌지 않아 시도가 running으로 남는다.
- * 큐(pg-boss)는 시간 제한(expire)이 지나면 그 시도를 끝낸다(재시도 남음 → retry, 소진 → failed). 그래서 시작 뒤 시간 제한 + 여유가 지난 running은
- * 이미 끝난 시도다 → killed로 확정한다(끝 시각 = 지금, 오류 = 이름만). 단 시도 기록의 큐 작업 id(0050 · D-187)로 본 그 작업이 아직 이 시도로 실행 중
- * (active · retry_count = 시도 - 1)이면 확정하지 않는다(큐 정리 전). 소진 여부 = 시도 번호가 끝이거나 **그 작업**이 최종 실패(failed)
- * (TP6201-RR1-02 — 같은 큐의 다른 작업 실패는 보지 않는다). 큐 작업 id가 없거나 큐 표를 읽지 못하면 시도 번호로만(확인 안 됨).
+ * 시간 제한 + 여유가 지난 뒤에도 해당 큐 작업(0050 · D-187)이 그 시도를 끝냈을 때만 killed로 확정한다.
+ * id · 상태를 모르거나 아직 같은 시도라면 그대로 둔다. 소진은 해당 작업의 최종 실패(failed)로만 센다.
  * 같은 행을 두 번 확정하지 않는다(result = 'running' 조건). 돌려주는 값 = 확정 수 · 그중 소진 수.
  */
 export async function reconcileJobRuns(d: { opsDb: Db; appDb: Db; jobs: Readonly<Record<string, JobQueueInfo>>; now: Date; graceSec?: number }): Promise<{ killed: number; exhausted: number }> {
@@ -113,11 +111,11 @@ export async function reconcileJobRuns(d: { opsDb: Db; appDb: Db; jobs: Readonly
     for (const r of rows) {
       const attempt = Number(r.attempt);
       const q = await queueJobState(d.appDb, info.queue, r.queue_job_id);
-      if (q && q.state === 'active' && q.retryCount === attempt - 1) continue;
+      if (!q || q.state === 'created' || (q.state === 'active' && q.retryCount < attempt)) continue;
       const u = await d.opsDb.execute(sql`update ops.job_runs set result = 'killed', ended_at = greatest(${d.now}, started_at), error = ${KILLED_ERROR} where id = ${Number(r.id)} and result = 'running'`);
       if (!u.rowCount) continue;
       killed++;
-      if (retryExhausted(attempt, info.retryLimit) || q?.state === 'failed') exhausted++;
+      if (q.state === 'failed') exhausted++;
     }
   }
   return { killed, exhausted };

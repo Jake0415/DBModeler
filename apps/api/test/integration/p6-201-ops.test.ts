@@ -178,6 +178,8 @@ describe('통합: 시스템 상태 · 운영 알림 · 감사 내보내기 나�
       const r = await req('GET', '/ops/status', { who: 'tadm' });
       const took = Date.now() - t0;
       expect([r.status, r.body.code], r.raw.slice(0, 300)).toEqual([503, 'SERVER_UNAVAILABLE']);
+      expect(r.body.detail).toEqual({ retryAfter: 30 });
+      expect(r.headers['retry-after']).toBe('30');
       expect(took).toBeLessThan(2_600);
       // 잠금을 쥔 채로(풀기 전에) — 질의가 취소돼 잠금 대기가 남지 않는다(TP6201-RR1-03)
       expect(await lockWaiters()).toBe(0);

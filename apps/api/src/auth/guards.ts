@@ -4,11 +4,11 @@ import type { FastifyReply, FastifyRequest } from 'fastify';
 import { ERRORS, ROLE_NAME, type Actor, type ActorMismatchDetail } from '@neodb/domain';
 import { canUser, permOf, type RulesCtx } from '@neodb/rules';
 import { AppError, fail } from '../common/errors.js';
-import { DeadlineError, armRequestDeadline } from '../common/request-deadline.js';
+import { armRequestDeadline } from '../common/request-deadline.js';
 import { actorRejectReason } from './actor-check.js';
 import { isPassiveSession } from './passive-session.js';
 import { permIdsOf, readPermMeta } from './perm-meta.js';
-import { SESSION_COOKIE, SessionService, todayStr, type SessionInfo } from './session.service.js';
+import { SESSION_COOKIE, SessionService, effectivePwDays, todayStr, type SessionInfo } from './session.service.js';
 
 declare module 'fastify' {
   interface FastifyRequest { session?: SessionInfo | null }
@@ -55,7 +55,7 @@ export class AppGuard implements CanActivate {
     const deadlineAt = armRequestDeadline(deadlineMs, req, () => ctx.switchToHttp().getResponse<FastifyReply>());
     // 사람이 한 활동이 아닌 요청(SSE 연결)은 유휴 시각을 늘리지 않는다(T-P3-702)
     const opts = { ...(isPassiveSession(ctx) ? { touch: false } : {}), ...(deadlineAt != null ? { deadlineAt } : {}) };
-    const r = await this.sessions.resolve(token, opts).catch((e: unknown) => { throw e instanceof DeadlineError ? fail('SERVER_UNAVAILABLE') : e; });
+    const r = await this.sessions.resolve(token, opts);
     // 401 셋(판정 ①): 쿠키 없음 AUTH_REQUIRED · 유휴 · 절대 만료 · 행 없음 · 계정 사용 기한 지남 SESSION_EXPIRED · 회수 · 중지 SESSION_REVOKED
     if ('reason' in r) throw fail(r.reason);
     req.session = r.session;
@@ -66,7 +66,7 @@ export class AppGuard implements CanActivate {
     // 변경 전용 세션 — 임시 비밀번호면 SESSION_PASSWORD_CHANGE_REQUIRED, 아니면 비밀번호 기한 지남(로그인 pwChangeReason expired)이라 SESSION_PASSWORD_EXPIRED(TP4302-06)
     if (req.session.pwChangeOnly && !pwChangeAllowed) {
       if (req.session.actor.pwTemp) throw fail('SESSION_PASSWORD_CHANGE_REQUIRED');
-      throw fail('SESSION_PASSWORD_EXPIRED', { days: await this.sessions.pwDays() });
+      throw fail('SESSION_PASSWORD_EXPIRED', { days: effectivePwDays(req.session.policy) });
     }
     // '@session' · 표시 없음(undefined)은 세션만 확인한다
     // 권한 id 배열(05 §1-1 OR)은 그중 하나라도 있으면 통과 — 어느 것이 맞는지는 서비스가 대상 상태로 다시 판정(T-P2-202)

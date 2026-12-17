@@ -800,8 +800,7 @@ describe('x-perm 대조 — 가드 메타데이터 ↔ 내보낸 문서(F-113)',
     const actor = { id: 'u1', name: '시험', roles: [], systems: [], status: 'active' } as unknown as Actor;
     // 쓰기 요청은 공용 클라이언트처럼 세션 계정의 행위자 헤더를 붙인다(F-721) — 헤더 없는 경우는 아래에서 따로
     const run = async (r: RouteInfo, session: unknown, headers: Record<string, string> = { 'x-neodb-actor': actor.id }) => {
-      // pwDays — 임시 비밀번호가 아닌 변경 전용 세션(기한 지남)의 문구 값(TP4302-06)
-      const guard = new AppGuard(new Reflector(), { resolve: async () => (session ? { session } : { reason: 'SESSION_EXPIRED' }), pwDays: async () => 90 } as never);
+      const guard = new AppGuard(new Reflector(), { resolve: async () => (session ? { session: { ...session, policy: { pwDays: 90 } } } : { reason: 'SESSION_EXPIRED' }) } as never);
       const req = { method: r.method, url: r.path, headers, cookies: { neodb_sid: 't' } };
       // 응답(reply)은 요청 마감(@RequestDeadline — 상태 API) 경로에서 가드가 수신 경과 시간을 읽는다(TP6201-RR1-03)
       const ctx = { switchToHttp: () => ({ getRequest: () => req, getResponse: () => ({ elapsedTime: 0 }) }), getHandler: () => r.handler, getClass: () => r.controller } as never;

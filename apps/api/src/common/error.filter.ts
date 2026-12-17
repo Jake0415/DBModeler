@@ -93,6 +93,8 @@ export class DomainErrorFilter implements ExceptionFilter {
     const req = http.getRequest?.<FastifyRequest | undefined>();
     const { status, body } = toDomainError(err, this.log, { reqId: req?.id, path: req?.url?.split('?')[0] });
     if (reply.sent) return;
+    const retryAfter = (body.detail as { retryAfter?: number } | undefined)?.retryAfter;
+    if (body.code === 'SERVER_UNAVAILABLE' && retryAfter != null) reply.header('Retry-After', String(retryAfter));
     void reply.status(status).send(body);
   }
 }

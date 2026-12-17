@@ -7,7 +7,7 @@ import { sql } from 'drizzle-orm';
 import type { Db } from '@neodb/db';
 import { OPS_DISKS, OPS_JOBS, OPS_LIMITS, type OpsJobResult } from '@neodb/domain';
 import type { BackupFacts, HostSummary, JobRunFacts, OpsMeasures } from './checks.js';
-import { queueJobState, retryExhausted } from './job-runs.js';
+import { queueJobState } from './job-runs.js';
 
 type Row = Record<string, unknown>;
 const isoOrNull = (v: unknown): string | null => (v == null ? null : new Date(v instanceof Date ? v : String(v)).toISOString());
@@ -206,7 +206,7 @@ export async function measureOps(d: MeasureDeps): Promise<OpsMeasures> {
       return { wait: Number(r!.wait), run: Number(r!.run), fail24: Number(r!.fail24) };
     }, ms),
     orError(() => readBackup(q), ms),
-    orError(() => readJobs(db, q, d.retryLimits, d.jobQueues ?? {}), ms),
+    orError(() => readJobs(db, q, d.jobQueues ?? {}), ms),
     d.tlsUrl
       ? orError(async () => {
         const until = await (d.certUntil ?? readCertUntil)(d.tlsUrl!, ms);
@@ -250,7 +250,7 @@ async function readBackup(q: (s: ReturnType<typeof sql>) => Promise<Row[]>): Pro
 
 const HOST_JOBS: Readonly<Record<string, string[]>> = { backup: ['full', 'diff'], 'backup.restore-test': ['restore-test'] };
 
-async function readJobs(db: Db, q: (s: ReturnType<typeof sql>) => Promise<Row[]>, limits: Readonly<Record<string, number>>, queues: Readonly<Record<string, string>>): Promise<Record<string, JobRunFacts>> {
+async function readJobs(db: Db, q: (s: ReturnType<typeof sql>) => Promise<Row[]>, queues: Readonly<Record<string, string>>): Promise<Record<string, JobRunFacts>> {
   const out: Record<string, JobRunFacts> = {};
   for (const j of OPS_JOBS) {
     const kinds = HOST_JOBS[j.key];
@@ -264,16 +264,15 @@ async function readJobs(db: Db, q: (s: ReturnType<typeof sql>) => Promise<Row[]>
       out[j.key] = { lastOkAt: isoOrNull(ok?.ended_at), lastResult, lastAt: isoOrNull(last.at), retryExhausted: lastResult === 'fail', note: lastResult === 'fail' ? backupErrorText(last.error) : null };
       continue;
     }
-    const [last] = await q(sql`select coalesce(ended_at, started_at) as at, result, attempt, queue_job_id from ops.job_runs where job = ${j.key} order by started_at desc, id desc limit 1`);
-    if (!last) continue;
-    const [ok] = await q(sql`select ended_at from ops.job_runs where job = ${j.key} and result = 'ok' order by started_at desc limit 1`);
+    const [last] = await q(sql`select coalesce(ended_at, started_at) as at, result, queue_job_id from ops.job_runs where job = ${j.key} order by started_at desc, id desc limit 1`);
+    // 최신 기록이 미확인이면 이전 성공으로 대체하지 않는다. 빈 측정은 알림 판정까지 unk다(D-187).
+    if (!last?.queue_job_id) continue;
     const lastResult = last.result as OpsJobResult;
-    const limit = limits[j.key] ?? 0;
-    // 강제 종료(killed)는 시도 번호가 끝이거나 **그 시도의 큐 작업**(queue_job_id — 0050)이 최종 실패(failed)면 소진(TP6201-RR1-02 — 같은 큐의 다른 작업은 보지 않는다).
-    // 큐 작업 id가 없으면 시도 번호로만(확인 안 됨). 남은 running을 killed로 확정하는 것은 점검의 reconcileJobRuns
-    const exhausted = retryExhausted(Number(last.attempt), limit) || (lastResult === 'killed' && (await queueJobState(db, queues[j.key], last.queue_job_id))?.state === 'failed');
+    const state = lastResult === 'ok' ? 'completed' : (await queueJobState(db, queues[j.key], last.queue_job_id))?.state;
+    if (!state || (lastResult === 'fail' && state !== 'failed')) continue;
+    const [ok] = await q(sql`select ended_at from ops.job_runs where job = ${j.key} and result = 'ok' order by started_at desc limit 1`);
     out[j.key] = {
-      lastOkAt: isoOrNull(ok?.ended_at), lastResult, lastAt: isoOrNull(last.at), retryExhausted: exhausted,
+      lastOkAt: isoOrNull(ok?.ended_at), lastResult, lastAt: isoOrNull(last.at), retryExhausted: state === 'failed',
       note: lastResult === 'retry' || lastResult === 'killed' ? '1건 다시 시도' : lastResult === 'fail' ? '재시도 소진' : null,
     };
   }
