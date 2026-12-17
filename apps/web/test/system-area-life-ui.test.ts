@@ -3,7 +3,7 @@
 // - TP6402-04: 503 area_doc_pending은 실행 전 막힘(포트 미구성 문구)과 결과 확인 대기(근거 없음 포함)를 나눈다
 // - TP6402-05: 고른 대상 = 미리보기 응답 대상일 때만 실행
 import { afterEach, describe, expect, it } from 'vitest';
-import { cleanup, fireEvent, screen, waitFor, within } from '@testing-library/react';
+import { act, cleanup, fireEvent, screen, waitFor, within } from '@testing-library/react';
 import type { AreaArchiveItem, AreaBulkPlan, AreaMovePreview } from '@neodb/api-client';
 import { renderApp, type Responder } from './render';
 import { area, fakeCatalog, sentOf, sys } from './catalogServer';
@@ -72,12 +72,12 @@ function setup(h: Hooks, path = '/system?system=ERP&area=a1&act=move') {
     if (u.pathname === '/api/v1/systems/ERP/areas/bulk' && m === 'POST') return pick('bulkRun', h.bulkRun);
     if (u.pathname === '/api/v1/systems/ERP/areas/bulk-plan') {
       f.sent.push({ url, method: m, body: undefined, headers: new Headers(init.headers) });
-      return { status: 200, body: plan(u.searchParams.get('target') ?? 'NOMO') };
+      return { status: 200, body: { ...plan(u.searchParams.get('target') ?? 'NOMO'), owners: [{ id: 'tmod', name: '시험 모델러' }] } };
     }
     return f.responder(url, init);
   };
-  renderApp(path, responder);
-  return f;
+  const { queryClient } = renderApp(path, responder);
+  return { ...f, queryClient };
 }
 const dlg = (name: RegExp | string) => screen.findByRole('dialog', { name });
 const goBtn = () => document.getElementById('am-go') as HTMLButtonElement;
@@ -181,6 +181,50 @@ describe('(TP6402-04) 503 area_doc_pending — 실행 전 막힘과 결과 확�
   // (TP6402-RR1-02) 요청 중 · 결과 불명 — 대상 · 실행 옵션 잠금, 제출한 계획 · 확인 단계를 창을 닫을 때까지 유지
   const sel = () => document.getElementById('bk-sys') as HTMLSelectElement;
   const offBox = () => document.getElementById('bk-off') as HTMLInputElement;
+  it.each(['제출한 대상 제외', '조회 실패'])('[TP6402-RR2-01][BH-system-061] 결과 불명 뒤 대상 목록 재조회 완료(%s) — 창 · 선택 · 옵션 · 확인 문구 · 계획 · 안내 유지', async (scenario) => {
+    let release: (a: Ans) => void = () => undefined;
+    let reads = 0;
+    const { f, go, plans } = await openBulk({
+      preview: () => ++reads === 1 ? { status: 200, body: preview('NOMO') } : new Promise<Ans>((r) => (release = r)),
+      bulkRun: () => pending(UNSETTLED_MSG),
+    });
+    const owners = () => document.getElementById('bk-own-on') as HTMLInputElement;
+    fireEvent.click(offBox());
+    fireEvent.click(owners());
+    const warning = document.getElementById('bk-warn')!.textContent;
+    const rows = document.getElementById('bk-rows')!.textContent;
+    expect(warning).toContain('한 번 더 누르면 1개 영역을 무담당시스템(으)로 처리합니다');
+    expect(rows).toContain('인사관리');
+    const n = plans();
+    // 잠그기 직전 시작된 재조회가 결과 불명 안내 뒤에 도착한다.
+    const queryKey = ['catalog', 'areas', 'ERP', 'bulk-targets', 'a1'];
+    const refresh = f.queryClient.refetchQueries({ queryKey });
+    await waitFor(() => expect(reads).toBe(2));
+    fireEvent.click(go());
+    expect((await screen.findByRole('alert')).textContent).toContain(docUnsettledText('bulk'));
+    expect(sentOf(f, 'POST', '/api/v1/systems/ERP/areas/bulk')[0]?.body).toMatchObject({ target: 'NOMO', planHash: 'h-NOMO', owners: false, offOriginals: false });
+    await act(async () => {
+      release(scenario === '조회 실패'
+        ? { status: 500, body: { code: 'SERVER_ERROR', message: '목록 조회 실패' } }
+        : { status: 200, body: preview('RQMS', { targets: preview('RQMS').targets.filter((s) => s.code !== 'NOMO') }) });
+      await refresh;
+      await new Promise((r) => setTimeout(r, 0)); // React Query의 변경 알림 반영
+    });
+    expect(f.queryClient.getQueryState(queryKey)?.status).toBe(scenario === '조회 실패' ? 'error' : 'success');
+    expect(screen.queryByRole('dialog', { name: '사용 중인 업무 영역 모두 다른 시스템으로' })).not.toBeNull();
+    expect(sel().value).toBe('NOMO');
+    expect(sel().selectedOptions[0]?.textContent).toBe('무담당시스템 · Oracle 19c');
+    expect(sel().disabled).toBe(true);
+    expect(offBox().checked).toBe(false);
+    expect(owners().checked).toBe(false);
+    expect(owners().disabled).toBe(true);
+    expect(go().textContent).toBe('1개 처리 확인');
+    expect(go().disabled).toBe(true);
+    expect(document.getElementById('bk-warn')!.textContent).toBe(warning);
+    expect(document.getElementById('bk-rows')!.textContent).toBe(rows);
+    expect(plans()).toBe(n);
+    expect(screen.getByRole('alert').textContent).toContain(docUnsettledText('bulk'));
+  });
   it('[모두 처리] 결과 불명 뒤 대상을 바꾸려 해도 — 대상 · 옵션 잠금 · 계획 조회 수 · 확인 단계 · 안내 그대로', async () => {
     const { go, plans } = await openBulk({ bulkRun: () => pending(UNSETTLED_MSG) });
     fireEvent.click(go());
