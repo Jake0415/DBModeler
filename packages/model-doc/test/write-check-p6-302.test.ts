@@ -108,6 +108,64 @@ describe('TP6302-01 타입을 구분하는 값 지문 · 지문 실패도 정형
   });
 });
 
+describe('TP6302-RR1-01 Y 공유 타입 지문 — 종류(하위 클래스 먼저) + 원본 자식 재귀', () => {
+  const hook = (name: string, kv: Record<string, unknown>) => { const h = new Y.XmlHook(name); for (const [k, v] of Object.entries(kv)) h.set(k, v); return h; };
+  const ymap = (kv: Record<string, unknown>) => { const m = new Y.Map<unknown>(); for (const [k, v] of Object.entries(kv)) m.set(k, v); return m; };
+  const yarr = (xs: unknown[]) => Y.Array.from(xs);
+
+  it('[F-1195] 최상위 Y.XmlHook ↔ 같은 내용 Y.Map = 새 손상 · 다른 hookName = 새 손상 · 같은 hook 그대로 = 옛 손상', () => {
+    const doc = base();
+    put('sec', hook('h', { kind: 'unique' }))(doc);
+    expect(tryWrite(doc, put('sec', ymap({ kind: 'unique' }))).issues).toEqual(bad('sec'));
+    expect(tryWrite(doc, put('sec', hook('h2', { kind: 'unique' }))).issues).toEqual(bad('sec'));
+    expect(tryWrite(doc, put('sec', hook('h', { kind: 'unique' }))).ok).toBe(true);
+    const d2 = base();
+    put('codeId', ymap({ kind: 'unique' }))(d2);
+    expect(tryWrite(d2, put('codeId', hook('h', { kind: 'unique' }))).issues).toEqual(bad('codeId'));
+  });
+
+  it('[F-1195] Y.Map 안 중첩 Y.Array ↔ 같은 내용 일반 배열 = 새 손상(바꿔 넣기 · 그 자리 교체 모두)', () => {
+    const doc = base();
+    put('sec', ymap({ kind: yarr([1, 2]) }))(doc);
+    expect(tryWrite(doc, put('sec', ymap({ kind: [1, 2] }))).issues).toEqual(bad('sec'));
+    expect(tryWrite(doc, (d) => { (raw(d).get('sec') as YMap).set('kind', [1, 2]); }).issues).toEqual(bad('sec'));
+    expect(tryWrite(doc, put('sec', ymap({ kind: yarr([1, 2]) }))).ok).toBe(true);
+    const d2 = base();
+    put('codeId', ymap({ v: [1, 2] }))(d2);
+    expect(tryWrite(d2, (d) => { (raw(d).get('codeId') as YMap).set('v', yarr([1, 2])); }).issues).toEqual(bad('codeId'));
+    expect(tryWrite(d2, put('codeId', yarr([ymap({ v: [1, 2] })]))).issues).toEqual(bad('codeId'));
+  });
+
+  it('[F-1195] Y.Text ↔ 같은 글 Y.XmlText = 새 손상 · 서식 차이도 새 손상', () => {
+    const doc = base();
+    put('sec', new Y.Text('ab'))(doc);
+    expect(tryWrite(doc, put('sec', new Y.XmlText('ab'))).issues).toEqual(bad('sec'));
+    expect(tryWrite(doc, (d) => { (raw(d).get('sec') as Y.Text).format(0, 1, { bold: true }); }).issues).toEqual(bad('sec'));
+    expect(tryWrite(doc, put('sec', new Y.Text('ab'))).ok).toBe(true);
+    const d2 = base();
+    put('codeId', ymap({ t: new Y.XmlText('x') }))(d2);
+    expect(tryWrite(d2, (d) => { (raw(d).get('codeId') as YMap).set('t', new Y.Text('x')); }).issues).toEqual(bad('codeId'));
+  });
+
+  it('[F-1195] Y.XmlElement(nodeName · 속성 · 자식) ↔ Y.XmlFragment', () => {
+    const el = (name: string, attr: string, kids: string[]) => {
+      const e = new Y.XmlElement(name); e.setAttribute('a', attr); e.insert(0, kids.map((k) => new Y.XmlText(k))); return e;
+    };
+    const frag = (kids: string[]) => { const f = new Y.XmlFragment(); f.insert(0, kids.map((k) => new Y.XmlText(k))); return f; };
+    const doc = base();
+    put('sec', el('p', '1', ['x']))(doc);
+    expect(tryWrite(doc, put('sec', el('q', '1', ['x']))).issues).toEqual(bad('sec'));
+    expect(tryWrite(doc, put('sec', el('p', '2', ['x']))).issues).toEqual(bad('sec'));
+    expect(tryWrite(doc, put('sec', el('p', '1', ['y']))).issues).toEqual(bad('sec'));
+    expect(tryWrite(doc, put('sec', frag(['x']))).issues).toEqual(bad('sec'));
+    expect(tryWrite(doc, put('sec', el('p', '1', ['x']))).ok).toBe(true);
+    const d2 = base();
+    put('codeId', frag(['x']))(d2);
+    expect(tryWrite(d2, put('codeId', frag(['x']))).ok).toBe(true);
+    expect(tryWrite(d2, put('codeId', yarr([new Y.XmlText('x')]))).issues).toEqual(bad('codeId'));
+  });
+});
+
 describe('F-1195-02 500자를 넘는 옛 사유가 든 시점으로 되돌리기', () => {
   const o = { grp: 'g', by: 'u', at: '2026-12-18T00:00:00.000Z' };
   const LONG: AttrSecurity = { ...SEC, why: '가'.repeat(600) };

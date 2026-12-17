@@ -61,10 +61,7 @@ function typedPrint(v: unknown, seen: Set<object>): string {
   if (seen.has(o)) throw new TypeError('지문을 만들 수 없는 값(순환)');
   seen.add(o);
   try {
-    if (o instanceof Y.AbstractType) {
-      const t = o instanceof Y.Map ? 'M' : o instanceof Y.Array ? 'A' : o instanceof Y.Text ? 'T' : 'X';
-      return `Y${t}:${typedPrint(o.toJSON(), seen)}`;
-    }
+    if (o instanceof Y.AbstractType) return sharedPrint(o, seen);
     if (o instanceof Uint8Array) return `b${Array.from(o, (x) => x.toString(16).padStart(2, '0')).join('')}`;
     if (Array.isArray(o)) return `[${o.map((x) => typedPrint(x, seen)).join(',')}]`;
     const proto = Object.getPrototypeOf(o) as unknown;
@@ -74,6 +71,29 @@ function typedPrint(v: unknown, seen: Set<object>): string {
   } finally {
     seen.delete(o);
   }
+}
+
+/**
+ * Y 공유 타입 지문(TP6302-RR1-01) — toJSON()으로 내리지 않고 원본 자식을 재귀로 본다(중첩 공유 타입 ↔ 일반 값 교체가 드러나게).
+ * 종류는 하위 클래스 먼저: XmlHook(⊂ Map) · XmlText(⊂ Text) · XmlElement(⊂ XmlFragment). 그 밖 종류는 지문 불가(TypeError).
+ */
+function sharedPrint(o: Y.AbstractType<unknown>, seen: Set<object>): string {
+  const mapBody = (m: Y.Map<unknown>) => `{${Array.from(m.keys()).sort().map((k) => `${JSON.stringify(k)}:${typedPrint(m.get(k), seen)}`).join(',')}}`;
+  const kids = (xs: unknown[]) => `[${xs.map((x) => typedPrint(x, seen)).join(',')}]`;
+  const textBody = (t: Y.Text) => `[${(t.toDelta() as Array<{ insert?: unknown; attributes?: unknown }>)
+    .map((d) => `${typedPrint(d.insert, seen)}@${typedPrint(d.attributes, seen)}`).join(',')}]`;
+  if (o instanceof Y.XmlHook) return `YH${JSON.stringify(o.hookName)}:${mapBody(o)}`;
+  if (o instanceof Y.Map) return `YM:${mapBody(o)}`;
+  if (o instanceof Y.XmlText) return `YXT:${textBody(o)}`;
+  if (o instanceof Y.Text) return `YT:${textBody(o)}`;
+  if (o instanceof Y.XmlElement) {
+    const at = o.getAttributes() as Record<string, unknown>;
+    const attrs = `{${Object.keys(at).sort().map((k) => `${JSON.stringify(k)}:${typedPrint(at[k], seen)}`).join(',')}}`;
+    return `YE${JSON.stringify(o.nodeName)}:${attrs}${kids(o.toArray())}`;
+  }
+  if (o instanceof Y.XmlFragment) return `YF:${kids(o.toArray())}`;
+  if (o instanceof Y.Array) return `YA:${kids(o.toArray())}`;
+  throw new TypeError('지문을 만들 수 없는 값(알 수 없는 공유 타입)');
 }
 
 let unprintable = 0;
