@@ -149,27 +149,61 @@ describe('T-P6-101 0047 — 업무 영역 정리 · 시스템 영구 삭제 막�
     expect(await pgErr(sys('OLD'))).toBe('ok');
   });
 
-  it('[TP6101-RR1-01] 겹친 트랜잭션 — 묶음 넣기가 커밋 전이어도 같은 코드의 시스템 등록 · 코드 바꾸기 · 영구 삭제와 직렬화된다(반대 순서 포함)', async () => {
+  describe('시스템 코드 잠금의 격리 수준', () => {
+    const source = batch('ERP');
+    beforeAll(async () => {
+      await app.pool.query("insert into catalog.systems (code, name, dbms, schema_name) values ('ISO', '격리', 'Oracle', 'ISO')");
+      await app.pool.query(BATCH, source);
+    });
+
+    for (const level of ['read uncommitted', 'repeatable read', 'serializable']) {
+      it.each([
+        { op: '묶음 넣기', sql: BATCH, args: batch('ISO') },
+        { op: '묶음 코드 변경', sql: "update intake.batches set system_code = 'ISO' where id = $1", args: [source[0]] },
+        { op: '시스템 등록', sql: "insert into catalog.systems (code, name, dbms, schema_name) values ('ISO2', '신규', 'Oracle', 'ISO2')" },
+        { op: '시스템 코드 변경', sql: "update catalog.systems set code = 'ISO2' where code = 'ISO'" },
+        { op: '시스템 영구 삭제', sql: "delete from catalog.systems where code = 'ISO'" },
+      ])(`[TP6101-RR2-01] ${level}에서 $op 거절`, async ({ sql, args }) => {
+        const c = await app.pool.connect();
+        try {
+          await c.query(`begin isolation level ${level}`);
+          await expect(c.query(sql, args)).rejects.toMatchObject({
+            code: '55000', message: '시스템 코드 · 가져오기 묶음 쓰기는 READ COMMITTED에서만 합니다',
+          });
+        } finally {
+          await c.query('rollback');
+          c.release();
+        }
+      });
+    }
+  });
+
+  it('[TP6101-RR1-01][F-1778] 겹친 트랜잭션 — 묶음 넣기가 커밋 전이어도 같은 코드의 시스템 등록 · 코드 바꾸기 · 영구 삭제와 직렬화된다(반대 순서 포함)', async () => {
     await owner.pool.query("insert into catalog.systems (code, name, dbms, schema_name) values ('RA', '경합A', 'Oracle', 'RA'), ('RB', '경합B', 'Oracle', 'RB'), ('RC', '경합C', 'Oracle', 'RC'), ('RD', '경합D', 'Oracle', 'RD')");
     type Q = [string, unknown[]?];
-    // 연결 둘: 먼저 쪽(first)을 커밋하지 않은 채 나중 쪽(second)을 시작하고, 잠시 뒤 먼저 쪽을 커밋한다. 나중 쪽의 마지막 문장 결과를 돌려주고 나중 쪽은 커밋한다
+    // 후발 연결이 선행 연결의 권고 잠금을 기다리는 것을 확인한 뒤 선행 트랜잭션을 커밋한다.
     const overlap = async (first: Q[], second: Q[]): Promise<string> => {
       const c1 = await app.pool.connect();
       const c2 = await app.pool.connect();
       try {
-        await c1.query('begin');
+        await c1.query('begin isolation level read committed');
         for (const [s, p] of first) await c1.query(s, p);
-        await c2.query('begin');
+        await c2.query('begin isolation level read committed');
+        const { pid } = (await c2.query<{ pid: number }>('select pg_backend_pid() as pid')).rows[0]!;
         const late = (async () => { for (const [s, p] of second) await c2.query(s, p); })();
         const res = pgErr(late);
-        await new Promise((r) => setTimeout(r, 300));
+        await expect.poll(async () => (await c1.query(
+          "select 1 from pg_locks where pid = $1 and locktype = 'advisory' and not granted and pg_backend_pid() = any(pg_blocking_pids(pid))",
+          [pid],
+        )).rowCount, { timeout: 5000 }).toBe(1);
         await c1.query('commit');
         const out = await res;
         await c2.query(out === 'ok' ? 'commit' : 'rollback');
         return out;
       } finally {
-        c1.release();
-        c2.release();
+        // 대기 확인이 실패해도 열린 트랜잭션을 풀에 돌려보내지 않는다.
+        c1.release(true);
+        c2.release(true);
       }
     };
     const newSys = (code: string): Q => ["insert into catalog.systems (code, name, dbms, schema_name) values ($1, '새시스템', 'Oracle', $1)", [code]];
