@@ -41,3 +41,23 @@ TP6R05-01의 DBMS별 인수 검증이 남아 있습니다. Oracle에서 유효�
 `f36b72bd..e76b1924`의 변경분을 검토했고 `git diff --check`가 통과했습니다. DDL 출력과 게이트 판정은 기존 빌드에서 직접 확인했습니다. 통합 시험·E2E·커버리지는 재실행하지 않았습니다.
 
 - 조정자 판정: RR1-01(수정 1 회귀 — DATETIME 길이 사라짐) · RR1-02(TP6R05-01 잔여 — DBMS별 인수 범위) 높음 2 → 수정 2(opus-5-5 medium) + 남은 가져오기 E2E 8파일. 02 · 03 해결.
+
+## 재리뷰 2 (gpt-6.2-sol · medium, e76b1924..6f48b926)
+
+치명 0 · 높음 1 · 중간 1 · 낮음 0
+
+**[TP6R05-RR2-01] 높음 · [packages/rules/src/ddl.ts:66](/C:/Users/ysh/orca/workspaces/DBModeler/t-p3-107/packages/rules/src/ddl.ts:66)**
+
+- 문제 — DBMS 범위 표가 매핑 규칙의 길이 제한을 덮어씁니다. 이전 커밋에서 차단한 MySQL `VARCHAR(16384)`를 이번 커밋은 그대로 출력합니다. 기본 매핑은 16,383자 초과부터 `LONGTEXT`를 사용하며, `utf8mb4`에서는 `VARCHAR(16384)` 선언이 유효하지 않습니다. [NeoDB 타입 매핑 §4](/C:/Users/ysh/orca/workspaces/DBModeler/t-p3-107/docs/ux/27-datatype-abbreviation.md:66) · [MySQL 저장 요구 사항](https://dev.mysql.com/doc/refman/8.0/en/storage-requirements.html)
+- 고칠 방향 — MySQL `VARCHAR` 검증에 매핑의 상한도 적용하고, 16,383 허용과 16,384 차단을 회귀 시험으로 확인하세요.
+
+**[TP6R05-RR2-02] 중간 · 후속 · [packages/rules/test/gate-b.test.ts:105](/C:/Users/ysh/orca/workspaces/DBModeler/t-p3-107/packages/rules/test/gate-b.test.ts:105)**
+
+- 문제 — PostgreSQL 경계값 시험에 `TIMESTAMP` 단언은 있지만 `TIME` 입력이 없습니다. `TIME`을 등록한 매핑에서 0·6 허용과 7 차단은 별도 확인에서 정상 동작했습니다.
+- 고칠 방향 — `TIME(n)`을 등록한 매핑으로 `TIME(0)`·`TIME(6)` 출력과 `TIME(7)` 차단을 단언하세요.
+
+RR1-01과 RR1-02에서 지적한 동작은 수정됐습니다. 두 커밋의 변환 로직을 메모리에서 실행해 `DATETIME(3)`·`NUMBER(15,2)` 출력, Oracle 정밀도·소수 범위, PostgreSQL 시간 정밀도와 고정 매핑을 확인했습니다.
+
+`s08-ddl-gate-b`의 방언 정규식은 바뀐 물리명에 맞춰 갱신됐습니다. 기존 추적 태그와 단언, 미준수 경고 2건 기대값은 유지됐습니다. 작업자 보고는 9건 통과·실패 0건·건너뜀 0건이며, 재리뷰에서 E2E를 다시 실행하지 않았습니다. `git diff --check`는 통과했습니다.
+
+- 조정자 판정: RR1-01 · RR1-02 해결, s08 시험 자료 변경 정상. 새 높음 RR2-01(MySQL VARCHAR 매핑 상한 16,383이 범위 표에 덮여 VARCHAR(16384) 통과 — 이번 수정이 만든 회귀 → 속도 규칙 1로 막는 실패) → 수정 3(Codex Astra 6.3 · high). RR2-02 중간(TIME(n) 경계 시험 없음) → F-1812.
