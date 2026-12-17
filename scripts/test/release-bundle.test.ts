@@ -479,8 +479,9 @@ case "$1" in
     lookup "$5"; id=$FOUND; [ -n "$id" ] || exit 1; echo "$id \${FAKE_PLATFORM:-linux/amd64}" ;;
   inspect)
     case "$3" in
-      *ExitCode*) echo 0 ;;
-      *Image*) case "$4" in *-postgres) n=postgres ;; *-web) n=web ;; *) n=api ;; esac
+      # FAKE_EXIT="<컨테이너 이름 끝> <코드>" — 그 일회성 컨테이너의 종료 코드(실패 종료 흉내)
+      *ExitCode*) e=\${FAKE_EXIT:-}; case "$4" in *"\${e%% *}") [ -n "$e" ] && echo "\${e#* }" || echo 0 ;; *) echo 0 ;; esac ;;
+      *Image*) case "$4" in *-postgres) n=postgres ;; *-web) n=web ;; *-erd-collab) n=erd-collab ;; *-job-worker|*-worker-install) n=job-worker ;; *) n=api ;; esac
         # FAKE_SWAP="<서비스> <다른 서비스>" — 그 서비스 컨테이너가 다른 서비스의 이미지로 떠 있다(서비스 간 바꿔치기 흉내)
         [ -z "\${FAKE_SWAP:-}" ] || [ "$n" != "\${FAKE_SWAP%% *}" ] || n=\${FAKE_SWAP#* }
         if [ -f "$S/images" ]; then i=; while read -r a b _r; do case "$a" in "neodb/$n:"*) i=$b ;; esac; done < "$S/images"; echo "$i"; fi ;;
@@ -494,7 +495,7 @@ case "$1" in
       config) if [ "\${2:-}" = --images ]; then sed -n 's/^ *image: *//p' "$f" | sed "s/\\\${NEODB_VERSION[^}]*}/$NEODB_VERSION/" | sort -u
         else printf 'services:\\n'; awk '/^[^ ]/ {s=$0} s=="services:" && (/^  [^ ]/ || /^    image: / || /^    deploy:/ || /^      replicas: /)' "$f" | sed "s/\\\${NEODB_VERSION[^}]*}/$NEODB_VERSION/"; fi ;;
       up) : > "$S/up" ;;
-      ps) [ -f "$S/up" ] && printf '%s\\n' "postgres $P-postgres running healthy" "db-migrate $P-db-migrate exited " "api $P-api-1 running healthy" "api $P-api-2 running healthy" "web $P-web running healthy" | sed "\${FAKE_PS_SED:-}" ;;
+      ps) [ -f "$S/up" ] && printf '%s\\n' "postgres $P-postgres running healthy" "db-migrate $P-db-migrate exited " "api $P-api-1 running healthy" "api $P-api-2 running healthy" "erd-collab $P-erd-collab running healthy" "worker-install $P-worker-install exited " "job-worker $P-job-worker running healthy" "web $P-web running healthy" | sed "\${FAKE_PS_SED:-}" ;;
       port) echo "\${FAKE_PORT:-0.0.0.0:443}" ;;
     esac ;;
 esac
@@ -1056,7 +1057,12 @@ describe.concurrent('[T-P1-15a] neodb.sh install 수정 1 — 항목 유형 · �
     expect(stopped.out).not.toContain('설치 완료');
     const ok = await run(['install', ...tlsArgs(), good]);
     expect(ok.code).toBe(0);
-    expect(ok.out).toMatch(/서비스별 컨테이너 수 = compose 설정: postgres 1 · db-migrate 1 · api 2 · web 1/);
+    expect(ok.out).toMatch(/서비스별 컨테이너 수 = compose 설정: postgres 1 · db-migrate 1 · api 2 · erd-collab 1 · worker-install 1 · job-worker 1 · web 1/);
+    // [T-P6-701] TP6701-01 — 일회성 worker-install이 성공 종료(0)면 준비로 보고(위 ok), 실패 종료면 시간 초과를 기다리지 않고 바로 종료 1
+    const failed = await run(['install', ...tlsArgs(), good], { env: { FAKE_EXIT: '-worker-install 1', NEODB_READY_TIMEOUT: '600' } });
+    expect(failed.code).toBe(1);
+    expect(failed.err).toMatch(/worker-install가 실패했습니다\(종료 1\)/);
+    expect(failed.err).not.toMatch(/준비되지 않았습니다/);
   });
 
   it('[I-05][TP115A-09] 묶음 인자가 링크면 링크를 따라간 일반 파일 크기로 계산 — 여유가 모자라면 종료 1 · 일반 파일이 아니면(폴더) 종료 1', async () => {

@@ -148,7 +148,7 @@ export const ARGON2_JS = "import('@node-rs/argon2').then(async (m) => { console.
  *        root · edgeClient · browserProbe · sleep · info · oneShotSecret(이름, 값) · probeOnApp(대상) }
  */
 export function runEdgeChecks(ctx) {
-  const { d, psql, check, names, ports, edge, cert, root, edgeClient, browserProbe, sleep, info, oneShotSecret, probeOnApp, now = Date.now } = ctx;
+  const { d, psql, check, names, ports, edge, cert, root, edgeClient, browserProbe, sleep, info, oneShotSecret, probeOnApp, collab, now = Date.now } = ctx;
   /** 시계가 at(ms)에 이를 때까지 기다린다 — 이미 지났으면 바로 */
   const waitUntil = (at) => { const ms = at - now(); if (ms > 0) sleep(ms); };
   const web = names.web;
@@ -159,7 +159,7 @@ export function runEdgeChecks(ctx) {
 
   // 1) 설정 — nginx -t · 실제 이미지 안 설정(nginx -T)을 03 §4 요점으로 · 저장소 파일과 같은지
   const t = d(['exec', web, 'nginx', '-t']);
-  check('nginx -t 통과(컨테이너 안 — 비루트 · 읽기 전용 루트 · erd-collab 없음)', t.code === 0 && /test is successful/.test(t.stderr + t.stdout), tail(t.stderr + t.stdout, 2));
+  check('nginx -t 통과(컨테이너 안 — 비루트 · 읽기 전용 루트)', t.code === 0 && /test is successful/.test(t.stderr + t.stdout), tail(t.stderr + t.stdout, 2));
   const dump = d(['exec', web, 'nginx', '-T']);
   const live = nginxFilesFromDump(dump.stdout);
   const viol = checkNginxConf(live);
@@ -252,10 +252,18 @@ export function runEdgeChecks(ctx) {
   check('SSE /api/v1/events: X-Accel-Buffering: no · 보안 헤더 · api가 답함', hv(sse, 'x-accel-buffering') === 'no' && securityHeaderProblems(sse).length === 0 && [200, 401, 404].includes(sse?.status), `${brief(sse)} x-accel-buffering=${hv(sse, 'x-accel-buffering')}`);
   info.notes.push(`SSE: api에 /api/v1/events 경로가 아직 없어(응답 ${sse?.status}) 60초 이상 실제 유지는 확인하지 못했다 — nginx 쪽 버퍼링 끔 · 1시간은 설정값(nginx -T)과 응답 머리로 확인. SSE 경로가 생기는 작업에서 실제 유지 시험을 더한다`);
 
-  // 7) WebSocket /collab — collab 서비스 없음 → 502가 아니라 설계한 503(JSON · Retry-After)
-  const [ws] = send([{ url: `${base}/collab/t19-doc?t19e=${errQuery}`, headers: { ...marked, connection: 'Upgrade', upgrade: 'websocket', 'sec-websocket-version': '13', 'sec-websocket-key': randomBytes(16).toString('base64'), ...origin } }]);
-  check('WS /collab 업그레이드: collab 없음 → 503 code collab_unavailable · Retry-After 30 · 보안 헤더(502 아님)',
-    ws?.status === 503 && json(ws.body)?.code === 'collab_unavailable' && hv(ws, 'retry-after') === '30' && securityHeaderProblems(ws).length === 0, `${brief(ws)} retry-after=${hv(ws, 'retry-after')}`);
+  // 7) WebSocket /collab — T-P6-701부터 erd-collab이 compose에 있다: 업그레이드가 collab까지 가 101(같은 출처 Origin).
+  //    collab 중단 경우는 따로 — erd-collab을 멈춘 뒤 같은 요청 → 502가 아니라 설계한 503(JSON · Retry-After), 끝나면 다시 띄워 healthy
+  const wsReq = (q = '') => ({ url: `${base}/collab/t19-doc${q}`, headers: { ...(q ? marked : {}), connection: 'Upgrade', upgrade: 'websocket', 'sec-websocket-version': '13', 'sec-websocket-key': randomBytes(16).toString('base64'), ...origin } });
+  const [ws] = send([wsReq()]);
+  check('WS /collab 업그레이드: erd-collab 연결 → 101 Switching Protocols(nginx → erd-collab:4320)', ws?.status === 101 && ws?.upgraded === true, brief(ws));
+  const down = collab ? collab.stop() : { ok: false, detail: 'collab 제어 없음(점검기 설정 오류)' };
+  check('erd-collab 멈춤(collab 중단 경우)', down.ok, down.detail);
+  const [ws503] = down.ok ? send([wsReq(`?t19e=${errQuery}`)]) : [undefined];
+  check('WS /collab 업그레이드: erd-collab 중단 → 503 code collab_unavailable · Retry-After 30 · 보안 헤더(502 아님)',
+    ws503?.status === 503 && json(ws503.body)?.code === 'collab_unavailable' && hv(ws503, 'retry-after') === '30' && securityHeaderProblems(ws503).length === 0, `${brief(ws503)} retry-after=${hv(ws503, 'retry-after')}`);
+  const up = down.ok ? collab.start() : { ok: false, detail: '멈추지 못해 다시 띄우지 않음' };
+  check('erd-collab 다시 띄움 · healthy', up.ok, up.detail);
 
   // 8) 신뢰 프록시 — 위조 XFF가 api에 닿지 않는다. 시험 계정(이 실행에서만, 무작위 비밀번호)으로 로그인 → 세션 · 감사의 출처 IP를 본다
   const pw = oneShotSecret('t19-probe-password', `T19!${randomBytes(18).toString('base64url')}`);
@@ -290,16 +298,16 @@ export function runEdgeChecks(ctx) {
   info.notes.push('요청 ID: api는 아직 요청 로그를 남기지 않아(apps/api — Nest logger만, 요청 줄 없음) ‘api 로그와 같은 값’은 확인하지 못했다 — nginx가 X-Request-Id를 api로 넘기는 것은 설정(nginx -T: proxy_set_header X-Request-Id $request_id)으로, 응답 · 접근 로그가 같은 값인 것은 실제 요청으로 확인. api 요청 로그(요청 ID 포함)는 BE 후속');
   const leaked = [forgedId, secretQuery, secretAuth, secretCookie, pw].filter((v) => logs.stdout.includes(v) || logs.stderr.includes(v));
   check('접근 로그: JSON 한 줄씩 · 질의 문자열 · Authorization · 쿠키 · 비밀번호 · 위조 요청 ID 없음', lines.length >= 10 && leaked.length === 0, `줄 ${lines.length} · 들어간 값 ${leaked.length}개`);
-  // 오류 응답 경로(TP119-01) — 429(로그인 시간 경계 3번) · 413(3MB) · 503(/collab 업스트림 없음)에 실은 질의 · Referer 표식이 stdout · stderr 어디에도 없다.
+  // 오류 응답 경로(TP119-01) — 429(로그인 시간 경계 3번) · 413(3MB) · 503(/collab — erd-collab 중단 경우)에 실은 질의 · Referer 표식이 stdout · stderr 어디에도 없다.
   // 오류 응답이 실제로 나갔을 때만 센다(안 나갔으면 오류 로그 줄도 없어 통과가 아니다). 접근 로그에는 그 상태 코드가 남는다(제한 발생 신호)
   const marks = [errQuery, errRef];
   const inOut = marks.filter((v) => logs.stdout.includes(v)).length;
   const inErr = marks.filter((v) => logs.stderr.includes(v)).length;
-  const errSent = boundary.some((b) => b.status === 429) && big?.status === 413 && ws?.status === 503;
+  const errSent = boundary.some((b) => b.status === 429) && big?.status === 413 && ws503?.status === 503;
   const errLogged = [429, 413, 503].filter((s) => lines.some((l) => l.status === s));
   check('오류 응답(429 · 413 · 503)의 질의 · Referer 표식이 nginx 로그에 없음 — stdout · stderr(오류 로그에 요청 줄이 남지 않음) · 상태 코드는 접근 로그에 남음',
     logs.code === 0 && errSent && inOut === 0 && inErr === 0 && errLogged.length === 3,
-    `stdout ${inOut} · stderr ${inErr} · 보낸 오류 ${boundary.map((b) => b.status).join('/')} · ${big?.status} · ${ws?.status} · 접근 로그 상태 ${errLogged.join(', ') || '없음'}`);
+    `stdout ${inOut} · stderr ${inErr} · 보낸 오류 ${boundary.map((b) => b.status).join('/')} · ${big?.status} · ${ws503?.status} · 접근 로그 상태 ${errLogged.join(', ') || '없음'}`);
 
   // 신뢰 목록 밖(net-app의 다른 컨테이너)에서 api로 바로 보낸 XFF도 무시된다(req.ip = 실제 연결 주소)
   const direct = probeOnApp({ url: 'http://api:4310/api/v1/auth/login', method: 'POST', headers: { 'content-type': 'application/json', 'x-forwarded-for': forged }, body: login });

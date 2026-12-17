@@ -29,7 +29,7 @@
 #      TLS: 운영자 원본을 이 실행의 비공개 임시 폴더(mktemp -d)를 거쳐 비밀 폴더로 복사하고 그 사본만 소유 101 · 0400(원본은 읽기만)
 #   7) 기동 직전 다이제스트 다시 확인 → docker compose up --pull never → 컨테이너마다 그 서비스의 기대 이미지 ID와 1:1 대조 ·
 #      서비스별 컨테이너 수 = 적용된 compose 설정의 기대 개수(서비스 목록 · deploy.replicas — 다르면 멈추고 종료 1)
-#   8) 준비 대기: 서비스별 기대 개수만큼 running · healthy(db-migrate는 종료 0) · api 전부 /readyz 200 · web /healthz ·
+#   8) 준비 대기: 서비스별 기대 개수만큼 running · healthy(일회성 db-migrate · worker-install은 성공 종료 0 — 0이 아니면 즉시 실패) · api 전부 /readyz 200 · web /healthz ·
 #      HTTPS 입구(compose가 실제로 게시한 주소 · 포트 — docker compose port)
 #   9) 결과 요약
 #
@@ -676,22 +676,51 @@ prepare_secrets() {
 
 # ── 8) 준비 대기 ────────────────────────────────────────────────────────────────
 READYZ_JS="fetch('http://127.0.0.1:'+(process.env.API_PORT||4310)+'/readyz',{signal:AbortSignal.timeout(3000)}).then(r=>{console.log(r.status);process.exit(r.ok?0:1)},()=>{console.log('연결 실패');process.exit(1)})"
+# >>> ready_verdict — 준비 판정(docker는 exit_code로만 부른다 — scripts/test/neodb-ready.test.ts가 이 구간만 떼어 시험한다)
+# 일회성 서비스(배포 때 한 번 돌고 끝나는 것): 성공 종료(exited · 코드 0)가 기대 개수만큼이어야 준비. 0이 아닌 종료 · dead는 즉시 실패
+ONESHOT_SVCS='db-migrate worker-install'
+exit_code() { docker inspect -f '{{.State.ExitCode}}' "$1" 2>/dev/null; }
+# 입력: 표준 입력 = states 줄(서비스 이름 상태 health) · $1 = 서비스 파일(서비스 이미지 기대개수)
+# 결과: 준비 완료 → 출력 없음 · 반환 0 / 아직 → '서비스 준비/기대 …' · 반환 1 / 일회성 실패 → 'FAIL <서비스> <종료 코드>' · 반환 2
+ready_verdict() {
+  _rv_s=$(cat)
+  _rv_wait=''
+  for _rv_o in $ONESHOT_SVCS; do
+    _rv_want=$(awk -v s="$_rv_o" '$1 == s { print $3 }' "$1")
+    [ -n "$_rv_want" ] || continue # compose 설정에 없는 일회성 서비스(이전 판 묶음)는 보지 않는다
+    _rv_done=0
+    for _rv_c in $(printf '%s\n' "$_rv_s" | awk -v s="$_rv_o" '$1 == s && ($3 == "exited" || $3 == "dead") { print $2 }'); do
+      _rv_code=$(exit_code "$_rv_c")
+      if [ "$_rv_code" = 0 ] && printf '%s\n' "$_rv_s" | awk -v c="$_rv_c" '$2 == c && $3 == "exited" { f = 1 } END { exit !f }'; then
+        _rv_done=$((_rv_done + 1))
+      else
+        echo "FAIL $_rv_o ${_rv_code:-?}"
+        return 2
+      fi
+    done
+    [ "$_rv_done" = "$_rv_want" ] || _rv_wait="$_rv_wait$_rv_o $_rv_done/$_rv_want "
+  done
+  # 나머지 서비스: running · healthy 수 = compose 설정의 기대 개수 — 하나라도 모자라면 아직
+  _rv_wait="$_rv_wait$(printf '%s\n' "$_rv_s" | awk -v one=" $ONESHOT_SVCS " 'NR == FNR { want[$1] = $3; next } $3 == "running" && $4 == "healthy" { ok[$1]++ }
+    END { for (v in want) if (index(one, " " v " ") == 0 && (ok[v] + 0) != want[v]) printf "%s %d/%s ", v, ok[v] + 0, want[v] }' "$1" -)"
+  [ -z "$_rv_wait" ] && return 0
+  printf '%s\n' "$_rv_wait"
+  return 1
+}
+# <<< ready_verdict
 wait_ready() {
   _start=$(date +%s)
   while :; do
     _s=$(states)
-    _mig=$(printf '%s\n' "$_s" | awk '$1=="db-migrate" {print $3}')
-    if [ "$_mig" = exited ]; then
-      _code=$(docker inspect -f '{{.State.ExitCode}}' "$NEODB_PROJECT-db-migrate" 2>/dev/null)
-      [ "$_code" = 0 ] || { compose logs --no-color --tail 30 db-migrate >&2; die "$EXIT_FAIL" "db-migrate가 실패했습니다(종료 $_code)"; }
+    if _pending=$(printf '%s\n' "$_s" | ready_verdict "$STAGE/svc"); then break; else _rc=$?; fi
+    if [ "$_rc" = 2 ]; then
+      _bad=$(printf '%s\n' "$_pending" | awk '{ print $2 }')
+      compose logs --no-color --tail 30 "$_bad" >&2
+      die "$EXIT_FAIL" "$_bad가 실패했습니다(종료 $(printf '%s\n' "$_pending" | awk '{ print $3 }')) — 일회성 서비스는 성공 종료(0)여야 합니다(멈춘 그대로 둡니다)"
     fi
-    # 서비스마다 running · healthy 수 = compose 설정의 기대 개수(db-migrate는 위에서 종료 0으로 본다) — 하나라도 모자라면 아직 준비 안 됨
-    _pending=$(printf '%s\n' "$_s" | awk 'NR == FNR { want[$1] = $3; next } $1 != "db-migrate" && $3 == "running" && $4 == "healthy" { ok[$1]++ }
-      END { for (v in want) if (v != "db-migrate" && (ok[v] + 0) != want[v]) printf "%s %d/%s ", v, ok[v] + 0, want[v] }' "$STAGE/svc" -)
-    if [ "$_mig" = exited ] && [ -z "$_pending" ]; then break; fi
     if [ $(( $(date +%s) - _start )) -ge "$NEODB_READY_TIMEOUT" ]; then
       printf '%s\n' "$_s" >&2
-      die "$EXIT_FAIL" "${NEODB_READY_TIMEOUT}초 안에 준비되지 않았습니다(running · healthy/기대: ${_pending:-db-migrate 진행 중}) — compose logs로 원인을 봅니다(멈춘 그대로 둡니다)"
+      die "$EXIT_FAIL" "${NEODB_READY_TIMEOUT}초 안에 준비되지 않았습니다(준비/기대 — 일회성은 성공 종료, 나머지는 running · healthy: ${_pending}) — compose logs로 원인을 봅니다(멈춘 그대로 둡니다)"
     fi
     sleep 3
   done
@@ -769,7 +798,7 @@ cmd_install() {
   say ''
   say "설치 완료 — NeoDB $VERSION (이미지 $TAG · 프로젝트 $NEODB_PROJECT)"
   say "  묶음: 해시 $HASH_COUNT개 확인 · 서명 $SIGNATURE · 이미지 $LOADED개 불러옴(다이제스트 · 플랫폼 일치) · 컨테이너 $RUNNING_CHECKED개 이미지 확인"
-  say "  서비스별 컨테이너 수 = compose 설정: $EXPECT_SUMMARY(모두 실행 중 · healthy, db-migrate 종료 0)"
+  say "  서비스별 컨테이너 수 = compose 설정: $EXPECT_SUMMARY(모두 실행 중 · healthy, 일회성 db-migrate · worker-install 성공 종료 0)"
   say "  설치 폴더: $REL_DIR · 설정 $NEODB_HOME/neodb.env($ENV_ACTION)"
   say "  비밀 파일: $NEODB_SECRETS_DIR — 새로 만듦/전체 $SECRETS_SUMMARY(값은 표시하지 않음) · TLS는 원본을 복사한 사본"
   say "  준비 확인:$READY_LINES"

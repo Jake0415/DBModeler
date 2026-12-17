@@ -190,7 +190,8 @@ const nginxDump = (patch: (t: string) => string = (t) => t) => ['nginx: the conf
     .map(([to, from]) => `# configuration file ${to}:\n${(to === MAIN ? patch : (t: string) => t)(readFileSync(join(ROOT, from!), 'utf8').replace(/\r\n/g, '\n'))}\n`)].join('\n');
 
 function edgeRun(o: { over?: (r: any, i: number) => any; browser?: (s: any) => any; d?: (args: string[]) => any; psql?: (sql: string) => string | undefined; logs?: (calls: any[]) => string;
-  logsErr?: (calls: any[]) => string; probe?: any; clock?: { now: () => number; sleep: (ms: number) => void } } = {}) {
+  logsErr?: (calls: any[]) => string; probe?: any; clock?: { now: () => number; sleep: (ms: number) => void };
+  collab?: (f: ReturnType<typeof edgeFakes>) => { stop: () => { ok: boolean; detail: string }; start: () => { ok: boolean; detail: string } } } = {}) {
   const f = edgeFakes({ over: o.over, browser: o.browser });
   // 가짜 시계 — sleep만큼 흐르고 요청 한 묶음에 0.5초가 걸린다(로그인 시간 경계 판정이 시계를 본다)
   let clock = 1_000_000;
@@ -211,7 +212,7 @@ function edgeRun(o: { over?: (r: any, i: number) => any; browser?: (s: any) => a
   const psql = (sql: string) => o.psql?.(sql) ?? (sql.includes('iam.sessions') ? (sessions++ === 0 ? NGINX_PEER : '10.231.150.77') : sql.includes('audit.events') ? NGINX_PEER : '');
   runEdgeChecks({ d, psql, check: (name: string, ok: unknown, detail = '') => checks.push({ name, ok: Boolean(ok), detail }), names: { web: 'p-web', api: ['p-api-1', 'p-api-2'] },
     ports: { https: '18443', http: '18080' }, edge, cert: { fingerprint256: FAKE_FP }, root: ROOT, edgeClient, browserProbe: f.browserProbe, sleep: time.sleep, now: time.now, info,
-    oneShotSecret: (_n: string, v: string) => v, probeOnApp: () => o.probe ?? { status: 200 } });
+    oneShotSecret: (_n: string, v: string) => v, probeOnApp: () => o.probe ?? { status: 200 }, collab: o.collab?.(f) ?? f.collab });
   return { checks, failed: checks.filter((c) => !c.ok).map((c) => `${c.name} :: ${c.detail}`), info, calls: f.calls };
 }
 
@@ -233,6 +234,9 @@ describe('[T-P1-19] 기동 점검 ⑩ — neodb-web(nginx) 판정', () => {
     expect(names).toMatch(/로그인 시간 경계: 60초가 지난 뒤/);
     expect(names).toMatch(/오류 응답\(429 · 413 · 503\).*stdout · stderr/);
     expect(names).toMatch(/80: 301 → https:\/\/127\.0\.0\.1:18443/);
+    // T-P6-701(TP6701-02) — collab 연결(101) → erd-collab 멈춤 → 503 → 다시 띄움(healthy). /collab 업그레이드 요청은 두 번(앞 = 101 · 뒤 = 503)
+    expect(names).toMatch(/WS \/collab 업그레이드: erd-collab 연결 → 101[\s\S]*erd-collab 멈춤[\s\S]*WS \/collab 업그레이드: erd-collab 중단 → 503[\s\S]*erd-collab 다시 띄움 · healthy/);
+    expect(r.calls.filter((c) => String(c.url).includes('/collab/'))).toHaveLength(2);
     // 413 · /collab 503에도 질의 표식을 싣는다(오류 로그 경로)
     const marked = r.calls.filter((c) => /[?&]t19e=/.test(String(c.url ?? ''))).map((c) => new URL(c.url).pathname);
     expect(marked).toEqual(expect.arrayContaining(['/api/v1/dictionary/t19-big', '/collab/t19-doc']));
@@ -268,7 +272,13 @@ describe('[T-P1-19] 기동 점검 ⑩ — neodb-web(nginx) 판정', () => {
     ['3MB 본문이 api까지 감', { over: (r) => (String(r.url).includes('t19-big') ? { status: 401, headers: {}, body: '{}' } : undefined) }, /업로드 경로 밖 3MB 본문 → 413/],
     ['업로드 경로도 nginx가 413', { over: (r) => (String(r.url).includes('/uploads/') ? { status: 413, headers: {}, body: '{"code":"payload_too_large"}' } : undefined) }, /업로드 경로\(\/api\/v1\/uploads\/\) 20MB/],
     ['SSE가 버퍼링을 끄지 않음', { over: (r) => (String(r.url).endsWith('/api/v1/events') ? { status: 404, headers: {}, body: '' } : undefined) }, /SSE \/api\/v1\/events: X-Accel-Buffering/],
-    ['collab 없으면 502', { over: (r) => (String(r.url).includes('/collab') ? { status: 502, headers: {}, body: '<html>502 Bad Gateway</html>' } : undefined) }, /WS \/collab 업그레이드: collab 없음 → 503/],
+    // T-P6-701(TP6701-02) — collab이 떠 있으면 101(erd-collab까지 감), 멈추면 502가 아니라 503
+    ['collab 중단 때 502(nginx가 503으로 바꾸지 않음)', (() => { let down = false; return {
+      over: (r: any) => (String(r.url).includes('/collab') && down ? { status: 502, headers: {}, body: '<html>502 Bad Gateway</html>' } : undefined),
+      collab: (f: any) => ({ stop: () => { down = true; return f.collab.stop(); }, start: () => { down = false; return f.collab.start(); } }) }; })(), /WS \/collab 업그레이드: erd-collab 중단 → 503/],
+    ['collab이 떠 있는데 업그레이드가 503(collab에 닿지 않음)', { over: (r) => (String(r.url).includes('/collab') ? { status: 503, headers: {}, body: '{"code":"collab_unavailable"}' } : undefined) }, /WS \/collab 업그레이드: erd-collab 연결 → 101/],
+    ['erd-collab을 멈추지 못함', { collab: (f) => ({ stop: () => ({ ok: false, detail: 'docker compose stop 실패' }), start: () => f.collab.start() }) }, /erd-collab 멈춤\(collab 중단 경우\) :: docker compose stop 실패/],
+    ['erd-collab이 다시 healthy가 되지 않음', { collab: (f) => ({ stop: () => f.collab.stop(), start: () => ({ ok: false, detail: 'running starting' }) }) }, /erd-collab 다시 띄움 · healthy :: running starting/],
     ['위조 XFF가 api에 닿음', { psql: (sql) => (sql.includes('iam.sessions') || sql.includes('audit.events') ? '203.0.113.9' : undefined) }, /위조 XFF\(203\.0\.113\.9\)가 api에 닿지 않음/],
     ['접근 로그에 로그인 요청이 없음', { logs: () => accessLog({ request_id: 'd'.repeat(32) }) }, /위조 XFF[\s\S]*요청 ID: 응답 X-Request-Id = nginx 접근 로그/],
     ['접근 로그에 질의 문자열이 남음', { logs: (calls) => `${accessLog()}{"request_id":"${'9'.repeat(32)}","path":"${String(calls.find((c: any) => String(c.url).includes('token='))?.url)}"}\n` }, /접근 로그: JSON 한 줄씩 · 질의 문자열/],

@@ -13,8 +13,12 @@ export const NGINX_PEER = '172.31.0.1';
 export const CSP = "default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data:; font-src 'self'; connect-src 'self'; object-src 'none'; base-uri 'self'; form-action 'self'; frame-ancestors 'none'";
 
 /** 정상 nginx 응답 — over(요청)가 값을 돌려주면 그것을 쓴다 */
-export function edgeFakes({ over, browser }: { over?: (r: EdgeReq, i: number) => EdgeRes | undefined; browser?: (spec: any) => any } = {}) {
+export function edgeFakes({ over, browser, collabUp }: { over?: (r: EdgeReq, i: number) => EdgeRes | undefined; browser?: (spec: any) => any; collabUp?: () => boolean } = {}) {
   let n = 0;
+  // T-P6-701 — erd-collab 상태: 떠 있으면 /collab 업그레이드가 collab까지 가 101, 멈추면 nginx가 503. collabUp을 주면 그것(가짜 docker 상태)을 따른다
+  const state = { up: true };
+  const isUp = () => (collabUp ? collabUp() : state.up);
+  const collab = { stop: () => { state.up = false; return { ok: true, detail: '' }; }, start: () => { state.up = true; return { ok: true, detail: 'running healthy' }; } };
   let wrongLogins = 0;
   const calls: EdgeReq[] = [];
   const sec = (id?: string) => ({ 'strict-transport-security': 'max-age=31536000', 'content-security-policy': CSP, 'x-content-type-options': 'nosniff',
@@ -40,6 +44,7 @@ export function edgeFakes({ over, browser }: { over?: (r: EdgeReq, i: number) =>
     if (p === '/api/v1/dictionary/t19-big') return res(413, '{"code":"payload_too_large","message":"요청을 보내지 않았습니다"}');
     if (p.startsWith('/api/v1/uploads/')) return res(404, '{"message":"Cannot POST /api/v1/uploads/t19-probe","error":"Not Found","statusCode":404}');
     if (p === '/api/v1/events') return res(404, '{"statusCode":404}', { 'x-accel-buffering': 'no' });
+    if (p.startsWith('/collab') && isUp()) return { status: 101, headers: { upgrade: 'websocket', connection: 'upgrade' }, upgraded: true };
     if (p.startsWith('/collab')) return res(503, '{"code":"collab_unavailable","message":"공동 편집에 연결하지 않았습니다"}', { 'retry-after': '30' });
     return res(404, '{"message":"Cannot GET","statusCode":404}');
   };
@@ -55,7 +60,7 @@ export function edgeFakes({ over, browser }: { over?: (r: EdgeReq, i: number) =>
   let clock = 1_000_000;
   const sleep = (ms: number) => { clock += ms; };
   const now = () => clock;
-  return { edgeClient, browserProbe, certMaker, freePorts, calls, sleep, now };
+  return { edgeClient, browserProbe, certMaker, freePorts, calls, sleep, now, collab };
 }
 
 /** nginx 접근 로그(JSON 한 줄씩) — 로그인 요청(LOGIN_REQ_ID)과 다른 요청 10줄 · 오류 응답(429 · 413 · 503 — 질의 없는 경로) 3줄 */
