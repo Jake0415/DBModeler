@@ -10,7 +10,7 @@ import { resolve } from 'node:path';
 import { parseEnv } from 'node:util';
 import { randomUUID } from 'node:crypto';
 import type { ChildProcess } from 'node:child_process';
-import { expect, request, type APIRequestContext, type Browser, type Locator, type Page } from '@playwright/test';
+import { expect, request, type APIRequestContext, type Locator, type Page } from '@playwright/test';
 import JSZip from 'jszip';
 import { attrsOf, deleteEntity, entitiesMap, transactAtomic } from '../../packages/model-doc/src/index';
 import { TEST_ACCOUNTS } from '../../packages/domain/src/test-accounts';
@@ -146,23 +146,15 @@ async function approveAll(docId: string): Promise<void> {
  * 확정본이 있는 영역 — 엑셀(API)로 만들고, 화면에서 고객번호에 표준 용어를 입혀(모델 검증을 지나게) 확정 신청 · 결재선 끝까지 승인(API).
  * 테이블 물리명 table · PK 컬럼 CUST_NO(고객번호)
  */
-async function confirmedArea(browser: Browser, areaName: string, table: string, tableLogical: string): Promise<string> {
+async function confirmedArea(areaName: string, table: string, tableLogical: string): Promise<string> {
   const mod = await apiAs('tmod');
   const area = await importApi(mod, { areaName }, [
     { table_name: table, table_logical_name: tableLogical, table_description: `${tableLogical} 정보를 관리하는 시험용 테이블입니다`, column_name: 'CUST_NO', column_logical_name: '고객번호', data_type: 'VARCHAR2', length: '10', pk_yn: 'Y', required: 'Y', description: '고객번호 값을 담는 시험용 컬럼입니다' },
   ]);
-  await itemsOf(mod, area);
-  const ctx = await browser.newContext({ baseURL: BASE, viewport: { width: 1920, height: 1080 } });
-  expect((await ctx.request.post('/api/v1/auth/login', { headers: { origin: BASE }, data: { id: 'tmod', password: ENV.TEST_PASSWORD } })).status()).toBe(200);
-  const p = await ctx.newPage();
-  await p.goto(`/standardize?area=${area}`);
-  const row = p.locator('#rows tr[data-id]', { hasText: '고객번호' });
-  await row.locator('input[type=checkbox]').check();
-  await p.locator('#sd-apply').click();
-  await p.locator('#mo-apply #ap-go').click();
-  await expect(p).toHaveURL((u) => u.pathname === '/model', { timeout: 60_000 });
-  await ctx.close();
-  await itemsOf(mod, area, (xs) => xs.some((x) => x.name === '고객번호' && x.st === 'ok'));
+  // 가져온 속성의 표준 상태는 이름 기준(목업 import-excel stdOf — D-180): 고객번호 = 사전 용어 이름 → 가져올 때 이미 표준.
+  // 표준 맞추기로 입힐 것 없이 확정 신청(모델 검증을 지난다)
+  const xs = await itemsOf(mod, area);
+  expect(xs.find((x) => x.name === '고객번호')?.st, '가져온 고객번호 = 이미 표준').toBe('ok');
   const docId = await submitVersion(mod, area);
   await mod.dispose();
   await approveAll(docId);
@@ -393,10 +385,10 @@ test.describe('파일 · 읽기', () => {
 
 // ───────────────────────── ④ 미리보기 — 다른 영역 참조 · 다른 파일 · 실행 순간 이름 겹침 · 사용자 바뀜 · 표준 예상 ─────────────────────────
 test.describe('미리보기', () => {
-  test.beforeAll('부모 영역 둘 — 확정본 있음(엑셀 · 표준 적용 · 확정 신청 · 승인) · 확정본 없음(엑셀만)', async ({ browser }) => {
+  test.beforeAll('부모 영역 둘 — 확정본 있음(엑셀 · 가져올 때 이미 표준 · 확정 신청 · 승인) · 확정본 없음(엑셀만)', async () => {
     test.setTimeout(360_000);
     // 목업 import-excel.html 369 ~ 370 — 다른 영역 참조는 그 영역의 확정본(confirmedCopy)에서 찾는다
-    await confirmedArea(browser, 'G14부모', 'G14P_DEPT_M', '부모부서');
+    await confirmedArea('G14부모', 'G14P_DEPT_M', '부모부서');
     const mod = await apiAs('tmod');
     await importApi(mod, { areaName: 'G14부모초안' }, [col('G14R_DEPT_M', '초안부서', 'DEPT_CD', '부서코드', 'VARCHAR2', { length: '10', pk_yn: 'Y', required: 'Y' })]);
     await mod.dispose();
@@ -651,24 +643,16 @@ test.describe('기존 영역', () => {
 // ───────────────────────── ⑥ 잠긴 영역 — 들어온 영역 · 고른 영역 ─────────────────────────
 test.describe('잠긴 영역', () => {
   let area = '';
-  test.beforeAll('잠글 영역(엑셀 API · 설명 있음) · 화면으로 표준 적용(확정 신청의 모델 검증을 지나게)', async ({ browser }) => {
+  test.beforeAll('잠글 영역(엑셀 API · 설명 있음 · 가져올 때 이미 표준 — 확정 신청의 모델 검증을 지나게)', async () => {
     test.setTimeout(300_000);
     const mod = await apiAs('tmod');
     area = await importApi(mod, { areaName: 'G14잠긴' }, [
       { table_name: 'G14L_A_M', table_logical_name: '잠긴고객', table_description: '잠긴고객 정보를 관리하는 시험용 테이블입니다', column_name: 'CUST_NO', column_logical_name: '고객번호', data_type: 'VARCHAR2', length: '10', pk_yn: 'Y', required: 'Y', description: '고객번호 값을 담는 시험용 컬럼입니다' },
     ]);
-    await itemsOf(mod, area);
+    // 가져온 속성의 표준 상태는 이름 기준(목업 import-excel stdOf — D-180): 고객번호 = 사전 용어 이름 → 가져올 때 이미 표준. 표준 맞추기로 입힐 것이 없다
+    const xs = await itemsOf(mod, area);
     await mod.dispose();
-    const ctx = await browser.newContext({ baseURL: BASE, viewport: { width: 1920, height: 1080 } });
-    expect((await ctx.request.post('/api/v1/auth/login', { headers: { origin: BASE }, data: { id: 'tmod', password: ENV.TEST_PASSWORD } })).status()).toBe(200);
-    const p = await ctx.newPage();
-    await p.goto(`/standardize?area=${area}`);
-    const row = p.locator('#rows tr[data-id]', { hasText: '고객번호' });
-    await row.locator('input[type=checkbox]').check();
-    await p.locator('#sd-apply').click();
-    await p.locator('#mo-apply #ap-go').click();
-    await expect(p).toHaveURL((u) => u.pathname === '/model', { timeout: 60_000 });
-    await ctx.close();
+    expect(xs.find((x) => x.name === '고객번호')?.st, '가져온 고객번호 = 이미 표준').toBe('ok');
   });
   /** 아직 작업 중이면 확정 신청으로 잠근다(다른 연결) */
   async function lock() {

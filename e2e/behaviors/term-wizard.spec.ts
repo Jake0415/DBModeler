@@ -90,13 +90,15 @@ test.beforeAll(async () => {
   if (!dom) throw new Error('공통 도메인이 없다');
   const word = (key: string, w: typeof A): Item => ({ key, kind: 'word', op: 'add', name: w.name, abbr: w.abbr });
   await requestDict(base, 'P3603 단어', [word('a', A), word('b', B), word('c', C)]);
-  await requestDict(base, 'P3603 용어', [{ key: 't', kind: 'term', op: 'add', name: T.name, abbr: T.abbr, dom, parts: [A.name, B.name] }]);
   collab = await startFixedCollab();
   worker = await startImportWorker();
   await makeSystem(base, SYS, '통합ERP');
   const col = (c: string, n: string) => ({ table_name: 'YGS_TB', table_logical_name: ENT, column_name: c, column_logical_name: n, data_type: 'VARCHAR2(20)' });
   area1 = await importModel(base, SYS, AREA1, [col('YGS_OLD', T.name), col('YGS_COMB', COMB.name), col('YGS_ND', NODOM.name), col('YGS_UNK', `${A.name}${UNKNOWN}`), col('YGS_UNK2', `${C.name}${UNKNOWN}`), col('YGS_TMP', `${B.name}임시`)]);
   area2 = await importModel(base, SYS, AREA2, [{ ...col('YGS_OLD', T.name), table_name: 'YGS_TB2', table_logical_name: '육공삼둘째표' }]); // 한 시스템에 같은 테이블은 막힌다
+  // 사전 용어는 가져온 뒤에 만든다 — 가져온 속성의 표준 상태는 그때 사전 기준(목업 import.html 143 · 253 stdOf: 용어 이름이 같으면 ok → ‘미준수만’ 분석에서 빠짐).
+  // 가져올 때 조합 이름(comb)이던 속성이 분석 때 사전에 있으면 ‘이미 표준’ + ‘사전에 있음 · 모델 반영 필요’(목업 term-wizard.html 396 · 589 — D-180)
+  await requestDict(base, 'P3603 용어', [{ key: 't', kind: 'term', op: 'add', name: T.name, abbr: T.abbr, dom, parts: [A.name, B.name] }]);
 });
 
 type Login = { login: (a: ReturnType<typeof acct>) => Promise<unknown> };

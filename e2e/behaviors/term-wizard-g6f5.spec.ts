@@ -67,7 +67,6 @@ test.beforeAll(async () => {
   }
   const word = (k: string, w: typeof A): Item => ({ key: k, kind: 'word', op: 'add', name: w.name, abbr: w.abbr });
   await requestDict(base, 'G6F5 단어', [word('a', A), word('b', B), word('c', C)]);
-  await requestDict(base, 'G6F5 용어', [{ key: 't', kind: 'term', op: 'add', name: T.name, abbr: T.abbr, dom, parts: [A.name, B.name] }]);
   collab = await startFixedCollab();
   worker = await startImportWorker();
   await makeSystem(base, SYS, '통합ERP');
@@ -85,6 +84,9 @@ test.beforeAll(async () => {
   // 확정 신청이 모델 검증에 막히지 않게 — 테이블 · 컬럼 설명, PK, 길이
   const full = (c: string, n: string, pk = false) => ({ ...col('YGO_CUST_M', '고객', c, n), data_type: 'VARCHAR2', length: '20', table_description: '고객 정보를 관리한다', description: `고객의 ${n} 값`, ...(pk ? { pk_yn: 'Y', required: 'Y' } : {}) });
   areaR = await importModel(base, SYS, AREA_R, [full(T.abbr, T.name, true), full('YGO_COMB3', COMB.name)]);
+  // 사전 용어는 가져온 뒤에 만든다 — 가져온 속성의 표준 상태는 그때 사전 기준(목업 import.html 143 · 253 stdOf: 용어 이름이 같으면 ok → ‘미준수만’ 분석에서 빠짐).
+  // 가져올 때 조합 이름(comb)이던 속성이 분석 때 사전에 있으면 ‘이미 표준’ + ‘사전에 있음 · 모델 반영 필요’(목업 term-wizard.html 396 · 589 — D-180)
+  await requestDict(base, 'G6F5 용어', [{ key: 't', kind: 'term', op: 'add', name: T.name, abbr: T.abbr, dom, parts: [A.name, B.name] }]);
 });
 
 type Login = { login: (a: ReturnType<typeof acct>) => Promise<unknown> };

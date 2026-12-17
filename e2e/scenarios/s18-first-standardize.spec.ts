@@ -15,6 +15,8 @@
 //   town(최종 승인) · tview(역할 없음 — 조회만) · tadm(준비: 시스템 ERP만 API로).
 // 데이터: tadm이 API로 시스템 ERP(Oracle). 사전 · 모델 내용은 화면(사전 바구니 신청 · 엑셀 가져오기 · 표준 맞추기 · 결재함 · 확정 신청)으로만. 엑셀은 실행 중에 만든다
 //   (model-def-data defXlsx — 접두어 S18). DB 직접 쓰기 없음. 로그인 화면은 tmodin 한 번만 실제로, 나머지는 로그인 상태(쿠키)만.
+//   예외 하나(D-180 §3): ④ 앞 준비로 조합 이름 용어(LATE)를 결재 API로 사전에 넣는다 — 가져온 속성의 표준 상태가 가져올 때 사전 기준이라
+//   ‘사전에 있음’은 가져온 뒤 사전이 바뀌어야 생긴다(0단계 사전 준비는 가져오기 앞이라 그 용어 이름은 가져올 때 이미 표준이 된다).
 // tview 확인 방법: 단계마다 그 단계 화면 · API를 한 번씩(⑩을 따로 돌지 않고 단계 안에서) — 표 tv에 모아 끝에 출력.
 // 배정 단계로 미룬 칸(판정에서 뺌 — 확인 결과는 deferred에 남긴다):
 //   ① 사전 엑셀 일괄(/excel-import) = P3 ‘사전 엑셀 일괄’(01-task-list 31 · 182줄, assign.json excel-import.html P3) → 사전 바구니 신청(dictionary 화면)으로 0단계를 만든다.
@@ -31,6 +33,7 @@ import { parseEnv } from 'node:util';
 import { expect, test, type APIRequestContext, type APIResponse, type Browser, type BrowserContext, type Page } from '@playwright/test';
 import { startImportWorker, stopImportWorker } from '../fixtures/import-worker';
 import { XLSX_MIME, defXlsx, type DefRow } from '../fixtures/model-def-data';
+import { requestDict } from '../fixtures/p3cov-data';
 import { resetScenarioBeforeAll } from '../fixtures/scenario-db';
 import { stopCollab, type CollabHandle } from './collab-server';
 import { approveInPanel, basketWords, gapExpect, getDoc, loginWith, openDoc, submitBasket, testPassword } from './support';
@@ -71,7 +74,13 @@ const NO_ROLE_STEP = '모델러가 처리할 단계';
 
 const col = (t: string, tl: string, c: string, cl: string, type: string, o: DefRow = {}): DefRow => ({ table_name: t, table_logical_name: tl, column_name: c, column_logical_name: cl, data_type: type, ...o });
 /**
- * 고객 · 주문. 사전에 있는 용어(고객번호 CUST_NO · 고객명 CUST_NM · 주문번호 ORDR_NO · 주문금액 ORDR_AMT) · 물리명이 사전과 다른 용어(주문일자 — 사전 ORDR_YMD) ·
+ * ④ ‘사전에 있음’을 만드는 조합 이름 — 사전 단어(주문 ORDR · 접수 RCPT · 일자 YMD)로만 되고 용어는 없는 이름. 가져온 속성의 표준 상태는 그때 사전 기준 이름 판정이라
+ * (목업 import.html 143 · 253 · import-excel stdOf · app.js 1912 — D-180 §3: 이름이 사전 용어와 같으면 물리명이 달라도 표준) 가져올 때는 조합 가능,
+ * 가져온 뒤(④ 앞) 이 용어를 사전에 넣으면(결재 API — 준비) ‘사전에 있음’ · 물리명 제안 ORDR_DT → ORDR_RCPT_YMD로 ② 표준 입히기를 거친다.
+ */
+const LATE = { name: '주문접수일자', abbr: 'ORDR_RCPT_YMD', dom: '연월일C8', parts: ['주문', '접수', '일자'] } as const;
+/**
+ * 고객 · 주문. 사전에 있는 용어(고객번호 CUST_NO · 고객명 CUST_NM · 주문번호 ORDR_NO · 주문금액 ORDR_AMT — 가져올 때 이미 표준) · 가져온 뒤 사전에 넣는 용어(LATE 주문접수일자) ·
  * 0단계 뒤 조합 가능(멤버십번호 = 멤버십(새 단어) + 번호) — 이름 끝 분류어(번호)로 도메인이 제안된다.
  * 주문.고객번호는 참조 테이블만 적어 FK 후보로 들어온다(BH-import-excel-040) · 정의(설명)가 빈 컬럼(멤버십번호) — ⑦ 일괄 처리 대상.
  */
@@ -80,7 +89,7 @@ const rows = (): DefRow[] => [
   col('S18_CUST_M', '고객', 'CUST_NM', '고객명', 'VARCHAR2', { table_description: '고객 기본 정보', length: '100', description: '고객 이름' }),
   col('S18_CUST_M', '고객', 'MBSP_NO', '멤버십번호', 'VARCHAR2', { table_description: '고객 기본 정보', length: '20' }),
   col('S18_ORDR_M', '주문', 'ORDR_NO', '주문번호', 'VARCHAR2', { table_description: '주문 정보', length: '20', pk_yn: 'Y', required: 'Y', description: '주문을 식별하는 번호' }),
-  col('S18_ORDR_M', '주문', 'ORDR_DT', '주문일자', 'VARCHAR2', { table_description: '주문 정보', length: '8', description: '주문한 날짜' }),
+  col('S18_ORDR_M', '주문', 'ORDR_DT', LATE.name, 'VARCHAR2', { table_description: '주문 정보', length: '8', description: '주문을 접수한 날짜' }),
   col('S18_ORDR_M', '주문', 'ORDR_AMT', '주문금액', 'NUMBER', { table_description: '주문 정보', length: '15', description: '주문 총액' }),
   col('S18_ORDR_M', '주문', 'CUST_NO', '고객번호', 'VARCHAR2', { table_description: '주문 정보', length: '20', description: '주문한 고객', fk_ref_table: 'S18_CUST_M' }),
 ];
@@ -387,13 +396,23 @@ test('[S-18][BH-import-excel-040][BH-import-excel-073][BH-model-472][BH-standard
 });
 
 test('[S-18][BH-standardize-054][BH-standardize-059][BH-model-477] ④ 2단계 표준 입히기 — tmodin: 표준 맞추기 ‘사전에 있음’ 선택 적용 → 모델로 · 띠 ② 끝 · tview: 조회 전용 · 적용 API 403', async () => {
-  test.setTimeout(180_000);
+  test.setTimeout(300_000);
   const p = P.tmodin;
+  // 준비 — 가져온 뒤 사전에 조합 이름의 용어를 넣는다(사전 신청 → 결재 API). 판정은 지금 사전 기준이라 그 속성이 ‘사전에 있음’이 된다(D-180 §3)
+  const attrSt = async () => {
+    const r = await api('tmodin').get(`/api/v1/areas/${areaId}/versions/1/std-align?limit=500`);
+    if (r.status() !== 200) return `HTTP ${r.status()}`;
+    const l = (await r.json()) as { head: { state: string; stale: boolean }; items: Array<{ kind: string; name: string; st: string }> };
+    return l.head.state === 'fresh' && !l.head.stale ? (l.items.find((x) => x.kind === 'attr' && x.name === LATE.name)?.st ?? '없음') : `${l.head.state}${l.head.stale ? ' · stale' : ''}`;
+  };
+  await sx(await attrSt(), `④ 가져온 ${LATE.name} = 조합 가능(용어 넣기 전 — 사전 단어로만)`).toBe('comb');
+  await requestDict(BASE, 'S-18 가져온 뒤 용어', [{ key: 't', kind: 'term', op: 'add', name: LATE.name, abbr: LATE.abbr, dom: LATE.dom, parts: [...LATE.parts] }], 'done', 'tmodin');
+  await expect.poll(attrSt, { timeout: 120_000, intervals: [1_000, 2_000, 3_000], message: `④ 용어를 넣은 뒤 ${LATE.name} 판정 — 사전에 있음` }).toBe('okapply');
   await openStd(p);
   const before = await stdRows(p);
   const have = before.filter(([, s]) => s === 'okapply');
   note(`④ 적용 전 목록 = ${before.map(([l, s]) => `${l}:${s}`).join(' · ')}`);
-  await sx(have.length > 0, '④ ‘사전에 있음’ 행이 있다(주문.주문일자 — 물리명 ORDR_DT ↔ 사전 ORDR_YMD)').toBe(true);
+  await sx(have.length > 0, `④ ‘사전에 있음’ 행이 있다(주문.${LATE.name} — 물리명 ORDR_DT ↔ 사전 ${LATE.abbr})`).toBe(true);
   const st = await bandStates(p);
   await sx(st[1], '④ 띠 지금 단계 = ② 표준 입히기(02-flows 435줄 — 사전에 있음이 남으면 ②)').toBe('cur');
   await sx(flowband(p).locator('ol > li').nth(1), `④ 띠 ② 건수 ‘사전에 있음 ${have.length}’`).toContainText(`사전에 있음 ${have.length}`);

@@ -17,6 +17,7 @@ import { TEST_ACCOUNTS } from '../../packages/domain/src/test-accounts';
 import { test } from '../fixtures/account-auth';
 import { startImportWorker, stopImportWorker } from '../fixtures/import-worker';
 import { XLSX_MIME, defXlsx, type DefRow } from '../fixtures/model-def-data';
+import { requestDict, search } from '../fixtures/p3cov-data';
 import { resetScenarioBeforeAll } from '../fixtures/scenario-db';
 import { CollabClient, sidOf, stopCollab, waitUntil, type CollabHandle } from '../scenarios/collab-server';
 import { collabEnvProblem, startFixedCollab } from '../scenarios/support';
@@ -894,12 +895,26 @@ test.describe('용어 신청 문서', () => {
 // ───────────────────────── ④ 확정 결재 — 적용 순간 잠김 ─────────────────────────
 test.describe('적용 순간 잠김', () => {
   let area = '';
-  test.beforeAll('엑셀로 영역(사전 용어만 · 설명 있음)', async () => {
+  /** 사전 단어(고객 + 성명)로만 된 이름 — 가져올 때는 사전에 용어가 없어 조합 가능(comb), 가져온 뒤 용어를 만들면 ‘사전에 있음’(okapply) */
+  const HAVE = { name: '고객성명', abbr: 'CUST_FLNM', parts: ['고객', '성명'] };
+  test.beforeAll('엑셀로 영역(사전 용어 · 조합 이름 · 설명 있음) · 가져온 뒤 조합 이름의 용어 만들기', async () => {
     test.setTimeout(240_000);
     area = await importArea('G14잠김', [
       dcol('G14K_CUST_M', '잠김고객', 'CUST_NO', '고객번호', 'VARCHAR2', { length: '10', pk_yn: 'Y', required: 'Y' }),
-      dcol('G14K_CUST_M', '잠김고객', 'CUST_NAME', '고객명', 'VARCHAR2', { length: '100' }),
+      dcol('G14K_CUST_M', '잠김고객', 'CUST_NAME', HAVE.name, 'VARCHAR2', { length: '100' }),
     ]);
+    // 가져온 속성의 표준 상태는 그때 사전 기준(목업 import-excel stdOf — D-180): 고객번호 = 용어 이름 → 이미 표준(ok), 고객성명 = 조합 가능.
+    // ‘사전에 있음’ 행이 있어야 적용 창을 연다 — 가져온 뒤 용어를 만든다(판정은 지금 사전 기준 → T-HAVE)
+    const mod = await apiAs('tmod');
+    try {
+      expect(attrOf(await freshList(mod, area), '고객번호').st, '가져온 고객번호 = 이미 표준(이름이 사전 용어)').toBe('ok');
+      const dom = (await search(BASE, '', '&kind=domain&src=common'))[0]?.name;
+      expect(dom, '공통 도메인').toBeTruthy();
+      await requestDict(BASE, 'G14 잠김 용어', [{ key: 't', kind: 'term', op: 'add', name: HAVE.name, abbr: HAVE.abbr, dom, parts: HAVE.parts }]);
+      await freshList(mod, area, (x) => attrOf(x, HAVE.name).st === 'okapply');
+    } finally {
+      await mod.dispose();
+    }
   });
 
   test('[BH-standardize-043] 적용 창을 연 뒤 버전이 확정 결재로 잠기면 — 창 닫힘 · 토스트 ‘지금은 적용할 수 없습니다 — <문서> <단계>. 선택은 그대로 두었습니다’ + [새로고침], 저장 없음', async ({ page, browser, accountAuth }) => {
@@ -907,19 +922,19 @@ test.describe('적용 순간 잠김', () => {
     // 두 사람이 적용 창을 열어 둔다 — tmod(결재선 · 신청자 밖)와 tmodin(곧 확정 신청할 신청자)
     await open(page, accountAuth, 'tmod', `/standardize?area=${area}`);
     await ready(page);
-    await rowOf(page, '고객명').locator('input[type=checkbox]').check();
+    await rowOf(page, HAVE.name).locator('input[type=checkbox]').check();
     await page.locator('#sd-apply').click();
     await expect(page.locator('#mo-apply')).toBeVisible();
     const s = await pageAs(browser, 'tmodin');
     await s.page.goto(`/standardize?area=${area}`);
     await ready(s.page);
-    await rowOf(s.page, '고객명').locator('input[type=checkbox]').check();
+    await rowOf(s.page, HAVE.name).locator('input[type=checkbox]').check();
     await s.page.locator('#sd-apply').click();
     await expect(s.page.locator('#mo-apply')).toBeVisible();
-    // 그사이 tmodin(다른 탭)이 표준을 적용하고(모델 검증을 지나게) 확정 신청 → 버전 잠김
+    // 그사이 tmodin(다른 탭)이 표준을 적용하고(모델 검증을 지나게 — 고객번호는 이미 표준) 확정 신청 → 버전 잠김
     const o = await s.ctx.newPage();
-    await uiApply(o, area, [['고객번호', 'apply_term'], ['고객명', 'apply_term']]);
-    await freshList(s.ctx.request, area, (x) => attrOf(x, '고객명').st === 'ok' && attrOf(x, '고객번호').st === 'ok');
+    await uiApply(o, area, [[HAVE.name, 'apply_term']]);
+    await freshList(s.ctx.request, area, (x) => attrOf(x, HAVE.name).st === 'ok' && attrOf(x, '고객번호').st === 'ok');
     const docId = await submitVersion(s.ctx.request, area);
     await o.close();
     const revOf = async () => ((await (await page.request.get(`/api/v1/areas/${area}/versions`)).json()) as { items: Array<{ ver: number; rev: number }> }).items.find((v) => v.ver === VER)!.rev;
@@ -949,12 +964,12 @@ test.describe('적용 순간 잠김', () => {
 test.describe('확정 결재 중', () => {
   let area = '';
   let docId = '';
-  test.beforeAll('엑셀로 영역 · 화면으로 표준 적용 · 확정 신청(API)', async ({ browser }) => {
+  test.beforeAll('엑셀로 영역(가져올 때 이미 표준) · 확정 신청(API)', async ({ browser }) => {
     test.setTimeout(300_000);
     area = await importArea('G14결재중', [dcol('G14W_CUST_M', '결재고객', 'CUST_NO', '고객번호', 'VARCHAR2', { length: '10', pk_yn: 'Y', required: 'Y' })]);
     const m = await pageAs(browser, 'tmod');
-    await uiApply(m.page, area, [['고객번호', 'apply_term']]);
-    await freshList(m.ctx.request, area, (x) => attrOf(x, '고객번호').st === 'ok');
+    // 가져온 속성의 표준 상태는 이름 기준(목업 import-excel stdOf — D-180): 고객번호 = 사전 용어 이름 → 이미 표준. 표준 맞추기 없이 확정 신청(모델 검증을 지난다)
+    expect(attrOf(await freshList(m.ctx.request, area), '고객번호').st, '가져온 고객번호 = 이미 표준').toBe('ok');
     docId = await submitVersion(m.ctx.request, area);
     await m.ctx.close();
   });
@@ -981,16 +996,20 @@ test.describe('확정 결재 중', () => {
 // ───────────────────────── ⑥ 판정 — 검수 기준 위반 · 테이블명 미정 · 삭제된 용어 ─────────────────────────
 test.describe('판정 갈래', () => {
   let area = '';
-  test.beforeAll('엑셀로 영역(사전 용어만) · 화면으로 두 용어를 표준 적용', async ({ browser }) => {
+  test.beforeAll('엑셀로 영역(사전 용어만 — 가져올 때 이미 표준)', async () => {
     test.setTimeout(300_000);
     area = await importArea('G14판정', [
       col('G14J_ORD_M', '판정주문', 'CUST_NAME', '고객명', 'VARCHAR2', { length: '100', pk_yn: 'Y', required: 'Y' }),
       col('G14J_ORD_M', '판정주문', 'ORD_AMT', '주문금액', 'NUMBER', { length: '15' }),
     ]);
-    const m = await pageAs(browser, 'tmod');
-    await uiApply(m.page, area, [['고객명', 'apply_term'], ['주문금액', 'apply_term']]);
-    await freshList(m.ctx.request, area, (x) => attrOf(x, '고객명').st === 'ok' && attrOf(x, '주문금액').st === 'ok');
-    await m.ctx.close();
+    // 가져온 속성의 표준 상태는 이름 기준(목업 import-excel stdOf — D-180): 사전 용어 이름 → 이미 표준(ok). 표준 맞추기로 입힐 것이 없다
+    const mod = await apiAs('tmod');
+    try {
+      const l = await freshList(mod, area);
+      expect([attrOf(l, '고객명').st, attrOf(l, '주문금액').st], '가져온 고객명 · 주문금액 = 이미 표준').toEqual(['ok', 'ok']);
+    } finally {
+      await mod.dispose();
+    }
   });
 
   test('[BH-standardize-009] 표준 속성이 검수 기준(차단)에 걸리면 — ‘검수 기준 위반’ · ‘P-RULE <위반 문구>’ · 처리 ‘예외로 유지 · 모델에서 이름 고치기’(model?area=) · 할 일로 셈', async ({ page, accountAuth }) => {

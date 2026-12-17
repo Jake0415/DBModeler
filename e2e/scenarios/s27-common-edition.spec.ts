@@ -44,6 +44,12 @@ const CLASH = { name: '이이산출', org: 'ZQOUT', common: 'ZQOX' };
 const BUSY = { name: '이이감축', abbr: 'ZQRDC' };
 /** 새 판이 폐기하는, 모델에서 쓰는 공통 용어 */
 const OLD = { name: '탄소배출량', abbr: 'CRBN_EHQTY' };
+/**
+ * 가져오는 속성 이름 — 공통 용어 이름에 띄어쓰기 하나. 가져온 속성의 표준 상태는 이름 기준(목업 import.html 143 · 253 stdOf — D-180):
+ * 용어 이름 그대로면 가져올 때 이미 표준(ok)이라 ‘미준수만’ 분석에서 빠진다. 띄어 쓴 이름은 가져올 때 미준수, 용어 자동분석은
+ * 제외 문자(기본 ‘공백’)를 빼고 분해하므로 사전 용어 ‘탄소배출량’ → ‘사전에 있음 · 모델 반영 필요’, 반영하면 이름이 용어 이름으로 바뀐다(목업 term-wizard.html 816).
+ */
+const OLD_IN = '탄소 배출량';
 
 const up = (p: Page, buffer: Buffer) => p.locator('#nv-file').setInputFiles({ name: FILE, mimeType: XLSX, buffer });
 const compared = (p: Page) => expect(p.locator('#st2-sub')).toContainText('차이', { timeout: 120_000 });
@@ -73,7 +79,7 @@ test.describe.serial('S-27 공통표준 새 판 → 결재 → 반영 → 용어
     await requestDict(base, 'S-27 기관 단어', [{ key: 'w', kind: 'word', op: 'add', name: CLASH.name, abbr: CLASH.org }]);
     await makeSystem(base, 'ERP', '통합ERP');
     const col = (c: string, n: string, t: string) => ({ table_name: 'S27_TB', table_logical_name: ENT, column_name: c, column_logical_name: n, data_type: t });
-    area = await importModel(base, 'ERP', AREA, [col('S27_OLD', NEW.name, 'VARCHAR2(20)'), col('S27_CO2', OLD.name, 'NUMBER(22,10)')]);
+    area = await importModel(base, 'ERP', AREA, [col('S27_OLD', NEW.name, 'VARCHAR2(20)'), col('S27_CO2', OLD_IN, 'NUMBER(22,10)')]);
     const r = seedRows();
     const gone = r.term.findIndex((x) => x[1] === OLD.name);
     expect(gone, `시드 공통 용어 ‘${OLD.name}’`).toBeGreaterThanOrEqual(0);
@@ -147,8 +153,8 @@ test.describe.serial('S-27 공통표준 새 판 → 결재 → 반영 → 용어
     await as(browser, 'tmod', async (p) => {
       await analyzed(p);
       await expect(resRow(p, NEW.name)).toContainText('미등록 단어 포함');
-      await expect(resRow(p, OLD.name)).toContainText('사전에 있음 · 모델 반영 필요');
-      await reflect(p, OLD.name);
+      await expect(resRow(p, OLD_IN)).toContainText('사전에 있음 · 모델 반영 필요');
+      await reflect(p, OLD_IN);
     });
     await expect.poll(() => align(OLD.name), { timeout: 30_000 }).toMatchObject({ phys: OLD.abbr, st: 'ok' });
   });
