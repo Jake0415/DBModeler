@@ -130,8 +130,8 @@ export function usePhysSync(p: PhysSyncInput): PhysSync {
     starting.current = true;
     setTimedOut(false);
     const result = await run(null, undefined, physStart.ms);
-    // 오류 응답은 종전처럼 해제한다. 기한에 취소한 요청은 서버가 아직 처리 중일 수 있다(TP6R06-RR2-03).
-    if (result) starting.current = false;
+    // 기한을 넘긴 첫 요청은 서버가 아직 처리 중일 수 있어 재시도는 성공해야만 보류를 푼다(TP6R06-RR2-03 · TP6R06-RR3-01).
+    if (result && (!timedOut || result.ok)) starting.current = false;
     else if (!x.closed()) setTimedOut(true);
   };
   // 판정은 문서를 받은 직후 한 번뿐 — 빈 영역에 그리는 도중 첫 저장을 기준으로 삼으면 그 뒤에 그린 것이 곧바로 ‘대기’가 된다
