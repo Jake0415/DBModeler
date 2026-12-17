@@ -1,10 +1,13 @@
 /** 시스템별 매핑 탭 — 목업 datatypes.html 95 ~ 116 · 378 ~ 415줄. 초안(MapDraft)은 화면이 들고 있어 탭을 바꿔도 남는다 */
 import { useEffect, useState, type Dispatch, type SetStateAction } from 'react';
+import { useQueryClient } from '@tanstack/react-query';
 import type { System, SystemTypeMap } from '@neodb/api-client';
 import { TYPE_ARG_NAME, type TypeMap, type TypeRule } from '@neodb/domain';
 import { canUser, defaultSystemTypeMap, typeFits, typeMapRowCheck, typeRulesText } from '@neodb/rules';
 import { useApi, useMeData, useToday } from '../../context';
 import { canNow, meToActor, rulesCtxFor } from '../../session/access';
+import { actorSource } from '../../session/actor';
+import { identityEpochNow, useIdentityEpoch } from '../../session/sessionIdentity';
 import { ConfirmDialog } from '../../shell/ConfirmDialog';
 import { Icon } from '../../shell/icons';
 import { useToast } from '../../shell/Toast';
@@ -31,6 +34,8 @@ interface Props {
 export function MapTab({ sys, systems, types, onPick, draft, setDraft, pins }: Props) {
   const api = useApi();
   const me = useMeData();
+  const epoch = useIdentityEpoch();
+  const readActor = actorSource(useQueryClient());
   const today = useToday();
   const toast = useToast();
   const actor = meToActor(me);
@@ -94,10 +99,10 @@ export function MapTab({ sys, systems, types, onPick, draft, setDraft, pins }: P
       () => ({ body: mapBody(d, logical), rev: d.rev }),
       async (s) => {
         const body = s.body as { rules: TypeMap; reason: string };
-        if (pending) {
-          const cur = await typesPort.getMap(api, code);
-          if (cur.ok && cur.data.rev !== s.rev && mapApplied(cur.data.rules as TypeMap, body.rules)) return cur;
-        }
+        const cur = pending ? await typesPort.getMap(api, code) : null;
+        // PUT의 행위자 헤더는 전송할 때 정해진다. 확인을 기다린 사이 세션이 바뀌면 앞 계정의 본문을 버린다.
+        if (epoch !== identityEpochNow() || readActor() !== me.id) return null;
+        if (cur?.ok && cur.data.rev !== s.rev && mapApplied(cur.data.rules as TypeMap, body.rules)) return cur;
         return typesPort.saveMap(api, code, body, s.rev);
       },
     );

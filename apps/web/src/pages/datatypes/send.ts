@@ -109,7 +109,7 @@ export function useSend<T>(pins: Pins, id: string, head: string, onDone: Done<T>
     };
   }, [pins, id]);
 
-  const send = async (make: () => { body: unknown; rev: number }, call: (s: Sent) => Promise<ApiResult<T>>): Promise<void> => {
+  const send = async (make: () => { body: unknown; rev: number }, call: (s: Sent) => Promise<ApiResult<T> | null>): Promise<void> => {
     const prev = pins.get(id);
     if (prev.busy) return;
     const again = !!prev.sent;
@@ -121,6 +121,10 @@ export function useSend<T>(pins: Pins, id: string, head: string, onDone: Done<T>
     let out: Outcome<T> | null = null;
     try {
       const r = await call(one);
+      if (r === null) {
+        settled = true; // 전송 전 중단 — 재시도할 본문도 버린다
+        return;
+      }
       if (moved()) return;
       settled = idemOutcome(r) === 'done';
       if (r.ok) {
