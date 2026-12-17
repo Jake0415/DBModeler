@@ -1827,3 +1827,10 @@
 | F-1826 | [T-P6-103 리뷰 1 · TP6103-06] db/upgrade-checks.ts:98 0010 되돌림 점검에 ROLLBACK_PRECHECKS 전체를 넘기면 0045 되돌린 DB에서 실패 — 대상 필터 명시 + 0010 시험 건수 단언 | 중간 | 302(P6) | 열림 |
 | F-1827 | [T-P6-103 리뷰 1 · TP6103-07] db/upgrade-checks.ts:34 F-562 reason 비우기 뒤 judge_dirty 재판정 요청 없음 — 위반 영역 · 버전 기록 + 0014 뒤 투영 재구축 절차 | 중간 | 302(P6) | 열림 |
 | F-1828 | [T-P6-103 리뷰 1 · TP6103-08] infra/dev/mock-idp/x509.mjs:93 빈 serial 버퍼면 일련번호 0 — 거부 또는 1로 | 낮음 | P6 | 열림 |
+| F-1829 | [T-P6-201 리뷰 1 · TP6201-10] worker/ops/job-runs.ts:79 scheduled_for를 시도마다 다시 계산 — 대기 · 재시도가 다음 예약을 넘기면 다른 예약 건으로 기록. 최초 예약 시각 고정 | 중간 | P6 | 열림 |
+| F-1830 | [T-P6-201 리뷰 1 · TP6201-11] audit-log.controller.ts:41 F-1421 422 응답 OpenAPI가 AuditExportTooManyDetail을 참조하지 않아 생성 클라이언트 detail?: unknown — 스키마 연결 + 대조 시험 | 중간 | P6 | 열림 |
+| F-1831 | [T-P6-201 리뷰 1 · TP6201-12] worker/ops/ops-jobs.ts:98 1년 보존 정리가 running 행을 늘 제외 — 종료 확인된 오래된 running 행 포함 | 중간 | P6 | 열림 |
+| F-1832 | [T-P6-201 리뷰 1 · TP6201-13] api/ops/ops-status.ts:126 알림 커서 id UUID 형식 미검사 → DB 변환 오류. 400 VALIDATION_MALFORMED | 중간 | P6 | 열림 |
+| F-1833 | [T-P6-201 리뷰 1 · TP6201-14] ops-jobs.ts 커버리지 단위 55 · 통합 63 합산 결과 없음 — 합산 파일별 80% 증거 | 중간 | 201 수정 1 · G6 | 열림 |
+| F-1834 | [T-P6-201 보고] infra 할 일: neodb_ops_worker LOGIN · 비밀번호 · OPS_DATABASE_URL compose 연결, OPS_READYZ_URLS · OPS_TLS_URL · OPS_HOST_SUMMARY, worker:install 다시(ops.check · ops.retention 큐), worker 연결 예산 37→39 문서 수치, 설치 매니페스트(서비스별 기대 버전 · 스키마 호환 범위 — TP6201-09) | 높음 | 701(P6) | 열림 |
+| F-1835 | [T-P6-401 재리뷰 1] OpsStatusPage 정기 작업 표 위 #os-jobs-h 한 줄 — 목업 ops-status.html에 없음(BH-ops-status-022 충족용). UX 화면 비교 · 목업 반영 여부 | 낮음 | UX 비교(P6) | 열림 |

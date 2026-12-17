@@ -52,3 +52,16 @@ F-562 안내대로 `reason`을 비우면 0014 제약은 통과하지만, 투영 
 
 ### 조정자 판정(2026-12-18)
 - TP6103-01 · 03 해결. TP6103-02는 시스템 컬럼 쓰기 통제가 남음(RR1-01 치명 — 02의 미해결분) → 수정 2(T-P6-103-fix2.md, opus-5-5 medium, 문서 SQL 잠금 + 시험).
+
+## 재리뷰 2 (gpt-6.2-sol · medium, f5387a6f..e3a59e61)
+
+치명 0 · 높음 0 · 중간 0 · 낮음 0 — 통과
+
+**TP6103-RR1-01 해결.** `f5387a6f`와 `e3a59e61` 사이의 변경분을 검토했습니다. 되돌림과 복원 SQL 모두 데이터를 변경하기 전에 `appr.doc_items` → `catalog.system_columns` 순서로 `EXCLUSIVE` 잠금을 획득합니다. 절차서에는 0045 재적용 직전부터 복원 트랜잭션 커밋까지 API와 워커를 중지하도록 명시돼 있습니다. [되돌림 SQL](/C:/Users/ysh/orca/workspaces/DBModeler/t-p3-107/packages/db/rollback/0045-notes.md:24) · [중지 절차 및 복원 SQL](/C:/Users/ysh/orca/workspaces/DBModeler/t-p3-107/packages/db/rollback/0045-notes.md:43)
+
+통합 시험은 문서의 두 SQL 블록을 그대로 사용하며, 각각 잠금 중 별도 앱 연결의 `UPDATE`가 `55P03`으로 실패하고 커밋 후 설정값이 보존·복원되는지 확인합니다. [통합 시험](/C:/Users/ysh/orca/workspaces/DBModeler/t-p3-107/packages/db/test/integration/p6-103-hygiene.integration.ts:202)
+
+`git diff --check`는 통과했습니다. 통합 시험은 재실행하지 않았으며, 작업자 보고는 7건 통과, 실패·건너뜀 0건입니다.
+
+### 조정자 판정(2026-12-18)
+- 통과. 단독 병합하지 않고 201 수정 1에서 201 브랜치로 합쳐(ops.alert 토픽 · sweeper staleMs 켬) 함께 병합.
