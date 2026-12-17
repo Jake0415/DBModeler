@@ -10,14 +10,17 @@ import { join } from 'node:path';
 import type { Browser, Page, Route } from '@playwright/test';
 import { OPS_ALERT_ACK_ACT, OPS_CARD_KEYS, OPS_JOBS, OPS_SERVICES, OPS_TEXT, type OpsAlert, type OpsCard, type OpsCardKey, type OpsStatus } from '../../packages/domain/src/ops';
 import { test } from '../fixtures/account-auth';
-import { startImportWorker, stopImportWorkerAndWait } from '../fixtures/import-worker';
+import { startImportWorker, stopImportWorkerAndWait, stopThenCleanup, workerTracker } from '../fixtures/import-worker';
 import { runWorkerJob } from '../fixtures/p4-307-data';
 import { expect, pageAs, toastWith } from '../fixtures/p3cov-data';
 import { databaseUrl, resetScenarioBeforeAll } from '../fixtures/scenario-db';
 
 test.use({ trace: 'off', screenshot: 'off', video: 'off', viewport: { width: 1920, height: 1080 } });
 test.describe.configure({ mode: 'serial' });
-resetScenarioBeforeAll();
+// 아래 ‘실제 API’가 띄우는 worker — 만든 즉시(준비 대기 전) 담고, DB를 되돌리기 전(beforeRestore)에 모두 끝난 것을 확인한다(TP4008-R2a 방식 · TP6401b-01).
+// 끝난 것을 확인하지 못하면 DB를 되돌리지 않는다 — 살아 있는 worker가 되돌린 DB에 다시 붙어 다음 시험에 끼어들지 않게.
+const workers = workerTracker();
+resetScenarioBeforeAll({ beforeRestore: workers.stopAll });
 
 const base = () => test.info().project.use.baseURL!;
 const T = '2026-11-25T05:35:00Z'; // KST 11-25 14:35
@@ -33,7 +36,7 @@ function status(o: Partial<OpsStatus> = {}): OpsStatus {
     nextCheckAt: null,
     services: OPS_SERVICES.map((s) => ({ name: s.name, role: s.role, level: 'ok' as const, uptimeSec: (9 * 24 + 4) * 3600, restarts1h: 0, version: '1.0.0-b20261125' })),
     db: { connUsed: 18, connMax: 200, sizeBytes: bytes(42.6 * GB) },
-    backup: { lastOkAt: '2026-11-24T17:10:00Z', lastOkKind: 'diff', level: 'ok', walLastAt: new Date(Date.now() - 60_000).toISOString(), walLevel: 'ok', recoverPoint: '2026-11-25T05:33:00Z', recoverWhy: 'verified', restoreTestAt: '2026-11-23T18:00:00Z', repoFreeBytes: 1.2 * TB, repoFreePct: 61 },
+    backup: { lastOkAt: '2026-11-24T17:10:00Z', lastOkKind: 'diff', level: 'ok', walLastAt: new Date(Date.now() - 60_000).toISOString(), walLevel: 'ok', recoverPoint: '2026-11-25T05:33:00Z', recoverWhy: 'verified', restoreTestAt: '2026-11-23T18:00:00Z', repoFreeBytes: bytes(1.2 * TB), repoFreePct: 61 },
     runs: [{ id: 'r1', at: '2026-11-24T17:10:00Z', kind: 'diff', ok: true, durationSec: 14 * 60, sizeBytes: bytes(3.1 * GB) }],
     disk: [
       { key: 'data', name: '데이터 (DB · 파일)', usedBytes: bytes(1.84 * TB), totalBytes: 4 * TB, pct: 46 },
@@ -267,15 +270,22 @@ test.describe('실제 API(T-P6-201)', () => {
     process.env.OPS_DATABASE_URL = su.toString();
     process.env.OPS_DATABASE_ROLE = 'neodb_ops_worker';
     process.env.OPS_HOST_SUMMARY = host;
-    worker = await startImportWorker(120_000);
+    worker = await startImportWorker(120_000, workers.track, workers.isClosing);
   });
+  // 끄기 확인이 실패해도 환경 변수 복원 · 임시 파일 삭제는 한다(stopThenCleanup). 실패한 worker는 파일 끝 beforeRestore가 다시 확인하고, 그래도 못 하면 DB를 되돌리지 않는다.
   test.afterAll(async () => {
-    await stopImportWorkerAndWait(worker);
-    for (const k of ENV_KEYS) {
-      if (saved[k] === undefined) delete process.env[k];
-      else process.env[k] = saved[k];
-    }
-    if (dir) rmSync(dir, { recursive: true, force: true });
+    await stopThenCleanup(
+      () => stopImportWorkerAndWait(worker),
+      () => {
+        for (const k of ENV_KEYS) {
+          if (saved[k] === undefined) delete process.env[k];
+          else process.env[k] = saved[k];
+        }
+      },
+      () => {
+        if (dir) rmSync(dir, { recursive: true, force: true });
+      },
+    );
   });
 
   test('[BH-ops-status-001][BH-ops-status-019] 실제 상태 API: Admin 200 · 그 밖 403(화면 거절), 점검이 연 알림 [확인] → 확인 기록(다시 읽어도 확인됨) · 감사 ‘운영 알림 확인’(대상 · 수행자)', async ({ browser }) => {
