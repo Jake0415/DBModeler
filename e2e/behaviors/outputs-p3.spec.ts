@@ -125,7 +125,9 @@ async function applyStd(browser: Browser): Promise<void> {
   await expect(p.locator('.toast').filter({ hasText: /표준 맞추기 — 적용 [1-9]/ }).last()).toBeVisible({ timeout: 30_000 });
   await p.context().close();
 }
-type Ver = { ver: number; rev: number; state: string };
+type Ver = { ver: number; rev: number; state: string; docId?: string | null; docVisible?: boolean };
+/** 버전별 확정 신청 응답의 문서 번호(docId) */
+const confDocs: Record<number, string> = {};
 async function confirm(ver: number): Promise<void> {
   const mod = await apiAs('tmod');
   const now = async () => ((await (await mod.get(`/api/v1/areas/${area}/versions`)).json()) as { items: Ver[] }).items;
@@ -139,6 +141,7 @@ async function confirm(ver: number): Promise<void> {
   }
   expect(r.status(), `v${ver} 확정 신청 — ${await r.text()}`).toBe(201);
   const doc = ((await r.json()) as { docId: string }).docId;
+  confDocs[ver] = doc;
   await approveAll(doc);
   // 최종 승인이 다음 작업 버전을 함께 연다 — 없으면 연다
   if (!(await now()).some((x) => x.state === 'edit')) {
@@ -177,8 +180,17 @@ test.beforeAll('준비 — collab · worker · 시스템 · 개인정보 용어 
 async function openOutputs(browser: Browser, id: string): Promise<Page> {
   const p = await openAs(browser, BASE, id);
   await p.goto(`/outputs?area=${area}`);
-  // 목업 outputs.html 126: ‘vN 확정본 (공식) · <문서 번호>’ — 버전 목록을 받기 전엔 번호 없이, 받은 뒤 열람 가능한 문서면 번호가 붙는다(outputsRules verOptionsOf)
-  await expect(p.locator('#o-ver option:checked')).toHaveText(/^v2 확정본 \(공식\)( · REQ-\d{4}-\d+)?$/, { timeout: 30_000 });
+  // 목업 outputs.html 126: ‘vN 확정본 (공식) · <문서 번호>’ — 버전 목록을 받은 뒤 열람 가능한 문서면 번호가 붙는다(outputsRules verOptionsOf · D-094 §6)
+  // 이 계정이 v2 확정 문서를 열람할 수 있나 — 서버 버전 목록의 docVisible(F-449). tmod는 v2 확정 신청자라 반드시 열람한다
+  const api = await apiAs(id);
+  const rows = ((await (await api.get(`/api/v1/areas/${area}/versions`)).json()) as { items: Ver[] }).items;
+  await api.dispose();
+  const v2 = rows.find((x) => x.ver === 2 && x.state !== 'edit');
+  expect(v2, 'v2 확정본').toBeTruthy();
+  const seen = v2!.docVisible !== false;
+  if (id === 'tmod') expect(seen, 'tmod는 v2 확정 신청자 — 문서 번호 열람').toBe(true);
+  if (seen) expect(v2!.docId, 'v2 문서 번호 = 확정 신청 응답의 docId').toBe(confDocs[2]);
+  await expect(p.locator('#o-ver option:checked')).toHaveText(seen ? `v2 확정본 (공식) · ${confDocs[2]}` : 'v2 확정본 (공식)', { timeout: 30_000 });
   return p;
 }
 const cardOf = (p: Page, title: string) => p.locator('#cards button.ocard').filter({ has: p.locator('b', { hasText: new RegExp(`^${title}$`) }) });
