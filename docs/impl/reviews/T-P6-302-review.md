@@ -27,3 +27,20 @@ T-P6-302 리뷰 1 · `Jake0415/t-p6-302` · `793723c3` · 지정 diff 14파일
 - 04 → F-1851, 05 → F-1852.
 - 이동 통합 2건(p5-103.move.test.ts:156 · 277)은 T-P6-205(ba18017c)가 남긴 옛 기대값 — main에도 있는 기존 실패. apps/collab 범위라 수정 1에서 함께 고침(회차 셈 아님).
 - 작업자 자진 보고: 메모리 기준 미만 실행 2번(perf 2.6GB · p5-412 1.1GB) — 그 결과는 인정하지 않음, 수정 1에서 기준 이상으로 다시. worktree-env 이름 · 빈 heredoc 1번 — 기록.
+
+## 재리뷰 1 (gpt-6.2-sol · medium, 793723c3..34f21585)
+
+치명 0 · 높음 1 · 중간 0 · 낮음 0
+
+**[TP6302-RR1-01] 높음 · [validate.ts:65](/C:/Users/ysh/orca/workspaces/DBModeler/t-p3-102/packages/model-doc/src/validate.ts:65) · TP6302-01 미해결**
+
+`Y.XmlHook`은 `Y.Map`을 상속하므로 내용이 같은 `Y.Map`과 지문이 같습니다. `Y.Map`과 `Y.Array`의 `toJSON()`도 내부 공유 타입을 일반 값으로 변환해 중첩된 타입 차이를 없앱니다. 그래서 이미 손상된 `sec`나 `codeId`의 공유 타입이 바뀌어도 검증이 기존 손상으로 처리할 수 있습니다. 수정 지시서 §1은 Yjs에 저장 가능한 값의 타입을 구분하도록 요구합니다. 공유 타입별 태그를 부여하고 원본 자식을 재귀적으로 순회해 지문을 만들며, 최상위와 중첩 타입의 교체를 각각 회귀 시험으로 고정해야 합니다. [수정 지시서](/D:/project/DBModeler/docs/impl/specs/T-P6-302-fix1.md)
+
+- **TP6302-02 해결.** 원래 가져오기 묶음의 `item_changes`에 기록된 보기만 삭제 후보로 삼고, 살아 있는 메모가 있는 보기는 유지합니다. 단위 시험은 이 조건과 `watch(view)` 등록을 확인합니다. 새 `batch.import` 통합 시험은 오래된 순번에서 `409 plan_changed`와 보기·엔터티 보존을 확인하고, 최신 순번으로 재요청하면 같은 `grp`로 삭제되는지 확인합니다. 옛 구현에서는 보기를 감시하지 않아 첫 409 단언이 실패하는 경로입니다. [취소 구현](/C:/Users/ysh/orca/workspaces/DBModeler/t-p3-102/apps/collab/src/batch/kinds/restore.ts:84) · [통합 시험](/C:/Users/ysh/orca/workspaces/DBModeler/t-p3-102/apps/collab/test/integration/batch.import.test.ts:176)
+- **TP6302-03 해결, 작업자 보고 기준.** 줄 커버리지는 `restore.ts` 100%, `checkpoint-restore.ts` 96.5%, `validate.ts` 99.5%로 세 파일 모두 G1 기준 80%를 넘었습니다.
+- **이동 응답 단언 유지.** 두 시험 모두 응답 상태 `409`와 `detail` 전체를 `toEqual`로 비교합니다. `retry: 'same_key'` 추가는 `ba18017c`의 응답 유실 계약과 일치합니다. [첫 번째 단언](/C:/Users/ysh/orca/workspaces/DBModeler/t-p3-102/apps/collab/test/integration/p5-103.move.test.ts:157) · [두 번째 단언](/C:/Users/ysh/orca/workspaces/DBModeler/t-p3-102/apps/collab/test/integration/p5-103.move.test.ts:279)
+
+작업자는 빈 heredoc 1회에 쓰기가 없었으며, 새 `batch.import` 사례의 옛 코드 RED를 단위 RED로 대신했다고 보고했습니다. `793723c3..34f21585`의 변경분을 읽기 전용으로 검토했으며, 시험은 실행하지 않았습니다.
+### 조정자 판정(2026-12-18)
+- TP6302-02 · 03 해결, p5-103.move 기대값(ba18017c 계약 · toEqual 유지) 확인.
+- RR1-01(TP6302-01 미해결 — Y.XmlHook↔Y.Map 같은 지문, toJSON이 중첩 공유 타입을 일반 값으로 바꿈) → **수정 2**(T-P6-302-fix2.md, opus-5-5 medium). 원인이 '종류 구분'을 지시서가 구조로 정하지 않은 데 있어, 수정 2 지시서에 구조(하위 클래스 먼저 태그 · 원본 자식 재귀 · toJSON 금지)를 정했다.
