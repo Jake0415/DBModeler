@@ -267,22 +267,19 @@ function StdScreen({ forced }: { forced: ForcedRO }) {
   });
   // 열람 판정 대기 · 열람 제한이면 같은 버전의 캐시 행 · 집계 · 칩도 그리지 않는다(목업 145 areaView.hidden · TPG6F06-04)
   const data = verKnown && !hidden ? listQ.data : undefined;
-  // 짝이 맞은 요약이 열람 가능한 띠에 올 때 — 표시 직전에 탭 사이에서 한 곳만 표시 권한을 얻고, 얻은 탭이 소비한다(TP6R06-01 · 02).
-  // 이 화면에 머무는 동안은 그대로 보이고, 다시 열면 중립 문구. 한 화면에서 imp마다 한 번만 묻는다(StrictMode 두 번 실행 포함)
+  // 짝이 맞은 요약이 열람 가능한 띠에 올 때 — 그리는 그 자리에서 표시 권한을 확인 · 소비한다(동기 — 기다리는 틈 없음 · TP6R06-01 · 02 · RR1-01 · RR1-02).
+  // 먼저 소비한 탭만 요약, 늦은 탭 · 소비를 남기지 못한 탭은 중립 문구. 이 화면에 머무는 동안은 그대로(imp마다 한 번 — 다시 그려도 · StrictMode 두 번 실행도 같은 결과)
   const impWant = impArg && data?.import ? impArg : '';
-  const impClaims = useRef(new Map<string, Promise<boolean>>());
+  // 소비는 화면에 실제로 붙은 뒤(그려지기 전 layout effect)에만 — 버려지는 렌더가 소비하지 않게
+  const impClaims = useRef(new Map<string, boolean>());
   const [impWon, setImpWon] = useState<ReadonlyMap<string, boolean>>(new Map());
-  useEffect(() => {
+  useLayoutEffect(() => {
     if (!impWant) return;
-    let p = impClaims.current.get(impWant);
-    if (!p) impClaims.current.set(impWant, (p = claimImport(impWant)));
-    let on = true;
-    void p.then((ok) => on && setImpWon((m) => (m.get(impWant) === ok ? m : new Map(m).set(impWant, ok))));
-    return () => {
-      on = false;
-    };
+    let ok = impClaims.current.get(impWant);
+    if (ok === undefined) impClaims.current.set(impWant, (ok = claimImport(impWant)));
+    setImpWon((m) => (m.get(impWant) === ok ? m : new Map(m).set(impWant, ok)));
   }, [impWant]);
-  /** 표시 권한을 묻는 중 — 띠 글을 그리지 않는다(출처 문구 ↔ 중립 문구가 바뀌어 보이지 않게) */
+  /** 표시 권한을 확인하기 전 — 띠 글을 그리지 않는다(출처 문구 ↔ 중립 문구가 바뀌어 보이지 않게 · 그리기 전에 바로 정해짐) */
   const impWaiting = !!impWant && !impWon.has(impWant);
   const impShown = impWant && impWon.get(impWant) ? (data?.import ?? null) : null;
   const rows = useMemo(() => data?.items ?? [], [data]);

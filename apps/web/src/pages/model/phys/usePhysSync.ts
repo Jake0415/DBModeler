@@ -34,6 +34,8 @@ export const SYNC_WAIT = '서버에 저장되지 않은 편집이 있습니다 �
 const NONE: readonly SyncDiffItem[] = [];
 /** 물리 편집이 이어질 때 기다리는 시간 */
 const TAKE_MS = 600;
+/** 처음 기준 요청의 기한 — 넘으면 취소하고 편집 보류를 푼다(TP6R06-RR1-03). 시험에서 줄일 수 있게 객체로 둔다 */
+export const physStart = { ms: 10_000 };
 
 export interface PhysSyncInput {
   api: ApiClient;
@@ -87,19 +89,27 @@ export function usePhysSync(p: PhysSyncInput): PhysSync {
   /** 내가 확인한 저장 순번 — 저장 ACK · 내 반영 응답 가운데 큰 것 */
   const known = () => Math.max(live.current.p.state.ackSeq ?? 0, seqNow.current);
   const busy = useRef(false);
-  /** 반영 호출 하나 — 화면이 닫혔거나 계정이 바뀌었으면 결과를 쓰지 않는다 */
-  const run = async (expect: string | null, undoTo?: string | null) => {
+  /**
+   * 반영 호출 하나 — 화면이 닫혔거나 계정이 바뀌었으면 결과를 쓰지 않는다.
+   * limit(ms)을 주면 그 기한에 요청을 취소하고 null — 기한 뒤에 온 응답은 버린다(순번 · 기준에 섞지 않음 · TP6R06-RR1-03)
+   */
+  const run = async (expect: string | null, undoTo?: string | null, limit?: number) => {
     if (busy.current) return null;
     busy.current = true;
     const ep = identityEpochNow();
     const { p: x } = live.current;
+    const ac = limit ? new AbortController() : null;
+    let timer: ReturnType<typeof setTimeout> | undefined;
     try {
-      const r = await reflectPhys(x.api, x.areaId, x.ver, expect, undoTo).catch(() => ({ ok: false as const, text: null }));
-      if (identityEpochNow() !== ep || x.closed()) return null;
+      const call = reflectPhys(x.api, x.areaId, x.ver, expect, undoTo, ac?.signal).catch(() => ({ ok: false as const, text: null }));
+      const late = ac && new Promise<null>((done) => (timer = setTimeout(() => (ac.abort(), done(null)), limit)));
+      const r = late ? await Promise.race([call, late]) : await call;
+      if (!r || identityEpochNow() !== ep || x.closed()) return null;
       const mine = adoptSeq(r, known());
       if (mine !== null) setSeq((seqNow.current = mine));
       return r;
     } finally {
+      clearTimeout(timer);
       busy.current = false;
     }
   };
@@ -119,7 +129,8 @@ export function usePhysSync(p: PhysSyncInput): PhysSync {
     const { p: x, hash: h } = live.current;
     if (!canStartBasis({ editable: x.editable, work: x.work, hash: h, ents: x.items.entities.filter((e) => !e.ref).length, online: true, waiting: false })) return;
     starting.current = true;
-    void run(null).finally(() => (starting.current = false));
+    // 응답 · 오류 없이 멈춘 요청도 기한에 끝낸다 — 보류가 영영 남지 않게(TP6R06-RR1-03)
+    void run(null, undefined, physStart.ms).finally(() => (starting.current = false));
   }, [opened]);
 
   // 물리 · 통합에서 한 내 편집 — 기준도 함께(목업 686)

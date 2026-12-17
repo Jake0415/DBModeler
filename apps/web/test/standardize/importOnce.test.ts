@@ -26,43 +26,32 @@ describe('importOnce', () => {
     localStorage.setItem(KEY, '{"x":1}');
     expect(importUsed('x')).toBe(false);
   });
-  it('[BH-standardize-006] 표시 권한 — 잠금(navigator.locks) 안에서 한 번만 얻는다 · 두 탭이 동시에 물어도 하나만(TP6R06-02)', async () => {
-    let tail = Promise.resolve();
-    const request = vi.fn((_n: string, fn: () => Promise<boolean>) => {
-      const r = tail.then(() => new Promise<void>((ok) => setTimeout(ok, 5))).then(fn);
-      tail = r.then(() => undefined);
-      return r;
-    });
-    vi.stubGlobal('navigator', { ...navigator, locks: { request } });
-    const got = await Promise.all([claimImport('L1'), claimImport('L1')]);
-    expect(got.filter(Boolean)).toHaveLength(1);
-    expect(request).toHaveBeenCalledTimes(2);
-    expect(request.mock.calls[0]![0]).toBe('neodb-std-imp-used:L1');
-    expect(importUsed('L1')).toBe(true);
-    expect(await claimImport('L1')).toBe(false);
-    vi.unstubAllGlobals();
-  });
-  it('[BH-standardize-006] 표시 권한 — 잠금이 없으면 저장소 표지로 한 곳만 · 오래된 표지는 무시 · 이미 소비면 거절(TP6R06-02)', async () => {
-    expect('locks' in navigator).toBe(false);
-    const got = await Promise.all([claimImport('T1'), claimImport('T1')]);
-    expect(got).toEqual([true, false]);
+  it('[BH-standardize-006] 표시 권한 — 그 자리에서(기다림 없이) 확인 · 소비 · 두 번째부터 거절 · 표지를 남기지 않음(TP6R06-RR1-01)', () => {
+    const r = claimImport('T1');
+    // 기다리는 틈이 없다 — 얻는 도중 화면을 떠나 소비만 되고 아무 탭도 못 보이는 경로가 없다
+    expect(r).toBe(true);
     expect(importUsed('T1')).toBe(true);
-    expect(localStorage.getItem('neodb-std-imp-used-own:T1')).toBeNull();
-    expect(await claimImport('T1')).toBe(false);
-    // 다른 탭이 표지를 남긴 채 사라졌다(5초 넘음) — 무시하고 얻는다
-    localStorage.setItem('neodb-std-imp-used-own:T2', `x|${Date.now() - 6000}`);
-    expect(await claimImport('T2')).toBe(true);
-    // 다른 탭이 지금 얻는 중 — 거절
-    localStorage.setItem('neodb-std-imp-used-own:T3', `x|${Date.now()}`);
-    expect(await claimImport('T3')).toBe(false);
-    localStorage.removeItem('neodb-std-imp-used-own:T3');
+    expect(claimImport('T1')).toBe(false);
+    expect(Object.keys(localStorage).filter((k) => k !== KEY)).toEqual([]);
   });
-  it('[BH-standardize-006] 표시 권한 — 기다리는 사이 다른 탭이 표지를 덮으면 진다(TP6R06-02)', async () => {
-    const p = claimImport('T4');
-    localStorage.setItem('neodb-std-imp-used-own:T4', `other|${Date.now()}`);
-    expect(await p).toBe(false);
-    expect(importUsed('T4')).toBe(false);
-    localStorage.removeItem('neodb-std-imp-used-own:T4');
+  it('[BH-standardize-006] 표시 권한 — 공유 저장소에 소비를 남기지 못하면 얻지 못한다(저장소 없음 · 기록 실패 — TP6R06-RR1-02)', () => {
+    vi.spyOn(Storage.prototype, 'setItem').mockImplementation(() => { throw new Error('full'); });
+    expect(claimImport('S1')).toBe(false);
+    expect(claimImport('S1')).toBe(false);
+    vi.restoreAllMocks();
+    vi.spyOn(Storage.prototype, 'getItem').mockImplementation(() => { throw new Error('denied'); });
+    expect(claimImport('S2')).toBe(false);
+    vi.restoreAllMocks();
+    const ls = Object.getOwnPropertyDescriptor(window, 'localStorage')!;
+    Object.defineProperty(window, 'localStorage', { configurable: true, get: () => { throw new Error('SecurityError'); } });
+    try {
+      expect(claimImport('S3')).toBe(false);
+      expect(claimImport('S3')).toBe(false);
+    } finally {
+      Object.defineProperty(window, 'localStorage', ls);
+    }
+    // 쓰기 실패 · 저장소 없음은 아무것도 남기지 않는다(S2는 읽기만 실패 — 쓴 기록이 있어도 확인하지 못해 얻지 않음)
+    expect(importUsed('S1') || importUsed('S3')).toBe(false);
   });
   it('[BH-standardize-006] 저장 실패는 넘어간다', () => {
     vi.spyOn(Storage.prototype, 'setItem').mockImplementation(() => { throw new Error('full'); });

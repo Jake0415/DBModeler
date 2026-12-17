@@ -123,8 +123,8 @@ export const adoptSeq = (r: ReflectResult, known: number): number | null => (r.o
 export const BASIS_CHANGED = '그사이 다른 사람이 물리에 반영했습니다 — 최신 상태를 확인한 뒤 다시 하세요';
 
 /** [물리에 반영] · 실행 취소(undoTo — null = 반영 전) */
-export async function reflectPhys(api: ApiClient, areaId: string, ver: number, expectHash: string | null, undoTo?: string | null): Promise<ReflectResult> {
-  const r = await api.call('modelVersionsReflectPhys', { path: { areaId, ver }, body: { expectHash, ...(undoTo !== undefined ? { undoTo } : {}) } });
+export async function reflectPhys(api: ApiClient, areaId: string, ver: number, expectHash: string | null, undoTo?: string | null, signal?: AbortSignal): Promise<ReflectResult> {
+  const r = await api.call('modelVersionsReflectPhys', { path: { areaId, ver }, body: { expectHash, ...(undoTo !== undefined ? { undoTo } : {}) }, ...(signal ? { signal } : {}) });
   if (r.ok) return { ok: true, hash: r.data.basis?.hash ?? null, seq: r.data.seq, same: r.data.same };
   if (actorRefused(r)) return { ok: false, text: null };
   if (r.error.code === 'CONFLICT_STALE_REVISION') return { ok: false, text: BASIS_CHANGED };

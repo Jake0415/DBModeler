@@ -9,6 +9,7 @@ import { area, fakeCatalog, sys } from './catalogServer';
 import { meOf } from './fixtures';
 import { installFlowFakes, resetFlowSize, sampleSnapshot, useMemoryPort } from './modelFixtures';
 import { LOCAL, type MemoryPortOptions } from '../src/pages/model/collabPort';
+import { physStart } from '../src/pages/model/phys/usePhysSync';
 import { createRecoverStore, installRecoverStore, memoryKv } from '../src/pages/model/recover/store';
 
 beforeAll(() => installFlowFakes());
@@ -33,6 +34,7 @@ interface Sent {
   path: string;
   body: unknown;
   headers: Headers;
+  signal?: AbortSignal | null;
 }
 type Answer = { status: number; body: unknown } | undefined;
 async function open(o: { who?: string; port?: MemoryPortOptions; state?: 'edit' | 'review'; work?: 'doing' | 'done' | null; path?: string; answer?: (s: Sent, doc: () => Y.Doc) => Answer } = {}) {
@@ -45,7 +47,7 @@ async function open(o: { who?: string; port?: MemoryPortOptions; state?: 'edit' 
   const sent: Sent[] = [];
   const doc = () => mp.control.session!.doc;
   renderApp(o.path ?? '/model?area=a1&mode=P', (url, init) => {
-    const s: Sent = { method: init.method ?? 'GET', path: new URL(url, 'http://x').pathname.replace('/api/v1/areas/a1/versions/3/', ''), body: typeof init.body === 'string' ? JSON.parse(init.body) : undefined, headers: new Headers(init.headers) };
+    const s: Sent = { method: init.method ?? 'GET', path: new URL(url, 'http://x').pathname.replace('/api/v1/areas/a1/versions/3/', ''), body: typeof init.body === 'string' ? JSON.parse(init.body) : undefined, headers: new Headers(init.headers), signal: init.signal };
     sent.push(s);
     return (o.answer?.(s, doc) as never) ?? cat.responder(url, init);
   });
@@ -237,6 +239,34 @@ describe('처음 기준 — 기준을 잡는 동안 편집 보류(TP6R06-03 · �
     fireEvent.click($('#n-e-cust')!);
     fireEvent.keyDown($('#cv')!, { key: 'Delete' });
     await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeNull());
+  });
+  it('기준 요청이 응답 · 오류 없이 멈추면 기한에 취소하고 보류를 푼다 — 늦게 온 응답은 쓰지 않는다(TP6R06-RR1-03)', async () => {
+    const was = physStart.ms;
+    physStart.ms = 2000;
+    restores.push(() => void (physStart.ms = was));
+    let release!: () => void;
+    const gate = new Promise<void>((f) => (release = f));
+    const r = await open({
+      work: 'doing',
+      path: '/model?area=a1',
+      answer: (s) => (s.path === 'phys-basis' ? (gate.then(() => ({ status: 200, body: { seq: 99, basis: { n: 1, hash: H1, at: '', by: 'tmod' }, same: false } })) as never) : undefined),
+    });
+    await waitFor(() => expect(r.of('POST', 'phys-basis')).toHaveLength(1));
+    const start = r.of('POST', 'phys-basis')[0]!;
+    // 기한 전 — 보류
+    fireEvent.click($('#n-e-cust')!);
+    fireEvent.keyDown($('#cv')!, { key: 'Delete' });
+    await waitFor(() => expect(toasts()).toContain('물리 기준을 잡는 중입니다 — 잠시 뒤 다시 하세요'));
+    // 기한이 지나면 요청을 취소하고 보류를 푼다
+    await waitFor(() => expect(start.signal?.aborted).toBe(true), { timeout: 6000 });
+    fireEvent.click($('#n-e-cust')!);
+    fireEvent.keyDown($('#cv')!, { key: 'Delete' });
+    await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeNull());
+    // 늦은 응답이 와도 보류 · 요청이 되살아나지 않는다
+    await act(async () => release());
+    await new Promise((f) => setTimeout(f, 50));
+    expect(r.of('POST', 'phys-basis')).toHaveLength(1);
+    expect(toasts().filter((t) => t === '물리 기준을 잡는 중입니다 — 잠시 뒤 다시 하세요')).toHaveLength(1);
   });
   it('기준 요청이 실패해도 보류는 풀린다', async () => {
     const r = await open({ work: 'doing', path: '/model?area=a1', answer: (s) => (s.path === 'phys-basis' ? { status: 500, body: { code: 'X', message: 'x' } } : undefined) });

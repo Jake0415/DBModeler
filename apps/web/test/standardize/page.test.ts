@@ -634,10 +634,23 @@ describe('띠', () => {
     });
     await waitFor(() => expect(asked).toBeGreaterThan(0));
     // 이 탭의 응답이 오기 전에 다른 탭이 같은 요약의 표시 권한을 얻었다
-    expect(await claimImport(id)).toBe(true);
+    expect(claimImport(id)).toBe(true);
     release();
     await waitFor(() => expect(document.querySelectorAll('#rows tr').length).toBeGreaterThan(0));
     await waitFor(() => expect($('#from-import-t').textContent).toBe('가져오기가 끝나 열었습니다. 가져온 구조를 ‘인사관리’ 영역 v4 기준으로 분석했습니다.'));
+  });
+  it('[BH-standardize-006] 소비를 공유 저장소에 남기지 못하는 탭은 요약을 그리지 않는다 — 중립 문구(두 탭이 모두 보이지 않게 · TP6R06-RR1-02)', async () => {
+    const id = 'nostore-5a1f';
+    const seed = (x: FakeStd) => { x.imports[id] = { id, src: 'excel', tables: 5, cols: 11, warnings: 0, at: '2026-12-08T09:10:02Z' }; };
+    const set = Storage.prototype.setItem;
+    vi.spyOn(Storage.prototype, 'setItem').mockImplementation(function (this: Storage, k: string, v: string) {
+      if (k === 'neodb-std-imp-used') throw new Error('full');
+      set.call(this, k, v);
+    });
+    await open(`/standardize?area=a1&from=import&imp=${id}`, 'tmodin', seed);
+    await waitFor(() => expect(document.querySelectorAll('#rows tr').length).toBeGreaterThan(0));
+    await waitFor(() => expect($('#from-import-t').textContent).toBe('가져오기가 끝나 열었습니다. 가져온 구조를 ‘인사관리’ 영역 v4 기준으로 분석했습니다.'));
+    vi.restoreAllMocks();
   });
   it('[BH-standardize-057] 승인된 용어(T-DONE) 띠 — [반영]은 그 행만 보내고, 바뀐 대상이 없으면 창 없이 바로 모델로(목업 standardize.html 471 ~ 490 · F-860)', async () => {
     const { f } = await open('/standardize?area=a1', 'tmodin', (f) => f.rows.push(row({ itemId: 'd1', st: 'okapply', code: 'T-DONE', actions: ['apply_term'], proposal: { termId: 'T-9', name: 'd1', phys: 'D1', domainId: null } })));
