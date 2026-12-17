@@ -1,6 +1,7 @@
 // pg-boss 12 연결 설정 — 설치(소유 계정)와 런타임(앱 계정)을 한 곳에서 정한다.
 // pg-boss는 자체 스키마(pgboss)에 표 · 함수를 만든다(설계 §4.2 `jobs`). 마이그레이션(packages/db)은 만들지 않는다.
 import type { ConstructorOptions } from 'pg-boss';
+import { WORKER_POOLS } from './config.js';
 
 export const PGBOSS_SCHEMA = 'pgboss';
 
@@ -11,6 +12,8 @@ export function runtimeBossOptions(databaseUrl: string): ConstructorOptions {
     schema: PGBOSS_SCHEMA,
     application_name: 'neodb-worker',
     instanceName: 'neodb-worker',
+    // F-1019 — 연결 예산(config.ts workerDbConnections)에 든 pg-boss 풀 크기를 명시(기본값 10이 바뀌어도 예산과 어긋나지 않게)
+    max: WORKER_POOLS.boss,
     migrate: false,
     createSchema: false,
     // REINDEX INDEX CONCURRENTLY는 표 소유 계정만 할 수 있다 — 앱 계정에서는 끈다(색인 정리는 P6 운영 작업)

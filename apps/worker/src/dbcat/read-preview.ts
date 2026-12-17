@@ -36,7 +36,7 @@ export async function readXlsxRows(file: string, o: { limits: ReadLimits; rowsMa
   try {
     await streamXlsxRows(file, { limits: o.limits, signal: o.signal, sheet: () => 0 }, (r) => {
       seen++;
-      if (rows.length <= o.rowsMax) rows.push({ n: r.n, v: r.cells.map((c) => c ?? ''), q: false });
+      if (rows.length <= o.rowsMax) rows.push({ n: r.n, v: Array.from(r.cells, (c) => c ?? ''), q: false });
     });
   } catch (e) {
     if (e instanceof XlsxReadError) return { err: e.message };

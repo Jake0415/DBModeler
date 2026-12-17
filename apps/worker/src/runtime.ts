@@ -47,6 +47,14 @@ export function createWorker(opts: WorkerOptions): Worker {
   let stopping: Promise<StopResult> | undefined;
   const inflight = new Set<string>();
   /**
+   * F-369: 실행 제한(timeoutSec)에 걸려 중단된 작업 — pg-boss는 실행 제한 만료에도 종료 유예 만료(failWip)와 같은 중단 신호를 보낸다.
+   * 신호가 온 시각이 작업 시작부터 실행 제한 이상이면 실행 제한 만료다(pg-boss가 이미 실패 처리 — 종료 때문에 남긴 작업이 아니다).
+   * 실행 제한 전 신호는 종료 유예 만료뿐이다 — 실행 제한은 신호보다 먼저 올 수 없다.
+   */
+  const timedOut = new Set<string>();
+  /** 타이머가 1ms 정도 일찍 울릴 수 있어 둔 여유 */
+  const TIMEOUT_SLACK_MS = 20;
+  /**
    * F-300: 종료 대기를 넘긴 작업 — 중단 신호에 바로 반응해 inflight에서 먼저 빠져도 남긴 작업으로 센다.
    * F-339: 기준은 pg-boss의 유예 판정 하나 — 유예를 넘기면 pg-boss가 실패 처리 뒤 중단 신호(failWip)를 보내므로 ‘종료 중 · 중단 신호로 끝남’과 stop() 뒤에도 남은 작업만 센다.
    *   따로 타이머를 두지 않는다 — pg-boss는 내부 정지를 마친 뒤부터 유예를 세서, stop() 호출 시점부터 센 타이머는 유예 안에 끝난 작업까지 셌다.
@@ -85,15 +93,21 @@ export function createWorker(opts: WorkerOptions): Worker {
     await b.work<object>(d.name, { localConcurrency: config.concurrency, pollingIntervalSeconds: opts.pollingIntervalSec ?? 2 }, async (jobs) => {
       for (const job of jobs) {
         inflight.add(job.id);
+        const startedAt = Date.now();
+        const onAbort = () => { if (Date.now() - startedAt >= d.timeoutSec * 1000 - TIMEOUT_SLACK_MS) timedOut.add(job.id); };
+        if (job.signal.aborted) onAbort();
+        else job.signal.addEventListener('abort', onAbort, { once: true });
         try {
           await d.handler(job.data, { id: job.id, name: job.name, retryCount: job.retryCount, signal: job.signal });
         } catch (e) {
           log.warn('작업 실패', { job: d.name, id: job.id, retryCount: job.retryCount, err: errText(e) });
           throw e;
         } finally {
+          job.signal.removeEventListener('abort', onAbort);
           inflight.delete(job.id);
-          // 종료 중에 중단 신호로 끝났다 = pg-boss가 종료 대기 초과로 실패 처리(failWip)한 작업(F-300)
-          if (state === 'stopping' && job.signal.aborted) overdue.add(job.id);
+          // 종료 중에 중단 신호로 끝났다 = pg-boss가 종료 대기 초과로 실패 처리(failWip)한 작업(F-300) — 실행 제한 만료는 빼고(F-369)
+          if (state === 'stopping' && job.signal.aborted && !timedOut.has(job.id)) overdue.add(job.id);
+          timedOut.delete(job.id);
         }
       }
     });
@@ -134,9 +148,12 @@ export function createWorker(opts: WorkerOptions): Worker {
     log.info('정상 종료 시작 — 새 작업 받기를 멈추고 실행 중 작업을 기다립니다', { reason, inflight: inflight.size, timeoutSec });
     // graceful: 새 작업 받기 중지 → 실행 중 handler를 timeout까지 기다림 → 남은 작업은 실패 처리(재시도 규칙대로 retry · failed) → 연결 닫기
     // 유예를 넘긴 작업은 pg-boss 중단 신호로 끝나며 attach의 finally가 센다(F-300) — 유예 안에 끝난 작업은 세지 않는다(F-339)
-    await Promise.resolve(registry.unbind?.()).catch((e) => log.warn('등록표 정리 실패', { err: errText(e) }));
+    // F-423: 깨우기(LISTEN)를 먼저 닫고, 보내기(sender)는 실행 중 작업이 끝난 뒤(graceful stop 뒤) 해제 — 처리 중 outbox 행이 보내기 없음으로 실패해 재시도를 쓰지 않게
+    await Promise.resolve(registry.quiesce?.()).catch((e) => log.warn('깨우기 닫기 실패', { err: errText(e) }));
     await boss?.stop({ graceful: true, timeout: timeoutSec * 1000, close: true });
-    for (const id of inflight) overdue.add(id);
+    await Promise.resolve(registry.unbind?.()).catch((e) => log.warn('등록표 정리 실패', { err: errText(e) }));
+    // 아직 끝나지 않은 작업 — 실행 제한으로 이미 실패 처리된 작업은 빼고 센다(F-369)
+    for (const id of inflight) if (!timedOut.has(id)) overdue.add(id);
     const abandoned = overdue.size;
     if (abandoned > 0) {
       log.warn(`종료 대기 시간(${timeoutSec}초)을 넘겨 실행 중 작업 ${abandoned}건을 남기고 종료합니다 — pg-boss가 재시도 규칙대로 돌려놓았습니다`, { reason });
