@@ -925,9 +925,21 @@ export function BulkDialog({ system, firstAreaId, onClose }: { system: System; f
   const { api, toast, guard, fail } = useLifeRun();
   const idem = useIdempotency();
   const alive = useAlive();
+  // 제출 뒤 첫 영역의 소속이 바뀌면 새 목록에서 대상이 빠질 수 있다. 닫을 때까지 제출 당시 표시를 유지한다.
+  const [sent, setSent] = useState<{
+    target: AreaMovePreview['targets'][number];
+    plan: AreaBulkPlan;
+    offOrig: boolean;
+    owners: boolean;
+    unsettled: string;
+  } | null>(null);
+  const [busy, setBusy] = useState(false);
+  const unsettled = sent?.unsettled;
+  const locked = busy || !!sent;
   // 대상 후보는 옮기기 미리보기의 targets(가장 최근 등록 먼저 — 시스템 목록 계약에는 등록 순이 없다)
   const tq = useQuery({
     queryKey: [...areasKey(system.code), 'bulk-targets', firstAreaId],
+    enabled: !sent,
     retry: false,
     queryFn: async ({ signal }) => {
       const r = await api.call('areasMovePreview', { path: { areaId: firstAreaId }, query: {}, signal });
@@ -936,14 +948,8 @@ export function BulkDialog({ system, firstAreaId, onClose }: { system: System; f
     },
   });
   const [target, setTarget] = useState<string | null>(null);
-  const list = tq.data ? targetsInOrder(tq.data) : [];
-  const t = target ?? tq.data?.[0]?.code ?? null;
-  const [busy, setBusy] = useState(false);
-  /** 결과 불명 안내(TP6402-04) — 있으면 실행 잠금 · 닫을 때 목록을 다시 읽는다 */
-  const [unsettled, setUnsettled] = useState('');
-  /** 제출한 계획(TP6402-RR1-02) — 요청 중 · 결과 불명이면 대상 · 옵션을 잠그고 이 계획 · 확인 단계를 창을 닫을 때까지 보인다 */
-  const [sent, setSent] = useState<AreaBulkPlan | null>(null);
-  const locked = busy || !!unsettled;
+  const list = sent ? [sent.target] : targetsInOrder(tq.data ?? []);
+  const t = sent?.target.code ?? target ?? tq.data?.[0]?.code ?? null;
   const pq = useQuery({
     queryKey: [...areasKey(system.code), 'bulk-plan', t ?? ''],
     enabled: !!t && !locked,
@@ -959,45 +965,49 @@ export function BulkDialog({ system, firstAreaId, onClose }: { system: System; f
   const [offOrig, setOffOrig] = useState(true);
   const [owners, setOwners] = useState(true);
   const [res, setRes] = useState<AreaBulkResult | null>(null);
-  const [resTo, setResTo] = useState<{ code: string; name: string } | null>(null);
+  const resTo = sent?.target;
   const headRef = useRef<HTMLHeadingElement>(null);
   useEffect(() => {
     if (res) headRef.current?.focus();
   }, [res]);
   useEffect(() => {
-    if (tq.isError) {
+    if (!sent && tq.isError) {
       toast(LIFE_FAIL.bulk, 'danger');
       onClose(false);
     }
-  }, [tq.isError, toast, onClose]);
-  if (!tq.data) return null;
-  const plan = sent ?? (pq.data && pq.data.target === t ? pq.data : null);
-  const tName = list.find((x) => x.code === t)?.name ?? '';
-  const runnable = !!plan && plan.rows.some((r) => r.action !== 'skip');
-  const warn = plan ? bulkWarn(plan.rows, tName) : null;
+  }, [sent, tq.isError, toast, onClose]);
+  if (!sent && !tq.data) return null;
+  const plan = sent?.plan ?? (pq.data && pq.data.target === t ? pq.data : null);
+  const selected = sent?.target ?? list.find((x) => x.code === t);
+  const runnable = !!selected && !!plan && plan.rows.some((r) => r.action !== 'skip');
+  const warn = plan && selected ? bulkWarn(plan.rows, selected.name) : null;
   const go = async () => {
-    if (busy || unsettled || !plan || !runnable || !t) return;
+    if (locked || !plan || !runnable || !selected) return;
+    const submission = { target: selected, plan, owners, offOrig, unsettled: '' };
+    if (armed) setSent(submission);
     setBusy(true);
     const ok = await guard(true);
     if (!alive.current) return;
-    if (!ok) return void setBusy(false);
+    if (!ok) {
+      setSent(null);
+      setBusy(false);
+      return;
+    }
     if (!armed) {
       setBusy(false);
       setArmed(true);
       return;
     }
-    setSent(plan);
     const r = await api.call('areasBulkRun', {
       path: { code: system.code },
-      body: { target: t, planHash: plan.planHash, owners: owners && plan.owners.length > 0, offOriginals: offOrig },
-      headers: { 'Idempotency-Key': idem.key(JSON.stringify([system.code, t, plan.planHash, owners, offOrig])) },
+      body: { target: selected.code, planHash: plan.planHash, owners: owners && plan.owners.length > 0, offOriginals: offOrig },
+      headers: { 'Idempotency-Key': idem.key(JSON.stringify([system.code, selected.code, plan.planHash, owners, offOrig])) },
     });
     if (!r.ok) idem.settle(r);
     if (!alive.current) return;
     setBusy(false);
     if (r.ok) {
       setRes(r.data);
-      setResTo({ code: t, name: tName });
       return;
     }
     const f = fail(r, 'bulk');
@@ -1006,7 +1016,7 @@ export function BulkDialog({ system, firstAreaId, onClose }: { system: System; f
     if (f.kind === 'unsettled') {
       // (TP6402-04) 결과 불명 — 일부가 처리됐을 수 있다: 확인 단계를 풀지 않고 계획도 다시 읽지 않으며 실행을 잠근다(닫으면 목록을 다시 읽음)
       toast(f.text, 'info');
-      setUnsettled(f.text);
+      setSent({ ...submission, unsettled: f.text });
       return;
     }
     if (f.kind !== 'session' && f.kind !== 'actor') toast(f.text, 'danger');
@@ -1028,7 +1038,7 @@ export function BulkDialog({ system, firstAreaId, onClose }: { system: System; f
             {res || unsettled ? '닫기' : '취소'}
           </button>
           {!res && (
-            <button type="button" className="btn primary" id="bk-go" disabled={busy || !!unsettled || !runnable} onClick={() => void go()}>
+            <button type="button" className="btn primary" id="bk-go" disabled={locked || !runnable} onClick={() => void go()}>
               {armed && warn ? `${warn.n}개 처리 확인` : '모두 처리'}
             </button>
           )}
@@ -1064,7 +1074,7 @@ export function BulkDialog({ system, firstAreaId, onClose }: { system: System; f
               ))}
             </select>
           </div>
-          <table className="tbl u-mt-8" aria-busy={pq.isFetching || undefined}>
+          <table className="tbl u-mt-8" aria-busy={(!sent && pq.isFetching) || undefined}>
             <thead>
               <tr>
                 <th>순서</th>
@@ -1101,12 +1111,12 @@ export function BulkDialog({ system, firstAreaId, onClose }: { system: System; f
             </tbody>
           </table>
           <label className="flex u-mt-8">
-            <input type="checkbox" id="bk-off" checked={offOrig} disabled={locked} onChange={(e) => !locked && setOffOrig(e.target.checked)} /> 복제한 원본 영역은 사용 중지합니다(사유: 대상 시스템으로 복제함)
+            <input type="checkbox" id="bk-off" checked={sent?.offOrig ?? offOrig} disabled={locked} onChange={(e) => !locked && setOffOrig(e.target.checked)} /> 복제한 원본 영역은 사용 중지합니다(사유: 대상 시스템으로 복제함)
           </label>
           {plan && plan.owners.length > 0 && (
             <div id="bk-own" className="u-mt-8">
               <label className="flex">
-                <input type="checkbox" id="bk-own-on" checked={owners} disabled={locked} onChange={(e) => !locked && setOwners(e.target.checked)} /> {bulkOwnersText(plan.owners.map((o) => o.name))}
+                <input type="checkbox" id="bk-own-on" checked={sent?.owners ?? owners} disabled={locked} onChange={(e) => !locked && setOwners(e.target.checked)} /> {bulkOwnersText(plan.owners.map((o) => o.name))}
               </label>
               <div className="caption muted">끄면 이분들은 새 시스템의 모델을 편집 · 결재할 수 없습니다. 나중에 설정 › 사용자 · 역할에서 바꿀 수 있습니다.</div>
             </div>
