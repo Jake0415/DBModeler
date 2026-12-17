@@ -59,3 +59,16 @@ T-P6-401 1차 리뷰는 수정이 필요합니다. `8b3c843c`에서 `f75229ef`�
 
 ### 조정자 판정(2026-12-18)
 - TP6401-01 · 02 해결. TP6401-03 미해결(RR1-01 높음 — 비교와 캐시 저장 사이 POST 완료) → 수정 2(T-P6-401-fix2.md, opus-5-5 medium). 목업에 없는 정기 작업 줄 1개 → F-1835(UX 확인).
+
+## 재리뷰 2 (gpt-6.2-sol · medium, 89b7d784..b80bdb43)
+
+치명 0 · 높음 0 · 중간 0 · 낮음 0 — 통과
+
+**TP6401-RR1-01 해결.** `89b7d784` → `b80bdb43` 변경분을 검토했습니다. `structuralSharing`이 GET 결과를 저장하는 순간의 캐시와 rev를 비교하므로, 먼저 저장된 POST의 rev 4와 ‘확인함’ 표시가 유지됩니다. 첫 로드에서는 응답을 그대로 사용하고, 조회 오류는 기존 오류 경로로 처리합니다. 새 알림은 추가되고 응답에서 사라진 알림은 제거됩니다. [OpsStatusPage.tsx](C:/Users/ysh/orca/workspaces/DBModeler/t-p3-105/apps/web/src/pages/ops-status/OpsStatusPage.tsx:449)
+
+추가된 회귀 테스트와 같은 순서로 GET과 POST 응답을 풀어 실제 API 클라이언트와 TanStack Query에서 확인했습니다. 수정 전에는 GET이 rev 3을 읽은 뒤 POST가 rev 4를 저장하고, 이어 GET이 rev 3으로 덮었습니다. 수정 후에는 마지막 GET 저장에서도 rev 4가 유지됐습니다. [회귀 테스트](C:/Users/ysh/orca/workspaces/DBModeler/t-p3-105/apps/web/test/ops-status-page.test.ts:351)
+
+`git diff --check`를 통과했습니다. Vitest와 Playwright는 이번 리뷰에서 재실행하지 않았습니다. 작업자 보고는 Vitest 31건 통과, Playwright 7건 통과·1건 건너뜀입니다.
+
+### 조정자 판정(2026-12-18)
+- 통과 → 병합 · G4. 201 대기 fixme 1건은 201 병합 뒤 해제 작업(실제 알림 확인 · 감사 단언 추가).
