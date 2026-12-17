@@ -75,7 +75,7 @@ const alert = (o: Partial<OpsAlert> = {}): OpsAlert => ({
   ...o,
 });
 
-type Reply = { status: number; body?: unknown };
+type Reply = { status: number; body?: unknown } | Response;
 function server(me: Me, o: { status?: () => Reply | Promise<Reply>; ack?: (id: string) => Reply | Promise<Reply> } = {}) {
   const auth = fakeAuth(me);
   const gets: string[] = [];
@@ -171,10 +171,28 @@ describe('권한 · 머리', () => {
     expect(n).toBe(2);
   });
 
-  it('상태 요청이 403이면 403 화면으로(서버 판정 — 권한이 그 사이 바뀜)', async () => {
+  it('[F-1820][BH-ops-status-001] 상태 요청이 403이면 403 화면으로(서버 판정 — 권한이 그 사이 바뀜) — need=Admin · what=시스템 상태를 넘긴다', async () => {
     const s = server(meOf('tadm'), { status: () => ({ status: 403, body: { code: 'FORBIDDEN', message: '권한이 없습니다' } }) });
     renderApp('/ops-status', s.responder);
-    await waitFor(() => expect(location()).toMatch(/^\/error\?code=403/));
+    await waitFor(() => expect(location()).toBe(forbiddenPath('Admin', '시스템 상태')));
+  });
+
+  it('[T-P6-201 503] 상태 API 503 SERVER_UNAVAILABLE(retryAfter 30 · Retry-After) — 읽기 실패 배너, 요약 · 카드 없음, [새로 고침] 토스트 없음', async () => {
+    let n = 0;
+    const s = server(meOf('tadm'), {
+      status: () =>
+        n++ === 0
+          ? { status: 200, body: status() }
+          : new Response(JSON.stringify({ code: 'SERVER_UNAVAILABLE', message: '요청을 처리하지 못했습니다. DB에 연결하지 못했습니다. 잠시 후 다시 시도하세요', detail: { retryAfter: 30 } }), { status: 503, headers: { 'content-type': 'application/json', 'retry-after': '30' } }),
+    });
+    renderApp('/ops-status', s.responder);
+    await ready();
+    fireEvent.click(screen.getByRole('button', { name: '새로 고침' }));
+    await waitFor(() => expect(txt('#os-banner')).toBe(`${OPS_TEXT.banner.error.title} ${OPS_TEXT.banner.error.sub}`));
+    expect($('#os-sum .card')).toBeNull();
+    expect(screen.queryByText(OPS_TEXT.refreshed)).toBeNull();
+    expect(location()).toBe('/ops-status');
+    expect(n).toBe(2);
   });
 });
 
@@ -325,6 +343,49 @@ describe('열린 알림 · [확인]', () => {
     await waitFor(() => expect(cellRows('#os-alerts')[0]![6]).toBe('다른 Admin · 15:00 확인함'));
     expect(s.gets.length).toBeGreaterThanOrEqual(2);
     expect(screen.queryByText(OPS_TEXT.ackDone)).toBeNull();
+  });
+
+  // F-1823 — 계약 opsAckAlert 409 CONFLICT_STATE detail.reason acked · resolved(rules opsAckGate): 서버 문구 그대로 알리고 다시 받은 상태로 표가 바뀐다
+  const STATE_MSG = '알림 확인하지 않았습니다. 그사이 상태가 바뀌었습니다. 최신 상태로 다시 불러온 뒤 다시 하세요';
+  it('[F-1823][BH-ops-status-019] 409 CONFLICT_STATE(acked — 이미 확인됨) — 서버 문구 알림 · 재조회로 ‘{이름} · HH:MM 확인함’', async () => {
+    let n = 0;
+    const s = await open(meOf('tadm'), {
+      status: () => ({ status: 200, body: status({ alerts: n++ ? [alert({ ack: { byId: 'x', byName: '다른 Admin', at: '2026-11-25T06:00:00Z' }, rev: 4 })] : [alert()] }) }),
+      ack: () => ({ status: 409, body: { code: 'CONFLICT_STATE', message: STATE_MSG, detail: { reason: 'acked' } } }),
+    });
+    fireEvent.click(within($('#os-alerts')!).getByRole('button', { name: '확인' }));
+    fireEvent.click(within(await screen.findByRole('dialog')).getByRole('button', { name: '확인' }));
+    expect(await screen.findByText(STATE_MSG)).toBeTruthy();
+    await waitFor(() => expect(cellRows('#os-alerts')[0]![6]).toBe('다른 Admin · 15:00 확인함'));
+    expect(within($('#os-alerts')!).queryByRole('button', { name: '확인' })).toBeNull();
+    expect(s.gets).toHaveLength(2);
+    expect(screen.queryByText(OPS_TEXT.ackDone)).toBeNull();
+  });
+
+  it('[F-1823][BH-ops-status-019] 409 CONFLICT_STATE(resolved — 이미 해결됨) — 서버 문구 알림 · 재조회로 열린 알림에서 빠지고 ‘없음’', async () => {
+    let n = 0;
+    const s = await open(meOf('tadm'), {
+      status: () => ({ status: 200, body: status({ alerts: n++ ? [] : [alert()] }) }),
+      ack: () => ({ status: 409, body: { code: 'CONFLICT_STATE', message: STATE_MSG, detail: { reason: 'resolved' } } }),
+    });
+    fireEvent.click(within($('#os-alerts')!).getByRole('button', { name: '확인' }));
+    fireEvent.click(within(await screen.findByRole('dialog')).getByRole('button', { name: '확인' }));
+    expect(await screen.findByText(STATE_MSG)).toBeTruthy();
+    await waitFor(() => expect(txt('#os-al-n')).toBe('없음'));
+    expect(txt('#os-alerts .empty b')).toBe('열린 알림이 없습니다');
+    expect(document.querySelectorAll('#os-alerts button')).toHaveLength(0);
+    expect(s.gets).toHaveLength(2);
+  });
+
+  it('[F-1820][BH-ops-status-019] [확인]이 403(권한이 그 사이 바뀜)이면 need=Admin · what=시스템 상태의 403 화면으로', async () => {
+    const s = await open(meOf('tadm'), {
+      status: () => ({ status: 200, body: status({ alerts: [alert()] }) }),
+      ack: () => ({ status: 403, body: { code: 'FORBIDDEN', message: '권한이 없습니다', detail: { reason: 'no_perm' } } }),
+    });
+    fireEvent.click(within($('#os-alerts')!).getByRole('button', { name: '확인' }));
+    fireEvent.click(within(await screen.findByRole('dialog')).getByRole('button', { name: '확인' }));
+    await waitFor(() => expect(location()).toBe(forbiddenPath('Admin', '시스템 상태')));
+    expect(s.acks).toHaveLength(1);
   });
 
   it('[TP6401-03][BH-ops-status-019] 조회 진행 중 [확인] — 확인 성공 뒤 늦게 온 옛 rev 응답이 ‘확인함’을 [확인] 버튼으로 되돌리지 않는다', async () => {

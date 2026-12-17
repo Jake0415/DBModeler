@@ -88,3 +88,50 @@ export async function stopImportWorkerAndWait(worker: ChildProcess | null | unde
     clearTimeout(timer);
   }
 }
+
+/** 한 시험 파일이 띄운 worker 자식 추적(TP4008-R2a 방식 — T-P6-401b TP6401b-01에서 도우미로 묶음).
+ *  track: startImportWorker의 onSpawn에 넘긴다 — **만든 즉시**(준비 대기 전) 담는다. 정리가 시작된 뒤 담긴 자식은 바로 끈다.
+ *  isClosing: startImportWorker의 closing에 넘긴다 — 정리 중이면 새로 띄우지 않는다.
+ *  stopAll: resetScenarioBeforeAll({ beforeRestore })에 넘긴다 — 담긴 자식이 **모두 끝난 것**을 확인하고, 하나라도 확인하지 못하면 던진다(DB를 되돌리지 않는다).
+ *  stop: 끄고 기다리는 함수(기본 stopImportWorkerAndWait) — 단위 시험이 실패를 흉내 낼 때만 바꾼다. */
+export function workerTracker(stop: (worker: ChildProcess) => Promise<void> = (w) => stopImportWorkerAndWait(w)) {
+  const spawned = new Set<ChildProcess>();
+  let closing = false;
+  return {
+    track(worker: ChildProcess): void {
+      spawned.add(worker);
+      if (closing) stopImportWorker(worker);
+    },
+    isClosing: (): boolean => closing,
+    async stopAll(): Promise<void> {
+      closing = true;
+      while (spawned.size) {
+        const batch = [...spawned];
+        const res = await Promise.allSettled(batch.map((w) => stop(w)));
+        const failed = res.flatMap((r) => (r.status === 'rejected' ? [r.reason instanceof Error ? r.reason.message : String(r.reason)] : []));
+        if (failed.length) throw new Error(`worker ${failed.length}개가 끝난 것을 확인하지 못했습니다 — ${failed.join(' / ')}`);
+        for (const w of batch) spawned.delete(w);
+      }
+    },
+  };
+}
+
+/** worker 끄기(stop)를 해 보고, 성공 · 실패와 상관없이 정리(임시 파일 삭제 · 환경 변수 복원 등)를 **모두** 돌린다.
+ *  정리 하나가 던져도 나머지는 돈다. 그 뒤 첫 오류(끄기 오류 먼저)를 다시 던진다 — 숨기지 않는다(TP6401b-01). */
+export async function stopThenCleanup(stop: () => Promise<void>, ...cleanups: Array<() => void>): Promise<void> {
+  const errors: unknown[] = [];
+  try {
+    await stop();
+  } catch (e) {
+    errors.push(e);
+  } finally {
+    for (const c of cleanups) {
+      try {
+        c();
+      } catch (e) {
+        errors.push(e);
+      }
+    }
+  }
+  if (errors.length) throw errors[0];
+}

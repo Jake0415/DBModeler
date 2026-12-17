@@ -154,6 +154,8 @@ export function AuditPage() {
   // F-1421 — 상한을 넘은 조건의 나눠 받기 안내(그 조건의 fileKey에만 — 조건 · 계정이 바뀌면 보이지 않는다)
   const [split, setSplit] = useState<{ key: string; text: string; parts: number } | null>(null);
   const splitNow = split && split.key === fileKey ? split : null;
+  // F-1821 — 조건 · 계정이 바뀌면 안내를 버린다(원래 조건으로 돌아와도 옛 total이 다시 보이지 않게 — 다시 받아 보면 서버가 지금 건수로 알린다)
+  useEffect(() => setSplit((s) => (s && s.key !== fileKey ? null : s)), [fileKey]);
   useEffect(
     () => () => {
       const ctl = fileReq.current;
@@ -244,6 +246,8 @@ export function AuditPage() {
       const n = counts?.matched ?? 0;
       const name = r.fileName || `감사로그_${PN[filters.per].replace(/ /g, '')}_${n}건.csv`;
       saveBlob(r.data, name);
+      // F-1821 — 일반 내보내기(조각 아님)가 한 번에 받았으면 나눠 받기 안내는 더 맞지 않다
+      if (part === undefined) setSplit(null);
       const got = Number(/_(\d+)건\.csv$/.exec(name)?.[1] ?? n);
       toast(exportToast(got, exportFilterText(filters, viewScope)), 'info');
     } catch (e) {

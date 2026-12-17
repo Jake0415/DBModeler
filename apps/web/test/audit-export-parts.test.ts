@@ -78,6 +78,35 @@ describe('[F-1421] 감사 내보내기 상한 — 안내 + [n번째 받기]', ()
     await waitFor(() => expect(notice()).toBeNull());
   });
 
+  it('[F-1821] 조건을 바꿨다가 원래 조건으로 돌아와도 이전 안내(옛 total)가 다시 보이지 않는다', async () => {
+    const s = server(meOf('tda'), splitter);
+    renderApp('/audit', s.responder);
+    fireEvent.click(await screen.findByRole('button', { name: `내려받기 (${TOTAL}건)` }));
+    await waitFor(() => expect(notice()).toBeTruthy());
+    const kinds = () => within(screen.getByRole('group', { name: '종류' })).getAllByRole('button');
+    fireEvent.click(kinds()[1]!);
+    await waitFor(() => expect(notice()).toBeNull());
+    fireEvent.click(kinds()[0]!);
+    await waitFor(() => expect(kinds()[0]!.getAttribute('aria-pressed')).toBe('true'));
+    await screen.findByRole('button', { name: `내려받기 (${TOTAL}건)` });
+    expect(notice()).toBeNull();
+    expect(s.files).toHaveLength(1);
+  });
+
+  it('[F-1821] 같은 조건의 일반 내보내기가 성공하면(그 사이 건수가 줄어 한 번에 받음) 나눠 받기 안내를 지운다', async () => {
+    let whole = false;
+    const s = server(meOf('tda'), (q) => (q.get('part') ? csv('감사로그_최근30일_10000건.csv') : whole ? csv('감사로그_최근30일_9000건.csv') : tooMany));
+    renderApp('/audit', s.responder);
+    const btn = await screen.findByRole('button', { name: `내려받기 (${TOTAL}건)` });
+    fireEvent.click(btn);
+    await waitFor(() => expect(notice()).toBeTruthy());
+    whole = true;
+    fireEvent.click(btn);
+    await waitFor(() => expect(urls).toHaveBeenCalledTimes(1));
+    expect(s.files[1]).toEqual({ period: '30' });
+    await waitFor(() => expect(notice()).toBeNull());
+  });
+
   it('[F-1421] detail이 모양과 다르면 일반 실패 알림(조각 버튼 없음)', async () => {
     const s = server(meOf('tda'), () => ({ status: 422, body: { code: 'AUDIT_EXPORT_TOO_MANY', message: '내려받지 않았습니다. 너무 많습니다. 좁혀 주세요', detail: { total: 'x' } } }));
     renderApp('/audit', s.responder);
