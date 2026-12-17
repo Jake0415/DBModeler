@@ -386,6 +386,8 @@ const { Client } = createRequire('/app/packages/db/package.json')('pg');
 `;
 
 const READYZ_JS = "fetch('http://127.0.0.1:4310/readyz',{signal:AbortSignal.timeout(4000)}).then(async r=>{console.log(JSON.stringify({status:r.status,body:await r.json()}))},e=>{console.log(JSON.stringify({status:0,error:e.name}))})";
+/** 컨테이너 안 상태 확인 HTTP(T-P6-702 F-1765) — erd-collab /healthz(DB 응답 · LISTEN) · job-worker /readyz(DB 연결 + pg-boss)는 DB에 질의한다. 본문은 JSON이 아닐 수도 있어 글로 받는다 */
+const healthJs = (port, path) => `fetch('http://127.0.0.1:${port}${path}',{signal:AbortSignal.timeout(4000)}).then(async r=>{console.log(JSON.stringify({status:r.status,body:(await r.text()).slice(0,200)}))},e=>{console.log(JSON.stringify({status:0,error:e.name}))})`;
 const PROC_SH = 'echo uid=$(id -u); echo gid=$(id -g); echo pid1uid=$(stat -c %u /proc/1); echo rootfs=$(touch /t18probe 2>&1 | tr -d "\\n"); (touch /tmp/t18probe && rm /tmp/t18probe && echo tmp=ok) || echo tmp=fail; grep -E "^(CapEff|CapPrm|NoNewPrivs):" /proc/self/status | tr -d "\\t"';
 
 const kv = (text) => Object.fromEntries(String(text).split(/\r?\n/).map((l) => l.trim()).filter(Boolean).map((l) => { const i = l.search(/[=:]/); return i < 0 ? [l, ''] : [l.slice(0, i).trim(), l.slice(i + 1).trim()]; }));
@@ -628,13 +630,20 @@ export function runComposeCheck({ exec, root, tag, projectPrefix = 'neodb-t18che
     step('④', 'api의 DB 사용자 = neodb_app(슈퍼유저 아님) · audit.events 수정 거부 · 역할 비밀번호 = SCRAM 검증값', (check) => {
       // T-P6-701 — 앱 계정으로 DB에 붙는 실행 컨테이너 = api 2 · erd-collab · job-worker(일회성은 끝나 연결 없음)
       const clients = [...names.api, names.collab, names.worker];
+      // F-1765 — 연결이 실제로 있게 erd-collab · job-worker에 DB 질의를 유도한다(상태 확인 HTTP가 DB를 본다). api는 ③의 /readyz가 이미 유도했다
+      for (const [n, port, path] of [[names.collab, 4320, '/healthz'], [names.worker, 4330, '/readyz']]) {
+        const h = d(['exec', n, 'node', '-e', healthJs(port, path)]);
+        let j = {}; try { j = JSON.parse(h.stdout.trim().split(/\r?\n/).pop()); } catch { /* 아래에서 실패 */ }
+        check(`${n} ${path} 200(DB 질의 유도)`, j.status === 200, scrub(h.stdout.trim()).slice(0, 200) || tail(h.stderr, 1));
+      }
       const ips = Object.fromEntries(clients.map((n) => [inspect(n).NetworkSettings.Networks[nets.data]?.IPAddress, n]));
       const act = psql("select ip || ' ' || usename || ' ' || n from (select host(client_addr) ip, usename, count(*) n from pg_stat_activity where datname = 'neodb' and client_addr is not null and host(client_addr) <> '127.0.0.1' group by 1, 2) t order by 1");
       const rows = act.split(/\r?\n/).filter(Boolean).map((l) => l.split(' '));
       const seen = new Set(rows.map(([ip]) => ips[ip]).filter(Boolean));
-      check('pg_stat_activity: 원격 연결은 api 2 · erd-collab · job-worker 주소뿐 · 모두 neodb_app · api 두 컨테이너 연결 있음',
-        rows.length > 0 && rows.every(([ip, user]) => ips[ip] && user === 'neodb_app') && names.api.every((n) => seen.has(n)),
-        rows.map(([ip, user, n]) => `${ips[ip] ? short(ips[ip]) : `모르는 주소 ${ip}`} ${user} ×${n}`).join(' / '));
+      const missing = clients.filter((n) => !seen.has(n));
+      check('pg_stat_activity: 원격 연결은 api 2 · erd-collab · job-worker 주소뿐 · 모두 neodb_app · 넷 모두 연결 있음(F-1765)',
+        rows.length > 0 && rows.every(([ip, user]) => ips[ip] && user === 'neodb_app') && missing.length === 0,
+        [rows.map(([ip, user, n]) => `${ips[ip] ? short(ips[ip]) : `모르는 주소 ${ip}`} ${user} ×${n}`).join(' / '), ...(missing.length ? [`연결 없음: ${missing.join(', ')}`] : [])].join(' — '));
       check('neodb_app · neodb_owner 슈퍼유저 아님', psql("select string_agg(rolname || '=' || rolsuper, ',' order by rolname) from pg_roles where rolname in ('neodb_app', 'neodb_owner')") === 'neodb_app=false,neodb_owner=false');
       const r = d(['exec', names.api[0], 'neodb-api-entrypoint', 'node', '-e', APP_ROLE_JS]);
       let j = {}; try { j = JSON.parse(r.stdout.trim().split(/\r?\n/).pop()); } catch { /* 아래에서 실패 */ }

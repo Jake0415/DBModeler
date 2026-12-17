@@ -690,7 +690,25 @@ describe('[T-P1-18] runComposeCheck — 기동 점검 ① ~ ⑨ 판정과 정리
     ['api 비밀 마운트가 옛 구성(db-app 하나)', [[/^exec \S+-api-1 sh -c ls \/run\/secrets/, () => out('neodb-secret-db-app \n400 1000 \n')]], /⑦ api-1: \/run\/secrets = compose 설정.* :: neodb-secret-db-app/],
     ['DB에 모르는 주소의 연결', [[/pg_stat_activity where datname/, () => out('10.9.0.2 neodb_app 2\n10.9.0.3 neodb_app 2\n10.9.0.99 neodb_app 1\n')]], /④ pg_stat_activity: 원격 연결은 .* :: .*모르는 주소/],
     ['job-worker가 neodb_owner로 접속', [[/pg_stat_activity where datname/, () => out('10.9.0.2 neodb_app 2\n10.9.0.3 neodb_app 2\n10.9.0.5 neodb_app 1\n10.9.0.6 neodb_owner 1\n')]], /④ pg_stat_activity: .* :: .*job-worker neodb_owner/],
+    // T-P6-702 F-1765 — erd-collab · job-worker의 neodb_app 연결이 빠져도 잡는다(api 두 개만 필수로 보던 것)
+    ['erd-collab의 DB 연결 없음', [[/pg_stat_activity where datname/, () => out('10.9.0.2 neodb_app 2\n10.9.0.3 neodb_app 2\n10.9.0.6 neodb_app 3\n')]], /④ pg_stat_activity: .* :: .*연결 없음: \S+-erd-collab/],
+    ['job-worker의 DB 연결 없음', [[/pg_stat_activity where datname/, () => out('10.9.0.2 neodb_app 2\n10.9.0.3 neodb_app 2\n10.9.0.5 neodb_app 1\n')]], /④ pg_stat_activity: .* :: .*연결 없음: \S+-job-worker/],
+    ['erd-collab /healthz 유도 실패', [[/^exec \S+-erd-collab node -e/, () => out(`${JSON.stringify({ status: 503, body: { ok: false } })}\n`)]], /④ \S+-erd-collab \/healthz 200/],
   ];
+  it('[T-P6-702][F-1765] ④ 앞에서 erd-collab(/healthz) · job-worker(/readyz)에 DB 질의를 유도한 뒤 pg_stat_activity를 본다 — 넷 모두 neodb_app 연결 필수', () => {
+    const w = stackWorld();
+    const r = run(w);
+    expect(r.failed).toEqual([]);
+    const lines = w.lines();
+    const pg = lines.findIndex((l) => l.includes('pg_stat_activity where datname'));
+    const ci = lines.findIndex((l) => /^docker exec \S+-erd-collab node -e .*4320\/healthz/.test(l));
+    const wi = lines.findIndex((l) => /^docker exec \S+-job-worker node -e .*4330\/readyz/.test(l));
+    expect(pg).toBeGreaterThan(-1);
+    expect(ci).toBeGreaterThan(-1);
+    expect(wi).toBeGreaterThan(-1);
+    expect(ci).toBeLessThan(pg);
+    expect(wi).toBeLessThan(pg);
+  });
   it.each(newSvcBreaks)('[T-P6-701] %s → 기동 점검이 실패로 잡는다(TP6701-02)', (_t, over, expected) => {
     const r = run(stackWorld(over));
     expect(r.ok).toBe(false);
