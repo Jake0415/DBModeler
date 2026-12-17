@@ -97,7 +97,7 @@ import { WorkPanel, type WorkTab } from './panel/WorkPanel';
 import { checkpointPort } from './history/checkpointPort';
 import { delGroups } from './trash/groups';
 import { purgeResultOf, purgeTrash } from './trash/purge';
-import { usePhysSync } from './phys/usePhysSync';
+import { SYNC_HOLD, usePhysSync } from './phys/usePhysSync';
 import { ghostPlace, physItems } from './phys/physSync';
 import { syncSummary } from './phys/SyncBanner';
 import { useGoneTerms, usePeople } from './dict/useDictLinks';
@@ -405,6 +405,8 @@ function ModelEditor({ open, area, system, focus, focusAttr, perf, checkSeen }: 
   /** 지금(렌더 때가 아니라 부르는 순간)의 세션 · 권한으로 막는 이유 — 닫힌 화면 · 잠김 · 권한 회수 포함 */
   /** 결재 중 신청 문서 ‘<ID> <단계>’(아래 확정 신청 부품이 채움 — 편집 시도 문구용) */
   const reviewDoc = useRef<string | null>(null);
+  /** 처음 물리 기준을 잡는 중인가 — 아래 usePhysSync가 채움(TP6R06-03) */
+  const physHold = useRef<() => boolean>(() => false);
   const writeBlock = (): { msg: string; danger: boolean; lock: boolean } | null => {
     if (open.closed) return { msg: '이 화면은 닫혔습니다 — 다시 여세요', danger: true, lock: true };
     const st = session.getState();
@@ -412,7 +414,9 @@ function ModelEditor({ open, area, system, focus, focusAttr, perf, checkSeen }: 
     // 다른 탭에서 확정 신청됨 — 볼 수 있는 신청 문서면 괄호 안 = ‘<신청 문서 ID> <단계>’(목업 model.html 312 · BH-model-426)
     const rv = st.lock?.reason === 'review' ? reviewDoc.current : null;
     const msg = rv ? `이 업무 영역의 상태가 바뀌었습니다(${rv}) — 최신 상태로 다시 여세요` : runtimeBlock(acc, st.lock);
-    return msg ? { msg, danger: !!st.lock || acc.state === 'dim', lock: !!st.lock } : null;
+    if (msg) return { msg, danger: !!st.lock || acc.state === 'dim', lock: !!st.lock };
+    // 처음 물리 기준을 잡는 동안은 쓰지 않는다 — 연 때 저장본이 기준이 되게(TP6R06-03 · 목업 2924)
+    return physHold.current() ? { msg: SYNC_HOLD, danger: false, lock: false } : null;
   };
   /** 쓰기 확인(작성 상태 확인 없이 — #work-done 자신이 쓴다, 목업 guard({ noWork: 1 })) */
   const guardBase = (): boolean => {
@@ -1212,6 +1216,7 @@ function ModelEditor({ open, area, system, focus, focusAttr, perf, checkSeen }: 
       setTimeout(() => (syncSummary() ?? document.querySelector<HTMLElement>('#lp button.on'))?.focus(), 50);
     },
   });
+  physHold.current = sync.holding;
   /** 사본(?snap= · 결재 중 숨김)을 그릴 때 그 사본의 버전 — 아래 확정 신청 부품이 채움 */
   const [copyVer, setCopyVer] = useState<number | null>(null);
   const goneTerms = useGoneTerms(api, area.id, liveDoc ? area.version.ver : copyVer, items, !perf && !demo, { seq: Math.max(state.ackSeq ?? 0, state.appliedSeq ?? 0), waiting: liveDoc && (state.unsaved > 0 || (state.pending ?? 0) > 0) });

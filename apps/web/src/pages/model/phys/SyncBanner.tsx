@@ -7,8 +7,8 @@ import { SYNC_NONE } from '../panel/w2More';
 import { relState } from '../relations/relStore';
 import { pendingText } from './physSync';
 
-/** 보일 때 — 물리 · 통합이고 대기가 있을 때(시스템 전체 보기 아님) */
-export const showSync = (ctx: ModelCtx): boolean => ctx.layout !== 'L' && !relState().sys && !!ctx.sync && !ctx.sync.taking && ctx.sync.list.length > 0;
+/** 처음 기준을 다시 요청해야 하면 논리 보기에도 표시한다 */
+export const showSync = (ctx: ModelCtx): boolean => !!ctx.sync?.retryStart || (ctx.layout !== 'L' && !relState().sys && !!ctx.sync && !ctx.sync.taking && ctx.sync.list.length > 0);
 
 /** 모델 검증 패널의 동기화 묶음 제목 */
 export const syncSummary = (): HTMLElement | null => document.querySelector<HTMLElement>('#pn-check details[data-g="sync"] summary');
@@ -60,6 +60,12 @@ export function focusSyncSummary(fallback?: () => HTMLElement | null): void {
 export function SyncBanner({ ctx }: { ctx: ModelCtx }) {
   const s = ctx.sync!;
   const [prev, setPrev] = useState(false);
+  if (s.retryStart) return (
+    <div className="banner danger" role="alert" style={{ display: 'flex' }}>
+      <div className="grow">물리 기준을 잡지 못했습니다</div>
+      <button type="button" className="btn sm" onClick={s.retryStart}>다시 불러오기</button>
+    </div>
+  );
   const [b, rest] = pendingText(s.list);
   const view = () => {
     ctx.confirm?.open('check');

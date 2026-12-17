@@ -81,21 +81,32 @@ function fakeHocus() {
 
 async function open(who = 'tmod', o: { touch?: (url: string) => void } = {}) {
   const fh = fakeHocus();
+  basis.done = 0;
   restores.push(installCollabPort(hocusPort({ link: fh.factory, url: () => 'ws://x/collab' })));
   const f = fakeCatalog(meOf(who), [ERP], [A1]);
   const base = f.responder;
   const view = renderApp(
     `/model?area=${AREA}`,
     async (url, init) => {
-      if (new URL(url, 'http://x').pathname === '/api/v1/auth/me') o.touch?.(url);
-      return base(url, init);
+      const path = new URL(url, 'http://x').pathname;
+      if (path === '/api/v1/auth/me') o.touch?.(url);
+      if (!path.endsWith('/phys-basis')) return base(url, init);
+      const r = await base(url, init);
+      basis.done++;
+      return r;
     },
     undefined,
     undefined,
   );
   await waitFor(() => expect(fh.h.connects).toBe(1));
-  return { fh, view };
+  return { fh, view, basis };
 }
+/** 처음 물리 기준 요청(연 직후 한 번) — 끝날 때까지 편집은 보류된다(TP6R06-03). 편집 시험은 끝난 뒤에 */
+const basis = { done: 0 };
+const basisSettled = async (n = 1) => {
+  await waitFor(() => expect(basis.done).toBe(n));
+  await act(() => new Promise<void>((f) => setTimeout(f, 10)));
+};
 const ready = () => waitFor(() => expect($('#world .react-flow__node')).toBeTruthy());
 
 describe('실제 포트 — 접속 · 저장 ACK(BH-model-029 · ARCH-13.1)', () => {
@@ -111,6 +122,7 @@ describe('실제 포트 — 접속 · 저장 ACK(BH-model-029 · ARCH-13.1)', ()
     expect($('#savest')!.textContent).toBe('저장 중'); // 2단계 응답 ACK 전(TP2406w-01)
     fh.run((s) => s.flush());
     expect($('#savest')!.textContent).toMatch(/^저장됨\(서버\) · \d\d:\d\d$/);
+    await basisSettled();
     fireEvent.click(node('e-cust'));
     key('ArrowDown', { shiftKey: true });
     expect(fh.h.sent).toBe(1);

@@ -10,6 +10,7 @@ import { A1, A2, BASIS, ROWS, countsOf, fakeStd, row, stdSentOf, type FakeStd } 
 import { area } from '../catalogServer';
 import { CheckpointError, installCheckpointPort, type Checkpoint, type RestoreReq, type RestoreResult } from '../../src/pages/model/history/checkpointPort';
 import type { StdAlignPreview } from '../../src/pages/standardize/port';
+import { claimImport } from '../../src/pages/standardize/importOnce';
 
 const $ = <T extends HTMLElement = HTMLElement>(s: string) => document.querySelector<T>(s)!;
 const loc = () => screen.getByTestId('location').textContent;
@@ -584,17 +585,108 @@ describe('띠', () => {
       x.imports['imp-0'] = { id: 'imp-0', src: 'excel', tables: 2, cols: 8, warnings: 0, at: '2026-12-08T09:10:02Z' };
     });
     // [F-635] 경고 수 = 계약 warnings(목업 121줄 — 0이 아니면 ‘(모델 검증에서 처리)’)
-    expect($('#from-import-t').textContent).toBe('엑셀 정의서 가져오기가 끝나 열었습니다 — 테이블 12 · 컬럼 148 · 경고 3(모델 검증에서 처리). 사전에 있는 용어는 여기서 한 번에 입히고, 사전에 없는 단어 · 용어는 용어 자동분석으로 넘기세요.');
+    // 표시 권한(탭 사이 한 곳 — TP6R06-02)을 얻은 뒤 요약이 그려진다
+    await waitFor(() => expect($('#from-import-t').textContent).toBe('엑셀 정의서 가져오기가 끝나 열었습니다 — 테이블 12 · 컬럼 148 · 경고 3(모델 검증에서 처리). 사전에 있는 용어는 여기서 한 번에 입히고, 사전에 없는 단어 · 용어는 용어 자동분석으로 넘기세요.'));
     expect(new URL(stdSentOf(f, 'list')[0]!.url, 'http://x').searchParams.get('importId')).toBe('3e9f5d41-9a4c-4c6d-8d84-5ca04f2a7e43');
     expect(document.querySelectorAll('#rows tr[data-id]').length).toBe(8);
     cleanup();
     await open('/standardize?area=a1&from=import&imp=imp-0', 'tmodin', (x) => {
       x.imports['imp-0'] = { id: 'imp-0', src: 'excel', tables: 2, cols: 8, warnings: 0, at: '2026-12-08T09:10:02Z' };
     });
-    expect($('#from-import-t').textContent).toMatch(/^엑셀 정의서 가져오기가 끝나 열었습니다 — 테이블 2 · 컬럼 8 · 경고 0\. 사전에/);
+    await waitFor(() => expect($('#from-import-t').textContent).toMatch(/^엑셀 정의서 가져오기가 끝나 열었습니다 — 테이블 2 · 컬럼 8 · 경고 0\. 사전에/));
     cleanup();
     await open('/standardize?area=a1&from=import&imp=zz');
     expect($('#from-import-t').textContent).toBe('가져오기가 끝나 열었습니다. 가져온 구조를 ‘인사관리’ 영역 v4 기준으로 분석했습니다.');
+  });
+  it('[BH-standardize-006] 가져오기 요약은 한 번만 — 같은 imp로 다시 열면(새로 고침) 중립 문구 · importId를 보내지 않음(목업 118 ~ 123 · F-017)', async () => {
+    const id = 'once-7c1d';
+    const seed = (x: FakeStd) => { x.imports[id] = { id, src: 'excel', tables: 2, cols: 8, warnings: 1, at: '2026-12-08T09:10:02Z' }; };
+    await open(`/standardize?area=a1&from=import&imp=${id}`, 'tmodin', seed);
+    await waitFor(() => expect($('#from-import-t').textContent).toMatch(/^엑셀 정의서 가져오기가 끝나 열었습니다 — 테이블 2 · 컬럼 8 · 경고 1\(모델 검증에서 처리\)\./));
+    cleanup();
+    const { f } = await open(`/standardize?area=a1&from=import&imp=${id}`, 'tmodin', seed);
+    expect($('#from-import-t').textContent).toBe('가져오기가 끝나 열었습니다. 가져온 구조를 ‘인사관리’ 영역 v4 기준으로 분석했습니다.');
+    expect(new URL(stdSentOf(f, 'list')[0]!.url, 'http://x').searchParams.get('importId')).toBeNull();
+  });
+  it('[BH-standardize-006] 요약을 그리지 않은 방문(from=import 없음)은 소비하지 않는다 — 뒤이어 완료 링크로 열면 요약(TP6R06-01)', async () => {
+    const id = 'plain-2b8e';
+    const seed = (x: FakeStd) => { x.imports[id] = { id, src: 'excel', tables: 3, cols: 9, warnings: 0, at: '2026-12-08T09:10:02Z' }; };
+    const { f } = await open(`/standardize?area=a1&imp=${id}`, 'tmodin', seed);
+    expect(document.querySelector('#from-import')).toBeNull();
+    expect(new URL(stdSentOf(f, 'list')[0]!.url, 'http://x').searchParams.get('importId')).toBeNull();
+    cleanup();
+    await open(`/standardize?area=a1&from=import&imp=${id}`, 'tmodin', seed);
+    await waitFor(() => expect($('#from-import-t').textContent).toMatch(/^엑셀 정의서 가져오기가 끝나 열었습니다 — 테이블 3 · 컬럼 9 · 경고 0\./));
+  });
+  it('[BH-standardize-006] 두 탭이 첫 응답 전에 같은 링크를 열어도 요약은 한 탭만 — 표시 권한은 응답 뒤 한 곳에서만 얻는다(TP6R06-02)', async () => {
+    const id = 'race-41c0';
+    const f = fakeStd(meOf('tmodin'));
+    f.imports[id] = { id, src: 'excel', tables: 4, cols: 10, warnings: 0, at: '2026-12-08T09:10:02Z' };
+    let release!: () => void;
+    const gate = new Promise<void>((r) => (release = r));
+    let asked = 0;
+    renderApp(`/standardize?area=a1&from=import&imp=${id}`, async (url, init) => {
+      if (url.includes('importId=')) {
+        asked++;
+        await gate;
+      }
+      return f.responder(url, init);
+    });
+    await waitFor(() => expect(asked).toBeGreaterThan(0));
+    // 이 탭의 응답이 오기 전에 다른 탭이 같은 요약의 표시 권한을 얻었다
+    expect(claimImport(id)).toBe(true);
+    release();
+    await waitFor(() => expect(document.querySelectorAll('#rows tr').length).toBeGreaterThan(0));
+    await waitFor(() => expect($('#from-import-t').textContent).toBe('가져오기가 끝나 열었습니다. 가져온 구조를 ‘인사관리’ 영역 v4 기준으로 분석했습니다.'));
+  });
+  it('[BH-standardize-006][TP6R06-RR2-01] 잠금을 기다리는 동안 화면을 떠나면 다음 탭이 요약을 보여 준다', async () => {
+    const id = 'waiting-tab';
+    const seed = (x: FakeStd) => { x.imports[id] = { id, src: 'excel', tables: 4, cols: 10, warnings: 0, at: '2026-12-08T09:10:02Z' }; };
+    let grant!: () => void;
+    const gate = new Promise<void>((resolve) => (grant = resolve));
+    const request = (_name: string, _opts: LockOptions, run: () => boolean) => gate.then(run);
+    vi.stubGlobal('navigator', Object.assign(Object.create(navigator), { locks: { request } }));
+    try {
+      await open(`/standardize?area=a1&from=import&imp=${id}`, 'tmodin', seed);
+      cleanup();
+      await act(async () => grant());
+      await open(`/standardize?area=a1&from=import&imp=${id}`, 'tmodin', seed);
+      await waitFor(() => expect($('#from-import-t').textContent).toMatch(/^엑셀 정의서 가져오기가 끝나 열었습니다 — 테이블 4 · 컬럼 10/));
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+  it('[BH-standardize-006][TP6R06-RR2-02] 방문 시 소비 목록 읽기 실패도 중립 문구로 남기고 기록은 바꾸지 않는다', async () => {
+    const id = 'read-error';
+    const key = 'neodb-std-imp-used';
+    const before = localStorage.getItem(key);
+    const get = Storage.prototype.getItem;
+    let denied = true;
+    vi.spyOn(Storage.prototype, 'getItem').mockImplementation(function (this: Storage, k) {
+      if (k === key && denied) {
+        denied = false;
+        throw new Error('denied');
+      }
+      return get.call(this, k);
+    });
+    await open(`/standardize?area=a1&from=import&imp=${id}`, 'tmodin', (x) => {
+      x.imports[id] = { id, src: 'excel', tables: 4, cols: 10, warnings: 0, at: '2026-12-08T09:10:02Z' };
+    });
+    expect($('#from-import-t').textContent).toBe('가져오기가 끝나 열었습니다. 가져온 구조를 ‘인사관리’ 영역 v4 기준으로 분석했습니다.');
+    expect(localStorage.getItem(key)).toBe(before);
+  });
+  it('[BH-standardize-006] 소비를 공유 저장소에 남기지 못하는 탭은 요약을 그리지 않는다 — 중립 문구(두 탭이 모두 보이지 않게 · TP6R06-RR1-02)', async () => {
+    const id = 'nostore-5a1f';
+    const seed = (x: FakeStd) => { x.imports[id] = { id, src: 'excel', tables: 5, cols: 11, warnings: 0, at: '2026-12-08T09:10:02Z' }; };
+    const set = Storage.prototype.setItem;
+    vi.spyOn(Storage.prototype, 'setItem').mockImplementation(function (this: Storage, k: string, v: string) {
+      if (k === 'neodb-std-imp-used') throw new Error('full');
+      set.call(this, k, v);
+    });
+    await open(`/standardize?area=a1&from=import&imp=${id}`, 'tmodin', seed);
+    await waitFor(() => expect(document.querySelectorAll('#rows tr').length).toBeGreaterThan(0));
+    await waitFor(() => expect($('#from-import-t').textContent).toBe('가져오기가 끝나 열었습니다. 가져온 구조를 ‘인사관리’ 영역 v4 기준으로 분석했습니다.'));
+    vi.restoreAllMocks();
   });
   it('[BH-standardize-057] 승인된 용어(T-DONE) 띠 — [반영]은 그 행만 보내고, 바뀐 대상이 없으면 창 없이 바로 모델로(목업 standardize.html 471 ~ 490 · F-860)', async () => {
     const { f } = await open('/standardize?area=a1', 'tmodin', (f) => f.rows.push(row({ itemId: 'd1', st: 'okapply', code: 'T-DONE', actions: ['apply_term'], proposal: { termId: 'T-9', name: 'd1', phys: 'D1', domainId: null } })));

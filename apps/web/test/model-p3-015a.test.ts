@@ -134,7 +134,9 @@ describe('물리 기준(BH-model-500 · 501 · 508)', () => {
   it('처음 기준(목업 2764) — 편집할 수 있는 작업 중 버전 · 저장 끝남 · 내용 있음 · 기준 없음일 때만', () => {
     const ok = { editable: true, work: 'doing' as string | null, hash: null as string | null, ents: 2, online: true, waiting: false };
     expect(canStartBasis(ok)).toBe(true);
-    for (const x of [{ editable: false }, { work: 'done' }, { work: null }, { hash: 'h' }, { ents: 0 }, { online: false }, { waiting: true }]) expect(canStartBasis({ ...ok, ...x })).toBe(false);
+    // 가져온 직후(작성 기록 없음 — 첫 저장 전)도 기준을 잡는다(목업 2924 ‘물리 모델 없이 연 사본은 동기화된 상태로 시작’ · TP6R03-01)
+    expect(canStartBasis({ ...ok, work: null })).toBe(true);
+    for (const x of [{ editable: false }, { work: 'done' }, { hash: 'h' }, { ents: 0 }, { online: false }, { waiting: true }]) expect(canStartBasis({ ...ok, ...x })).toBe(false);
   });
   it('물리 · 통합에서 한 내 편집은 기준도 함께 옮긴다(목업 686) — 이미 대기가 있었거나 남의 편집이 섞이면 아님', () => {
     let t = autoTake.start();
