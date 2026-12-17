@@ -823,7 +823,15 @@ test.describe('사용 중인 영역 모두 옮기기 · 복제', () => {
   });
 
   test('[BH-system-062][BH-system-063][BH-system-064] 두 번째 클릭 — 영역별 처리 · 결과 목록(열기) · 남은 영역 없음 안내 · [닫기] → 새로고침', async ({ baseURL }) => {
+    // F-906: 앞 시험이 연 창에 기대지 않는다 — 열린 창이 있으면 닫고 시스템 홈에서 다시 연다(단독 실행 가능)
+    if (await bulkDlg(p).isVisible()) {
+      await p.keyboard.press('Escape');
+      await expect(bulkDlg(p)).toBeHidden();
+    }
+    await home(p, BLK.code);
+    await bulkBtn(p).click();
     const d = bulkDlg(p);
+    await expect(d).toBeVisible();
     await pickTarget(d.getByLabel('대상 시스템'), RQ.name);
     await d.getByRole('button', { name: '모두 처리', exact: true }).click();
     await d.getByRole('button', { name: '2개 처리 확인', exact: true }).click();
@@ -870,6 +878,9 @@ test.describe('삭제 · 사용 중지한 시스템의 시스템 홈', () => {
     const m = await as(browser, baseURL, 'tmod');
     await m.goto(`/system?system=${DEL.code}`);
     await expect(m.getByRole('heading', { level: 1 })).not.toHaveText(DEL.name);
-    await expect(toasts(m)).toContainText(new RegExp(`^요청한 시스템 ‘${DEL.name}’은\\(는\\) 삭제됨\\(30일 보관\\) — 지금은 ‘.+’을\\(를\\) 엽니다`));
+    // F-907: 대체 시스템 이름을 ‘.+’로 넓히지 않는다 — 실제로 연 시스템(h1) 이름과 같아야 한다(목업 app.js 3988 SYS_REDIRECT.toName)
+    const alt = ((await m.getByRole('heading', { level: 1 }).textContent()) ?? '').trim();
+    expect(alt, '대체 시스템 이름').not.toBe('');
+    await expect(toasts(m)).toContainText(`요청한 시스템 ‘${DEL.name}’은(는) 삭제됨(30일 보관) — 지금은 ‘${alt}’을(를) 엽니다`);
   });
 });

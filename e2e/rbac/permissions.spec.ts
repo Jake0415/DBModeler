@@ -31,7 +31,7 @@ const mappings = surfaceMap as unknown as {
   perms: Record<string, Mapping>;
   acts: Record<string, Mapping>;
 };
-const apiPaths = openapi.paths as Record<string, Record<string, { 'x-perm': string }>>;
+const apiPaths = openapi.paths as unknown as Record<string, Record<string, { 'x-perm': string }>>;
 const accounts = new Map(TEST_ACCOUNTS.map((account) => [String(account.id), account]));
 const reasonCode: Record<Reason, string> = {
   role: 'FORBIDDEN',

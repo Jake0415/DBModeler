@@ -856,6 +856,7 @@ test.describe('설정 › 사용자 · 역할(T-P4-G6S4)', () => {
   });
 
   test.fixme('[BH-settings-125][BH-settings-134] 마지막 Admin의 Admin 역할 빼기 · 마지막 Admin 사용 중지 → 오류', async () => {
+    // D-177: 마지막 Admin 행은 E2E 제외 — 단위 시험으로 판정한다(F-1714)
     // 실제 흐름으로 만들 수 없음: 대상 계정 관리는 다른 사람에게만 열리고(자기 계정은 역할 · 계정 관리 잠김), 실행자는 users 권한(PERMS = admin만)이 있는 사용 중 Admin이다
     // → 대상이 마지막 Admin일 때 실행자도 사용 중 Admin이라 Admin 수가 1이 될 수 없다(서버 leavesNoAdmin · 화면 adminCount 모두 실행자를 센다).
     // 문구 · 분기 판정은 단위 시험, 실행자를 세는 쪽은 위 ‘마지막 Admin 판정은 실행자를 센다’(F-1506).

@@ -254,6 +254,21 @@ test('[TP5952-RR1-01] 선택 시드 대상 DB 가 잠근 DB 와 다르면 실행
   expect(existsSync(f.started), '시드를 시작하지 않았다').toBe(false);
 });
 
+test('[F-1726][TP5952-RR2-01] 선택 시드에 owner 를 직접 넘겨도 owner DB 가 대상 DB 와 다르면 실행기를 띄우지 않고 던진다', async () => {
+  const db = testDb();
+  const l = await take(db, '선택 시드 작업자');
+  const f = fakeSeedModule();
+  const target = urlForDb(url, db);
+  const otherOwner = urlForDb(url, testDb());
+  let spawned = 0;
+  await expect(seedLegacyUnder(l, { url: target, owner: otherOwner, args: [LEGACY_RUNNER, f.mod], onSpawn: (pid) => (spawned = pid) })).rejects.toThrow(
+    `DATABASE_OWNER_URL 의 DB(${dbName(otherOwner)})가 시나리오 DB(${db})와 다릅니다`,
+  );
+  await sleep(500);
+  expect(spawned, '실행기를 띄우지 않았다').toBe(0);
+  expect(existsSync(f.started), '시드를 시작하지 않았다').toBe(false);
+});
+
 // ── TP113-09: 실행 끝 시드 확인도 같은 DB 잠금을 잡고 읽는다 ──
 
 test('[TP113-09] 다른 실행이 잠금을 쥐고 있으면 실행 끝 확인은 짧게 기다린 뒤 ‘다른 실행이 사용 중 — 확인 못 함’으로 실패한다(통과로 세지 않음)', async () => {
