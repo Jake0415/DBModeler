@@ -2,7 +2,7 @@
 // 기본 모드: 예외 목록 + ‘고칠 수 있는 고위험 0’. 엄격 모드(NEODB_SCAN_STRICT=1): 고위험 0(원래 I-04). 스캔 없음 = ‘미실행’(통과 아님).
 import { describe, expect, it } from 'vitest';
 // @ts-expect-error — .mjs 도구 스크립트(타입 선언 없음)
-import { EXCEPTION_MAX_DAYS, declaredTargets, imageKey, imageRepo, judgeScans, makeExceptions, parseExceptions, scanExitCode, normalizeScans, PACKAGE_TYPES, serializeExceptions, strictFromEnv, validateScanInput } from '../scan-verdict-lib.mjs';
+import { canonicalRepo, EXCEPTION_MAX_DAYS, declaredTargets, imageKey, imageRepo, judgeScans, makeExceptions, parseExceptions, scanExitCode, normalizeScans, PACKAGE_TYPES, serializeExceptions, strictFromEnv, validateScanInput } from '../scan-verdict-lib.mjs';
 
 const TODAY = '2026-12-06';
 /** 판정 — 선언한 대상(expected)은 필수(TP118B-01). 기존 시험은 결과 이름을 그대로 선언한 것으로 둔다 */
@@ -485,12 +485,26 @@ describe('[T-P6-603] 스캔 판정 엄격 모드 정리(F-253 · F-254 · F-257)
       ['postgres:16.4', { userInput: 'reg.local:5000/library/postgres:16.4' }],
       ['localhost/postgres:16.4', { userInput: 'postgres:16.4' }],
       ['neodb/api:0.1.0-t', { userInput: 'docker.io/library/api:0.1.0-t' }],
+      // TP6603-01: 명시된 registry-1.docker.io는 다른 레지스트리 이름 — docker.io로 바꾸지 않는다(distribution/reference normalize.go)
+      ['postgres:16.4', { userInput: 'registry-1.docker.io/postgres:16.4' }],
+      ['postgres:16.4', { userInput: 'registry-1.docker.io/library/postgres:16.4' }],
+      ['docker.io/library/postgres:16.4', { userInput: 'postgres', manifestDigest: '16.4', tags: ['registry-1.docker.io/library/postgres:16.4'] }],
+      ['registry-1.docker.io/postgres:16.4', { userInput: 'postgres:16.4' }],
+      [`postgres@${H('d')}`, { userInput: 'postgres', repoDigests: [`registry-1.docker.io/library/postgres@${H('d')}`] }],
     ];
     for (const [image, target] of other) {
-      const r = one(image, withTarget(target));
-      expect(r.verdict, `${image} ${JSON.stringify(target)}`).toBe('not-run');
-      expect(r.reason).toMatch(/저장소/);
+      for (const strict of [false, true]) {
+        const r = one(image, withTarget(target), strict);
+        expect(r.verdict, `${image} ${JSON.stringify(target)} strict=${strict}`).toBe('not-run');
+        expect(r.reason).toMatch(/저장소/);
+      }
     }
+    // 저장소 경로 보존 — 명시된 registry-1.docker.io의 한 칸 이름에 library/를 붙이지 않는다
+    expect(canonicalRepo('registry-1.docker.io/postgres')).toBe('registry-1.docker.io/postgres');
+    expect(canonicalRepo('registry-1.docker.io/library/postgres')).toBe('registry-1.docker.io/library/postgres');
+    expect(canonicalRepo('index.docker.io/postgres')).toBe('docker.io/library/postgres');
+    expect(canonicalRepo('postgres')).toBe('docker.io/library/postgres');
+    expect(canonicalRepo('docker.io/neodb/api')).toBe('docker.io/neodb/api');
   });
 
   it('[I-04][F-257 ③] 판정 함수 · 예외 생성을 직접 불러도 선언 대상(expected)은 태그나 다이제스트가 있는 완전한 참조여야 한다', () => {

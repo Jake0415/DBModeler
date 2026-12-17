@@ -38,16 +38,17 @@ export function parseRef(ref) {
 }
 
 /**
- * 저장소 이름 정규화(F-257 ②) — docker 규칙: 첫 칸에 . · : 가 있거나 localhost면 레지스트리, 아니면 docker.io.
- * docker.io(index.docker.io · registry-1.docker.io 포함)의 한 칸짜리 이름은 library/를 붙인다.
- * 'postgres' ≡ 'library/postgres' ≡ 'docker.io/library/postgres' → 'docker.io/library/postgres'
+ * 저장소 이름 정규화(F-257 ②) — distribution/reference normalize.go(splitDockerDomain) 규칙 그대로:
+ * 첫 칸에 . · : 가 있거나 localhost면 레지스트리, 아니면(도메인이 없을 때만) docker.io. 옛 이름 index.docker.io만 docker.io로 바꾸고,
+ * docker.io의 한 칸짜리 이름에만 library/를 붙인다. 그 밖의 레지스트리(registry-1.docker.io 포함)는 이름 · 경로를 그대로 둔다(TP6603-01).
+ * 'postgres' ≡ 'library/postgres' ≡ 'docker.io/library/postgres' ≡ 'index.docker.io/postgres' → 'docker.io/library/postgres'
  */
 export function canonicalRepo(repo) {
   const parts = String(repo).split('/');
   const first = parts[0];
   const hasHost = parts.length > 1 && (first.includes('.') || first.includes(':') || first === 'localhost');
   let host = hasHost ? parts.shift() : 'docker.io';
-  if (host === 'index.docker.io' || host === 'registry-1.docker.io') host = 'docker.io';
+  if (host === 'index.docker.io') host = 'docker.io';
   if (host === 'docker.io' && parts.length === 1) parts.unshift('library');
   return `${host}/${parts.join('/')}`;
 }
