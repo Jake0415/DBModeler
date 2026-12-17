@@ -1,0 +1,63 @@
+# T-P6-402 리뷰
+
+## 리뷰 1 (gpt-6.2-sol · medium, dba24018..f17dce1c)
+
+치명 0 · 높음 5 · 중간 6 · 낮음 0
+
+T-P6-402 리뷰 1 · `Jake0415/t-p6-402` · `dba24018..f17dce1c` 13개 파일
+
+### 높음
+
+**[TP6402-01] 높음 · [system-p3cov.spec.ts](e2e/behaviors/system-p3cov.spec.ts:347)**  
+**문제** — BH-system-040·043·062의 `T-P6-303 대기`는 해제할 수 있습니다. 303 병합 커밋 `a3c82ecf`가 기준 커밋에 포함되어 있고, Playwright는 API에 collab RPC 환경을 넘기며 두 시험 묶음 모두 실제 collab을 시작합니다. 현재 `fixme`로 062와 같은 시험에 묶인 063·064도 건너뜁니다.  
+**고칠 방향** — 세 `fixme`를 해제해 타입 변환 이동, 복제 후 원본 정리 창, 벌크 실행과 결과 갱신을 확인하세요. 062에는 서로 참조하는 영역의 재연결과 감사 기록 단언도 추가하세요. 현재 본문은 이동과 복제 결과를 확인하지만 이 두 결과는 검사하지 않습니다. [T-P6-402 §할 일 3](D:/project/DBModeler/docs/impl/specs/T-P6-402.md) · [추적 062~064](docs/impl/trace/behaviors/system.json:870)
+
+**[TP6402-02] 높음 · [system-p3cov.spec.ts](e2e/behaviors/system-p3cov.spec.ts:636)**  
+**문제** — BH-system-068의 담당 밖 분기에 도달할 시험 계정이 있습니다. 외주 `tmod`는 RQMS 홈에서 403을 받지만, 내부 `tmodin`은 기관 전체를 조회할 수 있고 담당 시스템은 ERP뿐입니다. 기존 `reqRq` 픽스처로 조회와 정리 요청 권한이 갈리는 분기를 검증할 수 있습니다.  
+**고칠 방향** — 이 시험을 `tmodin`으로 실행해 RQMS 행의 `aria-disabled`와 사유를 확인하세요. 정상 요청 시험에는 Admin 알림이 도착했는지도 단언하세요. 현재는 요청자 토스트와 영역 유지까지만 확인합니다. [시험 계정](packages/domain/src/test-accounts.ts:34) · [PERMS](packages/rules/src/perms.ts:36) · [추적 068](docs/impl/trace/behaviors/system.json:954)
+
+**[TP6402-03] 높음 · [SystemPage.tsx](apps/web/src/pages/system/SystemPage.tsx:912)**  
+**문제** — BH-system-073의 사용 중지 분기는 404에서만 시작합니다. 카탈로그 상세는 삭제된 시스템만 걸러내므로 사용 중지 시스템은 200으로 응답하고 일반 홈이 열립니다. 삭제 E2E도 `DELS` 조회 범위 밖인 `tmod`로 이동을 기대하므로 범위 판정에서 먼저 403이 납니다.  
+**고칠 방향** — 조회 권한 안에서 사용 중지 상태도 감지해 설정 권한자 안내와 다른 역할의 대체 시스템 이동을 연결하세요. 삭제와 사용 중지를 각각 `tadm`과 조회 범위가 있는 `tmodin`으로 검증하고, `tmod`는 범위 밖 403 사례로 확인하세요. 이름을 포함한 토스트는 `dbcat.view`와 대상 조회 범위를 모두 통과한 응답에서 근거를 얻을 수 있습니다. [카탈로그 상세](apps/api/src/catalog/catalog.service.ts:221) · [DB 카탈로그 조회 게이트](apps/api/src/dbcat/dbcat-sources.service.ts:88) · [추적 073](docs/impl/trace/behaviors/system.json:1024)
+
+**[TP6402-04] 높음 · [areaLife.ts](apps/web/src/pages/system/areaLife.ts:68)**  
+**문제** — 503 `area_doc_pending`을 모두 “아무것도 바꾸지 않았습니다”로 표시합니다. 303 이후 같은 사유는 작업본 반영이나 되돌림 결과가 아직 확인되지 않았을 때도 반환됩니다. 벌크는 이 응답에도 확인 단계를 해제하고 계획을 다시 읽습니다. 현재 단위 시험은 문구만 검증합니다.  
+**고칠 방향** — 포트 미구성으로 실행 전에 막힌 경우와 반영 결과 확인 대기를 구별하세요. 구별 가능한 응답 근거가 없다면 결과 확인을 안내하세요. 이동·복제·벌크에서 오류 안내와 창·입력 상태를 함께 검증하세요. [API의 결과 미확정 응답](apps/api/src/area-life/area-life.service.ts:1095) · [벌크 오류 처리](apps/web/src/pages/system/AreaLifeDialogs.tsx:987) · [T-P6-402 §할 일 3](D:/project/DBModeler/docs/impl/specs/T-P6-402.md)
+
+**[TP6402-05] 높음 · [AreaLifeDialogs.tsx](apps/web/src/pages/system/AreaLifeDialogs.tsx:312)**  
+**문제** — 대상 시스템을 바꾸면 `keepPreviousData`로 이전 미리보기가 남아 있는데, 실행 버튼은 새 대상 코드로 요청할 수 있습니다. 새 대상 이름 아래에 이전 대상의 타입 변환·참조 영향·차단 여부가 표시된 상태에서 이동이나 복제가 실행될 수 있습니다.  
+**고칠 방향** — 선택한 대상과 미리보기 응답의 대상이 일치할 때 실행을 허용하세요. 대상 변경 직후 응답이 늦는 동안 이전 영향 정보로 실행할 수 없는지 검증하세요. [시스템 목업의 대상별 영향 표시](docs/ux/mockups/system.html:200)
+
+### 중간
+
+**[TP6402-06] 중간 · [SystemPage.tsx](apps/web/src/pages/system/SystemPage.tsx:860)**  
+**문제** — 073 안내 띠가 `role="note"`이고 복구 링크에 대상 시스템 코드가 없습니다. 설정 탭은 `?sys=`로 시스템을 선택하므로 다른 시스템이 열린 상태에서 복구를 시작할 수 있습니다. E2E도 현재의 역할과 링크를 그대로 기대합니다.  
+**고칠 방향** — `role="status"`와 `/settings?sys=<코드>#sys`를 사용하고, 링크를 따라갔을 때 대상 시스템이 선택되는지 확인하세요. [목업](docs/ux/mockups/system.html:130) · [설정 탭](apps/web/src/pages/settings/system/SystemTab.tsx:480)
+
+**[TP6402-07] 중간 · [AreaLifeDialogs.tsx](apps/web/src/pages/system/AreaLifeDialogs.tsx:191)**  
+**문제** — 모델러 요청 메뉴는 버전과 신청 시각으로 정리 종류를 추정합니다. 확정본과 결재 문서가 없어도 다른 영역에서 참조하면 서버는 사용 중지로 판정합니다. 이 경우 메뉴와 요청 창에는 삭제가 표시되고, 요청을 보낸 뒤에야 사용 중지로 안내됩니다. Admin도 미리보기 응답 전에는 같은 추정값을 봅니다.  
+**고칠 방향** — 권한 범위 안에서 서버의 정리 종류를 받아 메뉴와 창에 일관되게 쓰세요. 참조만 있는 영역으로 검증하세요. [정리 판정](packages/rules/src/area-life.ts:12) · [목업의 메뉴 분기](docs/ux/mockups/system.html:179)
+
+**[TP6402-08] 중간 · [AreaLifeDialogs.tsx](apps/web/src/pages/system/AreaLifeDialogs.tsx:274)**  
+**문제** — 미리보기 조회의 403이 일반 실패로 바뀝니다. 이동 창은 공통 실패 토스트만 띄우고, 정리 미리보기는 `null`을 반환해 권한 거절 사유를 잃습니다. 창을 열기 직전에 권한이 바뀌면 사용자가 이유를 알 수 없습니다.  
+**고칠 방향** — 조회 실패에도 응답 상태와 사유를 보존하고 공통 권한·세션 처리에 연결하세요. [정리 미리보기](apps/web/src/pages/system/AreaLifeDialogs.tsx:167) · [T-P6-402 §할 일 4](D:/project/DBModeler/docs/impl/specs/T-P6-402.md)
+
+**[TP6402-09] 중간 · [system-p3cov.spec.ts](e2e/behaviors/system-p3cov.spec.ts:770)**  
+**문제** — 벌크 픽스처 복구는 순차 실행됩니다. `tmodin` 또는 `tda` 복구가 실패하면 뒤 계정 복구를 시도하지 않습니다. `tmodin`은 읽어 둔 원래 값 대신 `[ERP]`로 되돌립니다. 파일 종료 시 시드 복구가 있지만, 이 훅 안에서 계정 상태를 복구하지 못할 수 있습니다.  
+**고칠 방향** — 세 계정의 기존 담당을 모두 저장하고, 한 복구가 실패해도 나머지 계정의 복구를 각각 시도한 뒤 실패를 보고하세요. [파일 종료 시드 복구](e2e/fixtures/scenario-db.ts:224)
+
+**[TP6402-10] 중간 · [assign.json](docs/impl/trace/assign.json:251)**  
+**문제** — 작업 지시서와 추적 배정에는 BH-model-563이 포함되지만, 이 diff에는 해당 FK 경고의 구현이나 추적 시험이 없습니다. 배정 메모는 T-P6-501을 가리킵니다.  
+**고칠 방향** — 조정자가 담당 작업을 확정해 지시서와 추적표를 맞추고, 해당 작업에서 경고를 단언하는 E2E를 연결하세요. [추적 563](docs/impl/trace/behaviors/model.json:7947)
+
+**[TP6402-11] 중간 · [T-P6-402 §검증](D:/project/DBModeler/docs/impl/specs/T-P6-402.md)**  
+**문제** — 작업자 보고에 따르면 구현이 시험보다 먼저 들어가 RED→GREEN 증거가 없습니다. 변경 파일 80% 커버리지도 `areaLife.ts`와 `areaRules.ts`만 수치가 제출됐습니다.  
+**고칠 방향** — TDD 순서 위반을 제출 기록에 남기고, 수정 회차의 회귀 시험은 실패를 먼저 확인하세요. 변경 파일별 커버리지와 필수 시험 결과를 함께 제출하세요.
+
+**환경** — 작업자 보고상 `system-p3cov` 3회차는 메모리 부족으로 중단됐습니다. 수정한 3건, 벌크 6건, 073은 실행 확인이 남아 있습니다. 이번 리뷰는 정적으로 수행했고 `git diff --check`는 통과했습니다. E2E는 실행하지 않았으며 파일 변경은 없습니다.
+
+### 조정자 판정(2026-12-18)
+- 막는 실패: TP6402-01 ~ 05(높음 5) 모두 채택 → 수정 1(T-P6-402-fix1.md, opus-5-5 medium) + system-p3cov · model-p3cov E2E 전체 재실행(앞 회차 메모리 중단분).
+- 073 비권한자 이름: 조정자 답(모르면 이름 없는 문구)보다 작업자 판단(dbcat.view + 대상 조회 범위 통과 응답에 이름이 있으면 사용)이 맞음 — 채택(리뷰 03 고칠 방향과 같음).
+- 후속: 06 → F-1842, 07 → F-1843, 08 → F-1844, 09 → F-1845, 10 → F-1846(BH-model-563은 T-P6-501 담당으로 확정 — 배정 메모 그대로).
+- 11(TDD 순서 위반 · 커버리지 일부만): 작업자 자진 보고 기록. 수정 1은 RED 먼저 · 바꾼 파일별 커버리지 제출.
