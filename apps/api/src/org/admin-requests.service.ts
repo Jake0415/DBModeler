@@ -47,7 +47,6 @@ import {
   orgConflict,
   orgNotify,
   profileText,
-  ROLE_CHANGE_REJECT_NO_WHY,
   shownStatus,
   toAdminRequestDto,
   type AdminRequestDto,
@@ -254,9 +253,9 @@ export class AdminRequestsService {
       }
       if (!next.ok) throw orgConflict(next.error, verb);
       if (next.to === 'ok') await this.apply(tx, r, me, policy, origin);
-      // 역할 변경 요청은 사유 없이 거절할 수 있다(계약 RoleChangeRejectBody) — 그러나 DB 제약 admin_requests_reject_ck(거절이면 reject_why 1자 이상)가 있어
-      // 빈 사유는 저장용 라벨 ROLE_CHANGE_REJECT_NO_WHY로 저장한다(제약 완화 F-1599). 응답 rejectWhy는 빈 글(publicRejectWhy — TP5002-07), 감사 why · 알림에는 사유를 넣지 않는다
-      const row = await done(next.to, me.id, next.to === 'no' ? (why || (isRc ? ROLE_CHANGE_REJECT_NO_WHY : why)) : null);
+      // 역할 변경 요청은 사유 없이 거절할 수 있다(계약 RoleChangeRejectBody) — 0047이 제약 admin_requests_reject_ck를 고쳐(F-1599) 역할 변경 거절만 사유 null을 받는다.
+      // 저장용 라벨은 더 쓰지 않는다(T-P6-202). 응답 rejectWhy는 빈 글(publicRejectWhy — TP5002-07), 감사 why · 알림에는 사유를 넣지 않는다
+      const row = await done(next.to, me.id, next.to === 'no' ? (why || null) : null);
       if (next.to === 'no' && isRc) {
         // 역할 변경 요청 거절(BH-settings-122 · iam-users 조각 AdminRequestRejectByKind) — 감사 ‘역할 요청 거절’ · target 받는 사람 이름 · why 요청 라벨(+ 사유), 본인 알림 제목 domain roleChangeRejectedTitle
         const label = roleChangeLabel(r.after as unknown as RoleChangeValues, Object.fromEntries((await this.liveSystems(tx)).map((s) => [s.code, s.name])));

@@ -58,6 +58,8 @@ interface AuditDiff { before?: AuditValues | null; after?: AuditValues | null }
 /**
  * 삭제를 막는 이력 수(domain UserHistory — iamGetUserDeleteCheck · iamDeleteUser가 같은 셈). batches는 domain USER_DELETE_RESTRICT_FKS의 표를 **모두** 센다 —
  * 실제 삭제가 FK(23503)로 막히는 표와 같아야 ‘이력 없음’이 거짓이 되지 않는다(TP5001-02). audits는 계정 사건(domain isUserDeleteAuditAct)을 빼고 센다.
+ * F-1706 결정(T-P6-202): 모델 편집(작업본 변경 기록)은 이력에 넣지 않는다 — 목업 settings.html 574줄 historyOf가 결재 문서 · 엑셀 묶음 · 감사 기록 · 후보 네 가지만 세고,
+ * 작업본 변경 기록(model.item_changes · change_batches)의 사람 칸은 글자(외래 키 없음)라 계정을 지워도 기록이 남는다. 모델을 제출하면 결재 문서(docs)로 이미 막힌다.
  */
 export async function userHistory(q: Pick<Db, 'select' | 'execute'> | Tx, id: string): Promise<UserHistory> {
   const fkCounts = USER_DELETE_RESTRICT_FKS.map((f) => {

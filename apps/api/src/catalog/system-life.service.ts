@@ -1,7 +1,8 @@
 import { Injectable, Logger } from '@nestjs/common';
 import { and, asc, eq, inArray, isNotNull, isNull, sql } from 'drizzle-orm';
 import { insertAudit, schema, type DbTx } from '@neodb/db';
-import { ENTITY_TYPE_NAME, SYSCOL_AUDIT, SYSCOL_CAND_LIMIT, kstDate, type Actor, type SyscolExcludable, type SystemColumnDef } from '@neodb/domain';
+import {
+  ENTITY_TYPE_NAME, HOLD_DAYS_DEFAULT, HOLD_DAYS_ENV, SYSCOL_AUDIT, SYSCOL_CAND_LIMIT, holdDays, holdExpired, holdPurgeAt, holdPurgeDate, type Actor, type SyscolExcludable, type SystemColumnDef } from '@neodb/domain';
 import { canUser, denyCodeOf, visibleSystems } from '@neodb/rules';
 import { InjectDb, type Db } from '../common/db.provider.js';
 import { AppError, fail } from '../common/errors.js';
@@ -33,9 +34,10 @@ export function codeHeld(e: unknown): boolean {
  * - 보관 기간: 삭제한 KST 날짜 + 30일이 예정일(purgeAt). 예정일이 **지난 날**부터 되살릴 수 없고 자동 영구 삭제 대상(목업 String(purgeAt) < isoToday()).
  */
 const SYS = schema.systems, AREA = schema.areas, RSV = schema.reservedSystemCodes, COLS = schema.systemColumns;
-const US = schema.userSystems, PJ = schema.projects, U = schema.users;
+const US = schema.userSystems, PJ = schema.projects, U = schema.users, BATCH = schema.intakeBatches;
 
-export const HOLD_DAYS = 30;
+/** 보관 기간 문구의 일수(목업 HOLD = 30 — 운영 값. 시험 설정 NEODB_HOLD_DAYS는 예정일만 바꾼다) */
+export const HOLD_DAYS = HOLD_DAYS_DEFAULT;
 export type SystemState = 'active' | 'off' | 'deleted';
 export interface SystemAdminDto {
   system: SystemDto; state: SystemState; deletedAt: string | null; deletedByName: string | null; purgeAt: string | null;
@@ -49,13 +51,15 @@ const SYSCOL_TARGET = '시스템 컬럼(모든 시스템 공통)';
 const TERM = schema.terms, DOM = schema.domains;
 
 const KO = new Intl.Collator('ko');
-const DAY = 24 * 3600 * 1000;
-/** 예정일 KST 날짜 — purge_at은 그 날 00:00 KST로 저장한다 */
-const purgeDateOf = (at: Date | null): string | null => (at ? kstDate(at) : null);
-/** 예정일이 지났나(오늘 KST > 예정일) */
-const expired = (at: Date | null, now = new Date()): boolean => !!at && kstDate(at) < kstDate(now);
-/** 오늘(KST) + 30일의 00:00 KST */
-const purgeAtFromNow = (now = new Date()): Date => new Date(Date.parse(`${kstDate(new Date(now.getTime() + HOLD_DAYS * DAY))}T00:00:00+09:00`));
+/** 예정일 KST 날짜 — purge_at은 그 날 00:00 KST로 저장한다(domain holdPurgeDate) */
+const purgeDateOf = holdPurgeDate;
+/** 예정일이 지났나(오늘 KST > 예정일 — domain holdExpired) */
+const expired = (at: Date | null, now = new Date()): boolean => holdExpired(at, now);
+/**
+ * 오늘(KST) + 보관 일수의 00:00 KST(domain holdPurgeAt — 업무 영역 삭제와 같은 식, T-P6-202).
+ * 보관 일수는 domain holdDays: 개발 · 시험만 NEODB_HOLD_DAYS(F-903 — -1이면 어제 = 삭제 즉시 만료), 운영(NODE_ENV=production)은 늘 30일
+ */
+const purgeAtFromNow = (now = new Date()): Date => holdPurgeAt(now, holdDays(process.env[HOLD_DAYS_ENV], process.env.NODE_ENV === 'production'));
 
 const conflict = (message: string, reason: string, extra: Record<string, unknown> = {}) => new AppError(409, 'CONFLICT_STATE', message, undefined, { reason, ...extra });
 const stale = () => fail('CONFLICT_STALE_REVISION');
@@ -304,6 +308,12 @@ export class SystemLifeService {
       const projects = await tx.select({ id: PJ.id }).from(PJ).where(sql`${code} = any(${PJ.systems})`);
       if (users.length || projects.length) {
         throw conflict(`코드 ${code}을(를) 가리키는 담당 배정이 남아 있어 예약을 풀지 않았습니다 — 사용자 담당 시스템 ${users.length}명 · 사업 대상 시스템 ${projects.length}건을 먼저 정리하세요`, 'refs', { users: users.length, projects: projects.length });
+      }
+      // F-385(0047 — 외래 키 batches_system_fk를 풀었다): 영구 삭제한 시스템의 가져오기 묶음은 원래 코드를 이력으로 남긴다. 묶음이 남은 코드로 새 시스템을 등록하면
+      // 옛 묶음이 새 시스템 조회 범위로 보이므로(TP6101-01 — DB 트리거 systems_code_batch_kept도 등록을 거절) 예약도 풀지 않는다(앱 검사)
+      const [kept] = await tx.select({ n: sql<number>`count(*)::int` }).from(BATCH).where(eq(BATCH.systemCode, code));
+      if (kept && kept.n > 0) {
+        throw conflict(`코드 ${code}의 가져오기 묶음 ${kept.n}건이 이력으로 남아 있어 예약을 풀지 않았습니다 — 같은 코드로 새 시스템을 만들면 옛 묶음이 새 시스템에 보입니다`, 'batches', { batches: kept.n });
       }
       // CAT-9(T-P5-203): 그 코드의 DB 카탈로그 원천 · 판이 보관되어 있으면 DB 트리거 dbcat.code_held가 지우기를 막는다 → 409 DBCAT_CODE_HELD
       await tx.delete(RSV).where(eq(RSV.code, code)).catch((e: unknown) => { throw codeHeld(e) ? fail('DBCAT_CODE_HELD', undefined, { detail: { code } }) : e; });

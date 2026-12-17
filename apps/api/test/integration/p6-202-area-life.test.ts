@@ -1,0 +1,444 @@
+import { randomUUID } from 'node:crypto';
+import { afterAll, afterEach, beforeAll, describe, expect, it } from 'vitest';
+import { and, eq, like, sql } from 'drizzle-orm';
+import * as Y from 'yjs';
+import { schema } from '@neodb/db';
+import { AREA_LIFE_AUDIT, defaultCheckPolicy, holdPurgeAt, holdPurgeDate, kstDate, type Role } from '@neodb/domain';
+import { addEntity, createDoc, SCHEMA_VER } from '@neodb/model-doc';
+import { seedCatalogDefaults } from '../../../../packages/db/src/catalog-seed.js';
+import { AREA_DOC_PORT, type AreaCloneRequest, type AreaDocPortRef, type AreaRetypeRequest } from '../../src/area-life/area-doc.port.js';
+import { PW, addUser, appUrl, startApi, type Reply, type TestApi } from './api.js';
+import { startMigratedPg, type TestPg } from './pg.js';
+
+// T-P6-202 통합 — 업무 영역 정리(101 계약 area-life 13개 operation): 권한(가드 403 · 실행 직전 재검사) · 막는 조건 409(목업 문구 · detail.reason) ·
+// 감사(같은 트랜잭션 · 자동은 actor 없음 = 시스템) · 30일 보관 만료 자동 영구 삭제(F-903 NEODB_HOLD_DAYS · F-916 · F-917) · 작업본 포트(D-185 — 가짜 포트).
+// 이력(확정본 · 결재 문서 · 결재 중 · 참조 문서)과 만료 시각만 DB를 직접 고친다(통합 시험 — E2E 아님).
+
+const AREA = schema.areas, AE = schema.auditEvents, US = schema.userSystems, UA = schema.userAreas, MV = schema.modelVersions, SNAP = schema.snapshots, CP = schema.ydocCheckpoints;
+const RSV = schema.reservedSystemCodes;
+type Method = 'GET' | 'POST';
+const ACCOUNTS: Record<string, { roles: Role[]; systems: string[] }> = {
+  tadm: { roles: ['admin'], systems: ['전체'] },
+  tadmmod: { roles: ['admin', 'modeler'], systems: ['LIVE'] },
+  tmod: { roles: ['modeler'], systems: ['LIVE'] },
+  tmodx: { roles: ['modeler'], systems: ['DST'] },
+  tbiz: { roles: ['biz'], systems: ['LIVE'] },
+  tda: { roles: ['da'], systems: ['LIVE'] },
+};
+
+describe('통합: 업무 영역 정리 · 30일 보관 만료 영구 삭제(T-P6-202)', () => {
+  let pg: TestPg;
+  let api: TestApi;
+  const ck: Record<string, string> = {};
+  const calls: { retype: AreaRetypeRequest[]; clone: AreaCloneRequest[] } = { retype: [], clone: [] };
+  let docs: AreaDocPortRef;
+
+  async function req(method: Method, url: string, o: { who?: string; body?: unknown; ifMatch?: string | number; key?: string } = {}): Promise<Reply> {
+    const headers: Record<string, string> = {};
+    if (o.ifMatch !== undefined) headers['if-match'] = String(o.ifMatch);
+    if (o.key) headers['idempotency-key'] = o.key;
+    if (method === 'POST' && (url === '/systems' || /^\/systems\/[A-Z0-9]+\/areas$/.test(url))) headers['idempotency-key'] = `k-${Math.random()}`;
+    const res = await api.app.inject({
+      method, url: `/api/v1${url}`, headers,
+      ...(o.body !== undefined ? { payload: o.body as object } : {}),
+      ...(o.who ? { cookies: { neodb_sid: ck[o.who]! } } : {}),
+    });
+    let body: Record<string, unknown> = {};
+    try { body = res.json(); } catch { body = { raw: res.body }; }
+    return { status: res.statusCode, body, cookie: null, headers: res.headers as Record<string, unknown>, raw: res.body };
+  }
+  const err = (r: Reply) => [r.status, r.body.code, (r.body.detail as { reason?: string } | undefined)?.reason];
+  const createSystem = async (code: string, name: string, dbms = 'Oracle') => {
+    const r = await req('POST', '/systems', { who: 'tadm', body: { code, name, dbms, dbmsVersion: dbms === 'Oracle' ? '19c' : '16', schema: code } });
+    expect(r.status, JSON.stringify(r.body)).toBe(201);
+  };
+  const newArea = async (name: string, code = 'LIVE'): Promise<string> => {
+    const r = await req('POST', `/systems/${code}/areas`, { who: 'tadm', body: { name } });
+    expect(r.status, JSON.stringify(r.body)).toBe(201);
+    return r.body.id as string;
+  };
+  const row = async (id: string) => (await pg.db.select().from(AREA).where(eq(AREA.id, id)))[0];
+  const rev = async (id: string) => (await row(id))!.rev;
+  const audits = async (id: string) => pg.db.select({ act: AE.act, why: AE.why, actorId: AE.actorId, actorName: AE.actorName, sysCode: AE.sysCode }).from(AE).where(like(AE.target, `%${id}%`)).orderBy(AE.id);
+  const seedDoc = async (areaId: string, build: (doc: Y.Doc) => void) => {
+    const doc = createDoc({ systemCode: 'LIVE', area: areaId, ver: 1 });
+    build(doc);
+    await pg.owner.db.insert(CP).values({ areaId, ver: 1, seq: 0, kind: 'manual', state: Buffer.from(Y.encodeStateAsUpdate(doc)), schemaVer: SCHEMA_VER });
+  };
+  /** 이력 — 결재 중(review) · 확정본(confirmed): 제출 스냅샷을 붙인다 */
+  const setState = async (areaId: string, state: 'review' | 'confirmed') => {
+    const [s] = await pg.owner.db.insert(SNAP).values({ areaId, ver: 1, hash: 'a'.repeat(64), body: {}, seq: 0, by: 'tmod', origin: 'submit', checkVer: defaultCheckPolicy().ver } as never).returning({ id: SNAP.id });
+    await pg.owner.db.update(MV).set({ state: 'review', snapshotId: s!.id }).where(and(eq(MV.areaId, areaId), eq(MV.ver, 1)));
+    if (state === 'confirmed') await pg.owner.db.update(MV).set({ state: 'confirmed' }).where(and(eq(MV.areaId, areaId), eq(MV.ver, 1)));
+  };
+  /** 이력 — 회수한 모델 확정 결재 문서(스냅샷 없이 — 끝난 문서) */
+  let docNo = 9000;
+  const addDoc = async (areaId: string) => {
+    const id = `REQ-2026-${++docNo}`;
+    const [s] = await pg.owner.db.insert(SNAP).values({ areaId, ver: 1, hash: 'b'.repeat(64), body: {}, seq: 0, by: 'tmod', origin: 'submit', checkVer: defaultCheckPolicy().ver } as never).returning({ id: SNAP.id });
+    await pg.owner.db.insert(schema.documents).values({
+      id, type: 'model', step: 'withdrawn', line: ['da'], req: 'tmod', key: `model:${areaId}`, title: id, why: '시험', systemCode: 'LIVE', area: areaId, modelVer: 1,
+      doneAt: new Date(), snapshotId: s!.id, snapshotHash: 'b'.repeat(64),
+    } as never);
+  };
+  const expire = async (id: string) => { await pg.owner.db.update(AREA).set({ purgeAt: new Date(Date.now() - 3 * 86_400_000) }).where(eq(AREA.id, id)); };
+  const cleanup = (id: string, kind: 'off' | 'delete', why: string, who = 'tadm', ifMatch?: number) => req('POST', `/areas/${id}/cleanup`, { who, ifMatch, body: { kind, why } });
+
+  beforeAll(async () => {
+    pg = await startMigratedPg();
+    await seedCatalogDefaults(pg.owner.db);
+    api = await startApi(appUrl(pg));
+    for (const [id, o] of Object.entries(ACCOUNTS)) {
+      await addUser(pg.db, { id, roles: o.roles });
+      await pg.db.update(schema.users).set({ name: `시험 ${id}` }).where(eq(schema.users.id, id));
+    }
+    for (const id of Object.keys(ACCOUNTS)) {
+      const r = await api.login(id, PW);
+      expect(r.status, `${id} 로그인`).toBe(200);
+      ck[id] = r.cookie!;
+    }
+    await createSystem('LIVE', '살아있음');
+    await createSystem('DST', '대상시스템', 'PostgreSQL');
+    await createSystem('OFFS', '중지시스템');
+    for (const [id, o] of Object.entries(ACCOUNTS)) for (const systemCode of o.systems) await pg.db.insert(US).values({ userId: id, systemCode });
+    docs = api.app.get<AreaDocPortRef>(AREA_DOC_PORT, { strict: false });
+  }, 180_000);
+  afterEach(() => { docs.port = null; calls.retype = []; calls.clone = []; delete process.env.NEODB_HOLD_DAYS; });
+  afterAll(async () => {
+    await api?.close();
+    await pg?.stop();
+  });
+  const fakePort = () => {
+    docs.port = {
+      retype: async (r) => { calls.retype.push(r); return { converted: r.retype.length, relinked: r.relink.length }; },
+      cloneDoc: async (r) => { calls.clone.push(r); return { converted: r.retype.length, relinked: r.relink.length, dropped: r.dropRefsTo.length }; },
+    };
+  };
+
+  it('[BH-system-045][BH-system-046][BH-system-067] 정리 미리보기 — 이력 없으면 delete(예정일), 참조 이력이 있으면 off, Admin 아니면 403', async () => {
+    const a = await newArea('미리보기가');
+    const b = await newArea('미리보기나');
+    await seedDoc(b, (doc) => { addEntity(doc, { name: '참조', phys: 'REF', ref: { area: a, id: 'E1', ver: 1 }, attrs: [] }); });
+    let r = await req('GET', `/areas/${b}/cleanup`, { who: 'tadm' });
+    expect(r.status, JSON.stringify(r.body)).toBe(200);
+    expect(r.body).toMatchObject({ areaId: b, kind: 'delete', deny: null, purgeDate: holdPurgeDate(holdPurgeAt(new Date(), 30)), use: { confirmed: false, docs: 0, review: false, refBy: [], ents: 0 } });
+    r = await req('GET', `/areas/${a}/cleanup`, { who: 'tadm' });
+    expect(r.body).toMatchObject({ kind: 'off', deny: null, purgeDate: null, use: { refBy: ['미리보기나'] } });
+    for (const who of ['tmod', 'tda', 'tbiz']) expect(err(await req('GET', `/areas/${a}/cleanup`, { who })), who).toEqual([403, 'FORBIDDEN', undefined]);
+    expect((await req('GET', '/areas/00000000-0000-4000-8000-000000000000/cleanup', { who: 'tadm' })).status).toBe(404);
+  });
+
+  it('[BH-system-047][BH-system-048][BH-system-054][BH-system-055][BH-system-056] 사용 중지(사유 필수) → 보관함 → 다시 사용 · 감사 · 낡은 rev 409 · 권한 403', async () => {
+    const a = await newArea('중지영역');
+    let r = await cleanup(a, 'off', '  ', 'tadm', await rev(a));
+    expect(err(r)).toEqual([400, 'VALIDATION_REQUIRED_INPUT', 'why_required']);
+    expect(r.body.message).toBe('사유를 입력하세요');
+    expect(err(await cleanup(a, 'off', '안 씀', 'tadm', (await rev(a)) + 5))).toEqual([409, 'CONFLICT_STALE_REVISION', undefined]);
+    expect((await cleanup(a, 'off', '안 씀', 'tmod', await rev(a))).status).toBe(403);
+    r = await cleanup(a, 'off', '안 씀', 'tadm', await rev(a));
+    expect(r.status, JSON.stringify(r.body)).toBe(200);
+    expect(r.body).toMatchObject({ areaId: a, state: 'off', purgeDate: null, message: '‘중지영역’을(를) 사용 중지했습니다 — 아래 보관함에서 다시 쓸 수 있습니다' });
+    expect(await row(a)).toMatchObject({ off: true, offBy: 'tadm', offWhy: '안 씀', deletedAt: null });
+    expect(await audits(a)).toContainEqual(expect.objectContaining({ act: AREA_LIFE_AUDIT.off, why: '안 씀', actorId: 'tadm', sysCode: 'LIVE' }));
+    // 보관함 — 모든 역할이 본다(버튼은 화면이 area.manage로)
+    for (const who of ['tadm', 'tmod', 'tbiz']) {
+      const ar = await req('GET', '/systems/LIVE/areas/archive', { who });
+      expect(ar.status, who).toBe(200);
+      expect((ar.body.off as Array<{ id: string }>).map((x) => x.id), who).toContain(a);
+    }
+    const item = ((await req('GET', '/systems/LIVE/areas/archive', { who: 'tadm' })).body.off as Array<Record<string, unknown>>).find((x) => x.id === a);
+    expect(item).toMatchObject({ state: 'off', why: '안 씀', byName: '시험 tadm', purgeDate: null, leftText: null, expired: false, ver: 1, verState: 'edit' });
+    // 사용 중지한 영역에는 사용 중지 · 삭제 다시 못 함
+    expect(err(await cleanup(a, 'delete', '', 'tadm', await rev(a)))).toEqual([409, 'CONFLICT_STATE', 'is_off']);
+    // 다시 사용
+    expect((await req('POST', `/areas/${a}/restore`, { who: 'tmod', ifMatch: await rev(a) })).status).toBe(403);
+    r = await req('POST', `/areas/${a}/restore`, { who: 'tadm', ifMatch: await rev(a) });
+    expect(r.status, JSON.stringify(r.body)).toBe(200);
+    expect(r.body).toMatchObject({ state: 'live', message: '‘중지영역’을(를) 다시 씁니다' });
+    expect(await row(a)).toMatchObject({ off: false, offAt: null, offBy: null, offWhy: null });
+    expect((await audits(a)).map((x) => x.act)).toContain(AREA_LIFE_AUDIT.restore);
+    expect(err(await req('POST', `/areas/${a}/restore`, { who: 'tadm', ifMatch: await rev(a) }))).toEqual([409, 'CONFLICT_STATE', 'not_off']);
+  });
+
+  it('[BH-system-049][BH-system-050][BH-system-069][BH-system-072] 삭제(30일 보관) — 이력 있으면 409 has_history, 결재 중이면 LOCK_HELD, 되살리기 · 이름 겹침 · 만료', async () => {
+    const h = await newArea('이력영역');
+    await setState(h, 'confirmed');
+    expect(err(await cleanup(h, 'delete', '', 'tadm', await rev(h)))).toEqual([409, 'CONFLICT_STATE', 'has_history']);
+    const rv = await newArea('결재중영역');
+    await setState(rv, 'review');
+    const lr = await cleanup(rv, 'off', '그만', 'tadm', await rev(rv));
+    expect(err(lr)).toEqual([409, 'LOCK_HELD', 'review']);
+    expect(lr.body.message).toBe('결재가 진행 중입니다 — 결재함에서 회수한 뒤 다시 하세요');
+
+    const d = await newArea('지울영역');
+    await pg.db.insert(UA).values({ userId: 'tbiz', areaId: d, by: 'tadm' });
+    const r = await cleanup(d, 'delete', '잘못 만듦', 'tadm', await rev(d));
+    expect(r.status, JSON.stringify(r.body)).toBe(200);
+    const pd = holdPurgeDate(holdPurgeAt(new Date(), 30));
+    expect(r.body).toMatchObject({ state: 'deleted', purgeDate: pd });
+    expect(await row(d)).toMatchObject({ off: true, deletedBy: 'tadm', offWhy: '잘못 만듦' });
+    expect((await pg.db.select().from(UA).where(eq(UA.areaId, d))).length).toBe(1); // 할당은 영구 삭제 때 정리
+    const arch = (await req('GET', '/systems/LIVE/areas/archive', { who: 'tmod' })).body;
+    expect((arch.deleted as Array<Record<string, unknown>>).find((x) => x.id === d)).toMatchObject({ state: 'deleted', purgeDate: pd, leftText: '30일 뒤 영구 삭제', expired: false });
+    expect(arch.holdDays).toBe(30);
+    // 같은 이름 새 영역 → 되살리기 409 name_taken_revive
+    const same = await newArea('지울영역');
+    let x = await req('POST', `/areas/${d}/revive`, { who: 'tadm', ifMatch: await rev(d) });
+    expect(err(x)).toEqual([409, 'CONFLICT_DUPLICATE', 'name_taken_revive']);
+    expect(x.body.message).toBe('같은 이름 ‘지울영역’의 업무 영역이 있어 되살릴 수 없습니다 — 그 영역 이름을 먼저 바꾸세요');
+    await pg.owner.db.delete(AREA).where(eq(AREA.id, same));
+    x = await req('POST', `/areas/${d}/revive`, { who: 'tadm', ifMatch: await rev(d) });
+    expect(x.status, JSON.stringify(x.body)).toBe(200);
+    expect(await row(d)).toMatchObject({ off: false, deletedAt: null, purgeAt: null, offWhy: null });
+    expect((await audits(d)).map((a) => a.act)).toEqual(expect.arrayContaining([AREA_LIFE_AUDIT.delete, AREA_LIFE_AUDIT.revive]));
+    // 만료 뒤 되살리기 409 expired(자동 영구 삭제 대상)
+    await cleanup(d, 'delete', '', 'tadm', await rev(d));
+    await expire(d);
+    x = await req('POST', `/areas/${d}/revive`, { who: 'tadm', ifMatch: await rev(d) });
+    expect(err(x)).toEqual([409, 'CONFLICT_STATE', 'expired']);
+    expect(x.body.message).toContain('보관 기간(30일)이');
+    const left = ((await req('GET', '/systems/LIVE/areas/archive', { who: 'tadm' })).body.deleted as Array<Record<string, unknown>>).find((y) => y.id === d);
+    expect(left).toMatchObject({ expired: true, leftText: '보관 기간 지남 — Admin 확인 필요' });
+  });
+
+  it('[BH-system-070] 영구 삭제 — 확인 없으면 400 · 삭제 상태 아니면 409 · user_areas 정리(감사 unassign) · 행 없음 · 감사 purge', async () => {
+    const a = await newArea('영구삭제영역');
+    expect(err(await req('POST', `/areas/${a}/purge`, { who: 'tadm', ifMatch: await rev(a), body: { confirm: true } }))).toEqual([409, 'CONFLICT_STATE', 'not_deleted']);
+    await pg.db.insert(UA).values({ userId: 'tbiz', areaId: a, by: 'tadm' });
+    await cleanup(a, 'delete', '', 'tadm', await rev(a));
+    const no = await req('POST', `/areas/${a}/purge`, { who: 'tadm', ifMatch: await rev(a), body: { confirm: false } });
+    expect(err(no)).toEqual([400, 'VALIDATION_REQUIRED_SELECT', 'confirm_required']);
+    expect(no.body.field).toBe('confirm');
+    expect((await req('POST', `/areas/${a}/purge`, { who: 'tmod', ifMatch: await rev(a), body: { confirm: true } })).status).toBe(403);
+    const r = await req('POST', `/areas/${a}/purge`, { who: 'tadm', ifMatch: await rev(a), body: { confirm: true } });
+    expect(r.status, JSON.stringify(r.body)).toBe(200);
+    expect(r.body).toMatchObject({ areaId: a, state: 'gone', rev: null, purgeDate: null });
+    expect(await row(a)).toBeUndefined();
+    expect(await pg.db.select().from(UA).where(eq(UA.areaId, a))).toEqual([]);
+    const acts = await audits(a);
+    expect(acts.map((x) => x.act)).toEqual(expect.arrayContaining([AREA_LIFE_AUDIT.unassign, AREA_LIFE_AUDIT.purge]));
+    expect(acts.find((x) => x.act === AREA_LIFE_AUDIT.unassign)).toMatchObject({ actorId: 'tadm', why: '영역을 영구 삭제해 할당 1건을 지움' });
+  });
+
+  describe('[BH-system-071] 30일 보관 만료 자동 영구 삭제(F-903 · F-916 · F-917)', () => {
+    it('[F-903] NEODB_HOLD_DAYS=-1 — 삭제 즉시 예정일이 어제 → 비Admin(모델러)이 먼저 열어도 지운다 · 세부는 숨김 · 감사 who 시스템', async () => {
+      process.env.NEODB_HOLD_DAYS = '-1';
+      const a = await newArea('만료영역');
+      const r0 = await cleanup(a, 'delete', '', 'tadm', await rev(a));
+      expect(r0.body.purgeDate).toBe(kstDate(new Date(Date.now() - 86_400_000)));
+      expect((await req('GET', '/systems/LIVE/areas/archive', { who: 'tadm' })).body.holdDays).toBe(-1);
+      // F-917: 만료 상태가 된 뒤 Admin이 아닌 사람이 먼저 연다(역할 무관)
+      const r = await req('POST', '/systems/LIVE/areas/purge-expired', { who: 'tmod' });
+      expect(r.status, JSON.stringify(r.body)).toBe(200);
+      // 앞 시험이 만료시킨 영역(이력 없음)도 함께 정리될 수 있다 — 세부는 비Admin에게 숨김, 건수만
+      expect(r.body.purged).toEqual([]);
+      expect(r.body.count as number).toBeGreaterThanOrEqual(1);
+      expect(await row(a)).toBeUndefined();
+      const au = (await audits(a)).find((x) => x.act === AREA_LIFE_AUDIT.auto_purge);
+      expect(au).toMatchObject({ actorId: null, sysCode: 'LIVE' });
+      expect(au!.why).toContain('삭제(30일 보관) 기간 만료');
+      // 다시 열어도 할 것이 없으면 200 · 0
+      expect((await req('POST', '/systems/LIVE/areas/purge-expired', { who: 'tadm' })).body).toEqual({ purged: [], count: 0 });
+    });
+
+    it('Admin이 열면 지운 영역 세부를 받는다 · 예정일 전 영역은 그대로', async () => {
+      const keep = await newArea('아직영역');
+      await cleanup(keep, 'delete', '', 'tadm', await rev(keep));
+      const gone = await newArea('지난영역');
+      await cleanup(gone, 'delete', '', 'tadm', await rev(gone));
+      await expire(gone);
+      const r = await req('POST', '/systems/LIVE/areas/purge-expired', { who: 'tadm' });
+      expect(r.body).toEqual({ purged: [{ areaId: gone, name: '지난영역', systemCode: 'LIVE' }], count: 1 });
+      expect(await row(keep)).toBeDefined();
+    });
+
+    // F-916: 제외 조건마다 독립 자료 — 영역 유지 · 자동 삭제 감사 없음
+    for (const [label, make] of [
+      ['결재 중', async (id: string) => setState(id, 'review')],
+      ['확정본', async (id: string) => setState(id, 'confirmed')],
+      ['결재 문서 이력', async (id: string) => addDoc(id)],
+      ['다른 영역의 참조', async (id: string) => { const o = await newArea(`참조원-${id.slice(0, 6)}`); await seedDoc(o, (doc) => { addEntity(doc, { name: '참조', phys: 'R', ref: { area: id, id: 'E', ver: 1 }, attrs: [] }); }); }],
+    ] as const) {
+      it(`[F-916] 제외 — ${label}이(가) 생긴 만료 영역은 건드리지 않는다(영역 유지 · 자동 삭제 감사 없음)`, async () => {
+        const a = await newArea(`제외-${label}`);
+        await cleanup(a, 'delete', '', 'tadm', await rev(a));
+        await make(a);
+        await expire(a);
+        const r = await req('POST', '/systems/LIVE/areas/purge-expired', { who: 'tmod' });
+        expect(r.status).toBe(200);
+        expect(await row(a)).toMatchObject({ id: a });
+        expect((await audits(a)).map((x) => x.act)).not.toContain(AREA_LIFE_AUDIT.auto_purge);
+      });
+    }
+
+    it('범위 밖 시스템 403 FORBIDDEN_SCOPE(외부 계정) · 없는 시스템 404', async () => {
+      expect((await req('POST', '/systems/NOPE/areas/purge-expired', { who: 'tadm' })).status).toBe(404);
+    });
+  });
+
+  describe('[BH-system-033 ~ 044] 다른 시스템으로 옮기기 · 복제(작업본 포트 D-185)', () => {
+    it('[BH-system-033][BH-system-035][BH-system-037][BH-system-040] 미리보기 — 대상 후보(지금 시스템 빼고 최근 등록 먼저) · 타입 변환 수 · 옮기기(포트 없이 — 작업본 변경 없음) · 할당 정리', async () => {
+      const a = await newArea('옮길빈영역');
+      await pg.db.insert(UA).values({ userId: 'tbiz', areaId: a, by: 'tadm' });
+      const p = await req('GET', `/areas/${a}/move-preview`, { who: 'tadm' });
+      expect(p.status, JSON.stringify(p.body)).toBe(200);
+      expect(p.body).toMatchObject({ mode: 'move', cloneWhy: null, target: 'OFFS', typeChanges: 0, typeBlocked: [], refsIn: [], refsOut: [], refsRelink: [], deny: null });
+      expect((p.body.targets as Array<{ code: string }>).map((t) => t.code)).toEqual(['OFFS', 'DST']);
+      expect((await req('GET', `/areas/${a}/move-preview?target=lower`, { who: 'tadm' })).status).toBe(400);
+      expect((await req('GET', `/areas/${a}/move-preview`, { who: 'tmod' })).status).toBe(403);
+      const r = await req('POST', `/areas/${a}/move`, { who: 'tadm', ifMatch: await rev(a), body: { target: 'DST' } });
+      expect(r.status, JSON.stringify(r.body)).toBe(200);
+      expect(r.body).toMatchObject({ areaId: a, target: 'DST', converted: 0, relinked: 0, unassigned: 1, message: '‘옮길빈영역’을(를) 대상시스템(으)로 옮겼습니다 · 감사 로그에 기록' });
+      expect(await row(a)).toMatchObject({ systemCode: 'DST' });
+      expect(await pg.db.select().from(UA).where(eq(UA.areaId, a))).toEqual([]);
+      const acts = await audits(a);
+      expect(acts.find((x) => x.act === AREA_LIFE_AUDIT.unassign)!.why).toBe('영역을 다른 시스템으로 옮겨 할당 1건을 지움(FB-7, F7-04)');
+      expect(acts.find((x) => x.act === AREA_LIFE_AUDIT.move)!.why).toBe('살아있음 → 대상시스템');
+    });
+
+    it('[BH-system-037] 타입 변환이 필요한 옮기기 — 포트 없으면 503 area_doc_pending(아무것도 안 바꿈), 가짜 포트면 변환 수 · 감사', async () => {
+      const a = await newArea('타입영역');
+      await seedDoc(a, (doc) => { addEntity(doc, { name: '고객', phys: 'CUST', attrs: [{ name: '고객명', phys: 'CUST_NM', type: 'VARCHAR2', len: 50 }, { name: '등록일', phys: 'REG_DT', type: 'DATE' }] }); });
+      const p = await req('GET', `/areas/${a}/move-preview?target=DST`, { who: 'tadm' });
+      expect(p.body.typeChanges as number).toBeGreaterThan(0);
+      const before = await rev(a);
+      const r = await req('POST', `/areas/${a}/move`, { who: 'tadm', ifMatch: before, body: { target: 'DST' } });
+      expect(err(r)).toEqual([503, 'SERVER_UNAVAILABLE', 'area_doc_pending']);
+      expect(r.body.message).toBe('작업본 변경 준비 중 — 잠시 뒤 다시 시도하세요');
+      expect(await row(a)).toMatchObject({ systemCode: 'LIVE', rev: before });
+      expect((await audits(a)).map((x) => x.act)).not.toContain(AREA_LIFE_AUDIT.move);
+      fakePort();
+      const ok = await req('POST', `/areas/${a}/move`, { who: 'tadm', ifMatch: before, body: { target: 'DST' } });
+      expect(ok.status, JSON.stringify(ok.body)).toBe(200);
+      expect(ok.body.converted).toBe(p.body.typeChanges);
+      expect(calls.retype).toHaveLength(1);
+      expect(calls.retype[0]!.retype.map((x) => x.type)).toContain('VARCHAR');
+      expect((await audits(a)).find((x) => x.act === AREA_LIFE_AUDIT.move)!.why).toContain(`컬럼 타입 ${p.body.typeChanges as number}개 변환`);
+    });
+
+    it('[BH-system-034][BH-system-038][BH-system-039][BH-system-041] 막는 조건 — 확정본은 needs_clone · 같은 이름 · 중지 시스템 · 같은 시스템 · 결재 중', async () => {
+      const c = await newArea('확정영역');
+      await setState(c, 'confirmed');
+      const pv = await req('GET', `/areas/${c}/move-preview?target=DST`, { who: 'tadm' });
+      expect(pv.body).toMatchObject({ mode: 'clone', cloneWhy: '확정본', deny: null });
+      expect(err(await req('POST', `/areas/${c}/move`, { who: 'tadm', ifMatch: await rev(c), body: { target: 'DST' } }))).toEqual([409, 'CONFLICT_STATE', 'needs_clone']);
+      const n = await newArea('겹침영역');
+      await newArea('겹침영역', 'DST');
+      expect((await req('GET', `/areas/${n}/move-preview?target=DST`, { who: 'tadm' })).body.deny).toMatchObject({ reason: 'name_taken_move' });
+      expect(err(await req('POST', `/areas/${n}/move`, { who: 'tadm', ifMatch: await rev(n), body: { target: 'DST' } }))).toEqual([409, 'CONFLICT_DUPLICATE', 'name_taken_move']);
+      await pg.owner.db.update(schema.systems).set({ off: true }).where(eq(schema.systems.code, 'OFFS'));
+      expect(err(await req('POST', `/areas/${n}/move`, { who: 'tadm', ifMatch: await rev(n), body: { target: 'OFFS' } }))).toEqual([409, 'CONFLICT_STATE', 'target_inactive']);
+      expect(err(await req('POST', `/areas/${n}/move`, { who: 'tadm', ifMatch: await rev(n), body: { target: 'LIVE' } }))).toEqual([400, 'VALIDATION_FORMAT', 'same_system']);
+      const rv = await newArea('결재중옮김');
+      await setState(rv, 'review');
+      expect((await req('GET', `/areas/${rv}/move-preview?target=DST`, { who: 'tadm' })).body.deny).toMatchObject({ reason: 'review', code: 'LOCK_HELD' });
+    });
+
+    it('[BH-system-042][BH-system-043][BH-system-044] 복제 — 포트 없으면 503 · 가짜 포트면 v1 복제본(copied_from) · 이름 겹침은 제출 이름으로 409 · 감사', async () => {
+      const c = await newArea('복제원본');
+      await setState(c, 'confirmed');
+      expect(err(await req('POST', `/areas/${c}/clone`, { who: 'tadm', ifMatch: await rev(c), key: 'c-1', body: { target: 'DST', name: '복제원본' } }))).toEqual([503, 'SERVER_UNAVAILABLE', 'area_doc_pending']);
+      fakePort();
+      await newArea('있는이름', 'DST');
+      const dup = await req('POST', `/areas/${c}/clone`, { who: 'tadm', ifMatch: await rev(c), key: 'c-2', body: { target: 'DST', name: '있는이름' } });
+      expect(err(dup)).toEqual([409, 'CONFLICT_DUPLICATE', 'name_taken_clone']);
+      expect(dup.body.field).toBe('name');
+      expect(err(await req('POST', `/areas/${c}/clone`, { who: 'tadm', ifMatch: await rev(c), key: 'c-3', body: { target: 'DST', name: ' ' } }))).toEqual([400, 'VALIDATION_REQUIRED_INPUT', 'name_required']);
+      const r = await req('POST', `/areas/${c}/clone`, { who: 'tadm', ifMatch: await rev(c), key: 'c-4', body: { target: 'DST', name: '복제본' } });
+      expect(r.status, JSON.stringify(r.body)).toBe(201);
+      expect(r.body).toMatchObject({ areaId: c, name: '복제본', target: 'DST', message: '대상시스템에 복제본 ‘복제본’을(를) 만들었습니다' });
+      const nid = r.body.cloneId as string;
+      expect(await row(nid)).toMatchObject({ systemCode: 'DST', name: '복제본', copiedFrom: c, off: false });
+      expect((await pg.db.select().from(MV).where(eq(MV.areaId, nid))).map((v) => [v.ver, v.state])).toEqual([[1, 'edit']]);
+      expect(calls.clone[0]).toMatchObject({ from: { areaId: c, ver: 1 }, to: { areaId: nid, ver: 1 } });
+      expect((await audits(nid)).map((x) => x.act)).toContain(AREA_LIFE_AUDIT.clone);
+      expect(await row(c)).toMatchObject({ systemCode: 'LIVE', off: false });
+    });
+  });
+
+  describe('[BH-system-057 ~ 065] 모두 옮기기 · 복제', () => {
+    it('계획(참조되는 영역 먼저 · 행위 · 건너뜀) → 지문 다르면 409 plan_changed → 실행(가짜 포트) · 담당자 배정 · 남은 영역 0', async () => {
+      await createSystem('BULK', '묶음시스템');
+      await createSystem('BDST', '묶음대상');
+      const base = await newArea('기반', 'BULK');
+      const user = await newArea('사용', 'BULK');
+      await seedDoc(user, (doc) => { addEntity(doc, { name: '기반참조', phys: 'B', ref: { area: base, id: 'E', ver: 1 }, attrs: [] }); });
+      const conf = await newArea('확정묶음', 'BULK');
+      await setState(conf, 'confirmed');
+      const busy = await newArea('결재중묶음', 'BULK');
+      await setState(busy, 'review');
+      await pg.db.insert(US).values({ userId: 'tmod', systemCode: 'BULK' });
+      expect((await req('GET', '/systems/BULK/areas/bulk-plan?target=BDST', { who: 'tmod' })).status).toBe(403);
+      expect(err(await req('GET', '/systems/BULK/areas/bulk-plan?target=BULK', { who: 'tadm' }))).toEqual([400, 'VALIDATION_FORMAT', 'same_system']);
+      const p = await req('GET', '/systems/BULK/areas/bulk-plan?target=BDST', { who: 'tadm' });
+      expect(p.status, JSON.stringify(p.body)).toBe(200);
+      const rows = p.body.rows as Array<{ areaId: string; action: string; why: string | null; skipWhy: string | null }>;
+      const ids = rows.map((r) => r.areaId);
+      expect(ids.indexOf(base)).toBeLessThan(ids.indexOf(user));
+      expect(rows.find((r) => r.areaId === conf)).toMatchObject({ action: 'clone', why: '확정본' });
+      expect(rows.find((r) => r.areaId === busy)).toMatchObject({ action: 'skip', skipWhy: '결재가 진행 중입니다 — 결재함에서 회수한 뒤 다시 하세요' });
+      expect(p.body.owners).toEqual([{ id: 'tmod', name: '시험 tmod' }]);
+      const bad = await req('POST', '/systems/BULK/areas/bulk', { who: 'tadm', key: 'b-1', body: { target: 'BDST', planHash: 'f'.repeat(64), owners: true, offOriginals: true } });
+      expect(err(bad)).toEqual([409, 'CONFLICT_STALE_REVISION', 'plan_changed']);
+      // 포트 없음 — 복제 · 참조가 있는 계획은 503(아무것도 안 바꿈)
+      expect(err(await req('POST', '/systems/BULK/areas/bulk', { who: 'tadm', key: 'b-2', body: { target: 'BDST', planHash: p.body.planHash, owners: true, offOriginals: true } }))).toEqual([503, 'SERVER_UNAVAILABLE', 'area_doc_pending']);
+      expect(await row(base)).toMatchObject({ systemCode: 'BULK' });
+      fakePort();
+      const r = await req('POST', '/systems/BULK/areas/bulk', { who: 'tadm', key: 'b-3', body: { target: 'BDST', planHash: p.body.planHash, owners: true, offOriginals: true } });
+      expect(r.status, JSON.stringify(r.body)).toBe(200);
+      const res = r.body.rows as Array<{ areaId: string; result: string; openId: string | null }>;
+      expect(res.find((x) => x.areaId === busy)).toMatchObject({ result: 'skip', openId: null });
+      expect(res.filter((x) => x.result === 'ok')).toHaveLength(3);
+      expect(await row(base)).toMatchObject({ systemCode: 'BDST' });
+      expect(await row(conf)).toMatchObject({ systemCode: 'BULK', off: true, offWhy: '‘묶음대상’ 시스템으로 복제함 — 복제본 ‘확정묶음’' });
+      expect(r.body.left).toBe(1); // 결재 중 영역만 남는다
+      expect((await pg.db.select().from(US).where(and(eq(US.userId, 'tmod'), eq(US.systemCode, 'BDST')))).length).toBe(1);
+      const [sum] = await pg.db.select().from(AE).where(eq(AE.act, '시스템 전체 업무 영역 옮기기'));
+      expect(sum!.why).toContain('완료 3 · 실패 0 · 건너뜀 1');
+    });
+  });
+
+  describe('[BH-system-068] 모델러의 정리 요청(W-7)', () => {
+    it('모델러만 · 담당 범위 · 사유 필수 — Admin에게 알림 · 감사, biz 단독 403 not_modeler · Admin 겸임 403 admin_direct · 담당 밖 403 FORBIDDEN_SCOPE', async () => {
+      const a = await newArea('요청영역');
+      expect(err(await req('POST', `/areas/${a}/cleanup-requests`, { who: 'tmod', body: { why: ' ' } }))).toEqual([400, 'VALIDATION_REQUIRED_INPUT', 'why_required']);
+      const r = await req('POST', `/areas/${a}/cleanup-requests`, { who: 'tmod', body: { why: '중복 영역' } });
+      expect(r.status, JSON.stringify(r.body)).toBe(200);
+      expect(r.body).toMatchObject({ kind: 'delete', message: 'Admin에게 ‘요청영역’ 삭제 요청을 보냈습니다 · 감사 로그에 기록' });
+      expect(r.body.to as number).toBeGreaterThanOrEqual(2);
+      const n = await pg.db.select().from(schema.notifications).where(eq(schema.notifications.userId, 'tadm'));
+      expect(n.map((x) => x.title)).toContain('업무 영역 삭제 요청 — 요청영역');
+      expect(await audits(a)).toContainEqual(expect.objectContaining({ act: AREA_LIFE_AUDIT.request_delete, why: '중복 영역', actorId: 'tmod' }));
+      expect(err(await req('POST', `/areas/${a}/cleanup-requests`, { who: 'tbiz', body: { why: 'x' } }))).toEqual([403, 'FORBIDDEN', 'not_modeler']);
+      expect(err(await req('POST', `/areas/${a}/cleanup-requests`, { who: 'tadmmod', body: { why: 'x' } }))).toEqual([403, 'FORBIDDEN', 'admin_direct']);
+      expect((await req('POST', `/areas/${a}/cleanup-requests`, { who: 'tmodx', body: { why: 'x' } })).body.code).toBe('FORBIDDEN_SCOPE');
+      expect((await req('POST', `/areas/${a}/cleanup-requests`, { who: 'tda', body: { why: 'x' } })).status).toBe(403);
+    });
+  });
+
+  describe('시스템 정리 맞춤(F-385 · F-903)', () => {
+    it('[F-903] 시스템 삭제 예정일도 NEODB_HOLD_DAYS를 따른다(운영은 30)', async () => {
+      process.env.NEODB_HOLD_DAYS = '-1';
+      await createSystem('HOLD', '보관시험');
+      const [s] = await pg.db.select().from(schema.systems).where(eq(schema.systems.code, 'HOLD'));
+      const r = await req('POST', '/systems/HOLD/delete', { who: 'tadm', ifMatch: s!.rev });
+      expect(r.status, JSON.stringify(r.body)).toBe(200);
+      expect(r.body.purgeAt).toBe(kstDate(new Date(Date.now() - 86_400_000)));
+    });
+
+    it('[F-385] 영구 삭제한 시스템의 가져오기 묶음이 남아 있으면 코드 예약을 풀지 않는다(409 batches)', async () => {
+      await createSystem('KEPT', '묶음남김');
+      await pg.owner.db.insert(schema.intakeBatches).values({
+        id: randomUUID(), kind: 'model_def', systemCode: 'KEPT', target: 'new_area', areaName: '남은묶음', status: 'failed', by: 'tadm',
+        fileName: 'def.xlsx', fileKey: 'uploads/2026/12/kept.xlsx', fileSha256: 'a'.repeat(64), fileBytes: 1,
+      } as never);
+      await pg.owner.db.execute(sql`delete from catalog.systems where code = 'KEPT'`);
+      await pg.owner.db.insert(RSV).values({ code: 'KEPT', name: '묶음남김', purgedBy: 'tadm' });
+      const res = await api.app.inject({ method: 'DELETE', url: '/api/v1/system-codes/reserved/KEPT', cookies: { neodb_sid: ck.tadm! } });
+      const r: Reply = { status: res.statusCode, body: res.json(), cookie: null, headers: {}, raw: res.body };
+      expect(err(r)).toEqual([409, 'CONFLICT_STATE', 'batches']);
+      expect(r.body.message).toContain('가져오기 묶음');
+      expect((await pg.db.select().from(RSV).where(eq(RSV.code, 'KEPT'))).length).toBe(1);
+    });
+  });
+});
