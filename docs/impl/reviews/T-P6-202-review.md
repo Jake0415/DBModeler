@@ -47,3 +47,20 @@ TP6202-01은 수동 삭제·시스템 홈 자동 삭제·worker 경로에서 현
 `32ef305a..9c0edd44`의 10개 파일을 읽기 전용으로 검토했습니다. `git diff --check`는 통과했고, 통합 시험은 재실행하지 않았습니다. 작업자 보고의 전체 통합 시험은 메모리 부족으로 중단됐습니다.
 
 - 조정자 판정: 01 ~ 06 해결. 새 높음 2(RR1-01 정리 ↔ 가져오기 취소 잠금 순서 교착 · RR1-02 commitSubmit 영역 검사가 세션 재검사를 앞지름)는 수정 1이 만든 회귀 → 수정 2(opus-5-5 medium, task_8e1e414094b4, main 병합 포함). 중간 1 → F-1810.
+
+## 재리뷰 2 (gpt-6.2-sol · medium, dbd115a3..3fa8557c)
+
+치명 0 · 높음 1 · 중간 1 · 낮음 0
+
+**[TP6202-RR2-01] 높음 · [model-imports.service.ts:580](/C:/Users/ysh/orca/workspaces/DBModeler/t-p3-102/apps/api/src/model-imports/model-imports.service.ts:580)**  
+가져오기 취소가 확정본의 `409 CONFLICT_STATE`를 반환하기 전에 영역 잠금을 기다리면서 복제와 교착할 수 있습니다. 시스템 A에서 가져온 영역을 B로 옮겨 확정한 뒤, 그 영역을 A로 복제하는 경우입니다. 복제가 영역 행을 잠근 직후 취소가 가져오기 묶음의 시스템 A를 잠그면, 취소는 영역 행을 기다리고 복제는 시스템 A를 기다립니다. 변경 전에는 이 순서에서 취소가 확정본을 확인하고 `409`로 끝났습니다. 수정 지시서 RR1-01에 맞춰 복제와 취소의 시스템·영역 잠금 순서를 통일하고, 이 동시 실행에서 취소가 `409`를 반환하고 복제가 완료되는지 검증해야 합니다. [복제의 대상 시스템 잠금](/C:/Users/ysh/orca/workspaces/DBModeler/t-p3-102/apps/api/src/area-life/area-life.service.ts:416)
+
+**[TP6202-RR2-02] 중간 · 후속 · [area-purge.ts:115](/C:/Users/ysh/orca/workspaces/DBModeler/t-p3-102/apps/worker/src/jobs/area-purge.ts:115)**  
+영구 삭제와 취소 사이에는 기존 교착 경로가 남아 있습니다. 취소가 가져오기 묶음 행을 잠그고 영역 행을 기다리는 동안, 워커가 영역 삭제를 진행하면 `ON DELETE SET NULL`이 같은 묶음 행의 잠금을 기다립니다. 시스템 홈의 자동 영구 삭제도 같은 외래 키를 거칩니다. 영구 삭제와 취소에서 영역·묶음 잠금 순서를 통일하고 동시 실행을 검증해야 합니다. [취소의 묶음 잠금](/C:/Users/ysh/orca/workspaces/DBModeler/t-p3-102/apps/api/src/model-imports/model-imports.service.ts:211) · [외래 키 정의](/C:/Users/ysh/orca/workspaces/DBModeler/t-p3-102/packages/db/migrations/0008_intake.sql:70)
+
+- **RR1-01 부분 해결.** 같은 영역 정리와 취소는 영역 → 버전 순서로 잠급니다. 취소의 정상 응답, 감사 기록, 재시도 응답을 만드는 코드는 유지됐습니다. 위 복제 경로에서 기존 거절 응답과 대기 동작이 달라졌습니다.
+- **RR1-02 해결.** `commitSubmit`은 버전 잠금을 유지한 채 세션·권한을 재검사한 뒤 영역 상태를 읽습니다. 추가 테스트는 세션 회수와 영역 중지가 겹칠 때 `401 SESSION_REVOKED`, 영역만 중지됐을 때 `409 CONFLICT_STATE`의 `area_off`, 그리고 각각의 실패 감사를 검증합니다.
+
+`dbd115a3` → `3fa8557c`를 읽기 전용으로 검토했고 `git diff --check`는 통과했습니다. 통합 테스트는 재실행하지 않았습니다. 작업자 보고에는 대상 통합 테스트 130건 통과가 기록돼 있습니다.
+
+- 조정자 판정: RR1-02 해결. RR1-01 부분 해결 — 새 높음 RR2-01(복제 ↔ 가져오기 취소 시스템 · 영역 잠금 순서 교착, 이번 수정이 만든 회귀 → 속도 규칙 1로 막는 실패) → 수정 3(Codex Astra 6.3 · high). RR2-02 중간(기존 경로 — 영구 삭제 ↔ 취소) → F-1811.
