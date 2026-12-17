@@ -181,6 +181,13 @@ test.beforeAll('준비 — collab · worker · 영역 v1 확정본', async ({ br
     expect([200, 201], await n.text()).toContain(n.status());
     await mod.dispose();
   }
+  // v2 작업본 — 테이블 하나 더(기준 버전을 바꾸면 그 사본으로 다시 센다 — BH-outputs-035) + 그 기관 용어를 쓸 속성(TP5302-02 시험이 표준 맞추기로 연결).
+  // 용어 반영보다 먼저 가져온다(D-180): 가져온 속성은 이름 기준 표준 상태를 가지므로(목업 import.html 143 stdOf) 용어가 있으면 바로 ok가 되어
+  // ‘사전에 있음’ 행이 생기지 않는다. 사전에 없을 때 가져오면 미등록(unreg)이고, 단어 · 용어 반영 뒤 ‘사전에 있음’이 된다
+  await importArea({ areaId: area }, [
+    col('P5302_ORD_M', '주문', 'CUST_NO', '고객번호', 'VARCHAR2', { length: '10', ...pk }),
+    col('P5302_ORD_M', '주문', GONE.abbr, GONE.name, 'VARCHAR2', { length: '10' }),
+  ]);
   // 기관 용어 하나(사전 신청 → 결재선 끝까지 승인) — 작업본의 표준 속성이 쓰고, 뒤 시험이 지운다(TP5302-02 · 공통 표준은 기관에서 지울 수 없음)
   const mod = await apiAs('tmod');
   const doms = ((await (await mod.get('/api/v1/dictionary/search?kind=domain&limit=5')).json()) as { items: Array<{ name: string }> }).items;
@@ -190,11 +197,6 @@ test.beforeAll('준비 — collab · worker · 영역 v1 확정본', async ({ br
     { key: 't1', kind: 'term', op: 'add', name: GONE.name, abbr: GONE.abbr, dom: doms[0]!.name, parts: [GONE.name] },
   ]));
   await mod.dispose();
-  // v2 작업본 — 테이블 하나 더(기준 버전을 바꾸면 그 사본으로 다시 센다 — BH-outputs-035) + 그 기관 용어를 쓰는 속성(TP5302-02 시험이 표준 맞추기로 연결)
-  await importArea({ areaId: area }, [
-    col('P5302_ORD_M', '주문', 'CUST_NO', '고객번호', 'VARCHAR2', { length: '10', ...pk }),
-    col('P5302_ORD_M', '주문', GONE.abbr, GONE.name, 'VARCHAR2', { length: '10' }),
-  ]);
 });
 
 // ── 서버 값 ──

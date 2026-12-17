@@ -31,6 +31,7 @@ import {
   type Found,
   type Item,
 } from '../fixtures/p3cov-data';
+import { alignAreaApi } from '../fixtures/std-align-api';
 import { resetScenarioBeforeAll } from '../fixtures/scenario-db';
 import { stopCollab } from '../scenarios/collab-server';
 import { collabEnvProblem, startFixedCollab } from '../scenarios/support';
@@ -167,28 +168,9 @@ async function submitArea(req: APIRequestContext, area: string, why: string): Pr
   }
   return (await ok<{ docId: string }>(r, `확정 신청 ${why}`)).docId;
 }
-/** 표준 맞추기(API) — 작업 버전의 ‘사전에 있음’(okapply) 속성에 그 용어를 적용(조회 → 미리보기 → 적용). 가져온 속성은 이걸 거쳐야 확정 검증의 표준 판정을 통과한다 */
+/** 표준 맞추기(API) — 공용 도우미(fixtures/std-align-api): okapply 속성에 용어 적용, 가져온 속성이 이미 표준(ok)이면 그대로(D-180) */
 async function alignArea(req: APIRequestContext, area: string): Promise<void> {
-  const v = (await versionsOf(req, area)).find((x) => x.state === 'edit');
-  if (!v) throw new Error(`작업 버전 없음: ${area}`);
-  const path = `/api/v1/areas/${area}/versions/${v.ver}/std-align`;
-  type Row = { itemId: string; kind: string; st: string; termId: string | null; proposal?: { termId?: string } | null };
-  // 목록은 worker 판정 투영이 그 영역을 돈 뒤에 채워진다 — 행이 잡힐 때까지 기다린다(60초 상한)
-  let all: Row[] = [];
-  let rows: Row[] = [];
-  for (let i = 0; i < 60 && !rows.length; i++) {
-    if (i) await new Promise((r) => setTimeout(r, 1_000));
-    all = (await ok<{ items: Row[] }>(await req.get(`${path}?limit=200`), '표준 맞추기 목록')).items;
-    rows = all.filter((r) => r.kind === 'attr' && r.st === 'okapply');
-  }
-  if (!rows.length) throw new Error(`표준 맞추기: 60초 뒤에도 ‘사전에 있음’ 속성 없음(${area}) — ${JSON.stringify(all).slice(0, 600)}`);
-  const picks = rows.map((r) => ({ itemId: r.itemId, kind: r.kind, action: 'apply_term', termId: r.termId ?? r.proposal?.termId }));
-  const pv = await ok<{ basis: unknown; changes: Array<{ itemId: string; was: unknown }> }>(await req.post(`${path}/preview`, { data: { picks } }), '표준 맞추기 미리보기');
-  const was = new Map(pv.changes.map((c) => [c.itemId, c.was]));
-  await ok(
-    await req.post(`${path}/apply`, { headers: { 'idempotency-key': randomUUID() }, data: { basis: pv.basis, picks: picks.map((p) => ({ ...p, was: was.get(p.itemId) })) } }),
-    '표준 맞추기 적용',
-  );
+  await alignAreaApi(req, area);
 }
 /** 결재선 끝까지 승인(da · biz · final) */
 async function approveAll(docId: string): Promise<void> {

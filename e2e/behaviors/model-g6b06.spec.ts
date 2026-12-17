@@ -466,6 +466,18 @@ test('[BH-model-392] 트리 엔터티를 끄는 동안 캔버스 배치 가능 �
 test('[BH-model-389] 트리 보기 행 선택 → 그 보기 열기 / 용어 · 도메인 행 → 왼쪽 열 사전 탭 검색', async () => {
   const p = page!;
   await openModel(p);
+  // 도메인 행 준비(D-180): 가져온 속성은 이름 기준 표준(s=ok)이고 도메인이 비어 있다(목업 import.html 253 attrOf — dom 없음).
+  //   트리 ‘도메인’ 묶음은 표준 속성의 도메인에서 나온다 — 표준 속성 사원상세.상세내용(공통 용어 상세내용 → 도메인 내용V4000)에
+  //   표 보기 일괄 편집으로 그 용어의 도메인을 입힌다(440 준비와 같은 방법). 목업 app.js 3151은 사전 용어 도메인을 먼저 쓴다 — 제품 차이는 보고로
+  await runMenu(p, p.locator('#tr-obj .k-folder').nth(1), '표 보기 · 일괄 편집');
+  const grid = p.getByRole('region', { name: '속성 표 보기' });
+  await grid.getByRole('checkbox', { name: '사원상세.상세내용 선택' }).check();
+  await p.locator('#g-dom').selectOption({ label: '내용V4000' });
+  await p.locator('#g-apply').click();
+  await p.locator('#g-close').click();
+  // 새로 생긴 ‘도메인’ 묶음은 닫힌 채로 나온다(목업 folder open 기본 false) — openModel처럼 닫힌 묶음을 편다
+  await expect(p.locator('#tr-obj').getByRole('treeitem', { name: /^도메인 [1-9]/ })).toBeVisible({ timeout: 15_000 });
+  await expandTreeFolders(p);
   const V = `보기B${TAG}`;
   await ensureView(p, V);
   await tview(p, V).click();

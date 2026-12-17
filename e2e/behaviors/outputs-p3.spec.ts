@@ -125,7 +125,9 @@ async function applyStd(browser: Browser): Promise<void> {
   await expect(p.locator('.toast').filter({ hasText: /표준 맞추기 — 적용 [1-9]/ }).last()).toBeVisible({ timeout: 30_000 });
   await p.context().close();
 }
-type Ver = { ver: number; rev: number; state: string };
+type Ver = { ver: number; rev: number; state: string; docId?: string | null; docVisible?: boolean };
+/** 버전별 확정 신청 응답의 문서 번호(docId) */
+const confDocs: Record<number, string> = {};
 async function confirm(ver: number): Promise<void> {
   const mod = await apiAs('tmod');
   const now = async () => ((await (await mod.get(`/api/v1/areas/${area}/versions`)).json()) as { items: Ver[] }).items;
@@ -139,6 +141,7 @@ async function confirm(ver: number): Promise<void> {
   }
   expect(r.status(), `v${ver} 확정 신청 — ${await r.text()}`).toBe(201);
   const doc = ((await r.json()) as { docId: string }).docId;
+  confDocs[ver] = doc;
   await approveAll(doc);
   // 최종 승인이 다음 작업 버전을 함께 연다 — 없으면 연다
   if (!(await now()).some((x) => x.state === 'edit')) {
@@ -160,14 +163,16 @@ test.beforeAll('준비 — collab · worker · 시스템 · 개인정보 용어 
   await adm.dispose();
   await requestDict('O504 단어', [WA, WB].map((w, i) => ({ key: `w${i}`, kind: 'word', op: 'add', name: w.name, abbr: w.abbr })));
   await requestDict('O504 도메인', [{ key: 'd', kind: 'domain', op: 'add', name: PII.dom, after: { dataType: 'VARCHAR2', length: 87, personal: true, encrypted: true, encryptMethod: PII.method } }]);
-  await requestDict('O504 용어', [{ key: 't', kind: 'term', op: 'add', name: PII.name, abbr: PII.abbr, dom: PII.dom, parts: [WA.name, WB.name] }]);
+  // 가져온 속성은 이름 기준 표준 상태를 갖는다(D-180 — 목업 import.html 143 stdOf: 용어 이름이면 ok · 분해되면 comb).
+  // 개인정보 속성이 ‘사전에 있음’(표준 맞추기로 용어 · 도메인 연결)을 거치게 — 단어만 있는 조합 이름(comb)으로 가져온 뒤 용어를 반영한다.
+  // 공통 용어와 같은 이름(고객번호 · 주문일자 등)은 가져올 때 이미 표준(ok)이라 v2는 맞출 것이 없다(확정 신청 준비는 그대로 진행)
   area = await importRows({ areaName: AREA }, V1_ROWS);
+  await requestDict('O504 용어', [{ key: 't', kind: 'term', op: 'add', name: PII.name, abbr: PII.abbr, dom: PII.dom, parts: [WA.name, WB.name] }]);
   await judged(1, 5); // FK 컬럼(주문.고객번호)은 판정 목록에 없을 수 있다
   await applyStd(browser);
   await confirm(1);
   await importRows({ areaId: area }, V2_ROWS);
   await judged(2, 7);
-  await applyStd(browser);
   await confirm(2);
 });
 
@@ -175,7 +180,17 @@ test.beforeAll('준비 — collab · worker · 시스템 · 개인정보 용어 
 async function openOutputs(browser: Browser, id: string): Promise<Page> {
   const p = await openAs(browser, BASE, id);
   await p.goto(`/outputs?area=${area}`);
-  await expect(p.locator('#o-ver option:checked')).toHaveText('v2 확정본 (공식)', { timeout: 30_000 });
+  // 목업 outputs.html 126: ‘vN 확정본 (공식) · <문서 번호>’ — 버전 목록을 받은 뒤 열람 가능한 문서면 번호가 붙는다(outputsRules verOptionsOf · D-094 §6)
+  // 이 계정이 v2 확정 문서를 열람할 수 있나 — 서버 버전 목록의 docVisible(F-449). tmod는 v2 확정 신청자라 반드시 열람한다
+  const api = await apiAs(id);
+  const rows = ((await (await api.get(`/api/v1/areas/${area}/versions`)).json()) as { items: Ver[] }).items;
+  await api.dispose();
+  const v2 = rows.find((x) => x.ver === 2 && x.state !== 'edit');
+  expect(v2, 'v2 확정본').toBeTruthy();
+  const seen = v2!.docVisible !== false;
+  if (id === 'tmod') expect(seen, 'tmod는 v2 확정 신청자 — 문서 번호 열람').toBe(true);
+  if (seen) expect(v2!.docId, 'v2 문서 번호 = 확정 신청 응답의 docId').toBe(confDocs[2]);
+  await expect(p.locator('#o-ver option:checked')).toHaveText(seen ? `v2 확정본 (공식) · ${confDocs[2]}` : 'v2 확정본 (공식)', { timeout: 30_000 });
   return p;
 }
 const cardOf = (p: Page, title: string) => p.locator('#cards button.ocard').filter({ has: p.locator('b', { hasText: new RegExp(`^${title}$`) }) });
