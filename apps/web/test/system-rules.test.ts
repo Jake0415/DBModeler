@@ -97,7 +97,9 @@ describe('작성 상태 칩 · 주소', () => {
   });
   it('[BH-system-052] ?area=<id>&act=edit 만 창을 연다(move · off는 W1 밖)', () => {
     expect(readAct('?area=a1&act=edit')).toEqual({ area: 'a1', act: 'edit' });
-    expect(readAct('?area=a1&act=move')).toBeNull();
+    expect(readAct('?area=a1&act=move')).toEqual({ area: 'a1', act: 'move' });
+    expect(readAct('?area=a1&act=off')).toEqual({ area: 'a1', act: 'off' });
+    expect(readAct('?area=a1&act=purge')).toBeNull();
     expect(readAct('?act=edit')).toBeNull();
   });
 });

@@ -97,11 +97,13 @@ describe('머리 · 요약 · 표', () => {
     await open('tmod', '/system');
     expect(rows()).toEqual(['area-a1', 'area-a2', 'area-a3']);
   });
-  it('[BH-system-053] 보관함은 숨김(사용 중지 영역 목록은 W1 밖) · 사용 중지 영역은 표에서 빠짐', async () => {
+  // BH-system-053(‘사용 중지 영역이 없으면 보관함 숨김’)은 지금 목업(W-6 · WC-15 — 보관함을 늘 두고 빈 상태)과 충돌해 072로 대체됐다(D-094 3 · F-902) — T-P6-402에서 보관함을 만들었다
+  it('[BH-system-072] 보관함은 늘 있음 · 사용 중지 영역은 표에서 빠짐(053은 072로 대체 — D-094 3)', async () => {
     const f = fakeCatalog(meOf('tmod'), [ERP], [...AREAS, area({ id: 'x', name: '옛 영역', off: true })]);
     renderApp('/system?system=ERP', f.responder);
     await waitFor(() => expect(rows()).toHaveLength(3));
-    expect(document.querySelector('#arch')).toBeNull();
+    expect(document.querySelector('#arch summary')?.textContent).toMatch(/^보관함 \d* — 사용 중지 · 삭제한 업무 영역$/);
+    expect(document.querySelector('#area-x')).toBeNull();
   });
 });
 

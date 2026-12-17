@@ -2,8 +2,7 @@
 // 기대 근거(목업 = 사양): docs/ux/mockups/system.html(머리 27 · 보관함 45 ~ 49 · 창 54 ~ 84 · amenu 196 ~ 200 · move 200 ~ 219 · off 220 ~ 233 · req 234 ~ 244
 //   · 실행 251 ~ 268 · 보관함 269 ~ 300 · 모두 옮기기 301 ~ 344 · 주소 345) + assets/app.js(areaActWhy 286 ~ 293) + behaviors/system.json.
 // - 실제 브라우저 · 실제 API. 파일 시작 · 끝에 DB를 시드 TEMPLATE에서 다시 만든다(resetScenarioBeforeAll). 자료는 API로만(fixtures/area-admin-data).
-// - 제품(apps/web/src/pages/system/SystemPage.tsx 9줄)은 옮기기 · 복제 · 사용 중지 · 삭제 · 보관함 · 모두 옮기기를 W1 밖으로 두어 만들지 않았고(g6b-ledger G6B12 — P6),
-//   API에도 그 경로가 없다. 그 행은 단언을 목업 그대로 두고 describe 단위 test.fixme(F-837 제품 결함)로 둔다(D-091 — 단언 약화 금지).
+// - T-P6-402(P6)에서 옮기기 · 복제 · 사용 중지 · 삭제 · 보관함 · 모두 옮기기 화면을 만들어 fixme를 풀었다(단언은 그대로 — D-091). 남은 fixme는 행마다 사유(F-1838).
 // - 행 문구와 지금 목업(W-6 · 30일 보관)이 다른 곳은 목업을 따른다: 046 · 049 ‘삭제’ → ‘삭제(30일 보관)’ · 054 요약 ‘사용 중지 · 삭제한 업무 영역’ ·
 //   050 결재 중 영역은 ⋯ 항목이 흐려지고(이유), 창 배너는 창을 연 뒤 결재가 시작됐을 때.
 // - BH-system-053(사용 중지한 영역이 없으면 보관함 숨김)은 시험을 만들지 않는다 — 지금 목업(W-6 · WC-15)은 보관함을 늘 두고 빈 상태를 보여 072가 대신한다(D-094 3 · F-902).
@@ -15,7 +14,8 @@ import { startImportWorker, stopImportWorker } from '../fixtures/import-worker';
 import { okRows } from '../fixtures/model-def-data';
 import { resetScenarioBeforeAll } from '../fixtures/scenario-db';
 import { areasOf, confirmArea, importArea, mkArea, mkSystem, startFixedCollab, submitArea, type SysDef } from '../fixtures/area-admin-data';
-import { stopCollab, type CollabHandle } from '../scenarios/collab-server';
+import { addEntity, liveItems, transactAtomic, type AttrInput, type EntityInput } from '../../packages/model-doc/src/index';
+import { CollabClient, sidOf, stopCollab, waitUntil, type CollabHandle } from '../scenarios/collab-server';
 import { auditRows, loginWith, openAs, testPassword } from '../scenarios/support';
 
 test.use({ trace: 'off', screenshot: 'off', video: 'off', viewport: { width: 1600, height: 1000 } });
@@ -23,9 +23,9 @@ test.describe.configure({ timeout: 120_000 });
 
 resetScenarioBeforeAll();
 
-const R_AREA = 'F-837 제품 결함: 업무 영역 옮기기 · 복제 · 사용 중지 · 삭제(30일 보관) · 보관함이 화면 · API에 없음(SystemPage.tsx 9줄 W1 밖 — g6b-ledger G6B12 P6)';
-const R_BULK = 'F-837 제품 결함: [사용 중인 영역 모두 옮기기 · 복제] 버튼 · 창이 없음(SystemPage.tsx 9줄 W1 밖 — g6b-ledger G6B12 P6)';
-const R_SYS = 'F-837 제품 결함: 시스템 삭제(30일 보관) · 사용 중지가 계약 · 화면에 없음(settings/system/sysRules.ts 4줄) — 시스템 홈 안내 · 다른 시스템으로 바꾸기 없음';
+// T-P6-402: 화면 · API(T-P6-101 · 202)가 생겨 describe 단위 fixme를 풀었다. 남은 fixme는 행마다 사유를 단다.
+// 작업본을 바꿔야 하는 옮기기(타입 변환 · 다시 잇기) · 복제 · 모두 처리 실행(040 · 043 · 062 ~ 064)은 T-P6-303 병합(collab 작업본 포트)으로 풀었다(수정 1 TP6402-01) —
+// 각 describe가 실제 collab을 띄우고(startFixedCollab) Playwright가 API에 collab RPC 환경을 넘긴다.
 
 const S = Date.now().toString(36).slice(-4).toUpperCase();
 const ERP: SysDef = { code: 'ERP', name: '통합ERP', dbms: 'Oracle', ver: '19c', schema: 'ERP' };
@@ -111,7 +111,6 @@ async function openMove(p: Page, areaId: string): Promise<Locator> {
 // ─────────────────────────────────────────────────────────────────────────────
 // 다른 사용 시스템이 없을 때 — 등록 순서가 맞아야 하므로(LONE 하나만 있는 때) 시스템을 따로 만든다
 test.describe('옮길 시스템 없음', () => {
-  test.fixme(true, R_AREA);
   let area = '';
   let lone: APIRequestContext;
   test.beforeAll(async ({ baseURL }) => {
@@ -130,7 +129,7 @@ test.describe('옮길 시스템 없음', () => {
     const p = await as(browser, baseURL, 'tadm');
     await home(p, LONE.code);
     const d = await openMove(p, area);
-    await expect(d.getByLabel('대상 시스템').locator('option')).toHaveText(['옮길 수 있는 시스템이 없습니다']);
+    await expect(d.getByLabel('대상 시스템', { exact: true }).locator('option')).toHaveText(['옮길 수 있는 시스템이 없습니다']);
     await expect(d.getByRole('link', { name: '설정 › 시스템' })).toHaveAttribute('href', /\/settings#sys$/);
     await expect(d.getByRole('button', { name: '옮기기', exact: true })).toBeDisabled();
     await expect(d.getByRole('button', { name: '취소', exact: true })).toBeFocused();
@@ -185,7 +184,6 @@ test.describe('정리 메뉴 — Admin 아닌 역할', () => {
   });
 
   test('[BH-system-025] 담당 모델러가 ?area=…&act=off로 오면 직접 정리 대신 ‘Admin에게 삭제 요청’ 창이 열림(목업 system.html 345 · W-7)', async ({ browser, baseURL }) => {
-    test.fixme(true, 'F-837 제품 결함: 시스템 홈이 ?area=…&act= 주소를 읽지 않고 [Admin에게 삭제 요청] 창도 없음(SystemPage.tsx 9줄 W1 밖 — g6b-ledger G6B12 P6)');
     const p = await as(browser, baseURL, 'tmod');
     await home(p, ERP.code, `&area=${area}&act=off`);
     const d = p.getByRole('dialog', { name: `‘정리숨김${S}’ 삭제 요청` });
@@ -198,7 +196,6 @@ test.describe('정리 메뉴 — Admin 아닌 역할', () => {
 
 // ─────────────────────────────────────────────────────────────────────────────
 test.describe('다른 시스템으로 옮기기 · 복제 창', () => {
-  test.fixme(true, R_AREA);
   let collab: CollabHandle | null = null;
   const A = { plain: '', typed: '', conf: '', conf2: '', review: '', dup: '', fail: '' };
   const N = { plain: `옮김${S}`, typed: `타입${S}`, conf: `확정${S}`, conf2: `복제실패${S}`, review: `검토${S}`, dup: `같은${S}`, fail: `옮김실패${S}` };
@@ -258,7 +255,7 @@ test.describe('다른 시스템으로 옮기기 · 복제 창', () => {
     const p = await as(browser, baseURL, 'tadm');
     await home(p, ERP.code);
     const d = await openMove(p, A.plain);
-    const sel = d.getByLabel('대상 시스템');
+    const sel = d.getByLabel('대상 시스템', { exact: true });
     const opts = (await sel.locator('option').allTextContents()).map((t) => t.trim());
     expect(opts.some((t) => t.startsWith(`${ERP.name} · `)), '지금 시스템 빠짐').toBe(false);
     expect(opts.some((t) => t.startsWith(`${RQ.name} · `)), RQ.name).toBe(true);
@@ -272,7 +269,7 @@ test.describe('다른 시스템으로 옮기기 · 복제 창', () => {
     const p = await as(browser, baseURL, 'tadm');
     await home(p, ERP.code);
     const d = await openMove(p, A.typed);
-    const sel = d.getByLabel('대상 시스템');
+    const sel = d.getByLabel('대상 시스템', { exact: true });
     await pickTarget(sel, NOMO.name);
     await expect(d).toContainText('컬럼 타입은 그대로입니다(같은 DBMS)');
     await expect(d).toContainText(`${NOMO.name}을(를) 맡은 모델러가 없습니다`);
@@ -289,7 +286,7 @@ test.describe('다른 시스템으로 옮기기 · 복제 창', () => {
     const p = await as(browser, baseURL, 'tadm');
     await home(p, ERP.code);
     const d = await openMove(p, A.dup);
-    await pickTarget(d.getByLabel('대상 시스템'), RQ.name);
+    await pickTarget(d.getByLabel('대상 시스템', { exact: true }), RQ.name);
     await expect(d).toContainText(`${RQ.name}에 같은 이름의 업무 영역이 있어 옮길 수 없습니다 — 먼저 [영역 정보 수정]으로 이름을 바꾸세요`);
     await expect(d.getByRole('button', { name: '옮기기', exact: true })).toBeDisabled();
     await d.getByRole('button', { name: '취소', exact: true }).click();
@@ -310,7 +307,7 @@ test.describe('다른 시스템으로 옮기기 · 복제 창', () => {
     const p = await as(browser, baseURL, 'tadm');
     await home(p, ERP.code);
     const d = await openMove(p, A.fail);
-    await pickTarget(d.getByLabel('대상 시스템'), RQ.name);
+    await pickTarget(d.getByLabel('대상 시스템', { exact: true }), RQ.name);
     await expect(d.getByRole('button', { name: '옮기기', exact: true })).toBeEnabled();
     await mkArea(await admin(baseURL!), RQ.code, { name: N.fail });
     await d.getByRole('button', { name: '옮기기', exact: true }).click();
@@ -323,7 +320,7 @@ test.describe('다른 시스템으로 옮기기 · 복제 창', () => {
     const p = await as(browser, baseURL, 'tadm');
     await home(p, ERP.code);
     const d = await openMove(p, A.conf);
-    await pickTarget(d.getByLabel('대상 시스템'), RQ.name);
+    await pickTarget(d.getByLabel('대상 시스템', { exact: true }), RQ.name);
     const nm = d.getByLabel('복제본 이름');
     await nm.fill(N.dup);
     await d.getByRole('button', { name: '복제', exact: true }).click();
@@ -337,7 +334,7 @@ test.describe('다른 시스템으로 옮기기 · 복제 창', () => {
     const p = await as(browser, baseURL, 'tadm');
     await home(p, ERP.code);
     const d = await openMove(p, A.conf2);
-    await pickTarget(d.getByLabel('대상 시스템'), RQ.name);
+    await pickTarget(d.getByLabel('대상 시스템', { exact: true }), RQ.name);
     const copyName = `복제실패본${S}`;
     await d.getByLabel('복제본 이름').fill(copyName);
     await mkArea(await admin(baseURL!), RQ.code, { name: copyName });
@@ -351,7 +348,7 @@ test.describe('다른 시스템으로 옮기기 · 복제 창', () => {
     const p = await as(browser, baseURL, 'tadm');
     await home(p, ERP.code);
     const d = await openMove(p, A.conf);
-    await pickTarget(d.getByLabel('대상 시스템'), RQ.name);
+    await pickTarget(d.getByLabel('대상 시스템', { exact: true }), RQ.name);
     const copyName = `복제본${S}`;
     await d.getByLabel('복제본 이름').fill(copyName);
     await d.getByRole('button', { name: '복제', exact: true }).click();
@@ -373,7 +370,7 @@ test.describe('다른 시스템으로 옮기기 · 복제 창', () => {
     const p = await as(browser, baseURL, 'tadm');
     await home(p, ERP.code);
     const d = await openMove(p, A.typed);
-    await pickTarget(d.getByLabel('대상 시스템'), RQ.name);
+    await pickTarget(d.getByLabel('대상 시스템', { exact: true }), RQ.name);
     await d.getByRole('button', { name: '옮기기', exact: true }).click();
     await expect(toasts(p)).toContainText(new RegExp(`‘${N.typed}’을\\(를\\) ${RQ.name}\\(으\\)로 옮겼습니다 · 컬럼 타입 [1-9]\\d*개 변환 · 감사 로그에 기록`));
     await expect(row(p, A.typed)).toHaveCount(0);
@@ -383,7 +380,6 @@ test.describe('다른 시스템으로 옮기기 · 복제 창', () => {
 
 // ─────────────────────────────────────────────────────────────────────────────
 test.describe('사용 중지 · 삭제(30일 보관) · 보관함', () => {
-  test.fixme(true, R_AREA);
   let collab: CollabHandle | null = null;
   const A = { hist: '', del: '', late: '', revive: '', race: '', purge: '', req: '' };
   const N = { hist: `중지${S}`, del: `삭제${S}`, late: `늦은결재${S}`, revive: `되살림${S}`, race: `경합${S}`, purge: `영구${S}`, req: `요청${S}` };
@@ -474,6 +470,16 @@ test.describe('사용 중지 · 삭제(30일 보관) · 보관함', () => {
     await expect(r).toContainText(/v1/);
     await expect(r).toContainText(`P3COV 중복 정리 ${S}`);
     await expect(r).toContainText(/시험 Admin · \d+\/\d+ \d{2}:\d{2}/);
+  });
+
+  test('[BH-model-003] 보관함의 사용 중지 영역 링크로 열면 — 조회 전용 · 토스트 ‘사용 중지한 업무 영역입니다 — …[다시 사용]’ · 편집 도구 흐리게 + 이유', async ({ browser, baseURL }) => {
+    const p = await as(browser, baseURL, 'tmod');
+    await home(p, ERP.code);
+    await archive(p).locator('summary').click();
+    await archRow(p, N.hist).getByRole('link', { name: N.hist }).click();
+    await expect(p).toHaveURL(new RegExp(`/model\\?area=${A.hist}$`));
+    await expect(toasts(p)).toContainText('사용 중지한 업무 영역입니다 — 조회 전용 · 다시 쓰려면 시스템 홈 보관함에서 [다시 사용]');
+    await expect(p.locator('[aria-disabled="true"][title*="사용 중지한 업무 영역이라 편집할 수 없습니다"]').first()).toBeVisible();
   });
 
   test('[BH-system-056] Admin이 아닐 때 — 보관함에 [다시 사용] 버튼이 없음', async ({ browser, baseURL }) => {
@@ -624,7 +630,16 @@ test.describe('사용 중지 · 삭제(30일 보관) · 보관함', () => {
     await d.getByRole('button', { name: '요청 보내기', exact: true }).click();
     await expect(toasts(p)).toContainText(`Admin에게 ‘${N.req}’ 삭제 요청을 보냈습니다 · 감사 로그에 기록`);
     expect((await areaIn(baseURL!, ERP.code, A.req)), '요청만 — 영역은 그대로').toBeTruthy();
-    // 담당 밖(RQMS) — 흐리게 + 이유
+    // (TP6402-02) Admin 알림 도착 — 제목 ‘업무 영역 삭제 요청 — <영역>’ · 본문 ‘<요청자> · <사유>’ · 링크 = 그 영역의 정리 창
+    const notes = JSON.stringify(await (await (await admin(baseURL!)).get('/api/v1/notifications?limit=50')).json());
+    expect(notes, 'Admin 알림 — 제목').toContain(`업무 영역 삭제 요청 — ${N.req}`);
+    expect(notes, 'Admin 알림 — 요청자 · 사유').toContain(`시험 모델러(외주) · P3COV 중복 생성 ${S}`);
+    expect(notes, 'Admin 알림 — 정리 창 링크').toContain(`/system?system=${ERP.code}&area=${A.req}&act=off`);
+  });
+
+  test('[BH-system-068] 담당 밖 영역이면 ⋯ [Admin에게 삭제 요청…] 흐리게 + ‘내 담당 시스템의 영역만 정리를 요청할 수 있습니다’', async ({ browser, baseURL }) => {
+    // (TP6402-02) 내부 모델러 tmodin = 조회 범위 기관 전체 · 담당 ERP뿐 — RQMS 홈은 열리지만 RQMS 영역의 정리 요청은 담당 밖
+    const p = await as(browser, baseURL, 'tmodin');
     await home(p, RQ.code);
     const item = (await openMenu(p, reqRq)).getByRole('menuitem', { name: 'Admin에게 삭제 요청…' });
     await expect(item).toHaveAttribute('aria-disabled', 'true');
@@ -649,7 +664,9 @@ test.describe('사용 중지 · 삭제(30일 보관) · 보관함', () => {
 //   기준 m.del && m.purgeAt < 오늘 · 감사 한 사람 ‘시스템’ · act ‘업무 영역 자동 영구 삭제’ · 결재 중 · 확정본 · 결재 이력 · 참조가 있으면 건드리지 않음.
 //   제품에 기능이 없고 만료 시각을 옮길 수단(시험 전용 서버 시계 · 만료 기준 시각 매개변수)도 없다 → fixme(D-094 4 · F-903).
 test.describe('삭제(30일 보관) 만료 — 자동 영구 삭제', () => {
-  test.fixme(true, 'F-837 제품 결함: 미구현 · 만료 시각 이동 수단 없음(D-094 4, F-903)');
+  // T-P6-402 조정자 답: 화면은 페이지를 열 때 areasPurgeExpired를 부른다(단위 · 통합 시험은 202). 만료 영역을 만들 수단은 API 환경값 NEODB_HOLD_DAYS=-1뿐이라
+  // 같은 실행의 049(30일 뒤 날짜)와 함께 쓸 수 없고 별도 API 픽스처는 만들지 않는다. 또 이 시험의 ‘삭제 영역 GET 200’ 단언은 서버가 404를 주는 빈틈(F-1836)과 같다
+  test.fixme(true, 'F-1838 만료 영역 픽스처 · 삭제 영역 GET(F-1836) 대기 — 화면은 열 때 자동 영구 삭제를 부름(T-P6-402)');
   const A = { exp: '', live: '', hist: '', review: '' };
   const N = { exp: `만료${S}`, live: `기간안${S}`, hist: `만료이력${S}`, review: `만료결재${S}` };
   let collab: CollabHandle | null = null;
@@ -711,10 +728,45 @@ test.describe('삭제(30일 보관) 만료 — 자동 영구 삭제', () => {
 
 // ─────────────────────────────────────────────────────────────────────────────
 test.describe('사용 중인 영역 모두 옮기기 · 복제', () => {
-  test.fixme(true, R_BULK);
   let collab: CollabHandle | null = null;
   const A = { plain: '', conf: '', skip: '' };
-  const N = { plain: `일괄옮김${S}`, conf: `일괄확정${S}`, skip: `일괄검토${S}` };
+  // (TP6402-RR1-01) 처리 순서 고정 — 계획은 이름순으로 훑으며 참조되는 영역을 먼저 둔다(rules areaBulkOrder). 서로 참조하면 먼저 훑은 쪽이 뒤로 가므로
+  // 확정(1)을 먼저 훑게 해 ‘옮김 → 복제’ 순서로 처리한다 — 옮길 때는 아직 복제본이 없어 회차 끝 후처리(relinkRun)가 옮긴 영역의 참조를 복제본으로 다시 잇는다
+  const N = { plain: `일괄2옮김${S}`, conf: `일괄1확정${S}`, skip: `일괄검토${S}` };
+  const E = { plainOwn: `e-bo-${S}`, plainRef: `e-bor-${S}`, confOwn: `e-bp-${S}`, confRef: `e-bpr-${S}` };
+  const pk = (id: string, name: string, phys: string): AttrInput => ({ id, name, phys, type: 'V', len: 10, scale: null, pk: true, nn: true, dom: null, desc: `${name}을 나타내는 값입니다` });
+  const own = (id: string, name: string, phys: string): EntityInput => ({ id, name, phys, desc: `${name}을 관리한다`, attrs: [pk(`${id}-a`, `${name}번호`, `${phys}_NO`)] });
+  /** 영역의 작업 버전 문서(model:<영역>:<버전>)에 collab으로 접속 — 세션은 API 요청 문맥의 쿠키 */
+  async function docOf(c: APIRequestContext, area: string): Promise<CollabClient> {
+    const r = await c.get(`/api/v1/areas/${area}/versions`);
+    expect(r.status(), `버전 목록 — ${await r.text()}`).toBe(200);
+    const v = ((await r.json()) as { items: Array<{ ver: number; state: string }> }).items.find((x) => x.state === 'edit');
+    expect(v, `${area} 작업 버전(edit)`).toBeTruthy();
+    const sid = await sidOf({ cookies: async () => (await c.storageState()).cookies });
+    return CollabClient.open({ url: collab!.url, name: `model:${area}:${v!.ver}`, sid });
+  }
+  async function seedDoc(c: APIRequestContext, area: string, ents: EntityInput[]): Promise<void> {
+    const ws = await docOf(c, area);
+    try {
+      const before = ws.acked;
+      transactAtomic(ws.doc, (d) => {
+        for (const e of ents) addEntity(d, e);
+      });
+      await waitUntil(() => ws.acked > before || ws.of('reject').length > 0, 20_000, '공동 편집 저장 ACK');
+      expect(ws.of('reject').map((x) => x.reason), '공동 편집 쓰기 거부 없음').toEqual([]);
+    } finally {
+      ws.destroy();
+    }
+  }
+  /** 영역 작업본의 참조 엔터티 → 참조하는 영역 id */
+  async function refsOf(c: APIRequestContext, area: string): Promise<Record<string, string | null>> {
+    const ws = await docOf(c, area);
+    try {
+      return Object.fromEntries(liveItems(ws.doc).entities.map((e) => [e.id, e.ref?.area ?? null]));
+    } finally {
+      ws.destroy();
+    }
+  }
   let p: Page;
   test.beforeAll(async ({ browser, baseURL }) => {
     test.setTimeout(300_000);
@@ -730,14 +782,58 @@ test.describe('사용 중인 영역 모두 옮기기 · 복제', () => {
       const r = await a.patch('/api/v1/users/tmodin', { headers: { 'idempotency-key': randomUUID() }, data: { systems } });
       expect(r.status(), `tmodin 담당 ${systems.join(',')} — ${await r.text()}`).toBe(200);
     };
+    // 새 시스템(BLK · BSK)에는 DA 승인 · 최종 승인 담당이 없어 확정 신청이 409(승인 담당 없음)로 막힌다 — 결재자(tda · town)에게도 잠시 맡기고 원래대로 되돌린다
+    const scopeOf = async (id: string): Promise<string[]> => {
+      const r = await a.get(`/api/v1/users/${id}`);
+      expect(r.status(), `${id} 읽기 — ${await r.text()}`).toBe(200);
+      return ((await r.json()) as { systems: string[] }).systems;
+    };
+    const setUserScope = async (id: string, systems: string[]) => {
+      const r = await a.patch(`/api/v1/users/${id}`, { headers: { 'idempotency-key': randomUUID() }, data: { systems } });
+      expect(r.status(), `${id} 담당 ${systems.join(',')} — ${await r.text()}`).toBe(200);
+      // 결재 역할의 담당 넓히기는 저장 200이어도 바로 적용되지 않는다 — 다른 기관 담당자가 관리 변경 확인 요청을 확인해야 적용(T-P4-102 · dictionary-p3cov-b finalDict)
+      const ar = ((await r.json()) as { adminRequest?: { id: string } | null }).adminRequest;
+      if (ar) {
+        const own = await apiAs(baseURL!, id === 'town' ? 'town2' : 'town');
+        try {
+          const c = await own.post(`/api/v1/admin-requests/${ar.id}/confirm`, { headers: { 'If-Match': '1' } });
+          expect(c.status(), `${id} 담당 넓히기 확인 — ${await c.text()}`).toBe(200);
+        } finally {
+          await own.dispose();
+        }
+      }
+      expect(await scopeOf(id), `${id} 담당 적용`).toEqual(expect.arrayContaining(systems));
+    };
+    const approvers = ['tda', 'town'];
+    const before = new Map<string, string[]>();
+    for (const id of approvers) before.set(id, await scopeOf(id));
     await setScope([ERP.code, BLK.code, BSK.code]);
     try {
+      for (const id of approvers) {
+        const cur = before.get(id)!;
+        if (!cur.includes('전체')) await setUserScope(id, [...new Set([...cur, BLK.code, BSK.code])]);
+      }
       const mod = await apiAs(baseURL!, 'tmodin');
+      // (TP6402-01) 서로 참조하는 두 영역 — 일괄옮김(작업 중 · 옮김) ↔ 일괄확정(확정 · 복제). 참조 엔터티는 collab 쓰기(EntityRef)로 만든다(DB 직접 쓰기 없음).
+      // 확정 전에 써야 확정본(스냅숏)에도 참조가 들어간다
+      // 자기 엔터티의 속성은 시드 공통표준 용어에 연결(부서번호 T-C04594 — approvals-g6b11-b STD) — 확정 신청의 표준 검사(attrStd)에 막히지 않게
+      const std = (id: string): AttrInput => ({ id, name: '부서번호', phys: 'DEPT_NO', type: 'VARCHAR2', len: 10, scale: null, pk: true, nn: true, term: 'T-C04594', dom: '번호V10', s: 'ok', desc: '부서번호 설명' });
+      await seedDoc(mod, A.plain, [{ ...own(E.plainOwn, '일괄주문', 'BLK_ORD'), attrs: [std(`${E.plainOwn}-a`)] }, { id: E.plainRef, name: '일괄상품참조', phys: 'BLK_PRD_RF', ref: { area: A.conf, id: E.confOwn, ver: 1 }, attrs: [pk('a-pr', '상품번호', 'PRD_NO')] }]);
+      await seedDoc(mod, A.conf, [{ ...own(E.confOwn, '일괄상품', 'BLK_PRD'), attrs: [std(`${E.confOwn}-a`)] }, { id: E.confRef, name: '일괄주문참조', phys: 'BLK_ORD_RF', ref: { area: A.plain, id: E.plainOwn, ver: 1 }, attrs: [pk('a-cr', '주문번호', 'ORD_NO')] }]);
       await confirmArea(baseURL!, mod, A.conf, `P3 일괄 확정 ${S}`);
       await submitArea(mod, A.skip, `P3 일괄 검토 ${S}`);
       await mod.dispose();
     } finally {
       await setScope([ERP.code]);
+      for (const id of approvers) {
+        const cur = before.get(id)!;
+        if (!cur.includes('전체')) await setUserScope(id, cur);
+      }
+      // 담당을 줄이면 그 계정의 세션이 모두 끊긴다 — 앞 묶음이 열어 둔 공용 페이지(as)를 버려 다음 묶음이 새로 로그인하게
+      for (const id of ['tmodin', ...approvers]) {
+        await pages.get(id)?.context().close().catch(() => undefined);
+        pages.delete(id);
+      }
     }
     p = await openAs(browser, baseURL, 'tadm');
   });
@@ -763,7 +859,7 @@ test.describe('사용 중인 영역 모두 옮기기 · 복제', () => {
     await bulkBtn(p).click();
     const d = bulkDlg(p);
     await expect(d).toBeVisible();
-    const sel = d.getByLabel('대상 시스템');
+    const sel = d.getByLabel('대상 시스템', { exact: true });
     await expect(sel).toBeFocused();
     await expect(sel.locator('option:checked')).toHaveText(new RegExp(`^${BSK.name} · `));
     await expect(d.getByRole('columnheader')).toHaveText(['순서', '업무 영역', '처리', '타입 변환', '참조']);
@@ -811,12 +907,12 @@ test.describe('사용 중인 영역 모두 옮기기 · 복제', () => {
     await home(p, BLK.code);
     await bulkBtn(p).click();
     const d = bulkDlg(p);
-    await pickTarget(d.getByLabel('대상 시스템'), RQ.name);
+    await pickTarget(d.getByLabel('대상 시스템', { exact: true }), RQ.name);
     await d.getByRole('button', { name: '모두 처리', exact: true }).click();
     await expect(d.getByRole('button', { name: '2개 처리 확인', exact: true })).toBeVisible();
     await expect(d).toContainText(`한 번 더 누르면 2개 영역을 ${RQ.name}(으)로 처리합니다 — 복제한 1개는 확정 결재를 다시 받습니다.`);
     expect((await areaIn(baseURL!, BLK.code, A.plain))?.systemCode, '첫 클릭은 실행 안 함').toBe(BLK.code);
-    await pickTarget(d.getByLabel('대상 시스템'), NOMO.name);
+    await pickTarget(d.getByLabel('대상 시스템', { exact: true }), NOMO.name);
     await expect(d.getByRole('button', { name: '모두 처리', exact: true }), '058 확인 단계 풀림').toBeVisible();
     await expect(d).not.toContainText('한 번 더 누르면');
     await expect(d.getByRole('row').filter({ hasText: N.plain }), '058 다시 계산').toContainText('옮기기');
@@ -825,14 +921,14 @@ test.describe('사용 중인 영역 모두 옮기기 · 복제', () => {
   test('[BH-system-062][BH-system-063][BH-system-064] 두 번째 클릭 — 영역별 처리 · 결과 목록(열기) · 남은 영역 없음 안내 · [닫기] → 새로고침', async ({ baseURL }) => {
     // F-906: 앞 시험이 연 창에 기대지 않는다 — 열린 창이 있으면 닫고 시스템 홈에서 다시 연다(단독 실행 가능)
     if (await bulkDlg(p).isVisible()) {
-      await p.keyboard.press('Escape');
+      await bulkDlg(p).getByRole('button', { name: '취소', exact: true }).click();
       await expect(bulkDlg(p)).toBeHidden();
     }
     await home(p, BLK.code);
     await bulkBtn(p).click();
     const d = bulkDlg(p);
     await expect(d).toBeVisible();
-    await pickTarget(d.getByLabel('대상 시스템'), RQ.name);
+    await pickTarget(d.getByLabel('대상 시스템', { exact: true }), RQ.name);
     await d.getByRole('button', { name: '모두 처리', exact: true }).click();
     await d.getByRole('button', { name: '2개 처리 확인', exact: true }).click();
     await expect(d.getByRole('heading', { name: /^처리 결과 — 완료 2 · 실패 0 · 건너뜀 0$/ })).toBeVisible();
@@ -840,7 +936,24 @@ test.describe('사용 중인 영역 모두 옮기기 · 복제', () => {
     // 062 — 옮긴 영역은 대상으로, 복제 원본은 사용 중지, 감사 기록
     expect((await areaIn(baseURL!, RQ.code, A.plain))?.systemCode, '옮김').toBe(RQ.code);
     expect((await areaIn(baseURL!, BLK.code, A.conf))?.off, '복제 원본 사용 중지').toBe(true);
-    expect((await areasOf(await admin(baseURL!), RQ.code)).some((x) => x.name === N.conf && x.version.ver === 1 && x.version.state === 'edit'), '복제본 v1 작업 중').toBe(true);
+    const clone = (await areasOf(await admin(baseURL!), RQ.code)).find((x) => x.name === N.conf && x.version.ver === 1 && x.version.state === 'edit');
+    expect(clone, '복제본 v1 작업 중').toBeTruthy();
+    // (TP6402-01) 서로 참조하는 영역의 재연결 — 옮긴 영역의 참조는 복제본으로 다시 잇고, 복제본의 참조는 (같은 대상으로 옮긴) 옮긴 영역을 그대로 가리킨다
+    const a = await admin(baseURL!);
+    expect((await refsOf(a, A.plain))[E.plainRef], '옮긴 영역 → 복제본으로 다시 이음').toBe(clone!.id);
+    expect((await refsOf(a, clone!.id))[E.confRef], '복제본 → 옮긴 영역(새 영역끼리)').toBe(A.plain);
+    // 감사 기록 — 단계마다 그 단계가 실제로 기록하는 값(area-life.service bulkRun · finishDoc · relinkRun)
+    const ev = await auditRows(p, BLK.name);
+    const sum = ev.find((e) => e.act === '시스템 전체 업무 영역 옮기기' && e.target === `${BLK.name} → ${RQ.name}`);
+    expect(sum, '감사 — 시스템 전체 업무 영역 옮기기').toBeTruthy();
+    // 처리 순서(옮김 → 복제) · 옮길 때는 다시 잇지 않음(복제할 영역 참조는 회차 끝으로)
+    expect(sum!.why).toMatch(new RegExp(`^완료 2 · 실패 0 · 건너뜀 0 · 참조 1개 다시 이음 / ${N.plain} — 옮김(?: · 타입 \\d+)? / ${N.conf} — 복제(?: · 타입 \\d+)? · 원본 사용 중지$`));
+    // 영역별 작업본 반영 — 옮김 · 복제 단계 자체는 다시 이은 참조 0(복제본의 참조는 같은 회차에 옮긴 영역 id 그대로)
+    const done = (await auditRows(p, '작업본 반영')).filter((e) => e.act === '업무 영역 작업본 반영');
+    const doneOf = (target: string) => done.find((e) => e.target === target);
+    expect(doneOf(`${N.conf} (${clone!.id})`)?.why, '감사 — 복제 작업본 반영').toMatch(/^복제 작업본 반영 · 컬럼 타입 \d+개 변환 · 참조 0개 다시 이음$/);
+    // 옮기기 작업본 반영은 작업본을 고칠 때만 생긴다 — BLK(Oracle) → RQ는 타입 변환이 있어 생긴다
+    expect(doneOf(`${N.plain} (${A.plain})`)?.why, '감사 — 옮기기 작업본 반영').toMatch(/^옮기기 작업본 반영 · 컬럼 타입 [1-9]\d*개 변환 · 참조 0개 다시 이음$/);
     // 063 — 남은 영역 없음
     await expect(d).toContainText(`${BLK.name}에 남은 업무 영역이 없습니다.`);
     await expect(d.getByRole('link', { name: /^설정 › 시스템 › \[시스템 정보\]/ })).toHaveAttribute('href', /\/settings#sys$/);
@@ -856,31 +969,63 @@ test.describe('사용 중인 영역 모두 옮기기 · 복제', () => {
 });
 // ─────────────────────────────────────────────────────────────────────────────
 test.describe('삭제 · 사용 중지한 시스템의 시스템 홈', () => {
-  test.fixme(true, R_SYS);
   const DEL: SysDef = { code: 'DELS', name: '삭제될시스템', dbms: 'Oracle', ver: '19c', schema: 'DELS' };
+  const OFF: SysDef = { code: 'OFFS', name: '중지될시스템', dbms: 'Oracle', ver: '19c', schema: 'OFFS' };
   test.beforeAll(async ({ baseURL }) => {
     await ensureSystems(baseURL!);
     await mkSystem(await admin(baseURL!), DEL);
+    await mkSystem(await admin(baseURL!), OFF);
   });
-
-  test('[BH-system-073] 지금 시스템이 삭제(30일 보관) — 설정 권한자는 그대로 열림(안내 · [시스템 설정에서 되살리기]), 그 밖의 역할은 다른 시스템 + 토스트', async ({ browser, baseURL }) => {
+  /** 준비 자료는 API로(설정 › 시스템 화면은 이 시험 대상이 아니다) — delete = 삭제(30일 보관), stop = 사용 중지 */
+  async function retire(baseURL: string, code: string, op: 'delete' | 'stop'): Promise<void> {
+    const a = await admin(baseURL);
+    const g = await a.get(`/api/v1/systems/${code}`);
+    expect(g.status(), `시스템 ${code} 읽기`).toBe(200);
+    const rev = ((await g.json()) as { rev: number }).rev;
+    const r = await a.post(`/api/v1/systems/${code}/${op}`, { headers: { 'If-Match': String(rev) } });
+    expect(r.ok(), `시스템 ${code} ${op} — ${await r.text()}`).toBe(true);
+  }
+  /** 설정 권한자(tadm) — 그 시스템 홈이 그대로 열리고 안내 · 설정 링크, 영역 표는 없음 */
+  async function adminSees(browser: Browser, baseURL: string | undefined, s: SysDef, note: string, link: string): Promise<void> {
     const p = await as(browser, baseURL, 'tadm');
-    // 설정 › 시스템에서 지운다(삭제 = 30일 보관)
-    await p.goto('/settings#sys');
-    const r = p.getByRole('row').filter({ hasText: DEL.name });
-    await r.getByRole('button', { name: /관리$/ }).click();
-    await p.getByRole('menuitem', { name: /^삭제\(30일 보관\)/ }).click();
-    await p.getByRole('dialog').getByRole('button', { name: /^삭제\(30일 보관\)$/ }).click();
-    await home(p, DEL.code);
-    await expect(p.getByRole('heading', { level: 1 })).toHaveText(DEL.name);
-    await expect(p.getByRole('note')).toContainText('삭제된 시스템(30일 보관)입니다 — 업무 영역을 열거나 만들 수 없습니다.');
-    await expect(p.getByRole('link', { name: '시스템 설정에서 되살리기' })).toHaveAttribute('href', /\/settings#sys$/);
-    const m = await as(browser, baseURL, 'tmod');
-    await m.goto(`/system?system=${DEL.code}`);
-    await expect(m.getByRole('heading', { level: 1 })).not.toHaveText(DEL.name);
+    await p.goto(`/system?system=${s.code}`);
+    await expect(p.getByRole('heading', { level: 1 })).toHaveText(s.name);
+    await expect(p.getByRole('note')).toContainText(note);
+    await expect(p.getByRole('link', { name: link })).toHaveAttribute('href', /\/settings#sys$/);
+    await expect(p).toHaveURL((u) => u.searchParams.get('system') === s.code);
+    await expect(p.locator('#areas')).toHaveCount(0);
+  }
+  /** 조회 범위 안의 다른 역할(tmodin — 내부 · 기관 전체 조회 · dbcat.view) — 다른 시스템으로 바뀌고 이름 있는 토스트 */
+  async function otherMoves(browser: Browser, baseURL: string | undefined, s: SysDef, what: string): Promise<void> {
+    const m = await as(browser, baseURL, 'tmodin');
+    await m.goto(`/system?system=${s.code}`);
+    await expect(m).toHaveURL((u) => u.pathname === '/system' && !!u.searchParams.get('system') && u.searchParams.get('system') !== s.code);
+    await expect(m.getByRole('heading', { level: 1 })).not.toHaveText(s.name);
     // F-907: 대체 시스템 이름을 ‘.+’로 넓히지 않는다 — 실제로 연 시스템(h1) 이름과 같아야 한다(목업 app.js 3988 SYS_REDIRECT.toName)
     const alt = ((await m.getByRole('heading', { level: 1 }).textContent()) ?? '').trim();
     expect(alt, '대체 시스템 이름').not.toBe('');
-    await expect(toasts(m)).toContainText(`요청한 시스템 ‘${DEL.name}’은(는) 삭제됨(30일 보관) — 지금은 ‘${alt}’을(를) 엽니다`);
+    await expect(toasts(m)).toContainText(`요청한 시스템 ‘${s.name}’은(는) ${what} — 지금은 ‘${alt}’을(를) 엽니다`);
+  }
+  /** 조회 범위 밖(tmod — 외주 · 담당 ERP만) — 상태와 상관없이 범위 판정이 먼저: 403 화면(이름 숨김) */
+  async function outOfScope(browser: Browser, baseURL: string | undefined, s: SysDef): Promise<void> {
+    const o = await as(browser, baseURL, 'tmod');
+    await o.goto(`/system?system=${s.code}`);
+    await expect(o).toHaveURL(/\/error\?code=403/);
+    await expect(o.locator('body')).not.toContainText(s.name);
+  }
+
+  test('[BH-system-073] 지금 시스템이 삭제(30일 보관) — 설정 권한자는 그대로 열림(안내 · [시스템 설정에서 되살리기]), 그 밖의 역할은 다른 시스템 + 토스트, 범위 밖은 403', async ({ browser, baseURL }) => {
+    await retire(baseURL!, DEL.code, 'delete');
+    await adminSees(browser, baseURL, DEL, '삭제된 시스템(30일 보관)입니다 — 업무 영역을 열거나 만들 수 없습니다.', '시스템 설정에서 되살리기');
+    await otherMoves(browser, baseURL, DEL, '삭제됨(30일 보관)');
+    await outOfScope(browser, baseURL, DEL);
+  });
+
+  test('[BH-system-073] 지금 시스템이 사용 중지 — 설정 권한자는 그대로 열림(안내 · [시스템 설정에서 다시 사용]), 그 밖의 역할은 다른 시스템 + 토스트, 범위 밖은 403', async ({ browser, baseURL }) => {
+    // (TP6402-03) 사용 중지 시스템의 상세는 200(삭제만 404) — 화면은 사용 중 시스템 목록에 없음으로 알아챈다
+    await retire(baseURL!, OFF.code, 'stop');
+    await adminSees(browser, baseURL, OFF, '사용 중지한 시스템입니다 — 업무 영역을 열거나 만들 수 없습니다.', '시스템 설정에서 다시 사용');
+    await otherMoves(browser, baseURL, OFF, '사용 중지됨');
+    await outOfScope(browser, baseURL, OFF);
   });
 });

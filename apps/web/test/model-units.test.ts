@@ -14,6 +14,7 @@ import { LOCAL, REMOTE, memoryPort } from '../src/pages/model/collabPort';
 import { createDocView } from '../src/pages/model/docView';
 import {
   bigBanner,
+  deletedAreaOf,
   editAccessOf,
   normalizeDefault,
   parseLength,
@@ -323,6 +324,17 @@ describe('화면 규칙(modelRules)', () => {
   it('[BH-model-003][BH-model-094] 사용 중지 영역 — 열 때 토스트 문구', () => {
     const d = acc('tmod', { area: A({ off: true }) });
     expect(d.state === 'dim' && d.openToast).toBe('사용 중지한 업무 영역입니다 — 조회 전용 · 다시 쓰려면 시스템 홈 보관함에서 [다시 사용]');
+  });
+  it('[BH-model-527] 삭제(30일 보관)된 영역(가짜 응답 lifeState — F-1836) — 조회 전용 · 안내 · 흐리게 이유', () => {
+    const del = A({ off: true, ...({ lifeState: 'deleted', purgeDate: '2027-01-17' } as object) });
+    const d = acc('tmod', { area: del });
+    expect(d.state).toBe('dim');
+    expect(d.state === 'dim' && d.reason).toBe('사용 중지 · 삭제한 업무 영역입니다');
+    expect(d.state === 'dim' && d.openToast).toBe('삭제한 업무 영역입니다(30일 보관 · 2027-01-17 영구 삭제) — 조회 전용 · 되살리려면 시스템 홈 보관함에서 [되살리기]');
+    const noDate = acc('tmod', { area: A({ off: true, ...({ lifeState: 'deleted' } as object) }) });
+    expect(noDate.state === 'dim' && noDate.openToast).toBe('삭제한 업무 영역입니다(30일 보관) — 조회 전용 · 되살리려면 시스템 홈 보관함에서 [되살리기]');
+    // 상태 칸이 없으면 삭제로 짐작하지 않는다(사용 중지 그대로)
+    expect(deletedAreaOf(A({ off: true }))).toBeNull();
   });
   it('[BH-model-426][BH-model-428][BH-model-429][BH-model-430][BH-model-431][BH-model-432][BH-model-433] 실행 시점 확인 — 막는 이유 문구', () => {
     expect(runtimeBlock(acc('tmod'), null)).toBeNull();
