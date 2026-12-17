@@ -35,23 +35,35 @@ const MSG: Record<IssueCode, string> = {
   'lib-modified': '공통 엔터티 라이브러리 등록은 [라이브러리에 등록] · [등록 해제]로만 바꿀 수 있습니다',
 };
 
+/**
+ * 형식 손상의 값 지문(F-1195-01) — 그 칸에 든 값. 기준선에 같은 자리 손상이 있어도 값이 바뀌었으면 새로 쓴 값이므로 새 손상이다
+ * (예전에는 자리만 보아 이미 틀린 칸에 다른 틀린 값을 쓰면 통과했다). Issue 모양(밖으로 나가는 값)은 그대로 두려고 따로 둔다.
+ */
+const valPrints = new WeakMap<Issue, string>();
+const valPrint = (v: unknown): string => (v instanceof Y.AbstractType ? `Y:${stable(v.toJSON())}` : stable(v));
+
 class Collector {
   readonly issues: Issue[] = [];
-  add(code: IssueCode, path: string, detail?: string, ref?: string): void {
+  add(code: IssueCode, path: string, detail?: string, ref?: string): Issue {
     const issue: Issue = { code, path, message: detail ? `${MSG[code]} — ${detail}` : MSG[code] };
     if (ref !== undefined) issue.ref = ref;
     this.issues.push(issue);
+    return issue;
+  }
+  /** 형식 손상 + 그 값 지문 */
+  bad(path: string, v: unknown): void {
+    valPrints.set(this.add('format', path), valPrint(v));
   }
   /** 있으면 형식 확인, 없으면(undefined) 통과 */
   opt(m: YMap, key: string, ok: (v: unknown) => boolean, path: string): void {
     const v = m.get(key);
-    if (v !== undefined && !ok(v)) this.add('format', `${path}.${key}`);
+    if (v !== undefined && !ok(v)) this.bad(`${path}.${key}`, v);
   }
   /** 반드시 있고 형식이 맞아야 함 */
   req(m: YMap, key: string, ok: (v: unknown) => boolean, path: string): void {
     const v = m.get(key);
     if (v === undefined || v === null) this.add('missing-field', `${path}.${key}`);
-    else if (!ok(v)) this.add('format', `${path}.${key}`);
+    else if (!ok(v)) this.bad(`${path}.${key}`, v);
   }
 }
 
@@ -380,6 +392,8 @@ export interface StructureBaseline {
   subs?: Map<string, string>;
   /** TP5403-01: 엔터티별 lib 칸 지문(칸 없으면 없음) — 일반 편집의 등록 · 해제를 막는 기준 */
   libs?: Map<string, string>;
+  /** T-P6-302 F-1195-01: 기준선 형식 손상의 값 지문(손상 키 → 값) — 같은 자리라도 값이 바뀌면 새 손상 */
+  vals?: Map<string, string>;
 }
 
 /**
@@ -410,6 +424,26 @@ export interface ValidateOptions {
    * 근거 = 같은 묶음 흐름이 저장한 변경 전 값(area_retype 감사 after.undo). 다른 묶음 · 사용자 갱신은 넘기지 않는다.
    */
   refRevert?: ReadonlyArray<{ id: string; ref: { area: string; id: string; ver?: number } }>;
+  /**
+   * (T-P6-302 · F-1195-02) 시점 되돌리기의 옛 값 근거 — 형식 손상 경로 → 그 시점 값 지문(checkpointRestoreValues). 새로 쓴 값이 형식에 맞지 않아도
+   * **같은 경로 · 같은 값**이면(그 시점에 실제로 있던 값으로 되돌림 — 예: 500자 상한 전에 쓴 사유) 새 손상으로 세지 않는다.
+   * 기본은 없음(새로 쓰는 값은 항상 검사). checkpoint_restore 묶음만 넘긴다.
+   */
+  restoreValues?: ReadonlyMap<string, string>;
+}
+
+/**
+ * 시점 스냅샷의 엔터티 · 속성 칸 값 지문(형식 손상 경로와 같은 모양 — entities.<id>.<칸> · entities.<id>.attrs.<속성 id>.<칸>).
+ * ValidateOptions.restoreValues로 넘긴다(F-1195-02).
+ */
+export function checkpointRestoreValues(entities: ReadonlyArray<{ id: string; attrs: ReadonlyArray<{ id: string }> }>): Map<string, string> {
+  const out = new Map<string, string>();
+  for (const e of entities) {
+    const ep = `entities.${e.id}`;
+    for (const [k, v] of Object.entries(e)) if (k !== 'attrs' && v !== undefined) out.set(`${ep}.${k}`, valPrint(v));
+    for (const a of e.attrs) for (const [k, v] of Object.entries(a)) if (v !== undefined) out.set(`${ep}.attrs.${a.id}.${k}`, valPrint(v));
+  }
+  return out;
 }
 
 /** 참조 사본의 ref만 허락한 이전 값으로 돌아갔나(area_revert) — ref 밖 내용 그대로 */
@@ -465,7 +499,10 @@ export function structureBaseline(doc: Y.Doc): StructureBaseline {
     if (e.get('sub') !== undefined) subs.set(id, stable(e.get('sub')));
     if (e.get('lib') !== undefined) libs.set(id, stable(e.get('lib')));
   });
-  return { keys: new Set(checkStructure(doc).map(key)), refs, refOrig, subs, libs };
+  const issues = checkStructure(doc);
+  const vals = new Map<string, string>();
+  for (const i of issues) { const v = valPrints.get(i); if (v !== undefined) vals.set(key(i), v); }
+  return { keys: new Set(issues.map(key)), refs, refOrig, subs, libs, vals };
 }
 
 /** TP5403-01: 기준선 뒤 lib 칸이 바뀐(새로 생김 · 값 바뀜 · 지움) 엔터티 id(정렬) — 지운 엔터티 · 새 엔터티 포함(새 엔터티에 lib를 실어 등록하는 것도 막는다) */
@@ -524,10 +561,12 @@ export function newIssuesSince(base: StructureBaseline, after: Y.Doc, opts: Vali
     });
     for (const id of [...ents.keys()].sort()) {
       const a = ents.get(id);
-      if (base.refs.has(id) || !(a instanceof Y.Map) || !isLiveMap(a)) continue;
+      // T-P6-302 F-1711: 지운 상태로 들어온 새 사본도 내용을 대조한다 — 저장되면 기준선에 들어가 뒤의 되살림(del 지움)은 entityPrint가 del을 빼므로
+      // 대조 없이 통과한다(TP5412-01 newRefAreas와 같은 이유 — 첫 저장 때 판정). 중복은 살아 있는 사본끼리만 센다(지운 사본은 목록에 없음).
+      if (base.refs.has(id) || !(a instanceof Y.Map)) continue;
       const r = refOf(a) as { area?: unknown; id?: unknown } | null;
       if (r === null) continue;
-      const dup = typeof r === 'object' && (seen.get(JSON.stringify([r.area, r.id])) ?? 0) > 1;
+      const dup = isLiveMap(a) && typeof r === 'object' && (seen.get(JSON.stringify([r.area, r.id])) ?? 0) > 1;
       if (dup || !newRefAllowed(a, here, opts.refSources)) c.add('ref-modified', `entities.${id}`);
     }
   }
@@ -535,7 +574,19 @@ export function newIssuesSince(base: StructureBaseline, after: Y.Doc, opts: Vali
   if (opts.libChange !== true) {
     for (const id of libChangedIds(base, after)) if (!opts.libChange?.includes(id)) c.add('lib-modified', `entities.${id}.lib`);
   }
-  return [...checkStructure(after).filter((i) => !base.keys.has(key(i))), ...c.issues];
+  return [...checkStructure(after).filter((i) => isNewIssue(base, i, opts.restoreValues)), ...c.issues];
+}
+
+/**
+ * 기준선 뒤 새 손상인가 — 기준선에 없던 자리, 또는 같은 자리라도 형식 손상의 값이 바뀜(새로 쓴 값 — F-1195-01).
+ * 단, 시점 되돌리기가 넘긴 옛 값 근거(restoreValues)와 같은 경로 · 같은 값이면 새 손상이 아니다(F-1195-02).
+ */
+function isNewIssue(base: StructureBaseline, i: Issue, restore: ReadonlyMap<string, string> | undefined): boolean {
+  const k = key(i), now = valPrints.get(i);
+  if (now !== undefined && restore?.get(i.path) === now) return false;
+  if (!base.keys.has(k)) return true;
+  const was = base.vals?.get(k);
+  return now !== undefined && was !== undefined && now !== was;
 }
 
 /**

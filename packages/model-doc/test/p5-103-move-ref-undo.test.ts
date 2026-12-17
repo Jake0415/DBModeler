@@ -301,6 +301,18 @@ describe('[ERD-06] importRefCopies — 참조 가져오기(같은 시스템 확�
     expect(validated(t, (p) => { importRefCopies(p, [{ source: SRC_CUST, x: 0, y: 0 }]); addEntity(p, { id: 'dup', name: '고객', phys: 'TB_CUST', desc: '고객 정보', ref: { area: 'a-src', id: 'e-cust', ver: 2 } }); }, { newRefs: true, refSources: [SRC_CUST] }).ok).toBe(false);
   });
 
+  it('[F-1711] 지운 상태로 들어온 새 참조 사본도 원본 내용과 대조한다 — 저장되면 기준선에 들어가 되살림은 대조를 건너뛰므로 첫 저장 때 판정', () => {
+    const t = target(false);
+    const addDel = (peer: Y.Doc) => { importRefCopies(peer, [{ source: SRC_CUST, x: 0, y: 0 }]); entitiesMap(peer).get('e-cust')!.set('del', { at: 'now', by: BY, grp: 'g1' }); };
+    expect(validated(t, addDel, { newRefs: true }).issues.map((i) => [i.code, i.path])).toEqual([['ref-modified', 'entities.e-cust']]); // 근거 없음 — 원본을 읽어 다시 판정
+    expect(validated(t, addDel, { newRefs: true, refSources: [SRC_CUST] }).ok).toBe(true); // 원본과 같은 내용의 지운 사본은 통과
+    // 지운 상태로 원본과 다른 내용을 넣으면 거부(예전에는 대조에서 빠져 통과 → 저장 뒤 되살리면 가짜 내용의 참조 사본이 됨)
+    expect(validated(t, (p) => { addDel(p); entitiesMap(p).get('e-cust')!.set('name', '가짜'); }, { newRefs: true, refSources: [SRC_CUST] }).issues.map((i) => i.path)).toEqual(['entities.e-cust']);
+    expect(validated(t, (p) => { addDel(p); const a = [...attrsOf(p, 'e-cust')!.keys()][0]!; attrsOf(p, 'e-cust')!.get(a)!.set('phys', 'FAKE'); }, { newRefs: true, refSources: [SRC_CUST] }).ok).toBe(false);
+    // 지운 사본과 살아 있는 같은 원본 사본이 함께 있어도 중복(살아 있는 사본끼리만 셈)은 아니다
+    expect(validated(t, (p) => { addDel(p); importRefCopies(p, [{ source: SRC_CUST, localId: 'live-cust', x: 0, y: 0 }]); }, { newRefs: true, refSources: [SRC_CUST] }).ok).toBe(true);
+  });
+
   it('[ERD-06] 이미 참조가 있는 문서에 같은 원본을 또 넣는 갱신은 newRefs로 거부', () => {
     const t = target(false);
     importRefCopies(t, [{ source: SRC_CUST, x: 0, y: 0 }]);

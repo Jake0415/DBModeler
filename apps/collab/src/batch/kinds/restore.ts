@@ -4,7 +4,7 @@
 // 시점 = before_restore · change_batches kind = restore · 업무 상태 = 원래 묶음 undone_by = 새 묶음 id · 가져오기 묶음 행 applied → undone · rev + 1.
 import { sql } from 'drizzle-orm';
 import * as Y from 'yjs';
-import { deleteEntity, entitiesMap, isLive, relationsMap, type BatchRequest, type DelMark, type RestorePayload } from '@neodb/model-doc';
+import { deleteEntity, entitiesMap, isLive, relationsMap, viewsMap, type BatchRequest, type DelMark, type RestorePayload } from '@neodb/model-doc';
 import { BatchError, type BatchKindHandler, type ReviewKind } from '../types.js';
 import { replyOf, rowsOf } from './shared.js';
 
@@ -53,6 +53,17 @@ export const restoreKind: BatchKindHandler = {
         if (eid === undefined || removedEnts.has(eid)) continue;
         const a = (ents.get(eid)!.get('attrs') as Y.Map<M>).get(id);
         if (isLive(a)) a.set('del', mark);
+      }
+      // T-P6-302 F-1672: 그 가져오기 묶음이 만든 보기(imp = 묶음 id — import_dbcat 가져온 테이블 보기)는 취소 뒤 살아 있는 엔터티가 하나도 없으면 같은 grp로 지운다.
+      // 사용자가 다른 엔터티를 놓았거나 일부만 취소해 살아 있는 엔터티가 남은 보기는 그대로 둔다(배치를 잃지 않게). 보기 id는 removeIds 밖(api 계산 그대로).
+      const imp = req.expect.importBatchId;
+      if (imp) {
+        viewsMap(doc).forEach((v) => {
+          if (!(v instanceof Y.Map) || v.get('imp') !== imp || !isLive(v)) return;
+          const pos = v.get('pos');
+          const kept = pos instanceof Y.Map && [...(pos as Y.Map<unknown>).keys()].some((eid) => isLive(ents.get(eid)));
+          if (!kept) v.set('del', mark);
+        });
       }
     });
     return {
