@@ -46,10 +46,21 @@ describe('0047 업무 영역 정리 계약', () => {
     expect(SQL).toContain('CREATE TRIGGER batches_system_exists BEFORE INSERT OR UPDATE OF system_code ON intake.batches');
   });
 
-  it('[F-1599] 역할 요청 거절 사유는 선택 — 비우면 null, 넣으면 빈 글이 아니다', () => {
+  it('[F-1599] 역할 변경(role_change) 거절만 사유 선택 — 다른 종류 거절은 필수, 넣은 사유는 빈 글이 아니다 · 옛 공백 값은 제약 전에 정리', () => {
     expect(getTableConfig(adminRequests).checks.map((c) => c.name)).toContain('admin_requests_reject_ck');
     expect(SQL).toContain('ALTER TABLE "org"."admin_requests" DROP CONSTRAINT "admin_requests_reject_ck"');
-    expect(SQL).toContain('ADD CONSTRAINT "admin_requests_reject_ck" CHECK ("org"."admin_requests"."reject_why" is null or char_length(btrim("org"."admin_requests"."reject_why")) > 0)');
+    const ck = 'ADD CONSTRAINT "admin_requests_reject_ck" CHECK (("org"."admin_requests"."reject_why" is null or char_length(btrim("org"."admin_requests"."reject_why")) > 0) and ("org"."admin_requests"."status" <> \'no\' or "org"."admin_requests"."kind" = \'role_change\' or "org"."admin_requests"."reject_why" is not null))';
+    expect(SQL).toContain(ck);
+    // 정리 UPDATE가 제약보다 먼저
+    const fix = SQL.indexOf('UPDATE "org"."admin_requests" SET "reject_why"');
+    expect(fix).toBeGreaterThan(0);
+    expect(fix).toBeLessThan(SQL.indexOf(ck));
+  });
+
+  it('[TP6101-01 · TP6101-02] 묶음이 남은 코드의 재사용 거절 · 삭제가 사용 중지를 겸하는 트리거', () => {
+    expect(SQL).toContain('CREATE TRIGGER systems_code_batch_kept BEFORE INSERT OR UPDATE OF code ON catalog.systems');
+    expect(SQL).toContain("CONSTRAINT = 'systems_code_batch_kept'");
+    expect(SQL).toContain('CREATE TRIGGER areas_delete_is_off BEFORE INSERT OR UPDATE ON catalog.areas');
   });
 
   it('[F-1608] 시점 종류에 before_move(영역 이동 직전)를 더한다 — 값 목록 = domain MODEL_CHECKPOINT_KINDS', () => {

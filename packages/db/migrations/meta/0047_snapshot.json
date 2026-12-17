@@ -12002,7 +12002,7 @@
         },
         "admin_requests_reject_ck": {
           "name": "admin_requests_reject_ck",
-          "value": "\"org\".\"admin_requests\".\"reject_why\" is null or char_length(btrim(\"org\".\"admin_requests\".\"reject_why\")) > 0"
+          "value": "(\"org\".\"admin_requests\".\"reject_why\" is null or char_length(btrim(\"org\".\"admin_requests\".\"reject_why\")) > 0) and (\"org\".\"admin_requests\".\"status\" <> 'no' or \"org\".\"admin_requests\".\"kind\" = 'role_change' or \"org\".\"admin_requests\".\"reject_why\" is not null)"
         },
         "admin_requests_until_ck": {
           "name": "admin_requests_until_ck",

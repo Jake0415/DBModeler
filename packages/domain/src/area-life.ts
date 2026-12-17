@@ -38,7 +38,7 @@ export interface AreaUse {
 export const AREA_LIFE_DENY_REASONS = [
   'not_found', 'role_changed', 'no_perm', 'not_scope', 'review', 'review_request', 'is_off', 'is_deleted', 'not_off', 'not_deleted', 'has_history', 'needs_clone',
   'expired', 'not_expired', 'name_taken_restore', 'name_taken_revive', 'name_taken_move', 'name_taken_clone', 'why_required', 'why_too_long', 'name_required', 'name_too_long',
-  'confirm_required', 'no_target', 'same_system', 'target_inactive', 'no_admin',
+  'confirm_required', 'no_target', 'same_system', 'target_inactive', 'no_admin', 'not_modeler', 'admin_direct',
 ] as const;
 /** 막는 이유 — 오류 응답 detail.reason · 화면 흐리게 이유 */
 export type AreaLifeDenyReason = (typeof AREA_LIFE_DENY_REASONS)[number];
@@ -76,6 +76,9 @@ export const AREA_LIFE_DENY: Readonly<Record<AreaLifeDenyReason, DenyDef>> = Obj
   same_system: fixed('VALIDATION_FORMAT', '지금 시스템과 다른 시스템을 고르세요'),
   target_inactive: fixed('CONFLICT_STATE', '대상 시스템이 사용 중지 · 삭제되어 옮길 수 없습니다 — 다른 시스템을 고르세요'),
   no_admin: fixed('CONFLICT_STATE', '요청을 받을 Admin이 없습니다 — 기관 Admin에게 직접 알려 주세요'),
+  /** 정리 요청(W-7)은 Admin이 아닌 모델러만(목업 system.html reqRole = !admin && modeler) — biz 단독은 model.edit가 있어도 못 보낸다 */
+  not_modeler: fixed('FORBIDDEN', '업무 영역 정리 요청은 담당 시스템 모델러만 보낼 수 있습니다'),
+  admin_direct: fixed('FORBIDDEN', 'Admin은 요청하지 않고 ⋯ 메뉴에서 직접 정리합니다'),
 });
 export const areaLifeDenyMsg = (r: AreaLifeDenyReason, p: AreaLifeMsgParams = {}): string => AREA_LIFE_DENY[r].msg(p);
 /** 막힘 한 건 — 서버 오류 응답은 { code, message: msg, detail: { reason } } */
@@ -233,10 +236,22 @@ export interface AreaMovePreview {
   targets: Array<{ code: string; name: string; dbms: string }>;
   target: string | null;
   typeChanges: number;
-  /** 변환 불가 타입 ‘엔터티.속성 타입’ — 매핑 화면 링크(type.map) */
+  /**
+   * 변환 불가 타입 ‘엔터티.속성 타입’ — 경고 자료일 뿐 옮기기 · 복제를 막지 않는다(TP6101-06 · BH-system-037 · 목업 system.html 214 · 221줄):
+   * 화면은 ‘그대로 남습니다 — 옮긴 뒤 대상 타입을 고르거나 대용량 문자(L)로 바꾸세요’ 경고 + 대상 시스템 매핑 링크(datatypes.html?sys=대상#map)를 보이고,
+   * 실행은 그 속성의 타입을 바꾸지 않은 채 옮긴다(converted에 넣지 않음)
+   */
   typeBlocked: string[];
-  /** 옮기기: 끊길 참조(이 영역을 참조하는 원래 시스템 영역 이름) · 복제: 다시 이을 · 빠질 참조 수 */
-  refsCut: string[];
+  /**
+   * 옮기기만 — 시스템이 달라져 끊길 참조를 방향별로(TP6101-07 · 목업 system.html 211 · 212줄):
+   * refsIn = 들어오는 참조(이 영역을 참조하는 원래 시스템 영역 이름 — 그 영역들 쪽 참조가 끊긴다),
+   * refsOut = 나가는 참조 중 끊길 것(이 영역이 참조하던, 원래 시스템에 남는 영역 이름 — 대상 시스템에 그 영역의 복제본이 없음),
+   * refsRelink = 나가는 참조 중 대상 시스템의 복제본(copied_from = 그 영역, 사용 중)으로 다시 이을 영역 이름(목업 moveAreaToSystem copies · Y-03 — 복제본은 확정본이 없어 ‘대기’로 이어짐).
+   * 복제는 셋 다 빈 목록 — refsKeep(먼저 복제한 영역으로 다시 이을 수) · refsLost(빠질 수)를 쓴다
+   */
+  refsIn: string[];
+  refsOut: string[];
+  refsRelink: string[];
   refsKeep: number;
   refsLost: number;
   /** 대상 시스템에 모델러가 없다 */
@@ -246,7 +261,11 @@ export interface AreaMovePreview {
 /** 옮기기 · 복제 — 영역 rev는 If-Match. 복제는 Idempotency-Key로 한 번만 만든다 */
 export interface AreaMoveBody { target: string }
 export interface AreaCloneBody { target: string; name: string }
-export interface AreaMoveResult { areaId: string; target: string; converted: number; relinked: number; message: string }
+/**
+ * 옮기기 결과(TP6101-07 · 목업 moveAreaToSystem) — converted = 바꾼 컬럼 타입 수(변환 불가는 그대로 — 넣지 않음),
+ * relinked = 대상 복제본으로 다시 이은 나가는 참조 수, unassigned = 지운 업무 담당자 영역 할당(user_areas) 수(FB-7 · F7-04 — 0보다 크면 감사 unassign 한 건)
+ */
+export interface AreaMoveResult { areaId: string; target: string; converted: number; relinked: number; unassigned: number; message: string }
 export interface AreaCloneResult { areaId: string; cloneId: string; name: string; target: string; converted: number; relinked: number; dropped: number; message: string }
 
 /** 모두 옮기기 · 복제 계획 행(BH-system-057) */

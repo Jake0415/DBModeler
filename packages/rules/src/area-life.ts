@@ -63,6 +63,20 @@ function stateDeny(act: AreaLifeAct, s: AreaLifeState): AreaLifeDeny {
  * 자동 영구 삭제(auto_purge)는 누가 열든 돈다 — 권한을 보지 않고, 예정일 · 결재 중 · 이력만 본다(이력 · 결재 중이면 건드리지 않음 — Admin이 처리).
  */
 export function areaLifeGate(act: AreaLifeAct, i: AreaLifeGateInput): AreaLifeDeny | null {
+  return gate(act, i, false);
+}
+
+/**
+ * 미리보기(GET — 정리 창 · 옮기기 · 복제 창을 열 때) 판정(TP6101-05): 권한 · 결재 중 · 상태 · 이력 · 대상 · 이름 겹침만 본다.
+ * 사유 · 복제 이름 · 확인 체크는 GET에 없으므로 실행 판정(areaLifeGate)에서만 본다 — 목업 system.html 209 · 226 · 263줄(창은 입력란을 열고 제출 때 검사).
+ * 복제 미리보기의 nameTaken은 기본 복제 이름(원본 이름 — 목업 am-name)으로 채운다
+ */
+export function areaLifePreviewGate(act: AreaLifeAct, i: AreaLifeGateInput): AreaLifeDeny | null {
+  return gate(act, i, true);
+}
+
+/** preview = 실행 때만 보는 입력 검사(사유 · 복제 이름 · 되돌릴 수 없음 확인)를 건너뛴다 */
+function gate(act: AreaLifeAct, i: AreaLifeGateInput, preview: boolean): AreaLifeDeny | null {
   if (!i.exists) return deny('not_found');
   if (act !== 'auto_purge') {
     if (i.roleChanged) return deny('role_changed');
@@ -74,12 +88,13 @@ export function areaLifeGate(act: AreaLifeAct, i: AreaLifeGateInput): AreaLifeDe
   const why = (i.why ?? '').trim();
   switch (act) {
     case 'off':
+      if (preview) return null;
       if (!why) return deny('why_required');
       if (why.length > AREA_LIFE_WHY_MAX) return deny('why_too_long');
       return null;
     case 'delete':
       if (areaHasHistory(i.use)) return deny('has_history');
-      if (why.length > AREA_LIFE_WHY_MAX) return deny('why_too_long');
+      if (!preview && why.length > AREA_LIFE_WHY_MAX) return deny('why_too_long');
       return null;
     case 'restore':
       return i.nameTaken ? deny('name_taken_restore', p) : null;
@@ -88,7 +103,7 @@ export function areaLifeGate(act: AreaLifeAct, i: AreaLifeGateInput): AreaLifeDe
       return i.nameTaken ? deny('name_taken_revive', p) : null;
     case 'purge':
       if (areaHasHistory(i.use)) return deny('has_history');
-      return i.confirm ? null : deny('confirm_required');
+      return i.confirm || preview ? null : deny('confirm_required');
     case 'auto_purge':
       if (!holdExpired(i.purgeAt, i.now)) return deny('not_expired');
       return areaHasHistory(i.use) ? deny('has_history') : null;
@@ -103,20 +118,24 @@ export function areaLifeGate(act: AreaLifeAct, i: AreaLifeGateInput): AreaLifeDe
         return i.nameTaken ? deny('name_taken_move', p) : null;
       }
       const nm = (i.cloneName ?? '').trim();
-      if (!nm) return deny('name_required');
-      if (nm.length > AREA_NAME_MAX) return deny('name_too_long');
+      if (!preview && !nm) return deny('name_required');
+      if (!preview && nm.length > AREA_NAME_MAX) return deny('name_too_long');
       return i.nameTaken ? deny('name_taken_clone', p) : null;
     }
   }
 }
 
 /**
- * 모델러의 Admin에게 정리 요청(W-7 — 목업 system.html reqWhy · 242줄). 권한표 그대로: 그 영역 model.edit(담당 시스템 모델러)만 보낸다.
- * admins = 받을 Admin 수(사용 중 · area.manage). 사유 필수(1000자까지)
+ * 모델러의 Admin에게 정리 요청(W-7 — 목업 system.html reqRole · reqWhy · 242줄). 권한표(PERMS)는 그대로 두고 요청 전용으로 판정한다(TP6101-04):
+ * Admin이 아닌(canManage = area.manage 없음) 모델러(modeler = 지금 역할에 modeler)만, 그 영역에 model.edit(canEditArea — 담당 범위)가 있을 때 보낸다.
+ * biz 단독은 model.edit가 있어도 not_modeler, Admin(모델러 겸임 포함)은 직접 정리하므로 admin_direct. admins = 받을 Admin 수(사용 중 · area.manage). 사유 필수(1000자까지)
  */
-export function areaRequestGate(i: { exists: boolean; roleChanged: boolean; canEditArea: boolean; review: boolean; admins: number; why: string }): AreaLifeDeny | null {
+export interface AreaRequestGateInput { exists: boolean; roleChanged: boolean; canManage: boolean; modeler: boolean; canEditArea: boolean; review: boolean; admins: number; why: string }
+export function areaRequestGate(i: AreaRequestGateInput): AreaLifeDeny | null {
   if (!i.exists) return deny('not_found');
   if (i.roleChanged) return deny('role_changed');
+  if (i.canManage) return deny('admin_direct');
+  if (!i.modeler) return deny('not_modeler');
   if (!i.canEditArea) return deny('not_scope');
   if (i.review) return deny('review_request');
   const why = i.why.trim();

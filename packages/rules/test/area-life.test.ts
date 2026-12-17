@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { holdPurgeAt, type AreaUse } from '@neodb/domain';
 import {
-  AREA_LIFE_NEXT, areaBulkOrder, areaBulkPlan, areaBulkRunnable, areaCleanupKind, areaHasHistory, areaLifeGate, areaLifeNext, areaLifeState, areaMoveMode, areaRequestGate,
+  AREA_LIFE_NEXT, areaBulkOrder, areaBulkPlan, areaBulkRunnable, areaCleanupKind, areaHasHistory, areaLifeGate, areaLifeNext, areaLifePreviewGate, areaLifeState, areaMoveMode, areaRequestGate,
   type AreaLifeGateInput,
 } from '../src/index.js';
 
@@ -135,15 +135,57 @@ describe('areaLifeGate — 실행 직전 판정(X-04)', () => {
 });
 
 describe('areaRequestGate — 모델러의 Admin에게 정리 요청(W-7 · 권한표 변경 없음)', () => {
-  const ok = { exists: true, roleChanged: false, canEditArea: true, review: false, admins: 2, why: '안 씀' };
-  it('순서: 없음 → 권한 바뀜 → 담당 밖 → 결재 중 → 사유 → 받을 Admin', () => {
+  const ok = { exists: true, roleChanged: false, canManage: false, modeler: true, canEditArea: true, review: false, admins: 2, why: '안 씀' };
+  it('순서: 없음 → 권한 바뀜 → Admin(직접 정리) → 모델러 아님 → 담당 밖 → 결재 중 → 사유 → 받을 Admin', () => {
     expect(areaRequestGate(ok)).toBeNull();
     expect(areaRequestGate({ ...ok, exists: false })?.reason).toBe('not_found');
     expect(areaRequestGate({ ...ok, roleChanged: true })?.reason).toBe('role_changed');
+    expect(areaRequestGate({ ...ok, canManage: true, modeler: false, roleChanged: true })?.reason).toBe('role_changed');
     expect(areaRequestGate({ ...ok, canEditArea: false })).toEqual({ reason: 'not_scope', code: 'FORBIDDEN_SCOPE', msg: '내 담당 시스템의 영역만 정리를 요청할 수 있습니다' });
     expect(areaRequestGate({ ...ok, review: true })?.msg).toBe('결재가 진행 중입니다 — 결재함에서 회수한 뒤 요청하세요');
     expect(areaRequestGate({ ...ok, why: '' })?.reason).toBe('why_required');
     expect(areaRequestGate({ ...ok, admins: 0 })?.reason).toBe('no_admin');
+  });
+  it('[TP6101-04 · BH-system-068] 요청은 Admin이 아닌 모델러만(목업 system.html reqRole = !admin && modeler) — model.edit가 있는 biz 단독 · Admin+모델러 겸임은 거절', () => {
+    // biz 단독: 담당 영역에 model.edit가 있어도(권한표 그대로) 모델러가 아니다
+    expect(areaRequestGate({ ...ok, modeler: false })).toEqual({ reason: 'not_modeler', code: 'FORBIDDEN', msg: '업무 영역 정리 요청은 담당 시스템 모델러만 보낼 수 있습니다' });
+    // Admin(area.manage) — 겸임이어도 요청하지 않고 직접 정리한다
+    expect(areaRequestGate({ ...ok, canManage: true })).toEqual({ reason: 'admin_direct', code: 'FORBIDDEN', msg: 'Admin은 요청하지 않고 ⋯ 메뉴에서 직접 정리합니다' });
+    expect(areaRequestGate({ ...ok, canManage: true, modeler: false })?.reason).toBe('admin_direct');
+    // 모델러 + biz 겸임은 모델러로 본다 · 모델러여도 담당 밖이면 not_scope
+    expect(areaRequestGate({ ...ok, modeler: true })).toBeNull();
+    expect(areaRequestGate({ ...ok, modeler: true, canEditArea: false })?.reason).toBe('not_scope');
+  });
+});
+
+describe('[TP6101-05] areaLifePreviewGate — 미리보기(GET)는 권한 · 상태 · 대상 조건만, 사유 · 복제 이름 · 확인 체크는 실행 때', () => {
+  const hist: AreaUse = { ...bare, confirmed: true, docs: 2, refBy: ['결제'] };
+  it('이력 있는 정상 영역의 정리 미리보기 — kind off, 사유가 없어도 막지 않는다(실행 판정은 why_required)', () => {
+    const i = base({ use: hist });
+    expect(areaCleanupKind(hist)).toBe('off');
+    expect(areaLifePreviewGate('off', i)).toBeNull();
+    expect(reason(areaLifeGate('off', i))).toBe('why_required');
+    // 권한 · 결재 중 · 상태는 미리보기에서도 막는다
+    expect(reason(areaLifePreviewGate('off', { ...i, canManage: false }))).toBe('no_perm');
+    expect(reason(areaLifePreviewGate('off', { ...i, use: { ...hist, review: true } }))).toBe('review');
+    expect(reason(areaLifePreviewGate('off', { ...i, state: 'off' }))).toBe('is_off');
+    // 이력 없는 영역 삭제 미리보기 · 영구 삭제 미리보기(확인 체크는 실행 때)
+    expect(areaLifePreviewGate('delete', base())).toBeNull();
+    expect(areaLifePreviewGate('purge', base({ state: 'deleted', purgeAt: holdPurgeAt(NOW, 30) }))).toBeNull();
+    expect(reason(areaLifeGate('purge', base({ state: 'deleted', purgeAt: holdPurgeAt(NOW, 30) })))).toBe('confirm_required');
+  });
+  it('이력 있는 영역의 복제 미리보기 — 복제 이름 없이도 막지 않는다(실행 판정은 name_required) · 대상 조건 · 이름 겹침은 본다', () => {
+    const t = { code: 'ERP', name: '통합ERP', active: true, same: false };
+    const i = base({ use: hist, target: t });
+    expect(areaMoveMode(hist)).toBe('clone');
+    expect(areaLifePreviewGate('clone', i)).toBeNull();
+    expect(reason(areaLifeGate('clone', i))).toBe('name_required');
+    expect(reason(areaLifePreviewGate('clone', { ...i, target: null }))).toBe('no_target');
+    expect(reason(areaLifePreviewGate('clone', { ...i, target: { ...t, active: false } }))).toBe('target_inactive');
+    expect(reason(areaLifePreviewGate('clone', { ...i, nameTaken: true }))).toBe('name_taken_clone');
+    // 옮기기 미리보기는 실행 판정과 같다(입력 칸 없음)
+    expect(reason(areaLifePreviewGate('move', i))).toBe('needs_clone');
+    expect(areaLifePreviewGate('move', base({ target: t }))).toBeNull();
   });
 });
 

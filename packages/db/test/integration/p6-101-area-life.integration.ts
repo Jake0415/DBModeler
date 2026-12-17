@@ -21,6 +21,10 @@ async function pgErr(p: Promise<unknown>): Promise<string> {
 }
 const BATCH = "insert into intake.batches (id, kind, system_code, area_name, status, by, file_name, file_key, file_sha256, file_bytes) values ($1, 'model_def', $2, '현행', 'ready', 'tmod', 'a.xlsx', $3, $4, 1)";
 const batch = (sys: string) => [randomUUID(), sys, `uploads/2026/12/${SHA}.xlsx`, SHA];
+// 역할 요청 한 줄(역할 변경은 target = requester — admin_requests_rolechg_target_ck). 거절 · 처리면 decided_at을 채운다
+const AR_INS = "insert into org.admin_requests (no, kind, status, requester, target, title, why, before, after, until, decided_at, decided_by, reject_why) values ($1, $2, $3, 'tmod', 'tmod', '역할 요청', '필요', '{}', '{}', now() + interval '7 days', now(), 'tadm', $4) returning id";
+const arVals = (kind: string, status: string, why: string | null) => [`AR-${randomUUID().slice(0, 8)}`, kind, status, why];
+const legacy: { grantNo?: string; rcNo?: string; grantOk?: string } = {};
 
 describe('T-P6-101 0047 — 업무 영역 정리 · 시스템 영구 삭제 막힘 풀기', () => {
   let pg: RolePg, owner: Conn, app: Conn;
@@ -39,6 +43,10 @@ describe('T-P6-101 0047 — 업무 영역 정리 · 시스템 영구 삭제 막�
     oldDeleted = (await owner.pool.query<{ id: string }>("insert into catalog.areas (system_code, name, deleted_at, deleted_by) values ('ERP', '지운영역', '2026-12-01T03:00:00Z', 'tadm') returning id")).rows[0]!.id;
     oldOff = (await owner.pool.query<{ id: string }>("insert into catalog.areas (system_code, name, off, created_at) values ('ERP', '멈춘영역', true, '2026-11-01T00:00:00Z') returning id")).rows[0]!.id;
     await owner.pool.query(BATCH, batch('OLD'));
+    // TP6101-03: 0036 제약이 받아 주던 사유 — 공백만 있는 거절(역할 부여 · 역할 변경) · 거절 아닌 상태의 빈 글. 0047이 실패하지 않고 정리해야 한다
+    legacy.grantNo = (await owner.pool.query<{ id: string }>(AR_INS, arVals('role_grant', 'no', '   '))).rows[0]!.id;
+    legacy.rcNo = (await owner.pool.query<{ id: string }>(AR_INS, arVals('role_change', 'no', ' '))).rows[0]!.id;
+    legacy.grantOk = (await owner.pool.query<{ id: string }>(AR_INS, arVals('role_widen', 'ok', ''))).rows[0]!.id;
     // 0047을 그대로 올린다(drizzle 기록 포함 — 이미 적용한 0000 ~ 0046은 기록이 없어 처음부터 다시 돌지 않게 기록을 채운다)
     await owner.pool.query('create table if not exists drizzle.__drizzle_migrations (id serial primary key, hash text not null, created_at bigint)');
     for (const m of all.slice(0, 47)) await owner.pool.query('insert into drizzle.__drizzle_migrations (hash, created_at) values ($1, $2)', [m.hash, m.folderMillis]);
@@ -94,15 +102,51 @@ describe('T-P6-101 0047 — 업무 영역 정리 · 시스템 영구 삭제 막�
     expect(await pgErr(app.pool.query("update intake.batches set status = 'failed', error_code = 'NOT_FOUND' where system_code = 'OLD'"))).toBe('ok');
   });
 
-  it('[F-1599] 역할 요청 거절 사유는 선택 — null 거절은 통과, 빈 글 · 공백만은 거절', async () => {
-    const ins = (why: string | null) => app.pool.query(
-      "insert into org.admin_requests (no, kind, status, requester, target, title, why, before, after, until, decided_at, decided_by, reject_why) values ($1, 'role_grant', 'no', 'tmod', 'tmod', '역할 요청', '필요', '{}', '{}', now() + interval '7 days', now(), 'tadm', $2)",
-      [`AR-${randomUUID().slice(0, 8)}`, why],
-    );
-    expect(await pgErr(ins(null))).toBe('ok');
-    expect(await pgErr(ins('중복 요청'))).toBe('ok');
-    expect(await pgErr(ins(''))).toBe('23514 admin_requests_reject_ck');
-    expect(await pgErr(ins('  '))).toBe('23514 admin_requests_reject_ck');
+  it('[F-1599] 역할 변경(role_change) 거절만 사유 선택 — 다른 종류의 null 거절 · 빈 글 · 공백만은 거절', async () => {
+    const ins = (kind: string, status: string, why: string | null) => app.pool.query(AR_INS, arVals(kind, status, why));
+    expect(await pgErr(ins('role_change', 'no', null))).toBe('ok');
+    expect(await pgErr(ins('role_change', 'no', '중복 요청'))).toBe('ok');
+    expect(await pgErr(ins('role_grant', 'no', '중복 요청'))).toBe('ok');
+    expect(await pgErr(ins('role_grant', 'no', null))).toBe('23514 admin_requests_reject_ck');
+    expect(await pgErr(ins('role_widen', 'no', null))).toBe('23514 admin_requests_reject_ck');
+    for (const k of ['role_change', 'role_grant']) {
+      expect(await pgErr(ins(k, 'no', ''))).toBe('23514 admin_requests_reject_ck');
+      expect(await pgErr(ins(k, 'no', '  '))).toBe('23514 admin_requests_reject_ck');
+    }
+    expect(await pgErr(ins('role_grant', 'ok', null))).toBe('ok');
+    expect(await pgErr(ins('role_grant', 'ok', ' '))).toBe('23514 admin_requests_reject_ck');
+  });
+
+  it('[F-1599] 0046의 옛 사유 정리 — 공백만 있는 역할 변경 거절은 null, 다른 종류 거절은 라벨 ‘(사유 없음)’, 거절 아닌 상태의 빈 글은 null(0047이 실패하지 않음)', async () => {
+    const r = await app.pool.query<{ id: string; reject_why: string | null }>('select id, reject_why from org.admin_requests where id = any($1)', [[legacy.grantNo, legacy.rcNo, legacy.grantOk]]);
+    const by = Object.fromEntries(r.rows.map((x) => [x.id, x.reject_why]));
+    expect(by).toEqual({ [legacy.grantNo!]: '(사유 없음)', [legacy.rcNo!]: null, [legacy.grantOk!]: null });
+  });
+
+  it('[TP6101-02] 기존 새 영역 가져오기 취소 쓰기(deleted_at · deleted_by · purge_at만, off는 그대로)가 0047 뒤에도 성공 — 삭제는 사용 중지를 겸한다', async () => {
+    const id = (await app.pool.query<{ id: string }>("insert into catalog.areas (system_code, name) values ('ERP', '가져오기취소') returning id")).rows[0]!.id;
+    // apps/api model-imports.service.ts 영역째 취소와 같은 문장
+    expect(await pgErr(app.pool.query("update catalog.areas set deleted_at = now(), deleted_by = 'tmod', purge_at = now() + interval '30 days', rev = rev + 1 where id = $1", [id]))).toBe('ok');
+    const [row] = (await app.pool.query<{ off: boolean; off_at: Date; off_by: string; deleted_at: Date }>('select off, off_at, off_by, deleted_at from catalog.areas where id = $1', [id])).rows;
+    expect(row).toMatchObject({ off: true, off_by: 'tmod' });
+    expect(row!.off_at.toISOString()).toBe(row!.deleted_at.toISOString());
+    // 새로 넣을 때도 같다(삭제 상태로 넣기)
+    expect(await pgErr(app.pool.query("insert into catalog.areas (system_code, name, deleted_at, deleted_by, purge_at) values ('ERP', '삭제로넣기', now(), 'tmod', now())"))).toBe('ok');
+  });
+
+  it('[F-385 · TP6101-01] 보존 묶음이 남은 코드는 새 시스템에 다시 쓸 수 없다 — 등록 · 코드 바꾸기 23505 systems_code_batch_kept, 묶음이 있는 시스템의 코드 바꾸기 23503', async () => {
+    // OLD는 위 시험에서 영구 삭제했고 묶음이 남아 있다
+    const sys = (code: string) => app.pool.query("insert into catalog.systems (code, name, dbms, schema_name) values ($1, $2, 'Oracle', $1)", [code, `새${code}`]);
+    expect(await pgErr(sys('OLD'))).toBe('23505 systems_code_batch_kept');
+    expect(await pgErr(sys('NEW'))).toBe('ok');
+    expect(await pgErr(app.pool.query("update catalog.systems set code = 'OLD' where code = 'NEW'"))).toBe('23505 systems_code_batch_kept');
+    // 묶음이 있는 시스템(ERP)의 코드를 바꾸면 묶음이 고아가 된다 — 예전 NO ACTION 외래 키와 같은 거절
+    expect(await pgErr(app.pool.query("update catalog.systems set code = 'ERP2' where code = 'ERP'"))).toBe('23503 batches_system_fk');
+    // 같은 코드 그대로의 갱신(이름 등)은 된다
+    expect(await pgErr(app.pool.query("update catalog.systems set name = '전사자원2' where code = 'ERP'"))).toBe('ok');
+    // 묶음이 모두 정리되면(보관 기한 정리 — 소유자) 코드를 다시 쓸 수 있다
+    await owner.pool.query("delete from intake.batches where system_code = 'OLD'");
+    expect(await pgErr(sys('OLD'))).toBe('ok');
   });
 
   it('[F-1608] 시점 종류 before_move를 넣을 수 있다 — 모르는 종류는 거절', async () => {

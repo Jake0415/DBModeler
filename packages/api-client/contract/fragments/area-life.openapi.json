@@ -51,7 +51,7 @@
         "operationId": "areasCleanupPreview",
         "tags": ["areas"],
         "summary": "정리 창 미리보기 — 이력 · 할 일(사용 중지 · 삭제) · 막힘",
-        "description": "권한: area.manage. kind = rules areaCleanupKind(이력 있으면 off, 없으면 delete). deny = areaLifeGate(kind) 결과(흐리게 + 이유). purgeDate = 지금 지울 때의 예정일.",
+        "description": "권한: area.manage. kind = rules areaCleanupKind(이력 있으면 off, 없으면 delete). deny = rules areaLifePreviewGate(kind) 결과(흐리게 + 이유) — 권한 · 결재 중 · 상태 · 이력 조건만 본다(TP6101-05). 사유는 GET에 없으므로 미리보기에서 판정하지 않는다: 이력 있는 정상 영역은 deny null로 사유 입력란을 열고, 사유 필수(why_required) · 길이(why_too_long)는 실행(areasCleanup — areaLifeGate)에서 검사한다(목업 system.html 226 · 263줄). purgeDate = 지금 지울 때의 예정일.",
         "x-perm": "area.manage",
         "x-errors": ["AUTH_REQUIRED", "SESSION_EXPIRED", "SESSION_REVOKED", "SESSION_PASSWORD_CHANGE_REQUIRED", "SESSION_PASSWORD_EXPIRED", "FORBIDDEN", "NOT_FOUND", "VALIDATION_MALFORMED", "SERVER_INTERNAL"],
         "parameters": [{ "$ref": "#/components/parameters/AreaId" }],
@@ -165,7 +165,7 @@
         "operationId": "areasMovePreview",
         "tags": ["areas"],
         "summary": "다른 시스템으로 — 옮기기 · 복제 미리보기(대상 · 타입 변환 · 끊길 참조)",
-        "description": "권한: area.manage. mode = rules areaMoveMode(확정본 · 결재 문서 있으면 clone). target 비우면 첫 후보(가장 최근 등록 사용 시스템). deny = areaLifeGate(mode) 결과. typeBlocked가 있으면 화면은 [옮기기]를 흐리게 + 매핑 화면 링크(type.map).",
+        "description": "권한: area.manage. mode = rules areaMoveMode(확정본 · 결재 문서 있으면 clone). target 비우면 첫 후보(가장 최근 등록 사용 시스템). deny = rules areaLifePreviewGate(mode) 결과 — 권한 · 결재 중 · 상태 · 이력 · 대상 · 이름 겹침만 본다(TP6101-05). 복제 이름은 GET에 없으므로 name_required · name_too_long은 실행(areasClone — areaLifeGate)에서 검사하고, 복제 미리보기의 이름 겹침은 기본 복제 이름(원본 이름 — 목업 am-name)으로 본다(목업 system.html 209줄). typeBlocked는 경고 자료일 뿐 [옮기기] · [복제]를 막지 않는다(TP6101-06 · BH-system-037 — 목업 system.html 214 · 221줄): 화면은 ‘그대로 남습니다’ 경고 + 대상 시스템 매핑 링크(datatypes.html?sys=대상#map)를 보이고 deny에 넣지 않는다. 끊길 참조는 방향별로 refsIn(들어오는) · refsOut(나가는 — 대상에 복제본이 없음) · refsRelink(나가는 — 대상 복제본으로 다시 이음)(TP6101-07 · 목업 system.html 211 · 212줄).",
         "x-perm": "area.manage",
         "x-errors": ["AUTH_REQUIRED", "SESSION_EXPIRED", "SESSION_REVOKED", "SESSION_PASSWORD_CHANGE_REQUIRED", "SESSION_PASSWORD_EXPIRED", "FORBIDDEN", "NOT_FOUND", "VALIDATION_MALFORMED", "SERVER_INTERNAL"],
         "parameters": [{ "$ref": "#/components/parameters/AreaId" }, { "name": "target", "in": "query", "required": false, "schema": { "type": "string", "pattern": "^[A-Z][A-Z0-9]{1,9}$" } }],
@@ -184,7 +184,7 @@
         "operationId": "areasMove",
         "tags": ["areas"],
         "summary": "다른 시스템으로 옮기기(확정본 · 결재 문서 없는 영역)",
-        "description": "권한: area.manage. 대상 시스템 행도 잠근다(사용 중지 · 삭제면 target_inactive). 대상의 모든 영역(보관 포함 — X-10)과 이름이 겹치면 name_taken_move. 컬럼 타입은 대상 DBMS 매핑으로 바꾸고(converted), 이 영역을 참조하는 원래 시스템 영역의 참조는 끊는다(refsCut). 감사 move.",
+        "description": "권한: area.manage. 대상 시스템 행도 잠근다(사용 중지 · 삭제면 target_inactive). 대상의 모든 영역(보관 포함 — X-10)과 이름이 겹치면 name_taken_move. 한 트랜잭션(목업 app.js moveAreaToSystem 619줄 · FB-7 · F7-04 — TP6101-07): ① 이 영역의 업무 담당자 영역 할당(user_areas)을 모두 지우고, 지운 건이 있으면 감사 unassign(‘업무 담당자 할당 정리’ · why ‘영역을 다른 시스템으로 옮겨 할당 n건을 지움(FB-7, F7-04)’) 한 건(unassigned = 지운 수). ② 컬럼 타입은 대상 DBMS 매핑으로 바꾼다(converted) — 변환 불가 타입(미리보기 typeBlocked)은 막지 않고 그대로 남긴다(TP6101-06). ③ 나가는 참조 중 대상 시스템에 그 영역의 복제본(copied_from = 그 영역 · 사용 중)이 있으면 복제본으로 다시 잇는다(relinked — 복제본은 확정본이 없어 참조 버전 0 · 대기, Y-03). 대상에 복제본이 없는 나가는 참조(refsOut)와 들어오는 참조(refsIn — 원래 시스템에 남는 영역의 참조)는 끊긴다. ④ 영역 시스템 변경 · rev + 1. 작업본을 바꾸면(②·③) 쓰기 실패 시 전체를 되돌린다(Y-02). 감사 move(why ‘원래 → 대상 · 컬럼 타입 n개 변환 · 참조 n개 다시 이음’).",
         "x-perm": "area.manage",
         "x-errors": ["AUTH_REQUIRED", "SESSION_EXPIRED", "SESSION_REVOKED", "SESSION_PASSWORD_CHANGE_REQUIRED", "SESSION_PASSWORD_EXPIRED", "FORBIDDEN", "SESSION_ORIGIN_MISMATCH", "FORBIDDEN_STALE_PERMISSION", "VALIDATION_FORMAT", "NOT_FOUND", "CONFLICT_STALE_REVISION", "CONFLICT_STATE", "CONFLICT_DUPLICATE", "LOCK_HELD", "VALIDATION_MALFORMED", "SERVER_INTERNAL", "SERVER_AUDIT_FAILED", "SESSION_ACTOR_MISMATCH"],
         "parameters": [{ "$ref": "#/components/parameters/AreaId" }, { "$ref": "#/components/parameters/IfMatch" }, { "$ref": "#/components/parameters/ActorId" }],
@@ -278,7 +278,7 @@
         "operationId": "areasCleanupRequest",
         "tags": ["areas"],
         "summary": "모델러의 정리 요청(W-7) — Admin에게 알림 · 감사만",
-        "description": "권한: model.edit(그 영역 — 담당 시스템 모델러). 판정 rules areaRequestGate. kind = areaCleanupKind(이력). 받는 사람 = 사용 중 Admin 전원(area.manage) — 없으면 409 no_admin. 요청 기록 표 없음 — 알림 · 감사(request_off · request_delete)만.",
+        "description": "권한: model.edit(그 영역 — 담당 범위) + 요청 전용 판정 rules areaRequestGate(TP6101-04 — PERMS는 그대로): Admin이 아닌(area.manage 없음) 지금 역할의 모델러만 보낸다(목업 system.html reqRole = !admin && modeler · BH-system-068 · W-7). biz 단독은 model.edit가 있어도 403 FORBIDDEN(not_modeler), Admin(모델러 겸임 포함)은 직접 정리하므로 403 FORBIDDEN(admin_direct), 모델러여도 담당 밖이면 403 FORBIDDEN_SCOPE(not_scope). 서버는 실행 직전 계정 · 역할을 다시 읽어 판정한다. kind = areaCleanupKind(이력). 받는 사람 = 사용 중 Admin 전원(area.manage) — 없으면 409 no_admin. 요청 기록 표 없음 — 알림 · 감사(request_off · request_delete)만.",
         "x-perm": "model.edit",
         "x-errors": ["AUTH_REQUIRED", "SESSION_EXPIRED", "SESSION_REVOKED", "SESSION_PASSWORD_CHANGE_REQUIRED", "SESSION_PASSWORD_EXPIRED", "FORBIDDEN", "SESSION_ORIGIN_MISMATCH", "FORBIDDEN_STALE_PERMISSION", "FORBIDDEN_SCOPE", "VALIDATION_REQUIRED_INPUT", "VALIDATION_FORMAT", "NOT_FOUND", "CONFLICT_STATE", "LOCK_HELD", "VALIDATION_MALFORMED", "SERVER_INTERNAL", "SERVER_AUDIT_FAILED", "SESSION_ACTOR_MISMATCH"],
         "parameters": [{ "$ref": "#/components/parameters/AreaId" }, { "$ref": "#/components/parameters/ActorId" }],
@@ -287,8 +287,10 @@
           "200": { "description": "보냄", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/AreaRequestResult" } } } },
           "400": { "$ref": "#/components/responses/Error" },
           "401": { "$ref": "#/components/responses/Error" },
-          "403": { "description": "담당 범위 밖", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/ApiError" }, "examples": {
-            "scope": { "value": { "code": "FORBIDDEN_SCOPE", "message": "내 담당 시스템의 영역만 정리를 요청할 수 있습니다", "detail": { "reason": "not_scope" } } }
+          "403": { "description": "모델러 아님 · Admin · 담당 범위 밖", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/ApiError" }, "examples": {
+            "scope": { "value": { "code": "FORBIDDEN_SCOPE", "message": "내 담당 시스템의 영역만 정리를 요청할 수 있습니다", "detail": { "reason": "not_scope" } } },
+            "notModeler": { "value": { "code": "FORBIDDEN", "message": "업무 영역 정리 요청은 담당 시스템 모델러만 보낼 수 있습니다", "detail": { "reason": "not_modeler" } } },
+            "adminDirect": { "value": { "code": "FORBIDDEN", "message": "Admin은 요청하지 않고 ⋯ 메뉴에서 직접 정리합니다", "detail": { "reason": "admin_direct" } } }
           } } } },
           "404": { "$ref": "#/components/responses/Error" },
           "409": { "description": "막힘", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/ApiError" }, "examples": {
@@ -314,7 +316,7 @@
     "schemas": {
       "ApiError": { "type": "object", "required": ["code", "message"], "properties": { "code": { "type": "string", "description": "packages/domain ERROR_CODES 중 하나" }, "message": { "type": "string", "description": "디자인 가이드 §11.2 형식 문구" }, "field": { "type": "string" }, "detail": {} } },
       "AreaLifeState": { "type": "string", "enum": ["live", "off", "deleted"], "description": "@neodb/domain AREA_LIFE_STATES — live 사용 · off 사용 중지(보관함) · deleted 삭제(30일 보관). 영구 삭제하면 행이 없다(응답 state gone)" },
-      "AreaLifeDenyReason": { "type": "string", "enum": ["not_found", "role_changed", "no_perm", "not_scope", "review", "review_request", "is_off", "is_deleted", "not_off", "not_deleted", "has_history", "needs_clone", "expired", "not_expired", "name_taken_restore", "name_taken_revive", "name_taken_move", "name_taken_clone", "why_required", "why_too_long", "name_required", "name_too_long", "confirm_required", "no_target", "same_system", "target_inactive", "no_admin"], "description": "@neodb/domain AREA_LIFE_DENY_REASONS — 오류 코드 · 문구는 AREA_LIFE_DENY" },
+      "AreaLifeDenyReason": { "type": "string", "enum": ["not_found", "role_changed", "no_perm", "not_scope", "review", "review_request", "is_off", "is_deleted", "not_off", "not_deleted", "has_history", "needs_clone", "expired", "not_expired", "name_taken_restore", "name_taken_revive", "name_taken_move", "name_taken_clone", "why_required", "why_too_long", "name_required", "name_too_long", "confirm_required", "no_target", "same_system", "target_inactive", "no_admin", "not_modeler", "admin_direct"], "description": "@neodb/domain AREA_LIFE_DENY_REASONS — 오류 코드 · 문구는 AREA_LIFE_DENY" },
       "AreaLifeDeny": { "type": "object", "additionalProperties": false, "required": ["reason", "code", "msg"], "properties": { "reason": { "$ref": "#/components/schemas/AreaLifeDenyReason" }, "code": { "type": "string" }, "msg": { "type": "string" } } },
       "AreaUse": {
         "type": "object", "additionalProperties": false, "required": ["confirmed", "docs", "review", "refBy", "ents"],
@@ -350,19 +352,22 @@
       },
       "AreaMovePreview": {
         "type": "object", "additionalProperties": false,
-        "required": ["areaId", "name", "rev", "mode", "cloneWhy", "targets", "target", "typeChanges", "typeBlocked", "refsCut", "refsKeep", "refsLost", "noModeler", "deny"],
+        "required": ["areaId", "name", "rev", "mode", "cloneWhy", "targets", "target", "typeChanges", "typeBlocked", "refsIn", "refsOut", "refsRelink", "refsKeep", "refsLost", "noModeler", "deny"],
         "properties": {
           "areaId": { "type": "string", "format": "uuid" }, "name": { "type": "string" }, "rev": { "type": "integer", "minimum": 1 }, "mode": { "type": "string", "enum": ["move", "clone"] },
           "cloneWhy": { "type": ["string", "null"], "enum": ["확정본", "결재 이력", null] },
           "targets": { "type": "array", "items": { "type": "object", "additionalProperties": false, "required": ["code", "name", "dbms"], "properties": { "code": { "type": "string" }, "name": { "type": "string" }, "dbms": { "type": "string" } } } },
-          "target": { "type": ["string", "null"] }, "typeChanges": { "type": "integer", "minimum": 0 }, "typeBlocked": { "type": "array", "items": { "type": "string" } },
-          "refsCut": { "type": "array", "items": { "type": "string" } }, "refsKeep": { "type": "integer", "minimum": 0 }, "refsLost": { "type": "integer", "minimum": 0 }, "noModeler": { "type": "boolean" },
+          "target": { "type": ["string", "null"] }, "typeChanges": { "type": "integer", "minimum": 0 }, "typeBlocked": { "type": "array", "items": { "type": "string" }, "description": "변환 불가 타입 ‘엔터티.속성 타입’ — 경고 자료(막지 않음 · deny에 넣지 않음 — TP6101-06). 실행은 그 타입을 그대로 둔 채 옮긴다" },
+          "refsIn": { "type": "array", "items": { "type": "string" }, "description": "옮기기만 — 들어오는 참조: 이 영역을 참조하는 원래 시스템 영역 이름(끊김). 복제는 빈 목록" },
+          "refsOut": { "type": "array", "items": { "type": "string" }, "description": "옮기기만 — 나가는 참조 중 끊길 것: 이 영역이 참조하던, 원래 시스템에 남는 영역 이름(대상에 복제본 없음). 복제는 빈 목록" },
+          "refsRelink": { "type": "array", "items": { "type": "string" }, "description": "옮기기만 — 나가는 참조 중 대상 시스템의 복제본(copied_from · 사용 중)으로 다시 이을 영역 이름. 복제는 빈 목록" },
+          "refsKeep": { "type": "integer", "minimum": 0 }, "refsLost": { "type": "integer", "minimum": 0 }, "noModeler": { "type": "boolean" },
           "deny": { "oneOf": [{ "$ref": "#/components/schemas/AreaLifeDeny" }, { "type": "null" }] }
         }
       },
       "AreaMoveBody": { "type": "object", "additionalProperties": false, "required": ["target"], "properties": { "target": { "type": "string", "pattern": "^[A-Z][A-Z0-9]{1,9}$" } } },
       "AreaCloneBody": { "type": "object", "additionalProperties": false, "required": ["target", "name"], "properties": { "target": { "type": "string", "pattern": "^[A-Z][A-Z0-9]{1,9}$" }, "name": { "type": "string", "maxLength": 400, "description": "다듬은 뒤 1 ~ 100자(AREA_NAME_MAX)" } } },
-      "AreaMoveResult": { "type": "object", "additionalProperties": false, "required": ["areaId", "target", "converted", "relinked", "message"], "properties": { "areaId": { "type": "string", "format": "uuid" }, "target": { "type": "string" }, "converted": { "type": "integer", "minimum": 0 }, "relinked": { "type": "integer", "minimum": 0 }, "message": { "type": "string" } } },
+      "AreaMoveResult": { "type": "object", "additionalProperties": false, "required": ["areaId", "target", "converted", "relinked", "unassigned", "message"], "properties": { "areaId": { "type": "string", "format": "uuid" }, "target": { "type": "string" }, "converted": { "type": "integer", "minimum": 0 }, "relinked": { "type": "integer", "minimum": 0, "description": "대상 복제본으로 다시 이은 나가는 참조 수" }, "unassigned": { "type": "integer", "minimum": 0, "description": "지운 업무 담당자 영역 할당(user_areas) 수 — 0보다 크면 감사 unassign 한 건(FB-7 · F7-04)" }, "message": { "type": "string" } } },
       "AreaCloneResult": {
         "type": "object", "additionalProperties": false, "required": ["areaId", "cloneId", "name", "target", "converted", "relinked", "dropped", "message"],
         "properties": { "areaId": { "type": "string", "format": "uuid" }, "cloneId": { "type": "string", "format": "uuid" }, "name": { "type": "string" }, "target": { "type": "string" }, "converted": { "type": "integer", "minimum": 0 }, "relinked": { "type": "integer", "minimum": 0 }, "dropped": { "type": "integer", "minimum": 0 }, "message": { "type": "string" } }

@@ -7,7 +7,7 @@ import {
   AREA_BULK_PLAN_CHANGED, AREA_LIFE_DENY, AREA_LIFE_DENY_REASONS, AREA_LIFE_STATES, ERROR_CODES, areaLifeDenyMsg, areaLifeDone, holdLeftText, holdPurgeAt, holdPurgeDate, httpStatusOf,
   type AreaArchive, type AreaLifeDenyReason, type AreaUse,
 } from '@neodb/domain';
-import { PERM_IDS, areaBulkPlan, areaLifeGate, areaRequestGate } from '@neodb/rules';
+import { PERM_IDS, areaBulkPlan, areaLifeGate, areaLifePreviewGate, areaRequestGate } from '@neodb/rules';
 import { main as checkMain } from '../src/cli/check.js';
 import { PACKAGE_ROOT } from '../src/cli/shared.js';
 
@@ -20,7 +20,7 @@ const EMPTY_OPEN = resolve(PACKAGE_ROOT, 'test/fixtures/empty.open-operations.js
 
 type Media = { schema?: { $ref?: string }; example?: unknown; examples?: Record<string, { value: Record<string, unknown> }> };
 type Op = {
-  operationId: string; 'x-perm': string; 'x-errors': string[]; parameters?: Array<{ $ref?: string; name?: string; in?: string }>;
+  operationId: string; description: string; 'x-perm': string; 'x-errors': string[]; parameters?: Array<{ $ref?: string; name?: string; in?: string }>;
   requestBody?: { required: boolean; content: Record<string, Media> }; responses: Record<string, { description: string; content?: Record<string, Media> }>;
 };
 type Doc = { paths: Record<string, Record<string, Op>>; components: { schemas: Record<string, { enum?: unknown[]; properties?: Record<string, unknown> }> } };
@@ -62,7 +62,7 @@ const OPS: Array<{ id: string; route: string; perm: string; params: string[]; re
   { id: 'areasClone', route: 'POST /api/v1/areas/{areaId}/clone', perm: 'area.manage', params: ['AreaId', 'IfMatch', 'IdempotencyKey', 'ActorId'], reasons: ['not_found', 'role_changed', 'no_perm', 'review', 'is_off', 'is_deleted', 'no_target', 'same_system', 'target_inactive', 'name_required', 'name_too_long', 'name_taken_clone'] },
   { id: 'areasBulkPlan', route: 'GET /api/v1/systems/{code}/areas/bulk-plan', perm: 'area.manage', params: ['SystemCode', 'query:target'], reasons: ['no_target', 'same_system', 'target_inactive'] },
   { id: 'areasBulkRun', route: 'POST /api/v1/systems/{code}/areas/bulk', perm: 'area.manage', params: ['SystemCode', 'IdempotencyKey', 'ActorId'], reasons: ['role_changed', 'no_perm', 'no_target', 'same_system', 'target_inactive'] },
-  { id: 'areasCleanupRequest', route: 'POST /api/v1/areas/{areaId}/cleanup-requests', perm: 'model.edit', params: ['AreaId', 'ActorId'], reasons: ['not_found', 'role_changed', 'not_scope', 'review_request', 'why_required', 'why_too_long', 'no_admin'] },
+  { id: 'areasCleanupRequest', route: 'POST /api/v1/areas/{areaId}/cleanup-requests', perm: 'model.edit', params: ['AreaId', 'ActorId'], reasons: ['not_found', 'role_changed', 'admin_direct', 'not_modeler', 'not_scope', 'review_request', 'why_required', 'why_too_long', 'no_admin'] },
 ];
 
 const NO_HIST: AreaUse = { confirmed: false, docs: 0, review: false, refBy: [], ents: 3 };
@@ -132,9 +132,56 @@ describe('T-P6-101 스키마 = domain · rules 출력', () => {
     const d = areaLifeGate('delete', { exists: true, state: 'live', use: { ...NO_HIST, confirmed: true }, canManage: true, roleChanged: false, now: NOW, purgeAt: null });
     expect(d?.reason).toBe('has_history');
     expect(valid('AreaLifeDeny', d)).toBe(true);
-    const r = areaRequestGate({ exists: true, roleChanged: false, canEditArea: true, review: false, admins: 0, why: '안 씀' });
+    const r = areaRequestGate({ exists: true, roleChanged: false, canManage: false, modeler: true, canEditArea: true, review: false, admins: 0, why: '안 씀' });
     expect(valid('AreaLifeDeny', r)).toBe(true);
     expect(r!.msg).toBe(areaLifeDenyMsg('no_admin'));
+  });
+
+  it('[TP6101-04 · BH-system-068] 정리 요청 — biz 단독(model.edit 있음)은 403 not_modeler, Admin+모델러 겸임은 403 admin_direct, 모델러는 통과(PERMS 그대로)', () => {
+    const o = opOf('areasCleanupRequest');
+    expect(o['x-perm']).toBe('model.edit');
+    const ex = o.responses['403']!.content!['application/json']!.examples!;
+    const req = { exists: true, roleChanged: false, canEditArea: true, review: false, admins: 2, why: '안 씀' };
+    const biz = areaRequestGate({ ...req, canManage: false, modeler: false });
+    const both = areaRequestGate({ ...req, canManage: true, modeler: true });
+    expect(ex.notModeler!.value).toEqual({ code: biz!.code, message: biz!.msg, detail: { reason: 'not_modeler' } });
+    expect(ex.adminDirect!.value).toEqual({ code: both!.code, message: both!.msg, detail: { reason: 'admin_direct' } });
+    expect(areaRequestGate({ ...req, canManage: false, modeler: true })).toBeNull();
+    expect(o.description).toContain('Admin이 아닌');
+  });
+
+  it('[TP6101-05] 이력 있는 정상 영역의 정리 · 복제 미리보기 — 실제 규칙 출력(areaLifePreviewGate)이 deny null이고 스키마를 통과, 사유 · 이름은 실행 판정', () => {
+    const hist: AreaUse = { ...NO_HIST, confirmed: true, docs: 1, refBy: ['결제'] };
+    const i = { exists: true, state: 'live' as const, use: hist, canManage: true, roleChanged: false, now: NOW, purgeAt: null };
+    const off = areaLifePreviewGate('off', i);
+    expect(off).toBeNull();
+    expect(valid('AreaCleanupPreview', { areaId: '0b6d2d5e-0000-4000-8000-000000000009', name: '정산', rev: 4, kind: 'off', use: hist, purgeDate: null, deny: off })).toBe(true);
+    expect(areaLifeGate('off', i)?.reason).toBe('why_required');
+    const t = { code: 'LOG', name: '물류', active: true, same: false };
+    const cl = areaLifePreviewGate('clone', { ...i, target: t });
+    expect(cl).toBeNull();
+    expect(areaLifeGate('clone', { ...i, target: t })?.reason).toBe('name_required');
+    for (const id of ['areasCleanupPreview', 'areasMovePreview']) expect(opOf(id).description, id).toContain('areaLifePreviewGate');
+  });
+
+  it('[TP6101-06 · BH-system-037] 변환 불가 타입은 경고 자료 — 미리보기가 typeBlocked를 가진 채 deny null, 이동 계약은 그대로 남기고 옮긴다', () => {
+    expect(opOf('areasMovePreview').description).not.toContain('흐리게 + 매핑');
+    expect(opOf('areasMovePreview').description).toContain('막지 않는다');
+    expect(opOf('areasMove').description).toContain('그대로 남긴다');
+    expect(valid('AreaMovePreview', {
+      areaId: '0b6d2d5e-0000-4000-8000-000000000003', name: '인사', rev: 3, mode: 'move', cloneWhy: null, targets: [{ code: 'LOG', name: '물류', dbms: 'PostgreSQL' }], target: 'LOG',
+      typeChanges: 2, typeBlocked: ['사원.사진 BFILE'], refsIn: [], refsOut: [], refsRelink: [], refsKeep: 0, refsLost: 0, noModeler: false, deny: null,
+    })).toBe(true);
+  });
+
+  it('[TP6101-07 · FB-7 · F7-04] 단건 이동 — 할당 해제 · 감사 unassign · 대상 복제본으로 참조 다시 잇기, 미리보기는 들어오는 · 나가는 참조를 나눈다', () => {
+    const d = opOf('areasMove').description;
+    for (const s of ['user_areas', '감사 unassign', '복제본으로 다시 잇는다', 'refsIn', 'refsOut']) expect(d, s).toContain(s);
+    const pv = S().AreaMovePreview as { required: string[] };
+    expect(pv.required).toEqual(expect.arrayContaining(['refsIn', 'refsOut', 'refsRelink']));
+    expect(pv.required).not.toContain('refsCut');
+    expect(valid('AreaMoveResult', { areaId: '0b6d2d5e-0000-4000-8000-000000000003', target: 'LOG', converted: 2, relinked: 1, message: 'x' })).not.toBe(true);
+    expect(valid('AreaMoveResult', { areaId: '0b6d2d5e-0000-4000-8000-000000000003', target: 'LOG', converted: 2, relinked: 1, unassigned: 2, message: 'x' })).toBe(true);
   });
 
   it('[BH-system-054 · 067 · 072] 보관함 · 정리 미리보기 · 결과', () => {
@@ -164,11 +211,11 @@ describe('T-P6-101 스키마 = domain · rules 출력', () => {
     expect(valid('AreaBulkResult', { rows: [{ areaId: rows[0]!.areaId, name: '인사', result: 'ok', text: '옮김', openId: rows[0]!.areaId }], relinked: 1, left: 0 })).toBe(true);
     expect(valid('AreaMoveBody', { target: 'LOG' })).toBe(true);
     expect(valid('AreaCloneBody', { target: 'LOG', name: '급여' })).toBe(true);
-    expect(valid('AreaMoveResult', { areaId: rows[0]!.areaId, target: 'LOG', converted: 2, relinked: 1, message: areaLifeDone('move', { name: '인사', system: '물류', converted: 2 }) })).toBe(true);
+    expect(valid('AreaMoveResult', { areaId: rows[0]!.areaId, target: 'LOG', converted: 2, relinked: 1, unassigned: 0, message: areaLifeDone('move', { name: '인사', system: '물류', converted: 2 }) })).toBe(true);
     expect(valid('AreaCloneResult', { areaId: rows[1]!.areaId, cloneId: rows[0]!.areaId, name: '급여', target: 'LOG', converted: 0, relinked: 0, dropped: 1, message: areaLifeDone('clone', { name: '급여', system: '물류' }) })).toBe(true);
     expect(valid('AreaMovePreview', {
       areaId: rows[0]!.areaId, name: '인사', rev: 3, mode: 'move', cloneWhy: null, targets: [{ code: 'LOG', name: '물류', dbms: 'Oracle' }], target: 'LOG',
-      typeChanges: 2, typeBlocked: [], refsCut: ['급여'], refsKeep: 0, refsLost: 0, noModeler: false, deny: null,
+      typeChanges: 2, typeBlocked: [], refsIn: ['급여'], refsOut: ['공통'], refsRelink: ['코드'], refsKeep: 0, refsLost: 0, noModeler: false, deny: null,
     })).toBe(true);
     expect(valid('AreaRequestBody', { why: '더 쓰지 않음' })).toBe(true);
     expect(valid('AreaRequestResult', { kind: 'off', to: 2, message: '요청을 보냈습니다' })).toBe(true);

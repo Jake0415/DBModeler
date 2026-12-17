@@ -101,8 +101,8 @@ export const adminRequests = org.table(
     check('admin_requests_status_ck', sql`${t.status} in ${list(ADMIN_REQUEST_STATUSES_DB)}`),
     check('admin_requests_target_ck', sql`(${t.kind} = 'policy_loosen') = (${t.target} is null)`),
     check('admin_requests_decided_ck', sql`(${t.status} = 'wait') = (${t.decidedAt} is null)`),
-    // 거절 사유는 선택(F-1599 · T-P6-101 0047) — 비우면 null, 넣으면 빈 글이 아니다(예전 ‘(사유 없음)’ 라벨 저장은 BE에서 뺀다)
-    check('admin_requests_reject_ck', sql`${t.rejectWhy} is null or char_length(btrim(${t.rejectWhy})) > 0`),
+    // 거절 사유(F-1599 · T-P6-101 0047): 역할 변경(role_change) 거절만 선택(null — 예전 ‘(사유 없음)’ 라벨 저장은 BE에서 뺀다), 다른 종류 거절은 필수. 넣은 사유는 빈 글 · 공백만이 아니다
+    check('admin_requests_reject_ck', sql`(${t.rejectWhy} is null or char_length(btrim(${t.rejectWhy})) > 0) and (${t.status} <> 'no' or ${t.kind} = 'role_change' or ${t.rejectWhy} is not null)`),
     check('admin_requests_until_ck', sql`${t.until} > ${t.createdAt}`),
     check('admin_requests_why_ck', sql`char_length(${t.why}) between 1 and 1000`),
     // 자동 취소 worker · 확인 대기 수(홈 · 결재함 박스)
