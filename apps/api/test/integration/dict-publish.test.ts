@@ -382,9 +382,9 @@ describe('통합: 공표 · 영구 삭제 · 재진단(T-P3-202b)', () => {
       await owner(`update model.model_versions set state = 'confirmed', snapshot_id = $2 where area_id = $1`, [area, s!.id]);
       await owner('delete from model.ydoc_updates where area_id = $1', [area]);
       expect(await n(), '확정본은 사본에서').toBe(2);
-      await owner(`update catalog.areas set deleted_at = now(), deleted_by = 'tadm' where id = $1`, [area]);
+      await owner(`update catalog.areas set deleted_at = now(), deleted_by = 'tadm', purge_at = now() + interval '30 days', off = true, off_at = now(), off_by = 'tadm' where id = $1`, [area]);
       expect(await n(), '지운 영역').toBe(0);
-      await owner('update catalog.areas set deleted_at = null, deleted_by = null where id = $1', [area]);
+      await owner('update catalog.areas set deleted_at = null, deleted_by = null, purge_at = null, off = false, off_at = null, off_by = null where id = $1', [area]);
       await owner(`update model.model_versions set state = 'edit', snapshot_id = null where area_id = $1`, [area]);
     });
 

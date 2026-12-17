@@ -194,7 +194,7 @@ describe('[MD-43] 후보 승인 뒤 반영 — 재검토 가능(rev)', () => {
     expect(await who('appr:CR-2:%', 'rev')).toEqual([]);
     // 지운 영역에서만 나온 후보
     const gone = await ensureArea(owner.pool, { system: 'ERP', area: '지운영역' });
-    await sql("update catalog.areas set deleted_at = now() where id = $1", [gone]);
+    await sql("update catalog.areas set deleted_at = now(), purge_at = now() + interval '30 days', off = true, off_at = now() where id = $1", [gone]);
     await dictDoc('CR-3', { step: 'done', rev: 3 });
     await sql("insert into appr.doc_items (doc_id, key, seq, kind, op, name, abbr, after, status) values ('CR-3', 'k1', 1, 'word', 'add', '지운후보', 'CWE', '{}', 'applied')");
     await sql("insert into appr.doc_history (doc_id, step, act, who, why) values ('CR-3', 'da', 'approve', 'tda', ''), ('CR-3', 'final', 'approve', 'town', '')");
@@ -206,7 +206,7 @@ describe('[MD-43] 후보 승인 뒤 반영 — 재검토 가능(rev)', () => {
 
   it('[MD-43] 사용 중지(off) 영역은 재검토 알림 없음 — 같은 문서의 살아 있는 영역에는 간다(TP4G6S9-02)', async () => {
     const off = await ensureArea(owner.pool, { system: 'ERP', area: '중지영역' });
-    await sql('update catalog.areas set off = true where id = $1', [off]);
+    await sql('update catalog.areas set off = true, off_at = now() where id = $1', [off]);
     await dictDoc('CR-4', { step: 'done', rev: 3 });
     await sql("insert into appr.doc_items (doc_id, key, seq, kind, op, name, abbr, after, status) values ('CR-4', 'k1', 1, 'word', 'add', '중지후보', 'CWF', '{}', 'applied')");
     await sql("insert into appr.doc_history (doc_id, step, act, who, why) values ('CR-4', 'da', 'approve', 'tda', ''), ('CR-4', 'final', 'approve', 'town', '')");
@@ -249,13 +249,13 @@ describe('[MD-27] 모델 · 작업 알림', () => {
 
   it('[MD-27][ARCH-13.2] 없는 영역 · 지운 영역이면 아무에게도 만들지 않고 전달로 끝낸다', async () => {
     await put(notifyOutbox('model.work', { areaId: randomUUID(), ver: 1, rev: 1, st: 'done', by: 'tmod', cause: 'set' }) as never);
-    await sql('update catalog.areas set deleted_at = now() where id = $1', [AREA]);
+    await sql("update catalog.areas set deleted_at = now(), purge_at = now() + interval '30 days', off = true, off_at = now() where id = $1", [AREA]);
     try {
       await put(work(9, 'done', 'set') as never);
       await put(restore('b-3', ['tmod2']) as never);
       expect(await deliver()).toEqual({ delivered: 3, retried: 0, failed: 0 });
       expect([...(await notes(`work:${AREA}:1:9#%`)), ...(await notes('restore-all:b-3#%'))]).toEqual([]);
-    } finally { await sql('update catalog.areas set deleted_at = null where id = $1', [AREA]); }
+    } finally { await sql('update catalog.areas set deleted_at = null, purge_at = null, off = false, off_at = null, off_by = null where id = $1', [AREA]); }
   });
 
   it('[MD-27] 긴 작업 — 끝남 · 실패를 시킨 사람에게만', async () => {

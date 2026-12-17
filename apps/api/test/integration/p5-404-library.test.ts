@@ -140,7 +140,7 @@ describe('통합: 공통 엔터티 라이브러리 · 변경 알림(T-P5-404)', 
     addEntity(da, { id: 'a2', name: '보관일반', phys: 'TB_ARCH2' });
     entitiesMap(da).get('a1')!.set('lib', true);
     await workVer(ARCH, 1, da, null);
-    await owner('update catalog.areas set off = true where id = $1', [ARCH]);
+    await owner('update catalog.areas set off = true, off_at = now() where id = $1', [ARCH]);
 
     api = await startApi(appUrl(pg));
     for (const [id, o] of Object.entries(ACCOUNTS)) {

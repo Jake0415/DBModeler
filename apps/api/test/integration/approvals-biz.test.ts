@@ -317,7 +317,7 @@ describe('통합: 업무 검토 단계 · 할당 업무 영역 · 모델 부수 
       const gone = await mkArea('ERP', `지움-${++seq}`);
       const other = await mkArea('ERP', `지움-${++seq}`);
       await assign('tbiz', gone);
-      await pg.owner.db.update(schema.areas).set({ deletedAt: sql`now()` }).where(sql`${schema.areas.id} in (${gone}, ${other})`);
+      await pg.owner.db.update(schema.areas).set({ deletedAt: sql`now()`, purgeAt: sql`now() + interval '30 days'`, off: true, offAt: sql`now()` }).where(sql`${schema.areas.id} in (${gone}, ${other})`);
       const before = await areasOf('tbiz');
       expect(before).toContain(gone);
       const add = await patch('tbiz', { areas: [...before, other] });

@@ -590,9 +590,9 @@ describe('통합: 결재 계약 구현(T-P2-G6F16)', () => {
     expect((await pg.db.select({ area: D.area }).from(D).where(eq(D.id, ok.body.id as string))).map((x) => x.area)).toEqual([area]);
     expect((await getDoc('tmodin', ok.body.id as string)) as unknown as { area: string }).toMatchObject({ area });
     const gone = (await req('POST', '/systems/ERP/areas', { who: 'tadm', body: { name: 'G6F19 지운 영역' } })).body.id as string;
-    await pg.db.update(schema.areas).set({ deletedAt: new Date() }).where(eq(schema.areas.id, gone));
+    await pg.db.update(schema.areas).set({ deletedAt: new Date(), purgeAt: new Date(Date.now() + 30 * 86_400_000), off: true, offAt: new Date() }).where(eq(schema.areas.id, gone));
     const off = (await req('POST', '/systems/ERP/areas', { who: 'tadm', body: { name: 'G6F19 중지 영역' } })).body.id as string;
-    await pg.db.update(schema.areas).set({ off: true }).where(eq(schema.areas.id, off));
+    await pg.db.update(schema.areas).set({ off: true, offAt: new Date() }).where(eq(schema.areas.id, off));
     expect((await req('POST', '/approvals', { who: 'tmod', body: { ...newBody([word('영역안')]), area } })).status, '담당 시스템 안 외부 모델러는 신청 가능').toBe(201);
     const before = (await pg.db.select({ id: D.id }).from(D)).length;
     for (const a of ['x', 123, '00000000-0000-4000-8000-000000000000', gone, off]) {
@@ -636,7 +636,7 @@ describe('통합: 결재 계약 구현(T-P2-G6F16)', () => {
     const body2 = { ...newBody([word('재생중지')]), area };
     const key2 = `g6f19-replay-${Math.random()}`;
     expect((await send(key2, body2)).statusCode).toBe(201);
-    await pg.db.update(schema.areas).set({ off: true }).where(eq(schema.areas.id, area));
+    await pg.db.update(schema.areas).set({ off: true, offAt: new Date() }).where(eq(schema.areas.id, area));
     const r2 = await send(key2, body2);
     const b2 = r2.json() as Record<string, unknown>;
     expect([r2.statusCode, b2.code, b2.field], r2.body).toEqual([400, 'VALIDATION_FORMAT', 'area']);

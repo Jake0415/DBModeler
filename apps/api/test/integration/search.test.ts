@@ -88,7 +88,7 @@ describe('통합: 전체 검색(T-P3-014a)', () => {
     await ent('erp', 1, 'e2', '주문기본', 'ORD_M', [['a3', '주문고객번호', 'ORD_CUST_NO']]);
     await ent('rqms', 1, 'e1', '고객요구', 'CUST_REQ', [['a1', '고객요구번호', 'CUST_REQ_NO']]);
     await ent('gone', 1, 'e1', '고객폐기', 'CUST_OLD');
-    await q('update catalog.areas set deleted_at = now() where id = $1', [area.gone]);
+    await q("update catalog.areas set deleted_at = now(), purge_at = now() + interval '30 days', off = true, off_at = now() where id = $1", [area.gone]);
     // 다영역 — v1 확정 + v2 결재 중(신청자 tda), 라영역 — v1만 결재 중
     const s = await snapshot('rev', 1);
     await q("update model.model_versions set state = 'confirmed', snapshot_id = $2 where area_id = $1 and ver = 1", [area.rev, s.id]);
