@@ -77,3 +77,27 @@ TP6101-02의 기존 가져오기 취소 쓰기, TP6101-04의 모델러·Admin �
 
 `3601da41...3a1effad`에서 관련 단위 시험 40개가 통과했고 `git diff --check`도 통과했습니다. DB 통합 시험은 실행하지 않았으며 동시성 지적은 정적 검토 결과입니다. 파일은 수정하지 않았습니다.
 - 조정자 판정: RR1-01(치명, 01 미해결 — 동시 쓰기 직렬화) · RR1-02(높음, 이번 수정이 만든 회귀) → **수정 2**(opus-5-5 medium). RR1-03 중간 → F-1766(103).
+
+## 재리뷰 2 (gpt-6.2-sol · medium, 3a1effad...861c5892) — 막는 지적 남음
+
+치명 1 · 높음 0 · 중간 2 · 낮음 0
+
+**[TP6101-RR2-01] 치명 · [0047_p6_101_area_life.sql:44](/C:/Users/ysh/orca/workspaces/DBModeler/t-p3-107/packages/db/migrations/0047_p6_101_area_life.sql:44)**
+
+- 문제 — **RR1-01 미해결.** `SERIALIZABLE` 쓰기는 코드 잠금을 얻은 뒤에도 이전 스냅숏을 사용합니다. 상대 쓰기가 앱의 기본 격리 수준인 `READ COMMITTED`이면 PostgreSQL의 직렬화 검사도 두 트랜잭션의 일관성을 보장하지 않습니다. 묶음 검사에서 이미 커밋된 과거 묶음을 놓치면 같은 코드가 새 시스템에 배정되어, 코드 기반 조회에서 과거 묶음이 새 시스템 범위에 노출될 수 있습니다. [수정 2 지시서](/D:/project/DBModeler/docs/impl/specs/T-P6-101-fix2.md) · [PostgreSQL 18 일관성 검사 §13.4](https://www.postgresql.org/docs/18/applevel-consistency.html)
+- 고칠 방향 — 현재 잠금 방식에서는 관련 쓰기를 `READ COMMITTED`로 제한하고, `REPEATABLE READ`와 `SERIALIZABLE` 쓰기가 모두 거절되는지 검증합니다.
+
+**[TP6101-RR2-02] 중간 · 후속 · [0047_p6_101_area_life.sql:48](/C:/Users/ysh/orca/workspaces/DBModeler/t-p3-107/packages/db/migrations/0047_p6_101_area_life.sql:48)**
+
+- 문제 — 코드 정렬은 트리거 호출 한 번에만 적용됩니다. 여러 행이나 문장을 처리하면 앞서 잡은 코드 잠금이 트랜잭션 끝까지 남고, 기존 `systems_name_code`의 전역 잠금과 획득 순서가 뒤집혀 교착이 생길 수 있습니다. [기존 전역 잠금](/C:/Users/ysh/orca/workspaces/DBModeler/t-p3-107/packages/db/migrations/0004_catalog_types_model.sql:139)
+- 고칠 방향 — 여러 코드를 쓰는 경로에서 기존 전역 잠금과 코드별 잠금의 획득 순서를 통일합니다.
+
+**[TP6101-RR2-03] 중간 · 후속 · [p6-101-area-life.integration.ts:165](/C:/Users/ysh/orca/workspaces/DBModeler/t-p3-107/packages/db/test/integration/p6-101-area-life.integration.ts:165)**
+
+- 문제 — 네 경우 모두 두 연결을 사용하지만, 후발 문장이 잠금 대기에 들어갔는지는 확인하지 않습니다. 300ms 안에 후발 문장이 서버에 도달하지 않으면 순차 실행에서도 기대한 오류와 최종 상태가 나올 수 있습니다.
+- 고칠 방향 — 후발 연결이 선행 연결의 잠금 해제를 기다리는 상태를 관찰한 뒤 선행 트랜잭션을 커밋합니다.
+
+**RR1-02 해결.** 복제 미리보기는 이름 충돌로 차단하지 않고, 복제 실행 계약은 제출한 이름으로 충돌을 판정합니다. 이동 미리보기의 이름 충돌 차단은 유지되며 목업 동작과 일치합니다. [이동 미리보기](/C:/Users/ysh/orca/workspaces/DBModeler/t-p3-107/docs/ux/mockups/system.html:210) · [복제 제출](/C:/Users/ysh/orca/workspaces/DBModeler/t-p3-107/docs/ux/mockups/system.html:254)
+
+`3a1effad...861c5892`에서 묶음 쓰기와 시스템 등록·코드 변경·영구 삭제가 같은 잠금 함수를 호출하는 것을 확인했습니다. 함수는 호출자 권한으로 실행되며 `neodb_app`에 `EXECUTE`가 부여됩니다. 변경된 단위 시험 3개 파일에서 40건이 통과했고 `git diff --check`도 통과했습니다. DB 통합 시험 네 경우는 정적으로 검토했으며 실행하지 않았습니다.
+- 조정자 판정: RR2-01 치명(RR1-01 미완) → **수정 3**(Codex gpt-6.3-astra high, D-153) · 수정 3 뒤 원인 점검. RR2-02 · 03 중간 → F-1777 · F-1778. RR1-02 해결.
