@@ -23,7 +23,9 @@ COPY --chmod=0644 infra/docker/backup/pgbackrest.conf /etc/pgbackrest/pgbackrest
 COPY --chmod=0755 infra/docker/backup/neodb-pgbackrest /usr/local/bin/neodb-pgbackrest
 COPY --chmod=0755 infra/docker/backup/neodb-backup.sh /usr/local/bin/neodb-backup
 # 저장소 볼륨의 처음 모양(neodb/postgres와 같음) · 빌드 PC 줄 끝과 무관하게 LF · 쓰지 않는 gosu(Go 실행 파일 — 스캔 고위험 원인) 지움
-RUN install -d -m 0755 -o 999 -g 999 /var/lib/pgbackrest /var/lib/pgbackrest/status \
+# COPY --chmod가 만든 상위 폴더는 같은 0644(실행 비트 없음)라 postgres(999)가 설정을 못 읽는다 — 폴더는 0755로 고친다
+RUN chmod 0755 /etc/pgbackrest \
+ && install -d -m 0755 -o 999 -g 999 /var/lib/pgbackrest /var/lib/pgbackrest/status \
  && install -d -m 0750 -o 999 -g 999 /var/lib/pgbackrest/pg \
  && install -d -m 0750 -o 1000 -g 1000 /var/lib/pgbackrest/files \
  && sed -i 's/\r$//' /etc/pgbackrest/pgbackrest.conf /usr/local/bin/neodb-pgbackrest /usr/local/bin/neodb-backup \

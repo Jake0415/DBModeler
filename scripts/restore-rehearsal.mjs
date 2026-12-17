@@ -9,6 +9,7 @@
 // 끝나면 dind 컨테이너와 그 볼륨(안쪽 이미지 · 컨테이너 · 볼륨 전부)을 지운다. 바깥 Docker의 이미지 · 다른 compose 프로젝트 · 개발 DB(neodb-dev-postgres)는 건드리지 않는다.
 // 비밀 값(DB 비밀번호 · 저장소 키 · 시험 비밀번호)은 출력 · 기록하지 않는다.
 import { request as httpsRequest } from 'node:https';
+import { createServer } from 'node:net';
 import { existsSync, mkdirSync, readdirSync, readFileSync, statSync, writeFileSync } from 'node:fs';
 import { basename, dirname, join, resolve } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
@@ -22,7 +23,17 @@ const DIND_IMAGE = 'docker:29-dind';
 const args = parseArgs(process.argv.slice(2), { bundle: { type: 'string', default: null }, record: { type: 'string', default: null }, keep: { type: 'boolean', default: false } });
 const started = new Date();
 const name = `neodb-t703-rehearsal-${started.toISOString().replace(/\D/g, '').slice(0, 14)}`;
-const PORTS = { a: 18443, b: 19443, db: 15432 };
+/** 비어 있는 포트 — 바깥 Docker가 게시한 포트 · 이 PC에서 듣고 있는 포트를 피한다(안 · 밖 같은 번호를 쓴다 — 설정의 공개 주소 · Origin과 맞춘다) */
+async function freePort(from, taken) {
+  for (let p = from; p < from + 200; p++) {
+    if (taken.has(p)) continue;
+    const ok = await new Promise((res) => { const s = createServer(); s.once('error', () => res(false)); s.listen(p, '127.0.0.1', () => s.close(() => res(true))); });
+    if (ok) { taken.add(p); return p; }
+  }
+  throw new Error(`${from}부터 빈 포트를 찾지 못했습니다`);
+}
+const published = new Set([...String(realExec('docker', ['ps', '--format', '{{.Ports}}']).stdout ?? '').matchAll(/:(\d+)->/g)].map((m) => Number(m[1])));
+const PORTS = { a: await freePort(18443, published), b: await freePort(19443, published), db: await freePort(15432, published) };
 const PROJ = { a: 'rha', b: 'rhb' };
 const rows = [];
 const notes = [];

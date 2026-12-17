@@ -29,7 +29,9 @@ RUN apt-get update \
 #   빈 이름 있는 볼륨을 처음 붙일 때 Docker가 이 폴더 모양 · 소유를 복사한다(postgres가 먼저 붙인다 — backup 이미지도 같은 모양)
 COPY --chmod=0644 infra/docker/backup/pgbackrest.conf /etc/pgbackrest/pgbackrest.conf
 COPY --chmod=0755 infra/docker/backup/neodb-pgbackrest /usr/local/bin/neodb-pgbackrest
-RUN install -d -m 0755 -o 999 -g 999 /var/lib/pgbackrest /var/lib/pgbackrest/status \
+# COPY --chmod가 만든 상위 폴더는 같은 0644(실행 비트 없음)라 postgres(999)가 설정을 못 읽는다 — 폴더는 0755로 고친다
+RUN chmod 0755 /etc/pgbackrest \
+ && install -d -m 0755 -o 999 -g 999 /var/lib/pgbackrest /var/lib/pgbackrest/status \
  && install -d -m 0750 -o 999 -g 999 /var/lib/pgbackrest/pg \
  && install -d -m 0750 -o 1000 -g 1000 /var/lib/pgbackrest/files
 COPY --chmod=0644 infra/postgres/initdb/10-roles.sql infra/postgres/initdb/20-database.sql /docker-entrypoint-initdb.d/

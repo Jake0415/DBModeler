@@ -199,6 +199,12 @@ describe('[T-P1-15b][I-06] 설정 — WAL 보관 · 저장소 암호화 · 보�
     }
     expect(read('infra/docker/backup.Dockerfile')).toMatch(/rsync=3\.5\.0\+ds1-0\+deb13u2/);
   });
+  it('설정 폴더 /etc/pgbackrest는 0755로 고친다(COPY --chmod=0644가 만든 상위 폴더는 실행 비트가 없어 postgres(999)가 설정을 못 읽음 — 리허설에서 찾음)', () => {
+    for (const f of ['infra/docker/postgres.Dockerfile', 'infra/docker/backup.Dockerfile']) {
+      const d = read(f);
+      expect(d.indexOf('chmod 0755 /etc/pgbackrest'), f).toBeGreaterThan(d.indexOf('/etc/pgbackrest/pgbackrest.conf'));
+    }
+  });
 });
 
 describe('[T-P1-15b][I-06] 운영 compose · 묶음 · 비밀 — neodb-backup', () => {
