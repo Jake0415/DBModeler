@@ -201,7 +201,8 @@ export class DictBatchFilesService {
     await freshMe(this.db, actor, pids);
   }
 
-  async upload(actor: Actor, up: ReceivedDictUpload, origin: WriteOrigin, now = new Date()): Promise<DictBatchDto> {
+  /** done = 업무 트랜잭션 안에서 부를 마무리(멱등 키 끝남 기록 — F-1545). 묶음 · 감사 · outbox와 같은 커밋 */
+  async upload(actor: Actor, up: ReceivedDictUpload, origin: WriteOrigin, now = new Date(), done?: (tx: DbTx, dto: DictBatchDto) => Promise<void>): Promise<DictBatchDto> {
     const kind = up.fields.kind as DictBatchKind;
     const mode = (up.fields.mode as DictBatchMode | undefined) ?? 'roundtrip';
     const bl = up.fields.baselineId?.trim() || null;
@@ -231,7 +232,9 @@ export class DictBatchFilesService {
       await queueRead(tx, id, 1);
       await fs.promises.mkdir(path.dirname(final), { recursive: true });
       if (!fs.existsSync(final)) await fs.promises.rename(up.tmpPath, final).catch(async () => { await fs.promises.copyFile(up.tmpPath, final); });
-      return batchDto(tx, row!);
+      const dto = await batchDto(tx, row!);
+      await done?.(tx, dto);
+      return dto;
     });
   }
 

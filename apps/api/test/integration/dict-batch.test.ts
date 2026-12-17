@@ -136,6 +136,25 @@ describe('통합: 사전 엑셀 일괄 API(T-P3-103)', () => {
     expect((await upload('tmod', { kind: 'word', baselineId: 'BL-20260101-0000' }, { name: 'a.xlsx', data })).body).toMatchObject({ code: 'NOT_FOUND' });
   });
 
+  it('[T-P3-103][F-1545] 올리기 멱등 — 묶음이 커밋되는 순간 같은 키의 끝남 기록도 함께 커밋(업무 뒤 기록 전에 죽어도 같은 키로 묶음이 하나 더 생기지 않음) · 같은 키 재시도 = 같은 묶음', async () => {
+    const data = await xlsxOf(['단어명', '영문약어명', '영문명'], [['주소', 'ADDR', 'address']]);
+    const idem = `u-f1545-${Math.random()}`;
+    let atCommit: string | null = null;
+    // 업무 트랜잭션(묶음 insert) 안에서 다음 commit 직후 — 응답 전 · 인터셉터의 끝남 기록 전 — 다른 연결에서 본 키 상태
+    const outer = api.interleave('before', /insert into "intake"\."dict_batches"/i, async () => {
+      api.interleave('after', /^\s*commit\b/i, async () => {
+        atCommit = (await pg.owner.pool.query<{ state: string }>('select state from api.idempotency_keys where key = $1', [idem])).rows[0]?.state ?? 'none';
+      });
+    });
+    const u = await upload('tmod', { kind: 'word' }, { name: 'f1545.xlsx', data }, idem);
+    outer.off();
+    expect(u.status, JSON.stringify(u.body)).toBe(202);
+    expect(atCommit).toBe('done');
+    const again = await upload('tmod', { kind: 'word' }, { name: 'f1545.xlsx', data }, idem);
+    expect([again.status, again.body.id, again.headers.etag]).toEqual([202, u.body.id, '1']);
+    expect((await pg.db.select({ id: BT.id }).from(BT).where(eq(BT.fileName, 'f1545.xlsx'))).length).toBe(1);
+  });
+
   it('[T-P3-103][ST-R04] 20MB 상한 — 앱 전역 10MiB와 따로: 12MB CSV는 받고 20MB 넘으면 413', async () => {
     const line = '고객번호,번호V20,설명입니다\n';
     const big = Buffer.from(line.repeat(Math.ceil((12 * 1024 * 1024) / Buffer.byteLength(line))));
