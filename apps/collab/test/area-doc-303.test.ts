@@ -1,7 +1,7 @@
 // T-P6-303 collab 단위 — 영역 옮기기 · 복제 작업본 묶음(area_retype · area_clone · area_revert) 처리기 · 재응답 · 실행자 판정(area.manage) · 문서 전체 막기 경로.
 import { describe, expect, it } from 'vitest';
 import * as Y from 'yjs';
-import { addEntity, attrsOf, createDoc, docName, parseBatchRequest, readEntityById, type BatchRequest } from '@neodb/model-doc';
+import { AREA_HOLD_TTL_MS, addEntity, attrsOf, createDoc, docName, parseBatchRequest, readEntityById, type BatchRequest } from '@neodb/model-doc';
 import { judgeBatchActor } from '../src/batch/tx.js';
 import { areaCloneKind, areaDocFingerprint, areaHoldKey, areaRetypeKind, areaRevertKind, judgeAreaActorDb, replayAreaDoc } from '../src/batch/kinds/area-doc.js';
 import { areaHoldRoute, runAreaHold } from '../src/batch/area-hold.js';
@@ -97,10 +97,29 @@ describe('T-P6-303 area_revert prepare — 근거는 원래 묶음(DB)', () => {
   it('원래 묶음 없음 → none · 같은 문서면 감사 after.undo · 다른 문서면 409 stale · 복제면 clear', async () => {
     expect(await areaRevertKind.prepareTx!(fake([[]]), rv, { areaId: A, ver: 1 })).toEqual({ none: true });
     const undo = { attrs: [], refs: [] };
-    expect(await areaRevertKind.prepareTx!(fake([[{ id: 'cb', area_id: A, ver: 1 }], [{ undo }]]), rv, { areaId: A, ver: 1 })).toEqual({ undo });
+    expect(await areaRevertKind.prepareTx!(fake([[{ id: 'cb', area_id: A, ver: 1, seq_to: '4' }], [{ later: false }], [{ undo }]]), rv, { areaId: A, ver: 1 })).toEqual({ undo });
     await expect(areaRevertKind.prepareTx!(fake([[{ id: 'cb', area_id: N, ver: 1 }]]), rv, { areaId: A, ver: 1 })).rejects.toMatchObject({ code: 'stale' });
     const cof = `area_clone:${A}:k`;
     expect(await areaRevertKind.prepareTx!(fake([[{ id: 'cb', area_id: N, ver: 1 }]]), req('area_revert', `area_revert:${cof}`, { of: cof }), { areaId: N, ver: 1 })).toEqual({ clear: true });
+  });
+  it('[TP6303-01] 원래 묶음 뒤에 저장된 편집(순번)이 있으면 되돌리지 않는다 — 409 stale(changed_after) · 옮기기 · 복제 모두', async () => {
+    const cb = { id: 'cb', area_id: A, ver: 1, seq_to: '4' };
+    await expect(areaRevertKind.prepareTx!(fake([[cb], [{ later: true }]]), rv, { areaId: A, ver: 1 })).rejects.toMatchObject({ code: 'stale', message: expect.stringContaining('changed_after') });
+    const cof = `area_clone:${A}:k`;
+    await expect(areaRevertKind.prepareTx!(fake([[{ ...cb, area_id: N }], [{ later: true }]]), req('area_revert', `area_revert:${cof}`, { of: cof }), { areaId: N, ver: 1 }))
+      .rejects.toMatchObject({ code: 'stale' });
+    // 뒤 편집 없음 → 그대로 되돌림
+    expect(await areaRevertKind.prepareTx!(fake([[cb], [{ later: false }], [{ undo: { attrs: [], refs: [] } }]]), rv, { areaId: A, ver: 1 })).toEqual({ undo: { attrs: [], refs: [] } });
+  });
+});
+
+describe('[TP6303-02] 되돌림 표시(tombstone) — 되돌림이 먼저 커밋된 키의 원래 묶음은 늦게 와도 적용하지 않는다', () => {
+  const calls: string[] = [];
+  const fake = (rows: unknown[][]) => ({ execute: async (q: { queryChunks?: unknown[] }) => { calls.push(JSON.stringify(q.queryChunks ?? '')); return { rows: rows.shift() ?? [] }; } }) as never;
+  const r = req('area_retype', `area_move:${A}:3`, retypeP);
+  it('첫 묶음 없음 + area_revert:<키> 묶음 있음 → 409 stale(reverted), 없으면 null(처음 적용)', async () => {
+    await expect(replayAreaDoc(fake([[], [{ x: 1 }]]), r, { areaId: A, ver: 1 }, async () => null)).rejects.toMatchObject({ code: 'stale', message: expect.stringContaining('reverted') });
+    expect(await replayAreaDoc(fake([[], []]), r, { areaId: A, ver: 1 }, async () => null)).toBeNull();
   });
 });
 
@@ -147,6 +166,20 @@ describe('T-P6-303 문서 전체 막기(area-hold · MoveHolds keys *)', () => {
     expect(runAreaHold({ ctls, moveHolds }, { key: 'bulk:x', on: true, docs: [] }).status).toBe(400);
     expect(runAreaHold({ ctls, moveHolds }, { key, on: true, docs: [{ areaId: A, ver: 1, x: 1 }] }).status).toBe(400);
     expect(runAreaHold({ ctls }, { key, on: true, docs: [] }).status).toBe(503);
+  });
+  it('[TP6303-05] 영역 막기 기한 = AREA_HOLD_TTL_MS(이동 막기 기한보다 김) — api 복구(120초) 전에 풀리지 않는다, 같은 키로 다시 걸면 기한 새로', () => {
+    let t = 0;
+    const moveHolds = new MoveHolds(60_000, () => t);
+    const ctls = new Map() as never;
+    const key = `area_move:${A}:3`;
+    runAreaHold({ ctls, moveHolds }, { key, on: true, docs: [{ areaId: A, ver: 1 }] });
+    t = 130_000;
+    expect(moveHolds.blocked(docName(A, 1), ['e1'])).toBe(areaHoldKey(key));
+    runAreaHold({ ctls, moveHolds }, { key, on: true, docs: [{ areaId: A, ver: 1 }] }); // 복구가 다시 건다
+    t = 130_000 + AREA_HOLD_TTL_MS - 1;
+    expect(moveHolds.blocked(docName(A, 1), ['e1'])).toBe(areaHoldKey(key));
+    t = 130_000 + AREA_HOLD_TTL_MS;
+    expect(moveHolds.blocked(docName(A, 1), ['e1'])).toBeNull();
   });
   it('경로 — {prefix}/area-docs/holds만 맞고, handle이 runAreaHold와 같은 답', async () => {
     const route = areaHoldRoute({ ctls: new Map() as never, moveHolds: new MoveHolds(1000) });

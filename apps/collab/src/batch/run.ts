@@ -89,7 +89,7 @@ export function applyMoveHold(deps: Pick<BatchDeps, 'ctls' | 'moveHolds'>, mh: B
   if (!mh || !deps.moveHolds) return;
   const changes = 'release' in mh
     ? deps.moveHolds.release(mh.key)
-    : deps.moveHolds.hold(mh.key, mh.docs.map((d) => ({ name: docName(d.areaId, d.ver), entity: d.entity, keys: d.keys })));
+    : deps.moveHolds.hold(mh.key, mh.docs.map((d) => ({ name: docName(d.areaId, d.ver), entity: d.entity, keys: d.keys })), mh.ttlMs);
   notifyMoveHold(deps, changes);
 }
 

@@ -65,6 +65,27 @@ describe('T-P6-303 CollabAreaDocPort', () => {
     expect(b.calls).toHaveLength(2);
   });
 
+  it('[TP6303-02][TP6303-07] 실패 종류 — 확정 거절 rejected · 결과 불명 unknown(전송 · 503 · 5xx · 형식 틀린 200) · 실행자 재검사 revoked · forbidden(403), code = collab 코드', async () => {
+    const mv = { requestKey: `area_move:${A}:3`, doc: { areaId: A, ver: 1 }, retype: [], relink: [], actor, audit };
+    const kindOf = async (answers: Parameters<typeof port>[0]) => {
+      const e = await port(answers, 2).p.retype(mv, 'r').catch((x) => x);
+      return [e.kind, e.code];
+    };
+    expect(await kindOf([{ status: 422, body: { code: 'rejected' } }])).toEqual(['rejected', 'rejected']);
+    expect(await kindOf([{ status: 409, body: { code: 'stale', message: 'changed_after — x' } }])).toEqual(['rejected', 'stale']);
+    expect(await kindOf([{ status: 500, body: { code: 'audit_failed' } }])).toEqual(['rejected', 'audit_failed']);
+    expect(await kindOf(['throw', 'throw'])).toEqual(['unknown', null]);
+    expect(await kindOf([{ status: 503 }, { status: 200, body: { nope: 1 } }])).toEqual(['unknown', null]);
+    expect(await kindOf([{ status: 502 }, { status: 504 }])).toEqual(['unknown', null]);
+    expect(await kindOf([{ status: 403, body: { code: 'revoked' } }])).toEqual(['revoked', 'revoked']);
+    expect(await kindOf([{ status: 403, body: { code: 'forbidden' } }])).toEqual(['forbidden', 'forbidden']);
+    // 막기 경로도 같은 분류(응답 유실 = unknown)
+    const h = port(['throw']);
+    expect(await h.p.hold(`area_move:${A}:3`, [], true, 'r').catch((x) => x.kind)).toBe('unknown');
+    const h2 = port([{ status: 400 }]);
+    expect(await h2.p.hold(`area_move:${A}:3`, [], true, 'r').catch((x) => x.kind)).toBe('rejected');
+  });
+
   it('hold — 막기 경로 · 본문 { key, on, docs }, 200 아니면 AreaDocPortError · 비밀 파일 없으면 보내지 않음', async () => {
     const { p, calls } = port([{ status: 200, body: { held: 1 } }, { status: 400 }]);
     await p.hold(`area_move:${A}:3`, [{ areaId: A, ver: 1 }], true, 'r');

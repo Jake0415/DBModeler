@@ -658,8 +658,11 @@ describe('통합: 엑셀 정의서 가져오기 BE(T-P2-302)', () => {
     const undo = () => req('POST', `/model-imports/${a.id}/undo`, { who: 'tmod', body: { dryRun: false, seq: a.cb.seqTo }, ifMatch: a.rev, idem: randomUUID() });
     const docs = api.app.get<AreaDocPortRef>(AREA_DOC_PORT, { strict: false });
     docs.port = {
+      // D-186 포트 — 막기 · 되돌림(이 시험은 쓰지 않음)
+      hold: async () => undefined,
       retype: async () => ({ converted: 0, relinked: 0 }),
       cloneDoc: async () => ({ converted: 0, relinked: 0, dropped: 0 }),
+      revert: async () => ({ restored: 0 }),
     };
     let clone: Promise<Reply> | null = null;
     let areaFree = false;

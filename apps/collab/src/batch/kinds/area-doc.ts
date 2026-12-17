@@ -9,7 +9,7 @@ import { createHash } from 'node:crypto';
 import { sql } from 'drizzle-orm';
 import * as Y from 'yjs';
 import {
-  AREA_CLONE_KEY_PREFIX, applyAreaClone, applyAreaRetype, applyAreaUndo, clearAreaDoc, docName,
+  AREA_CLONE_KEY_PREFIX, applyAreaClone, areaRevertKey, applyAreaRetype, applyAreaUndo, clearAreaDoc, docName,
   type AreaClonePayload, type AreaDocCounts, type AreaDocUndo, type AreaRetypePayload, type AreaRevertPayload, type BatchReply, type BatchRequest,
 } from '@neodb/model-doc';
 import type { DbTx } from '@neodb/db';
@@ -42,7 +42,15 @@ export const judgeAreaActorDb: AreaActorJudge = async (q, actor) => {
 export async function replayAreaDoc(q: DbTx, req: BatchRequest, at: BatchWhere, judge: AreaActorJudge = judgeAreaActorDb): Promise<BatchReply | null> {
   const [cb] = rowsOf<{ id: string; area_id: string; ver: number | string; by: string }>(
     await q.execute(sql`select id, area_id, ver, by from model.change_batches where request_key = ${req.requestKey}`));
-  if (!cb) return null;
+  if (!cb) {
+    // (수정 1 TP6303-02) 되돌림 표시 — api가 결과 불명 뒤 이 키를 되돌렸으면(area_revert:<키> 묶음 커밋) 늦게 온 원래 묶음은 적용하지 않는다.
+    // 트랜잭션 안 재응답(tx.ts)은 버전 행 잠금 아래라 되돌림 커밋과 직렬화된다
+    if (req.kind !== 'area_revert') {
+      const [tomb] = rowsOf<unknown>(await q.execute(sql`select 1 as x from model.change_batches where request_key = ${areaRevertKey(req.requestKey)}`));
+      if (tomb) throw new BatchError('stale', {}, 'reverted — 이 요청 키는 이미 되돌렸습니다(새 요청으로 다시 하세요)');
+    }
+    return null;
+  }
   if (req.kind !== 'area_revert') {
     const verdict = await judge(q, req.actor);
     if (verdict) throw new BatchError(verdict);
@@ -118,9 +126,15 @@ export const areaRevertKind: BatchKindHandler = {
   // 쓰기 차례를 얻고 버전을 잠근 저장 트랜잭션 안에서 읽는다(prepareTx) — 같은 문서의 원래 묶음이 아직 진행 중이면 그 커밋 뒤에 본다
   async prepareTx(q, req, at): Promise<RevertPlan> {
     const of = (req.payload as AreaRevertPayload).of;
-    const [cb] = rowsOf<{ id: string; area_id: string; ver: number | string }>(await q.execute(sql`select id, area_id, ver from model.change_batches where request_key = ${of}`));
+    const [cb] = rowsOf<{ id: string; area_id: string; ver: number | string; seq_to: number | string | null }>(
+      await q.execute(sql`select id, area_id, ver, seq_to from model.change_batches where request_key = ${of}`));
     if (!cb) return { none: true };
     if (cb.area_id !== at.areaId || Number(cb.ver) !== at.ver) throw new BatchError('stale', {}, '되돌릴 묶음이 다른 문서에 있습니다');
+    // (수정 1 TP6303-01) 그 묶음 뒤에 저장된 편집(사용자 · 다른 묶음 — 막기가 풀린 뒤)이 있으면 되돌리지 않는다: 비우기 · 변경 전 값 복원이
+    // 그 편집을 지운다. 409 stale(changed_after) → api는 DB 보상을 멈추고 실패를 감사에 남긴다(데이터를 지우지 않음)
+    const [later] = rowsOf<{ later: boolean }>(await q.execute(sql`select exists(select 1 from model.ydoc_updates
+      where area_id = ${at.areaId} and ver = ${at.ver} and seq > ${Number(cb.seq_to ?? 0)}) as later`));
+    if (later?.later) throw new BatchError('stale', {}, 'changed_after — 되돌릴 묶음 뒤에 저장된 편집이 있어 되돌리지 않습니다');
     if (of.startsWith(AREA_CLONE_KEY_PREFIX)) return { clear: true };
     const [a] = rowsOf<{ undo: AreaDocUndo | null }>(await q.execute(sql`select after->'undo' as undo from audit.events where after->>'changeBatchId' = ${cb.id} order by id limit 1`));
     return { undo: a?.undo ?? { attrs: [], refs: [] } };

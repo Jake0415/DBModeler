@@ -2,7 +2,7 @@
 import { describe, expect, it } from 'vitest';
 import * as Y from 'yjs';
 import {
-  AREA_DOC_MAX_ITEMS, BATCH_KINDS, addEntity, addRelation, addView, addMemo, applyAreaClone, applyAreaRetype, applyAreaUndo, attrsOf, clearAreaDoc, createDoc,
+  AREA_DOC_MAX_ITEMS, AREA_HOLD_TTL_MS, BATCH_KINDS, addEntity, addRelation, addView, addMemo, applyAreaClone, applyAreaRetype, applyAreaUndo, attrsOf, clearAreaDoc, createDoc,
   areaHoldPath, entitiesMap, isAreaDocEmpty, isAreaDocKind, newIssuesSince, parseAreaHoldRequest, parseBatchReply, parseBatchRequest, readEntityById, relationsMap, structureBaseline, toSnapshot, viewsMap,
   type AreaRetypePayload,
 } from '../src/index.js';
@@ -206,6 +206,23 @@ describe('T-P6-303 applyAreaClone — 빈 새 문서로 복사', () => {
     const sv = Y.encodeStateVector(t);
     expect(applyAreaClone(t, src, { retype: [], relink: [], dropRefsTo: [] })).toEqual({ ok: false, reason: 'not_empty' });
     expect(Y.encodeStateVector(t)).toEqual(sv);
+  });
+
+  it('[TP6303-06] 공통 엔터티(lib) 등록은 복제본에 따라가지 않는다 — 원본 그대로, 쓰기 검증(lib-modified) 통과', () => {
+    const src = source();
+    entitiesMap(src).get('e1')!.set('lib', true);
+    const t = createDoc({ systemCode: 'SYS2', area: N, ver: 1 });
+    const b = structureBaseline(t);
+    const r = applyAreaClone(t, src, { retype: [], relink: [], dropRefsTo: [C] });
+    expect(r.ok && r.copied).toBe(3);
+    expect(entitiesMap(t).get('e1')!.get('lib')).toBeUndefined();
+    expect(readEntityById(t, 'e1')!.name).toBe('주문');
+    expect(entitiesMap(src).get('e1')!.get('lib')).toBe(true);
+    expect(newIssuesSince(b, t, {}).map((i) => i.code)).toEqual([]);
+  });
+
+  it('[TP6303-05] AREA_HOLD_TTL_MS(작업본 막기 기한)는 api 복구 대기 나이(120초)보다 길다', () => {
+    expect(AREA_HOLD_TTL_MS).toBeGreaterThan(120_000 + 2 * 20_000);
   });
 
   it('비우기 — 복제한 문서를 다시 빈 문서로(clearAreaDoc), 메타는 그대로', () => {

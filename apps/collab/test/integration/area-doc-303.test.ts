@@ -83,18 +83,77 @@ describe('통합: 영역 옮기기 · 복제 작업본 묶음(T-P6-303)', () => 
     const cb = await w.sql<{ kind: string; request_key: string }>(`select kind, request_key from model.change_batches where id = $1`, [r.body!.changeBatchId]);
     expect(cb).toEqual([{ kind: 'bulk', request_key: key }]);
     expect((await w.sql<{ label: string }>(`select label from model.ydoc_checkpoints where area_id = $1 and kind = 'before_bulk'`, [areaId])).map((x) => x.label)).toEqual(['업무 영역 옮기기 전']);
-    // 커밋이 막기를 풀었다 — 편집이 다시 저장된다
-    setAttr(m.doc, 'e1', 'a1', { desc: '풀린 뒤 편집' });
-    for (let t0 = Date.now(); (await seqNow()) <= before + 1; await new Promise((res) => setTimeout(res, 20))) {
-      if (Date.now() - t0 > 10_000) throw new Error('풀린 뒤 편집이 저장되지 않았습니다');
-    }
     // 같은 키 = 첫 결과(다시 쓰지 않음) · 다른 본문 = 409
     expect((await batch(areaId, 'area_retype', key, retypeP)).body).toMatchObject({ replayed: true, changeBatchId: r.body!.changeBatchId, areaDoc: { converted: 1, relinked: 1, dropped: 0 } });
     expect((await batch(areaId, 'area_retype', key, { ...retypeP, relink: [] })).status).toBe(409);
-    // 되돌림 — 변경 전 값(판 포함)
+    // 되돌림 — 변경 전 값(판 포함). 그 묶음 뒤 저장된 편집이 없을 때만
     const rv = await batch(areaId, 'area_revert', `area_revert:${key}`, { of: key });
     expect(rv.status, JSON.stringify(rv.body)).toBe(200);
-    await waitFor(() => attrsOf(m.doc, 'e1')?.get('a1')?.get('type') === 'VARCHAR2' && JSON.stringify(entitiesMap(m.doc).get('r1')?.get('ref')) === JSON.stringify({ area: B, id: 'x1', ver: 2 }), 10_000, '되돌림 반영');
+    // 참조 비교는 키 순서와 무관하게(되돌림은 변경 전 값을 그대로 쓰지만 Y 맵 값의 키 순서는 다를 수 있다)
+    const refIs = (want: { area: string; id: string; ver: number }) => { const x = entitiesMap(m.doc).get('r1')?.get('ref') as Record<string, unknown> | undefined; return !!x && x.area === want.area && x.id === want.id && x.ver === want.ver && Object.keys(x).length === 3; };
+    await waitFor(() => attrsOf(m.doc, 'e1')?.get('a1')?.get('type') === 'VARCHAR2' && refIs({ area: B, id: 'x1', ver: 2 }), 10_000, `되돌림 반영(응답 ${JSON.stringify(rv.body)})`);
+    // 커밋이 막기를 풀었다 — 편집이 다시 저장된다
+    const saved = async (after: number, what: string) => {
+      for (let t0 = Date.now(); (await seqNow()) <= after; await new Promise((res) => setTimeout(res, 20))) {
+        if (Date.now() - t0 > 10_000) throw new Error(`${what}이 저장되지 않았습니다`);
+      }
+    };
+    const s1 = await seqNow();
+    setAttr(m.doc, 'e1', 'a1', { desc: '풀린 뒤 편집' });
+    await saved(s1, '풀린 뒤 편집');
+
+    // [TP6303-01] 새 옮기기 묶음 뒤 사용자 편집이 저장되면 그 묶음을 되돌리지 않는다(409 stale changed_after) — 편집 · 바뀐 타입 그대로
+    const key2 = `area_move:${areaId}:2`;
+    const r2 = await batch(areaId, 'area_retype', key2, retypeP);
+    expect(r2.status, JSON.stringify(r2.body)).toBe(200);
+    await waitFor(() => attrsOf(m.doc, 'e1')?.get('a1')?.get('type') === 'VARCHAR', 10_000, '두 번째 반영');
+    const s2 = await seqNow();
+    setAttr(m.doc, 'e1', 'a1', { desc: '묶음 뒤 편집' });
+    await saved(s2, '묶음 뒤 편집');
+    const rv2 = await batch(areaId, 'area_revert', `area_revert:${key2}`, { of: key2 });
+    expect([rv2.status, rv2.body?.code], JSON.stringify(rv2.body)).toEqual([409, 'stale']);
+    expect(String(rv2.body?.message)).toContain('changed_after');
+    const s3 = await seqNow();
+    await new Promise((res) => setTimeout(res, 200));
+    expect(await seqNow()).toBe(s3);
+    expect(attrsOf(m.doc, 'e1')?.get('a1')?.get('type')).toBe('VARCHAR');
+    expect(attrsOf(m.doc, 'e1')?.get('a1')?.get('desc')).toBe('묶음 뒤 편집');
+  });
+
+  it('[TP6303-02] 되돌림 표시 — 결과 불명 뒤 api가 먼저 되돌린 키(앞선 묶음 없음)의 원래 묶음이 늦게 와도 적용하지 않는다(409 stale reverted)', async () => {
+    const areaId = await area('표시303', seed);
+    const key = `area_move:${areaId}:7`;
+    const rv = await batch(areaId, 'area_revert', `area_revert:${key}`, { of: key });
+    expect(rv.status, JSON.stringify(rv.body)).toBe(200);
+    expect(rv.body).toMatchObject({ areaDoc: { converted: 0, relinked: 0, dropped: 0 } });
+    const late = await batch(areaId, 'area_retype', key, retypeP);
+    expect([late.status, late.body?.code], JSON.stringify(late.body)).toEqual([409, 'stale']);
+    expect(String(late.body?.message)).toContain('reverted');
+    expect(await w.sql(`select 1 from model.change_batches where request_key = $1`, [key])).toEqual([]);
+  });
+
+  it('[TP6303-06] 공통 엔터티(lib) 등록이 있는 원본 복제 — 쓰기 검증(lib-modified) 통과 · 복제본에는 등록 표시 없음 · 원본 그대로 · [TP6303-01] 복제 뒤 편집이 있으면 비우지 않음', async () => {
+    const src = await area('공통원303', (d) => { seed(d); entitiesMap(d).get('e1')!.set('lib', true); });
+    const dst = await area('공통본303');
+    const key = `area_clone:${src}:lib`;
+    const r = await batch(dst, 'area_clone', key, { from: { areaId: src, ver: 1 }, retype: [], relink: [], dropRefsTo: [] });
+    expect(r.status, JSON.stringify(r.body)).toBe(200);
+    const c = await open('mod', dst);
+    await waitFor(() => entitiesMap(c.doc).get('e1')?.get('name') === '주문', 10_000, '복제 반영');
+    expect(entitiesMap(c.doc).get('e1')!.get('lib')).toBeUndefined();
+    const s = await open('mod2', src);
+    await waitFor(() => entitiesMap(s.doc).get('e1')?.get('lib') === true, 10_000, '원본 lib 그대로');
+    // 막기가 풀린 뒤 사용자 편집 저장 → 복제 되돌림(비우기)은 409 stale changed_after · 문서 그대로
+    const seqOf = async () => Number((await w.sql<{ s: string | null }>(`select max(seq) as s from model.ydoc_updates where area_id = $1`, [dst]))[0]!.s ?? 0);
+    const s0 = await seqOf();
+    addEntity(c.doc, { id: 'u1', name: '사용자 엔터티', phys: 'USR', attrs: [] });
+    for (let t0 = Date.now(); (await seqOf()) <= s0; await new Promise((res) => setTimeout(res, 20))) {
+      if (Date.now() - t0 > 10_000) throw new Error('복제 뒤 편집이 저장되지 않았습니다');
+    }
+    const clr = await batch(dst, 'area_revert', `area_revert:${key}`, { of: key });
+    expect([clr.status, clr.body?.code], JSON.stringify(clr.body)).toEqual([409, 'stale']);
+    expect(entitiesMap(c.doc).has('u1')).toBe(true);
+    expect(entitiesMap(c.doc).has('e1')).toBe(true);
   });
 
   it('실행자 재검사 — 모델러(area.manage 없음)는 403 forbidden, 문서 그대로', async () => {

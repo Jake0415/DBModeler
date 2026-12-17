@@ -51,9 +51,9 @@ export class MoveHolds {
 
   constructor(private readonly ttlMs: number, private readonly now: () => number = () => Date.now()) {}
 
-  /** 막기 시작(같은 moveKey면 문서 · 기한을 새로) — 알릴 변화(on) */
-  hold(moveKey: string, docs: readonly MoveHoldDoc[]): MoveHoldChange[] {
-    this.holds.set(moveKey, { docs: docs.map((d) => ({ ...d, keys: [...new Set(d.keys)] })), until: this.now() + this.ttlMs });
+  /** 막기 시작(같은 moveKey면 문서 · 기한을 새로) — 알릴 변화(on). ttlMs = 이 막기만의 기한(T-P6-303 영역 작업본 막기 — AREA_HOLD_TTL_MS) */
+  hold(moveKey: string, docs: readonly MoveHoldDoc[], ttlMs: number = this.ttlMs): MoveHoldChange[] {
+    this.holds.set(moveKey, { docs: docs.map((d) => ({ ...d, keys: [...new Set(d.keys)] })), until: this.now() + ttlMs });
     return docs.map((d) => ({ name: d.name, entity: d.entity, on: true, moveKey }));
   }
 

@@ -10,6 +10,8 @@
  *  ③ 성공이면 tx2(반영 감사 doc.state done · 복제 멱등 끝남 기록). 포트 실패면 hold(off) + 보상 tx(자기가 바꾼 칸만 · rev 다시 읽어) → 409 area_doc_failed.
  *     tx2가 실패하면(Y-02) revert(작업본 되돌림) + 보상 tx.
  *  ④ api가 커밋 뒤 · 포트 전에 멈추면 대기 표시가 남는다 — 서비스의 recoverAreaDocs가 같은 requestKey로 다시 보내거나 보상한다.
+ *  (수정 1) 실패는 종류(AreaDocPortError.kind)로 가른다 — 확정 거절 · 실행자 재검사 실패는 보상, 결과 불명은 커밋 확인 뒤 완료 또는 같은 키 되돌림(TP6303-02 · 07).
+ *  되돌림은 그 묶음 뒤에 저장된 편집이 있으면 collab이 409 stale(changed_after)로 거절한다(TP6303-01).
  */
 import { readFileSync } from 'node:fs';
 import { COLLAB_RPC_PREFIX, COLLAB_RPC_REQUEST_ID_HEADER, COLLAB_RPC_SECRET_FILE_DEFAULT, COLLAB_RPC_SECRET_FILE_ENV, COLLAB_RPC_SECRET_HEADER, COLLAB_RPC_URL_ENV } from '@neodb/domain';
@@ -53,9 +55,24 @@ export interface AreaDocPort {
   revert(req: AreaRevertRequest, requestId: string): Promise<{ restored: number }>;
 }
 
-/** 포트 실패(거절 · 전송 · 결과 불명) — api는 보상 tx 뒤 409 CONFLICT_STATE(area_doc_failed)로 답한다 */
+/**
+ * 포트 실패 종류(수정 1 TP6303-02 · 07):
+ *  rejected = collab이 확정으로 거절(4xx · 500 audit_failed — 바꾸지 않았다) → 보상 tx 뒤 409 area_doc_failed
+ *  unknown  = 결과 불명(전송 실패 · 시간 초과 · 503 · 그 밖 5xx · 형식 틀린 200) — collab이 커밋했을 수 있다 → 서비스가 같은 requestKey의 커밋을 확인해 완료하거나 되돌린다
+ *  revoked · forbidden = 실행자 재검사 실패(collab 403) → 보상 뒤에도 401 SESSION_REVOKED · 403 FORBIDDEN_STALE_PERMISSION(모두 처리 actorGone — TP6202-04)
+ */
+export type AreaDocFailKind = 'rejected' | 'unknown' | 'revoked' | 'forbidden';
+
+/** 포트 실패 — kind로 확정 거절과 결과 불명을 가른다. code = collab 실패 코드(있으면 — 예: stale) · message에 collab 설명(changed_after · reverted 등) */
 export class AreaDocPortError extends Error {
-  constructor(message: string, readonly reason: string = 'area_doc_failed', readonly status: number | null = null) { super(message); }
+  constructor(message: string, readonly reason: string = 'area_doc_failed', readonly status: number | null = null, readonly kind: AreaDocFailKind = 'rejected', readonly code: string | null = null) { super(message); }
+}
+
+/** fetch 한 번의 결과를 실패 종류로(200은 부르는 쪽이 본다) */
+export function failKindOf(status: number, code: string | null): AreaDocFailKind {
+  if (status === 0 || status === 503 || (status >= 500 && code !== 'audit_failed')) return 'unknown';
+  if (status === 403 && (code === 'revoked' || code === 'forbidden')) return code;
+  return 'rejected';
 }
 
 /** fetch 한 번의 결과 — status 0 = 전송 실패 · 시간 초과 */
@@ -105,17 +122,20 @@ export class CollabAreaDocPort implements AreaDocPort {
   private async batch<P>(doc: AreaDocRef, req: BatchRequest<P>, requestId: string): Promise<BatchReply> {
     const tries = Math.max(1, this.o.tries ?? 2);
     let last: Sent = { status: 0, body: null };
+    let kind: AreaDocFailKind = 'unknown';
     for (let i = 0; i < tries; i++) {
       last = await this.post(batchPath(COLLAB_RPC_PREFIX, doc.areaId, doc.ver), req, requestId);
       if (last.status === 200) {
         const r = parseBatchReply(last.body);
         if (r) return r;
+        kind = 'unknown';
         continue; // 형식이 틀린 응답 = 결과 불명 — 같은 키로 다시
       }
-      if (last.status !== 0 && last.status !== 503) break; // 확정 실패(4xx · 500 audit_failed)
+      kind = failKindOf(last.status, parseBatchFailure(last.body)?.code ?? null);
+      if (kind !== 'unknown') break; // 확정 실패(4xx · 500 audit_failed) · 실행자 재검사 실패
     }
     const f = parseBatchFailure(last.body);
-    throw new AreaDocPortError(`작업본 묶음 ${req.kind} 실패(${last.status || '전송'}${f ? ` ${f.code}` : ''}${f?.message ? ` — ${f.message}` : ''})`, 'area_doc_failed', last.status || null);
+    throw new AreaDocPortError(`작업본 묶음 ${req.kind} 실패(${last.status || '전송'}${f ? ` ${f.code}` : ''}${f?.message ? ` — ${f.message}` : ''})`, 'area_doc_failed', last.status || null, kind, f?.code ?? null);
   }
 
   private envelope<P>(kind: BatchRequest['kind'], requestKey: string, act: string, target: string, actor: AreaDocActor, audit: AreaDocAudit, requestId: string, payload: P): BatchRequest<P> {
@@ -129,7 +149,10 @@ export class CollabAreaDocPort implements AreaDocPort {
 
   async hold(key: string, docs: AreaDocRef[], on: boolean, requestId: string): Promise<void> {
     const r = await this.post(areaHoldPath(COLLAB_RPC_PREFIX), { key, on, docs }, requestId);
-    if (r.status !== 200) throw new AreaDocPortError(`작업본 편집 막기 ${on ? '걸기' : '풀기'} 실패(${r.status || '전송'})`, 'area_doc_failed', r.status || null);
+    if (r.status !== 200) {
+      const code = parseBatchFailure(r.body)?.code ?? null;
+      throw new AreaDocPortError(`작업본 편집 막기 ${on ? '걸기' : '풀기'} 실패(${r.status || '전송'})`, 'area_doc_failed', r.status || null, failKindOf(r.status, code), code);
+    }
   }
 
   async retype(q: AreaRetypeRequest, requestId: string): Promise<AreaRetypeReply> {

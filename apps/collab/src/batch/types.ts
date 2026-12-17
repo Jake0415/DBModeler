@@ -62,7 +62,7 @@ export interface BuildResult {
    * (선택 · T-P5-103 이동) 커밋 뒤 이동 막기 — hold = 두 문서에서 그 엔터티 편집을 막는다(move_out), release = 푼다(move_in · move_revert).
    * 문서는 영역 · 버전(공통 흐름이 문서 이름으로 바꿔 등록 · moving 알림).
    */
-  moveHold?: { key: string; docs: Array<{ areaId: string; ver: number; entity: string; keys: string[] }> } | { key: string; release: true };
+  moveHold?: { key: string; docs: Array<{ areaId: string; ver: number; entity: string; keys: string[] }>; ttlMs?: number } | { key: string; release: true };
 }
 
 /** (T-P5-103) 공통 흐름이 build 전에 읽어 주는 다른 문서 — 이동은 원본 · 대상 두 문서를 본다 */

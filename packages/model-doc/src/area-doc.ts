@@ -85,6 +85,12 @@ export function areaDocKeyOk(kind: AreaDocKind, requestKey: string, payload: unk
 export interface AreaHoldRequest { key: string; on: boolean; docs: Array<{ areaId: string; ver: number }> }
 export const areaHoldPath = (prefix: string): string => `${prefix}/area-docs/holds`;
 export const AREA_HOLD_DOCS_MAX = 2;
+/**
+ * (수정 1 TP6303-05) 영역 작업본 막기 기한(ms) — 메모리 막기라 api가 멈추면 이 시간 뒤 저절로 풀린다. 이동 막기(COLLAB_MOVE_HOLD_MS 60초)보다 길게:
+ * api 복구(recoverAreaDocs)는 AREA_DOC_RECOVER_AGE_SEC(120초)보다 오래된 대기만 다시 보내므로, 막기가 그보다 먼저 풀리면 복구 전에 편집이 끼어든다.
+ * 복구는 보내기 전에 막기를 다시 건다(기한 새로). 기한이 지나 끼어든 편집은 보상 · 되돌림이 순번 대조로 지키고(TP6303-01) 지우지 않는다.
+ */
+export const AREA_HOLD_TTL_MS = 15 * 60_000;
 export function parseAreaHoldRequest(v: unknown): AreaHoldRequest | null {
   const o = obj(v);
   if (!o || !onlyKeys(o, ['key', 'on', 'docs']) || !str(o.key, 300) || !areaRevertTargetOk(o.key) || typeof o.on !== 'boolean') return null;
@@ -211,7 +217,10 @@ export function applyAreaClone(target: Y.Doc, src: Y.Doc, p: Omit<AreaClonePaylo
   const relIds = new Set(rels.map((r) => r.id));
   let converted = 0, relinked = 0;
   const want = new Map(p.retype.map((x) => [`${x.entityId}\u0000${x.attrId}`, x]));
-  const entities = ents.map((e) => {
+  // (수정 1 TP6303-06) 공통 엔터티 라이브러리 등록(lib)은 복제본에 따라가지 않는다 — D-169 ②: 공통 엔터티 = 원본 영역 확정본의 lib 표시,
+  // 등록은 그 영역에서 lib_flag 묶음(model.edit · 감사)으로만. 복제본은 새 영역의 v1 작업본이라 등록 표시를 실으면 같은 공통 엔터티가 둘이 되고
+  // 쓰기 검증(lib-modified)도 거절한다. 필요하면 복제본 확정 뒤 그 영역에서 다시 등록한다.
+  const entities = ents.map(({ lib: _lib, ...e }) => {
     let ref = e.ref;
     if (ref && to.has(ref.area)) { ref = { area: to.get(ref.area)!, id: ref.id }; relinked += 1; }
     const attrs = e.ref ? e.attrs : e.attrs.map((a) => {
