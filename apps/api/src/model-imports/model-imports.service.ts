@@ -575,6 +575,9 @@ export class ModelImportsService {
       if (b.status !== 'applied' || !b.changeBatchId || !b.areaId) throw stateErr('취소하', b.status);
       const [cb] = await tx.select().from(CB).where(eq(CB.id, b.changeBatchId));
       if (!cb) throw stateErr('취소하', 'no_change_batch');
+      // 영역 행을 버전 행보다 먼저 잠근다(TP6202-RR1-01) — 업무 영역 정리 · 옮기기 · 복제 · 자동 영구 삭제(영역 행 → 버전 행)와 같은 순서라야
+      // 같은 영역의 정리와 가져오기 취소가 겹쳐도 교착(40P01)하지 않고 한쪽이 기다린다. 아래 영역째 삭제 판정은 이 잠근 행의 rev를 쓴다
+      const [area] = await tx.select({ rev: AREA.rev, name: AREA.name }).from(AREA).where(eq(AREA.id, cb.areaId)).for('update');
       // 버전 행: 새 영역(영역째 삭제 후보)만 FOR UPDATE — 그 경로는 collab을 부르지 않고 이 트랜잭션에서 끝난다. 그 밖은 FOR SHARE로 읽기만(F-422)
       const vq = tx.select({ state: MV.state, rev: MV.rev }).from(MV).where(and(eq(MV.areaId, cb.areaId), eq(MV.ver, cb.ver)));
       const [v] = b.target === 'new_area' ? await vq.for('update') : await vq.for('share');
@@ -608,7 +611,6 @@ export class ModelImportsService {
       const entityOf = new Map<string, string>(live.entities.flatMap((e) => [[e.id, e.id], ...e.attrs.map((a) => [a.id, e.id] as [string, string])]));
       const edited = [...lastEdit].map(([itemId, x]) => ({ itemId, ...(entityOf.has(itemId) ? { entityId: entityOf.get(itemId)!, entityName: names.get(entityOf.get(itemId)!) ?? entityOf.get(itemId)! } : {}), name: names.get(itemId) ?? itemId, by: x.by, byName: userNames.get(x.by) ?? x.by, at: (x.at ?? cb.at).toISOString(), removed: fin.removed(itemId) }));
       // 새 영역 · 그 뒤 다른 편집 없음 · 영역 정보 그대로 · 결재 없음 · 다른 영역 참조 없음 → 영역째 삭제됨(30일 보관)
-      const [area] = await tx.select({ rev: AREA.rev, name: AREA.name }).from(AREA).where(eq(AREA.id, cb.areaId)).for('update');
       const otherVers = await tx.select({ ver: MV.ver }).from(MV).where(and(eq(MV.areaId, cb.areaId), ne(MV.ver, cb.ver)));
       const referenced = b.target === 'new_area' ? await this.referencedElsewhere(tx, b.systemCode, cb.areaId) : true;
       const wholeArea = b.target === 'new_area' && seq === (cb.seqTo ?? -1) && area?.rev === 1 && v.rev === 1 && !otherVers.length && !referenced;

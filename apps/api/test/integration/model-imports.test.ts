@@ -618,6 +618,35 @@ describe('통합: 엑셀 정의서 가져오기 BE(T-P2-302)', () => {
     expect(ok.body).toMatchObject({ dryRun: false, areaDeleted: true });
   });
 
+  it('[TP6202-RR1-01] 잠금 순서 — 가져오기 취소가 버전 행을 잠근 직후 같은 영역의 업무 영역 정리(영역 행 → 버전 행)가 겹쳐도 교착(40P01) 없이 한쪽이 기다렸다가 둘 다 정상 응답', async () => {
+    const a = await applied('잠금순서', FILE.map((r) => r.map((x) => x.replace('EMP_M', 'LK_EMP_M').replace('DEPT_M', 'LK_DEPT_M'))));
+    const areaRev = (await pg.db.select({ rev: AREA.rev }).from(AREA).where(eq(AREA.id, a.areaId)))[0]!.rev;
+    let cl: Promise<Reply> | null = null;
+    let waited = false;
+    // 취소 트랜잭션이 버전 행(새 영역 — FOR UPDATE)을 잡은 직후, 다른 요청으로 같은 영역을 정리한다 — 정리가 어느 잠금에서든 기다리게 될 때까지 둔다
+    const hook = interleave(api.pool, 'after', /"model_versions".*for update/i, async () => {
+      cl = req('POST', `/areas/${a.areaId}/cleanup`, { who: 'tadm', ifMatch: areaRev, body: { kind: 'delete', why: '' }, idem: false });
+      for (let i = 0; i < 50 && !waited; i++) {
+        await new Promise((r) => setTimeout(r, 100));
+        waited = Number((await pg.owner.pool.query<{ n: string }>("select count(*) n from pg_locks where not granted and locktype in ('transactionid', 'tuple')")).rows[0]!.n) > 0;
+      }
+    });
+    let un: Reply;
+    try {
+      un = await req('POST', `/model-imports/${a.id}/undo`, { who: 'tmod', body: { dryRun: true }, ifMatch: a.rev, idem: `lk-${randomUUID()}` });
+    } finally {
+      hook.off();
+    }
+    expect(hook.fired, '취소가 버전 행을 FOR UPDATE로 잠갔다').toBe(true);
+    expect(waited, '정리가 취소의 잠금을 기다렸다').toBe(true);
+    const c = await cl!;
+    // 교착이면 한쪽이 40P01(500)로 끝난다 — 둘 다 업무 응답이어야 한다
+    expect([un.status, un.body.code ?? null], un.raw).toEqual([200, null]);
+    expect(un.body).toMatchObject({ dryRun: true, areaDeleted: true });
+    expect([c.status, c.body.code ?? null], c.raw).toEqual([200, null]);
+    expect((await pg.db.select({ d: AREA.deletedAt }).from(AREA).where(eq(AREA.id, a.areaId)))[0]!.d).not.toBeNull();
+  });
+
   it('[F-648][T-P2-707g] 테이블 2 · 관계 2 가져오기 → 취소 미리 보기 요약 = 지울 것 2 · 고친 0 · 함께 지워지는 관계 2(26 §8-1 · 목업 import-excel 733줄) — 고친 테이블은 남기고 함께 지우기를 고르면 다시 2', async () => {
     const a = await applied('요약 숫자', [
       ['SUM_EMP_M', '사원', '', 'EMP_NO', '사원번호', 'VARCHAR2', '10', '', 'Y', 'Y'],
