@@ -1,0 +1,37 @@
+/* 시스템 상태(SC-OPS) — 목업 ops-status.html <style> 그대로(다른 화면과 섞이지 않게 .ops-status 안으로). 관제 시스템 아님: 서비스가 스스로 확인한 결과만 보여 준다 */
+.ops-status .os-sum { display:grid; grid-template-columns:repeat(5,1fr); gap:16px; margin-bottom:16px; }
+.ops-status .os-sum .card { padding:16px; display:flex; flex-direction:column; gap:4px; min-width:0; }
+.ops-status .os-sum .lbl { font-size:12px; color:var(--fg-2); display:flex; align-items:center; gap:6px; }
+.ops-status .os-sum .val { font-size:20px; line-height:28px; font-weight:600; letter-spacing:-.2px; font-variant-numeric:tabular-nums; }
+.ops-status .os-sum .sub { font-size:12px; color:var(--fg-2); white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+.ops-status .os-grid { display:grid; grid-template-columns:1fr 1fr; gap:16px; align-items:start; }
+.ops-status .os-grid > .full { grid-column:1 / -1; }
+.ops-status .os-card { padding:0; overflow:hidden; }
+.ops-status .os-card > header { display:flex; align-items:center; gap:8px; padding:0 16px; min-height:44px; border-bottom:1px solid var(--border); }
+.ops-status .os-card > header h2 { font-size:14px; font-weight:600; margin:0; }
+.ops-status .os-card > header .meta { margin-left:auto; font-size:12px; color:var(--fg-2); display:flex; align-items:center; gap:6px; }
+.ops-status .os-card > header .meta > span + span::before { content:"·"; margin-right:6px; }
+.ops-status .os-card > .body { padding:16px; }
+.ops-status .os-card .tbl { border:0; }
+/* 카드 머리 바로 밑 표: 머리 선과 겹치지 않게 위 선 없음 */
+.ops-status #os-alerts .tbl > thead > tr > th, .ops-status #os-svc .tbl > thead > tr > th { box-shadow:inset 0 -1px 0 var(--border); }
+/* 라벨 폭 L ↔ 표 첫 열 L+16: kv 값과 표 2열 글자가 같은 선에서 시작 */
+.ops-status .os-card .kv { margin-bottom:0; grid-template-columns:var(--os-lbl,128px) 1fr; gap:8px 16px; }
+.ops-status .os-card .kv dd { font-weight:400; }
+.ops-status #os-jobcard { --os-lbl:176px; }
+.ops-status .os-meter { display:grid; grid-template-columns:128px 1fr 160px; gap:8px 16px; align-items:center; font-size:14px; }
+.ops-status .os-meter + .os-meter { margin-top:8px; }
+.ops-status .os-meter .progress { height:8px; }
+.ops-status .os-meter .progress > i.w { background:var(--ds-amber-700); } .ops-status .os-meter .progress > i.f { background:var(--ds-red-700); }
+.ops-status .os-meter .n { text-align:right; font-variant-numeric:tabular-nums; color:var(--fg-2); font-size:13px; }
+.ops-status .st { display:inline-flex; align-items:center; gap:6px; white-space:nowrap; }
+.ops-status .st .dot-i.ok { background:var(--ds-green-700); } .ops-status .st .dot-i.warn { background:var(--ds-amber-700); } .ops-status .st .dot-i.fail { background:var(--ds-red-700); } .ops-status .st .dot-i.unk { background:var(--ds-gray-600); }
+.ops-status .tnum { font-variant-numeric:tabular-nums; }
+.ops-status .os-n.f { color:var(--ds-red-900); font-weight:600; } .ops-status .os-n.w { color:var(--ds-amber-900); font-weight:600; }
+.ops-status .os-card .empty { border:0; border-radius:0; box-shadow:none; padding:24px 16px; }
+.ops-status .os-card .empty b { font-size:14px; font-weight:600; }
+/* 열 폭: 짧은 열은 고정, 한 열만 늘어남 */
+.ops-status #os-alerts th:nth-child(1) { width:80px; } .ops-status #os-alerts th:nth-child(2) { width:160px; } .ops-status #os-alerts th:nth-child(4), .ops-status #os-alerts th:nth-child(5) { width:120px; } .ops-status #os-alerts th:nth-child(6) { width:160px; } .ops-status #os-alerts th:nth-child(7) { width:136px; }
+.ops-status #os-svc th:nth-child(1) { width:200px; } .ops-status #os-svc th:nth-child(2) { width:240px; } .ops-status #os-svc th:nth-child(3), .ops-status #os-svc th:nth-child(4) { width:128px; } .ops-status #os-svc th:nth-child(5) { width:136px; }
+.ops-status #os-bk-runs th:nth-child(1) { width:144px; } .ops-status #os-bk-runs th:nth-child(2) { width:72px; } .ops-status #os-bk-runs th:nth-child(4) { width:112px; } .ops-status #os-bk-runs th:nth-child(5) { width:96px; }
+.ops-status #os-jobs th:nth-child(1) { width:192px; } .ops-status #os-jobs th:nth-child(2) { width:128px; }

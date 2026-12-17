@@ -4,6 +4,7 @@
  * 기간: 화면 · 주소 per = 30 · 365 · 0(목업) ↔ API period = '30' · '365' · 'all'.
  */
 import type { AuditEventPage, AuditLogListEventsData } from '@neodb/api-client';
+import type { ApiError, AuditExportTooManyDetail } from '@neodb/domain';
 
 export const KINDS = ['self', 'purge', 'appr', 'role', 'set', 'dict', 'model'] as const;
 export type Kind = (typeof KINDS)[number];
@@ -107,6 +108,16 @@ export function exportFilterText(f: Filters, scope: ViewScope | undefined): stri
   const q = f.q.trim();
   const sc = scope?.kind === 'auditor' ? `감리 범위(${scope.systems ? scope.systems.join(' · ') : '기관 전체'} · 승인 완료 문서)` : '';
   return [PN[f.per], f.f && `종류 ${KN[f.f]}`, q && `검색 ‘${q}’`, sc].filter(Boolean).join(' · ');
+}
+
+/**
+ * F-1421 — 내보내기 422 AUDIT_EXPORT_TOO_MANY의 detail(AuditExportTooManyDetail { total, max, parts }). 모양이 다르면 null(일반 실패로 알린다).
+ */
+export function exportTooMany(e: Pick<ApiError, 'code' | 'detail'>): AuditExportTooManyDetail | null {
+  if (e.code !== 'AUDIT_EXPORT_TOO_MANY' || typeof e.detail !== 'object' || e.detail === null) return null;
+  const d = e.detail as Record<string, unknown>;
+  const int = (v: unknown, min: number): v is number => typeof v === 'number' && Number.isInteger(v) && v >= min;
+  return int(d.total, 0) && int(d.max, 1) && int(d.parts, 1) ? { total: d.total, max: d.max, parts: d.parts } : null;
 }
 
 /** 내려받기 알림 — 목업 107줄 글자 그대로 */
