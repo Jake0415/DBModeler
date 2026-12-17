@@ -1059,7 +1059,7 @@
 | F-1051 | dict-batch 계약 보강 — 행에 기준본 범위 밖 정보(BH-excel-import-052) · DictBatchEdit itemId · 행 dupOf(BH-087 · 088) · 수정 제안(fix · auto) 칸 · 기준본/현재 버전 · 처음 오류 수 | 중간 | P3 묶음 ① 끝(계약) | T-P3-105 |
 | F-1052 | 미사용 코드값 판정을 worker(102)도 API(103)와 같게 · domain에 CV-RETIRED 전용 규칙 ID(지금 X-CHECK) | 중간 | P3 묶음 ① 끝(102 · 계약) | T-P3-103 수정 2 |
 | F-1053 | T-P3-502 재리뷰 R1-01: erd-render 시험의 두 소스(사본 · 렌더 입력) 쪽 수가 같아, 어느 소스를 그렸는지 구분하지 못한다 — 쪽 수가 다른 자료로 단언한다 | 낮음 | P3 묶음 ⑤ 다음 회차 | T-P3-502 재리뷰 1 |
-| F-1054 | [속도] 인쇄 경로 rt를 `#rt=`(fragment)로 바꿔 nginx 접근 로그(요청 줄 · Referer)에 토큰이 남지 않게 한다. worker erdUrl · 계약 설명 · 인쇄 화면을 함께 바꾼다(D-098) | 높음(원래) | P6 | T-P3-503 재리뷰 1 R1-01 |
+| F-1054 | [속도] 인쇄 경로 rt를 `#rt=`(fragment)로 바꿔 nginx 접근 로그(요청 줄 · Referer)에 토큰이 남지 않게 한다. worker erdUrl · 계약 설명 · 인쇄 화면을 함께 바꾼다(D-098) | 높음(원래) | P6 | T-P3-503 재리뷰 1 R1-01 — T-P6-701 리뷰 1(TP6701-04): 접근 로그 형식만으로는 닫을 근거 부족(Referer · fragment 전환 미확인) → 열림 유지 |
 | F-1055 | T-P3-006 TP3006-04: 같은 밀리초에 바구니 저장이 실패하면 복원 표지가 남고, 행 수가 같은 병합도 F-702 알림에서 성공으로 집계된다 — 실제 쓰기 성공 여부로 판정한다 | 중간 | P3 묶음 ⓪ 다음 회차 | T-P3-006 리뷰 1 |
 | F-1056 | T-P3-006 TP3006-05: 바구니 복원이 첫 진입에 상세를 최대 200번 차례로 조회하고, 30일이 지났거나 첫 페이지 뒤에 있는 반려는 빠뜨린다 — 방문당 조회량을 제한하고 다음 방문에 이어서 확인한다(F-782 · D-072) | 중간 | P3 묶음 ⓪ 다음 회차 | T-P3-006 리뷰 1 |
 | F-1057 | T-P3-006 TP3006-06: 도메인 그룹 변경의 groupId · classId가 한글 칸 이름으로 표시되지 않는다(F-820, app.js:1101 ~ 1104) | 낮음 | P3 묶음 ⓪ 다음 회차 | T-P3-006 리뷰 1 |
@@ -1757,3 +1757,7 @@
 | F-1756 | [T-P6-301 리뷰 1 · TP6301-06] apps/collab/src/config.ts:139 — SESSION_IDLE_MIN=abc · 소수를 예전엔 거부, 이제 조용히 30 · 내림. 보정 시 시작 로그에 설정명 · 적용값 | 중간 | P6(302) | 열림 |
 | F-1757 | [T-P6-101 리뷰 1 · TP6101-08] area-life.openapi.json:305 — If-Match 누락 · 형식 오류 응답(400 VALIDATION_REQUIRED_INPUT · VALIDATION_FORMAT)이 공통 계약 · 일부 x-errors에 없음, 시험은 409만 | 중간 | P6(202) | 열림 |
 | F-1758 | [T-P6-101 리뷰 1 · TP6101-09] packages/db/test/integration/p6-101-area-life.integration.ts:108 — F-1608 시험이 제약 정의 문자열 검색뿐(실제 삽입 · 23514 단언 아님), FK 시험의 BH-system-039 태그가 검증 동작과 다름 | 낮음 | P6(202) | 열림 |
+| F-1759 | [D-181 · T-P6-R01 보고] 가져온 속성 s=ok에 용어 id(term) 연결 없음 → rules complianceMarkOf가 버림 → 용어 사용 현황 · 사용 위치 0행, 준수율 낮음(e2e outputs-p3 280 · 323) | 높음 | P6(R05) | 열림 |
+| F-1760 | [T-P6-701 리뷰 1 · TP6701-03] infra/nginx/nginx.conf:275 — 인쇄 렌더 입력 limit_except GET이 HEAD도 허용, Fastify는 GET 라우트에 HEAD 자동 등록 → HEAD로 일회 토큰 소모 가능. 정확히 GET만 + HEAD 차단 뒤 같은 토큰 GET 성공 시험 | 중간 | P6(702) | 열림 |
+| F-1761 | [T-P6-R01 리뷰 1 · TP6R01-02] e2e/fixtures/std-align-api.ts:28 — 첫 쪽 속성 상태만으로 ‘모두 ok’ 판단(갱신 필요 판정 · 다음 쪽 okapply 놓침). 최신 판정 대기 · 전체 속성 확인 | 중간 | P6(602) | 열림 |
+| F-1762 | [T-P6-R01 리뷰 1 · TP6R01-03] e2e/fixtures/std-align-api.ts:40 — 적용 API 응답의 applied · review를 보지 않고 요청 행 수를 적용 건수로 반환(미적용 숨김). 누락 시 준비 단계 실패 | 중간 | P6(602) | 열림 |
