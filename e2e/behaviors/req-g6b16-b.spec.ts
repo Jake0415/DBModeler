@@ -303,10 +303,13 @@ test.describe('관계 · 보기 · 표 보기 · 사전 패널', () => {
     const edges0 = await p.locator('.react-flow__edge').count();
     await p.locator('#relbtn').click();
     // [관계]를 처음 누르면 관계 종류 메뉴(#relmenu — 목업 77 ~ 86)가 열린다. 가져오기의 FK 깊이 배치(G6F6)로 두 테이블이 위쪽 줄에 놓여
-    //   메뉴가 부모 노드를 덮는다 — 종류는 기본(식별)대로 두고 Esc로 메뉴만 닫은 뒤(관계 도구는 켠 채) 부모 → 자식을 누른다
-    await expect(p.locator('#relmenu')).toBeVisible();
-    await p.keyboard.press('Escape');
-    await expect(p.locator('#relmenu')).toBeHidden();
+    //   메뉴가 부모 노드를 덮는다 — 메뉴에서 기본 종류 ‘1:N 비식별’을 고르면 메뉴가 닫히고 관계 도구는 켜진 채(목업 2313 relmenu click) 부모 → 자식을 누른다
+    //   (Esc는 메뉴를 닫고 선택 도구로 돌아간다 — 목업 2161, 이 시험의 경로가 아님)
+    const menu = p.locator('#relmenu');
+    await expect(menu).toBeVisible();
+    await menu.locator('[data-rt="nonid"]').filter({ hasText: '1:N 비식별' }).click();
+    await expect(menu).toBeHidden();
+    await expect(p.locator('#reltype')).toHaveText('1:N 비식별');
     await expect(p.locator('#relbtn')).toHaveAttribute('aria-pressed', 'true');
     await clickCenter(p, node(p, '거래처'));
     await clickCenter(p, child);
