@@ -1834,3 +1834,7 @@
 | F-1833 | [T-P6-201 리뷰 1 · TP6201-14] ops-jobs.ts 커버리지 단위 55 · 통합 63 합산 결과 없음 — 합산 파일별 80% 증거 | 중간 | 201 수정 1 · G6 | 열림 |
 | F-1834 | [T-P6-201 보고] infra 할 일: neodb_ops_worker LOGIN · 비밀번호 · OPS_DATABASE_URL compose 연결, OPS_READYZ_URLS · OPS_TLS_URL · OPS_HOST_SUMMARY, worker:install 다시(ops.check · ops.retention 큐), worker 연결 예산 37→39 문서 수치, 설치 매니페스트(서비스별 기대 버전 · 스키마 호환 범위 — TP6201-09) | 높음 | 701(P6) | 열림 |
 | F-1835 | [T-P6-401 재리뷰 1] OpsStatusPage 정기 작업 표 위 #os-jobs-h 한 줄 — 목업 ops-status.html에 없음(BH-ops-status-022 충족용). UX 화면 비교 · 목업 반영 여부 | 낮음 | UX 비교(P6) | 열림 |
+| F-1836 | [T-P6-402 질문 1] BH-model-527 · 071 — 삭제(30일 보관)된 영역을 areasGet · areasList가 404/제외(catalog.service findArea · isNull(deletedAt)) → 모델 화면이 조회 전용으로 열 수 없음. 보관 중 영역 읽기(조회 전용 표시) API · 계약 + 402 E2E fixme 해제 | 높음 | P6(302 계약 뒤 BE) | 열림 |
+| F-1837 | [T-P6-402 질문 2] BH-model-035 — 저장 때 영역이 정리됐으면 collab이 area_retired로 거절해야 하나 apps/collab에 경로 없음. collab 거절 + 402 E2E fixme 해제 | 높음 | P6(301 collab) | 열림 |
+| F-1838 | [T-P6-402 질문 3] BH-system-071 — 만료 영역을 만드는 수단이 NEODB_HOLD_DAYS=-1뿐이라 049와 같은 E2E 실행에서 못 씀. 만료 영역 픽스처(별도 API 또는 시험용 만료 시각 조정 경로) + fixme 해제 | 중간 | P6(QA) | 열림 |
+| F-1839 | [T-P6-402 질문 4] BH-system-073 — 삭제한 시스템 catalogGetSystem 404라 설정 권한 없는 역할은 토스트에 이름을 못 넣음(이름 없는 문구로 대체). 404 detail에 삭제됨 · 이름(보기 권한 범위) 줄지 결정 · 계약 | 낮음 | P6 | 열림 |
