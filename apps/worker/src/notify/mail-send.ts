@@ -81,6 +81,21 @@ export interface SendOpts {
   lockTimeoutMs?: number;
   signal?: AbortSignal;
   log?: Logger;
+  /** 계정 잠김 미룸 경고 기준(F-1411) — 연속 미룬 횟수 times 이상이거나 첫 미룸부터 minutes분 넘으면 경고 로그. 기본 MAIL_LOCKED_WARN */
+  lockedWarn?: { times: number; minutes: number };
+}
+
+/** 계정 잠김 미룸 경고 기본 기준(F-1411) — 10번(미룸 간격 LOCKED_RETRY_SEC마다) 또는 30분 */
+export const MAIL_LOCKED_WARN = Object.freeze({ times: 10, minutes: 30 });
+
+/**
+ * 계정 잠김으로 미룬 줄의 last_error(F-1411 — 새 칸 없이 기존 칸에): `<LOCKED> — 미룸 n회 · 처음 <ISO 시각>`. 앞 기록이 잠김 미룸이면 횟수를 하나 올리고
+ * 첫 시각을 그대로 둔다(연속 미룸), 아니면 1회 · 지금. 보내거나 다른 오류가 나면 이 기록은 그 값으로 바뀐다(연속이 끊긴다).
+ */
+export function lockedNote(prev: string | null, at: Date): { text: string; times: number; since: string } {
+  const m = prev?.startsWith(LOCKED) ? / — 미룸 (\d+)회 · 처음 (\S+)$/.exec(prev) : null;
+  const times = m ? Number(m[1]) + 1 : 1, since = m ? m[2]! : at.toISOString();
+  return { text: `${LOCKED} — 미룸 ${times}회 · 처음 ${since}`, times, since };
 }
 
 const MAIL_TEXT_TAIL = '\n\nNeoDB에서 확인하세요.\n이 메일은 보내기 전용입니다.';
@@ -271,8 +286,8 @@ export async function sendQueuedMails(db: Db, o: SendOpts = {}): Promise<SendRes
       const skew = o.now ? 0 : at.getTime() - Date.now();
       const now = o.now ?? (() => new Date(Date.now() + skew));
       const done = await db.transaction(async (tx) => {
-        const rows = (await tx.execute(sql`select id, biz_key, topic, to_user, subject, attempts from notify.mails
-          where status = 'queued' and next_at <= ${at.toISOString()}::timestamptz order by next_at, id limit 1 for update skip locked`)).rows as Array<{ id: string; biz_key: string; topic: MailKind; to_user: string; subject: string; attempts: number }>;
+        const rows = (await tx.execute(sql`select id, biz_key, topic, to_user, subject, attempts, last_error from notify.mails
+          where status = 'queued' and next_at <= ${at.toISOString()}::timestamptz order by next_at, id limit 1 for update skip locked`)).rows as Array<{ id: string; biz_key: string; topic: MailKind; to_user: string; subject: string; attempts: number; last_error: string | null }>;
         const r = rows[0];
         if (!r) return false;
         const id = Number(r.id);
@@ -286,10 +301,15 @@ export async function sendQueuedMails(db: Db, o: SendOpts = {}): Promise<SendRes
         // 보내기 직전 받는 사람의 지금 자격 · 지금 주소(TP4303-01 — 줄을 넣은 뒤 중지 · 기한 만료 · 열람권 · 확인 권한 회수 · 주소 변경)
         const chk = await recheckMailTarget(tx, { topic: r.topic, bizKey: r.biz_key, toUser: r.to_user }, now, lockTimeoutMs);
         if (!chk.ok && chk.retry) {
-          // 계정 행 잠금을 기한 안에 얻지 못함(D-148 ①) — 보내지 않고 시도 수도 쓰지 않고 다음 차례로
-          await tx.update(M).set({ lastError: chk.why, nextAt: new Date(at.getTime() + LOCKED_RETRY_SEC * 1000) }).where(eq(M.id, id));
+          // 계정 행 잠금을 기한 안에 얻지 못함(D-148 ①) — 보내지 않고 시도 수도 쓰지 않고 다음 차례로. 연속 미룬 횟수 · 첫 미룸 시각을 남긴다(F-1411)
+          const note = lockedNote(r.last_error, at);
+          await tx.update(M).set({ lastError: note.text.slice(0, MAIL_LIMITS.error), nextAt: new Date(at.getTime() + LOCKED_RETRY_SEC * 1000) }).where(eq(M.id, id));
           out.retried++;
-          o.log?.warn('메일 다음 차례로(계정 잠김)', { mailId: id });
+          o.log?.warn('메일 다음 차례로(계정 잠김)', { mailId: id, times: note.times, since: note.since });
+          const w = o.lockedWarn ?? MAIL_LOCKED_WARN;
+          if (note.times >= w.times || at.getTime() - Date.parse(note.since) >= w.minutes * 60_000) {
+            o.log?.warn('메일이 계정 잠김으로 오래 미뤄짐 — 받는 사람 계정 행을 오래 잡는 작업을 확인하세요', { mailId: id, toUser: r.to_user, times: note.times, since: note.since });
+          }
           return true;
         }
         if (!chk.ok) { await fail(chk.why); return true; }
