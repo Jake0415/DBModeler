@@ -13,11 +13,16 @@
 
 칸을 지우기 전에 같은 트랜잭션에서 보존 표로 복사한다(지운 값은 다시 계산할 수 없다 — 반영 순번은 같은 반영 시각의 순서다). 마지막 순번도 표로 남긴다(복원 때 시퀀스 위치).
 그다음 트리거 · 함수 · 시퀀스 · 제약 · 고유 인덱스 · 칸을 지우고, 적용 기록에서 0045 행만 뺀다(다시 올릴 수 있게). 소유 계정(`neodb_owner`)으로 한 트랜잭션에서
-(아래 SQL 블록은 통합 시험 `p6-103-hygiene.integration.ts`가 그대로 읽어 돌린다 — 고치면 시험도 함께 확인):
+(아래 SQL 블록은 통합 시험 `p6-103-hygiene.integration.ts`가 그대로 읽어 돌린다 — 고치면 시험도 함께 확인).
+보존하기 전에 두 표를 **같은 순서(`appr.doc_items` → `catalog.system_columns`)로 EXCLUSIVE 잠금**한다(TP6103-RR1-01). EXCLUSIVE는 읽기(ACCESS SHARE)만
+허용하고 INSERT · UPDATE · DELETE(ROW EXCLUSIVE)와 `SELECT ... FOR UPDATE`(ROW SHARE)를 커밋까지 기다리게 한다 — 복사한 뒤 · 칸을 지우기 전에 결재 반영이나
+시스템 컬럼 설정 저장(`system-life.service.ts`)이 커밋되어 보존 표에 없는 값이 사라지는 일을 막는다. SHARE ROW EXCLUSIVE도 쓰기는 막지만 행 잠금 읽기를
+통과시켜 잠금 순서가 섞일 수 있어 doc_items와 같은 EXCLUSIVE로 맞췄다. 뒤의 `alter table`은 어차피 ACCESS EXCLUSIVE로 올린다.
 
 ```sql
 begin;
 lock table appr.doc_items in exclusive mode;
+lock table catalog.system_columns in exclusive mode;
 create table catalog.system_columns_0045_keep as select id, excl_types from catalog.system_columns where excl_types <> '{}'::text[];
 create table appr.doc_items_0045_keep as select doc_id, key, applied_seq from appr.doc_items where applied_seq is not null;
 create table appr.dict_apply_seq_0045_keep as select coalesce(max(applied_seq), 0)::bigint as last_seq from appr.doc_items;
@@ -35,7 +40,10 @@ commit;
 
 ## 복원
 
-앱의 결재 반영(쓰기)을 멈춘 뒤 0045를 다시 올린다(`npm run db:migrate` — 칸 · 트리거가 다시 생긴다). 재적용은 **이미 반영된 모든 항목**(되돌린 동안 반영된
+**재적용 직전부터 아래 복원 트랜잭션 커밋까지 앱을 멈춘다**(api · worker 프로세스 중지 — 점검 모드는 쓰지 않는다: 결재 반영 · 시스템 컬럼 설정 저장은
+점검 모드로 막는 경로가 따로 없다). 재적용으로 칸이 다시 생긴 뒤 복원 전에 들어온 결재 반영 · 시스템 컬럼 설정 쓰기는 복원이 덮어써 최신 값이 사라지기
+때문이다. 앱을 멈춘 뒤 0045를 다시 올린다(`npm run db:migrate` — 칸 · 트리거가 다시 생긴다). 복원 트랜잭션도 두 표를 되돌림과 같은 순서 · 같은 EXCLUSIVE
+잠금으로 잡아, 멈추지 못한 연결이 남아 있어도 복원 중에는 쓰지 못하게 한다. 복원을 커밋하고 값을 확인한 뒤 앱을 다시 띄운다. 재적용은 **이미 반영된 모든 항목**(되돌린 동안 반영된
 항목 포함)에 끝난 시각 순으로 순번을 새로 매긴다 — 보존 순번과 순서가 다르면(같은 문서가 늦게 끝났는데 먼저 반영된 경우 등) 보존값을 그대로 덮을 때
 다른 행이 그 순번을 이미 갖고 있어 `doc_items_applied_seq_uq`(23505)에 걸린다. 그래서 소유 계정으로 쓰기를 막은 한 트랜잭션에서
 ① 재적용이 채운 순번을 모두 비우고 ② 보존값을 복원하고(되돌린 동안 반영된 항목은 NULL 그대로) ③ 시퀀스 위치를 맞춘다:
@@ -43,6 +51,7 @@ commit;
 ```sql
 begin;
 lock table appr.doc_items in exclusive mode;
+lock table catalog.system_columns in exclusive mode;
 alter table appr.doc_items disable trigger doc_items_apply_seq;
 update appr.doc_items set applied_seq = null where applied_seq is not null;
 update catalog.system_columns s set excl_types = k.excl_types from catalog.system_columns_0045_keep k where s.id = k.id;

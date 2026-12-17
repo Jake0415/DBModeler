@@ -198,4 +198,53 @@ describe('T-P6-103 계약③', () => {
     await q("update appr.doc_items set status = 'pending' where key = 'd'");
     expect((await seqs()).d).toBeNull();
   });
+
+  it('[TP6103-RR1-01] 0045 되돌림 · 복원 SQL은 시스템 컬럼 설정 쓰기도 막는다 — 잠근 동안 다른 연결의 system_columns 갱신은 기다리다 실패(55P03), 커밋 뒤 보존 · 복원 값은 그대로', async () => {
+    const notes = readFileSync(fileURLToPath(new URL('../../rollback/0045-notes.md', import.meta.url)), 'utf8');
+    /** 문서 SQL 블록을 마지막 `lock table` 줄까지(잠금)와 나머지로 나눈다 */
+    const split = (heading: string): [string, string] => {
+      const from = notes.indexOf(`## ${heading}\n`);
+      expect(from, heading).toBeGreaterThanOrEqual(0);
+      const m = /```sql\n([\s\S]*?)```/.exec(notes.slice(from));
+      expect(m, heading).not.toBeNull();
+      const lines = m![1]!.split('\n');
+      const last = lines.reduce((a, l, i) => (/^lock table /i.test(l) ? i : a), -1);
+      expect(last, heading).toBeGreaterThan(0);
+      return [lines.slice(0, last + 1).join('\n'), lines.slice(last + 1).join('\n')];
+    };
+    const c = await newDb('neodb_103_lock');
+    await migrate(c.db, { migrationsFolder: upTo(45) });
+    const other = createDb(pg.uri('neodb_app', 'neodb_103_lock'), 1);
+    extra.push(other);
+    const excl = async () => (await c.pool.query('select excl_types from catalog.system_columns where id = 1')).rows[0]?.excl_types as string[];
+    await c.pool.query("update catalog.system_columns set excl_types = '{virtual}' where id = 1");
+    expect(await excl()).toEqual(['virtual']);
+
+    /** 잠금 부분을 돈 뒤 다른 연결(앱 계정 · 설정 저장)의 갱신이 막히는지 보고, 나머지를 돌려 커밋 */
+    const runHeld = async (heading: string) => {
+      const [held, rest] = split(heading);
+      const tx = await c.pool.connect();
+      try {
+        await tx.query(held);
+        const w = await other.pool.connect();
+        try {
+          await w.query("set lock_timeout = '300ms'");
+          expect(await pgErr(w.query("update catalog.system_columns set excl_types = '{external}', rev = rev + 1 where id = 1")), heading).toBe('55P03');
+        } finally { w.release(true); }
+        await tx.query(rest);
+      } catch (e) {
+        await tx.query('rollback').catch(() => undefined);
+        throw e;
+      } finally { tx.release(); }
+    };
+
+    await runHeld('보존 · 지우기');
+    expect(await journalCount(c)).toBe(45);
+    expect((await c.pool.query('select id, excl_types from catalog.system_columns_0045_keep')).rows).toEqual([{ id: 1, excl_types: ['virtual'] }]);
+
+    expect(await pgErr(migrate(c.db, { migrationsFolder: upTo(45) }))).toBe('ok');
+    expect(await excl()).toEqual([]);
+    await runHeld('복원');
+    expect(await excl()).toEqual(['virtual']);
+  });
 });
