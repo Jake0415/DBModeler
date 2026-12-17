@@ -13,6 +13,7 @@ import { HomePage } from './pages/home/HomePage';
 import { MyPage } from './pages/mypage/MyPage';
 import { ScreenPlaceholder } from './pages/Placeholders';
 import { AuditPage } from './pages/audit/AuditPage';
+import { OPS_NEED, OPS_WHAT, OpsStatusPage } from './pages/ops-status/OpsStatusPage';
 import { DictHistoryPage, HISTORY_WHAT } from './pages/dict-history/DictHistoryPage';
 import { CAND_WHAT, CandidatesPage } from './pages/candidates/CandidatesPage';
 import { DG_WHAT, DomainGroupsPage } from './pages/domain-groups/DomainGroupsPage';
@@ -88,6 +89,13 @@ function screenElement(s: Screen): ReactNode {
     return (
       <RequirePerm perm="audit.view" need={AUDIT_NEED} what={AUDIT_WHAT}>
         <AuditPage />
+      </RequirePerm>
+    );
+  // 시스템 상태(SC-OPS) — settings(Admin)만, 그 밖은 403(need Admin · what 시스템 상태 — 목업 pageInit), 상태 API도 서버가 settings로 다시 막는다
+  if (s.path === '/ops-status')
+    return (
+      <RequirePerm perm="settings" need={OPS_NEED} what={OPS_WHAT}>
+        <OpsStatusPage />
       </RequirePerm>
     );
   if (s.path === '/dictionary')

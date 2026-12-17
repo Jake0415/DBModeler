@@ -8,13 +8,14 @@
  * - 이어 받기가 실패하면 감시 행 자동 요청을 멈추고 [다시 시도]로만 다시 받는다 — 연결 복구 · 창 포커스 재조회도 없다(목업에 없음)
  * - 질의 키에 화면을 열 때마다 새 번호를 붙인다 — 요청 중에 떠났다 와도 이전 열림의 캐시 · 늦은 응답을 쓰지 않고, 떠날 때 진행 중 요청은 취소한다
  * [내려받기 (N건)]은 지금 조건 그대로 내보내기 API(F-195 · D-150 — 감리 범위 · 내보내기 감사는 서버), 알림에 필터 · 감리 범위를 적는다(T-P4-206).
+ * 맞은 행이 한 번 상한을 넘으면(422 AUDIT_EXPORT_TOO_MANY — F-1421) 파일 없이 안내 + [n번째 받기](같은 조건 + part=n, 조건이 바뀌면 안내를 지운다).
  * 감리 보기 띠 · 내보내기 범위는 응답 scope(서버 = rules auditScopeOf)를 따르고, 받기 전에는 같은 rules 판정(auditViewScope)으로 그린다 — 화면에서 행을 다시 거르지 않는다.
  */
 import { useEffect, useMemo, useRef, useState, type KeyboardEvent, type ReactNode } from 'react';
 import { useInfiniteQuery, useQueryClient } from '@tanstack/react-query';
 import { Link, Navigate, useLocation, useNavigate } from 'react-router';
 import type { AuditEventPage } from '@neodb/api-client';
-import { ERRORS, type ApiError } from '@neodb/domain';
+import { ERRORS, auditExportParts, type ApiError } from '@neodb/domain';
 import { useApi, useMeData, useToday } from '../../context';
 import { auditViewScope } from '../../session/access';
 import { domainText, rawCodeOf } from '../../session/authError';
@@ -26,7 +27,7 @@ import { useToast } from '../../shell/Toast';
 import { saveBlob } from '../ddl/outputsPort';
 import { useSystems } from '../system/useCatalog';
 import { useDocTitle } from '../useDocTitle';
-import { AUDIT_NEED, AUDIT_WHAT, CHIP_KINDS, DEFAULT_FILTERS, KN, MORE_KINDS, PERS, PN, bannerSystems, countText, emptyKind, exportFilterText, exportQuery, exportToast, isFiltered, listQuery, readFilters, writeFilters, type Filters, type Kind, type Per } from './filters';
+import { AUDIT_NEED, AUDIT_WHAT, CHIP_KINDS, DEFAULT_FILTERS, KN, MORE_KINDS, PERS, PN, bannerSystems, countText, emptyKind, exportFilterText, exportTooMany, exportQuery, exportToast, isFiltered, listQuery, readFilters, writeFilters, type Filters, type Kind, type Per } from './filters';
 import { mergePages, toRow } from './rows';
 import { usePageGuide } from '../../shell/PageGuide';
 
@@ -150,6 +151,9 @@ export function AuditPage() {
   const fileKeyRef = useRef(fileKey);
   fileKeyRef.current = fileKey;
   const fileReq = useRef<AbortController | null>(null);
+  // F-1421 — 상한을 넘은 조건의 나눠 받기 안내(그 조건의 fileKey에만 — 조건 · 계정이 바뀌면 보이지 않는다)
+  const [split, setSplit] = useState<{ key: string; text: string; parts: number } | null>(null);
+  const splitNow = split && split.key === fileKey ? split : null;
   useEffect(
     () => () => {
       const ctl = fileReq.current;
@@ -216,7 +220,7 @@ export function AuditPage() {
     setFilters((x) => ({ ...x, q: '' }));
   };
   /** [내려받기 (N건)] — 지금 조건 그대로 서버가 만든 CSV(감리 범위 · 내보내기 감사도 서버, F-195 · D-150). 알림 = 목업 107줄 + 감리 범위 */
-  const download = async () => {
+  const download = async (part?: number) => {
     if (downloading.current) return;
     downloading.current = true;
     setBusy(true);
@@ -226,11 +230,15 @@ export function AuditPage() {
     // 받는 동안 계정 · 범위 · 조건이 바뀌었거나 화면을 떠났으면 늦은 응답은 저장 · 알림 없이 버린다(R-12 · R-15)
     const stale = () => ctl.signal.aborted || fileKeyRef.current !== asked;
     try {
-      const r = await api.request<Blob>('GET', '/api/v1/audit/events/export', { query: exportQuery(filters), responseType: 'blob', signal: ctl.signal });
+      const query = part === undefined ? exportQuery(filters) : { ...exportQuery(filters), part };
+      const r = await api.request<Blob>('GET', '/api/v1/audit/events/export', { query, responseType: 'blob', signal: ctl.signal });
       if (stale()) return;
       if (!r.ok) {
         const to = r.status === 401 ? authRedirect(r.status, r.error, safeReturnTo(loc.pathname + loc.search)) : null;
         if (to) return void nav(to.to, { replace: true, state: to.state });
+        // F-1421 — 한 번 상한을 넘으면 파일 없이 안내 + [n번째 받기](문구 표 error.audit.exportTooMany, 조각 수 = auditExportParts)
+        const tooMany = r.status === 422 ? exportTooMany(r.error) : null;
+        if (tooMany) return void setSplit({ key: asked, text: domainText(r.error), parts: auditExportParts(tooMany.total) });
         return toast(r.status === 403 ? r.error.message : failureSentence('내려받지 못했습니다', r.status >= 500 || r.status === 0 ? undefined : r.error), 'danger');
       }
       const n = counts?.matched ?? 0;
@@ -351,6 +359,25 @@ export function AuditPage() {
             </i>
             <div className="caption">
               <b>감리 보기</b> — 조회 범위({bannerSystems(viewScope, me.systems, sysName)})의 끝난 결재 · 사전 반영 · 공표 · 영구 삭제 기록만 보입니다. 기관 관리 기록(설정 · 계정)은 기관 담당자에게 요청하세요.
+            </div>
+          </div>
+        </div>
+      ) : null}
+      {splitNow ? (
+        <div className="pad u-pb-0">
+          <div className="banner warning" id="axparts" role="status">
+            <i data-ic="warn">
+              <Icon name="warn" size={14} />
+            </i>
+            <div className="grow">
+              <span className="caption">{splitNow.text}</span>
+              <span className="flex u-gap-8 u-mt-8">
+                {Array.from({ length: splitNow.parts }, (_, i) => i + 1).map((n) => (
+                  <button key={n} className="btn sm" type="button" disabled={busy} onClick={() => void download(n)}>
+                    {n}번째 받기
+                  </button>
+                ))}
+              </span>
             </div>
           </div>
         </div>
