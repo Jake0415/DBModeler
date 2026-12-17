@@ -1,4 +1,6 @@
-// [T-P6-702] 설치 · 복구 · 배포 절차서와 설치기 구조의 정적 시험 — 실제 셸 실행 없이 빠르게 돈다(설치기 실행 시험은 release-bundle.test.ts).
+// [T-P6-702] 설치 · 복구 · 배포 절차서와 설치기 구조의 정적 시험 — 설치기 전체는 돌리지 않고 빠르게 돈다(설치기 실행 시험은 release-bundle.test.ts).
+// 신뢰 경계 캐시(TP6702-01)만 neodb.sh의 그 함수를 떼어 bash로 돌린다(가짜 stat).
+import { spawnSync } from 'node:child_process';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -122,5 +124,122 @@ describe('[T-P6-702] UPGRADE.md — 배포(업그레이드) 절차서', () => {
   it('[T-P6-702] 백업 덤프가 전환보다 먼저 · 되돌리기는 덤프로(되돌릴 수 없는 마이그레이션)', () => {
     before(/pg_dump/, /`\$DC2 up -d/);
     expect(doc()).toMatch(/되돌리기/);
+  });
+});
+
+// ───── T-P6-702 수정 1 — 리뷰 1 높음 5(TP6702-01 ~ 05) ─────
+function findBash(): string {
+  if (process.env.NEODB_TEST_BASH) return process.env.NEODB_TEST_BASH;
+  if (process.platform !== 'win32') return 'bash';
+  const ex = spawnSync('git', ['--exec-path'], { encoding: 'utf8' }).stdout.trim();
+  return join(ex, '..', '..', '..', 'bin', 'bash.exe');
+}
+
+describe('[T-P6-702] 신뢰 경계 캐시 — 정확히 같은 경로만 재사용(TP6702-01)', () => {
+  /** neodb.sh의 캐시 · trust_item만 떼어 가짜 stat(기록 · 경로별 소유)으로 돌린다 — 경로에 `|` · 줄바꿈이 든 칸은 윈도우에서 만들 수 없어 함수 단위로 본다 */
+  const runItems = (calls: string[], own: Record<string, string>) => {
+    const sh = read('infra/neodb.sh');
+    const from = sh.indexOf('\nTRUST_OK=');
+    const fn = sh.indexOf('\ntrust_item() {', from);
+    const to = sh.indexOf('\n}\n', fn);
+    expect(from, 'TRUST_OK').toBeGreaterThan(-1);
+    expect(fn, 'trust_item').toBeGreaterThan(from);
+    const prelude = [
+      "NL='\n'",
+      "CR=$(printf '\\r')",
+      // 기록은 fd 3으로(neodb.sh가 stat의 표준 오류를 2>/dev/null로 버린다)
+      'exec 3>&2',
+      'stat() { printf "STAT[%s]\\n" "$3" >&3; case "$3" in',
+      ...Object.entries(own).map(([p, v]) => `  '${p.split('\n').join(`'"$NL"'`)}') echo '${v}' ;;`),
+      "  *) echo '0 755' ;; esac; }",
+      'trust_fail() { printf "FAIL[%s]\\n" "$2"; exit 1; }',
+    ].join('\n');
+    const body = sh.slice(from + 1, to + 3);
+    const script = `${prelude}\n${body}\n${calls.map((c) => `trust_item n ${c} ''`).join('\n')}\necho END\n`;
+    // 스크립트는 표준 입력으로(윈도우 명령줄 인자는 따옴표가 바뀔 수 있다)
+    const r = spawnSync(findBash(), ['-s'], { input: script, encoding: 'utf8' });
+    return r.stderr + r.stdout;
+  };
+  it('[TP6702-01] `|`가 든 경로는 다른 두 경로의 캐시 항목으로 읽히지 않는다 — 비root면 거부', () => {
+    const out = runItems(["'/a'", "'/b'", "'/a|/b'"], { '/a|/b': '1000 755' });
+    expect(out).toContain('STAT[/a|/b]');
+    expect(out).toContain('FAIL[/a|/b]');
+    expect(out).not.toContain('END');
+  });
+  it('[TP6702-01] 줄바꿈이 든 경로도 캐시로 건너뛰지 않는다 · 같은 경로 두 번째는 다시 stat하지 않는다', () => {
+    const out = runItems(["'/a'", "'/b'", "'/a'", '"/a$NL/b"'], { '/a\n/b': '1000 755' });
+    expect(out.match(/STAT\[\/a\]/g) ?? []).toHaveLength(1);
+    expect(out).toContain('FAIL[/a\n/b]');
+  });
+});
+
+describe('[T-P6-702] UPGRADE.md 수정 1 — 남은 작업 · 백업 권한 · 되돌리기 DB 기동(TP6702-02 ~ 04)', () => {
+  const sec = (n: number) => upgrade().split(`\n## ${n}.`)[1]?.split('\n## ')[0] ?? '';
+  it('[TP6702-02] 30분이 지나도 남은 작업 — 일정으로 다시 생기는 작업만 취소하고, 나머지가 있으면 전환을 중단한다(이름만 적고 넘어가지 않는다)', () => {
+    const s = sec(2);
+    expect(s).not.toMatch(/기록하고[^\n]*넘어간다/);
+    expect(s).toMatch(/pgboss\.schedule/);
+    expect(s).toMatch(/state = 'cancelled'/);
+    expect(s).toMatch(/전환을 중단/);
+  });
+  it('[TP6702-02] job-worker를 멈춘 뒤 남은 작업 0을 다시 확인하고, 0이 아니면 전환 중단', () => {
+    const s = sec(2);
+    const stop = s.indexOf('$DC stop job-worker');
+    expect(stop).toBeGreaterThan(-1);
+    const after = s.slice(stop);
+    expect(after).toMatch(/pgboss\.job/);
+    expect(after).toMatch(/= `0`/);
+    expect(after).toMatch(/전환을 중단/);
+  });
+  it('[TP6702-03] 백업은 root 전용 0700 폴더에서 umask 077 하위 셸로 만든다(덤프 · 비밀 tar가 0644로 생기지 않음)', () => {
+    const s = sec(4);
+    expect(s).toMatch(/mkdir -m 0700/);
+    expect(s).toMatch(/\(umask 077;[^)]*pg_dump/);
+    expect(s).toMatch(/\(umask 077;[^)]*tar [^)]*secrets-V1\.tar/);
+    expect(s).toMatch(/\(umask 077;[^)]*neodb\.env\.V1/);
+    expect(s).not.toMatch(/`docker exec P-postgres pg_dump/);
+  });
+  it('[TP6702-04] 되돌리기 — $DC2 down 뒤 앱 서비스는 닫은 채 옛 판 postgres만 띄워 준비 확인 → 복원 · 행 수 · 권한 확인 · 이름 전환 → 그 뒤에 옛 서비스를 연다', () => {
+    // 그 항목(하위 단계 포함) — 다음 ‘- **’ 항목 전까지
+    const s = sec(7).split('\n- **새 판에서 쓰기 서비스를 연 적이 없을 때**')[1]?.split('\n- ')[0] ?? '';
+    expect(s).not.toBe('');
+    const down = s.indexOf('`$DC2 down`');
+    const pg = s.indexOf('`$DC up -d postgres`');
+    const ready = s.indexOf('healthy', pg);
+    const restore = s.indexOf('pg_restore', pg);
+    const own = s.indexOf('neodb_owner', restore);
+    const rename = s.indexOf('RENAME', restore);
+    const all = s.indexOf('`$DC up -d`', rename);
+    expect(down).toBeGreaterThan(-1);
+    expect(pg).toBeGreaterThan(down);
+    expect(ready).toBeGreaterThan(pg);
+    expect(restore).toBeGreaterThan(ready);
+    expect(own).toBeGreaterThan(restore);
+    expect(rename).toBeGreaterThan(restore);
+    expect(all).toBeGreaterThan(rename);
+  });
+});
+
+describe('[T-P6-702] 비상 로그인 허용 접속 경로 — 계약대로 저장 · SSO 전용 전 필수(TP6702-05 · D-184)', () => {
+  const bg = () => install().split('### 설치 직후 점검 — 비상 로그인')[1]?.split('\n## ')[0] ?? '';
+  it('[TP6702-05] 수동 절차 — GET으로 ETag를 받아 If-Match로 PUT(mode · sso · breakGlassNets만) → 다시 GET으로 저장 확인', () => {
+    const s = bg();
+    const get = s.indexOf('GET /api/v1/auth/policy');
+    const put = s.indexOf('PUT /api/v1/auth/policy', get);
+    expect(get).toBeGreaterThan(-1);
+    expect(s).toMatch(/ETag/);
+    expect(s).toMatch(/If-Match/);
+    expect(put).toBeGreaterThan(get);
+    expect(s.indexOf('다시 `GET', put)).toBeGreaterThan(put);
+    expect(s).toMatch(/CONFLICT_STALE_REVISION/);
+    expect(s).toMatch(/`mode` · `sso` · `breakGlassNets`/);
+  });
+  it('[TP6702-05] SSO 전용 모드로 바꾸기 전에 기관 CIDR 적용이 필수 — 점검표 체크 항목', () => {
+    expect(bg()).toMatch(/- \[ \][^\n]*SSO[^\n]*(전용|만)[^\n]*전[^\n]*breakGlassNets|- \[ \][^\n]*breakGlassNets[^\n]*SSO[^\n]*(전용|만)[^\n]*전/);
+    expect(upgrade()).toMatch(/SSO[^\n]*(전용|만)[^\n]*전[^\n]*(필수|반드시)/);
+  });
+  it('[TP6702-05] install 결과 요약이 비상 로그인 허용 접속 경로가 빈 목록(제한 없음)임을 경고한다', () => {
+    const body = /\ncmd_install\(\) \{([\s\S]*?)\n\}/.exec(read('infra/neodb.sh'))?.[1] ?? '';
+    expect(body).toMatch(/say "[^"\n]*경고[^"\n]*비상 로그인 허용 접속 경로[^"\n]*빈 목록/);
   });
 });

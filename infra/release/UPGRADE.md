@@ -19,24 +19,29 @@
 - [ ] **새 판 묶음 반입 확인** — INSTALL.md §2(묶음 전체 해시 · 서명). 새 판 `docs/RELEASE.md`에서 마이그레이션의 ‘되돌릴 수 없는 변경’ 표시 · 새 대기열 · 새 비밀 파일을 읽는다.
 - [ ] **시각 동기**(F-1145) — 서버 시계가 기관 시각 원천(NTP)과 맞는가: `timedatectl show -p NTPSynchronized --value` = `yes`(또는 `chronyc tracking`의 오차가 1초 미만). 컨테이너는 호스트 시계를 같이 쓰므로 erd-collab · api · job-worker · postgres가 한 서버에 있으면 시계 원천이 하나다. 서비스를 다른 서버로 나눠 두었다면 모든 서버가 **같은 NTP 원천**을 쓰는지 본다 — 어긋나면 작업 완료 표시가 DB 검사(`model_versions_work_ck` — 완료일 ≥ 시작일)에 걸린다. 확인: `docker exec P-erd-collab date -u +%s` 와 `docker exec P-api-1 date -u +%s` 차이 1초 미만.
 - [ ] **업그레이드 경로 점검**(F-807) — 이미 시드된 설치본은 명명 기본 템플릿 1판(인덱스 `%(Seq)` — `ORD_IX1`)이 그대로 남는다. 새 판이 시스템 기본 템플릿 새 판을 가져오면, 사용자 정책 · 과거 스냅샷이 참조하는 옛 판을 지우지 않고 새 판을 더하는지 `RELEASE.md`에서 확인한다(첫 출시 전이라 지금은 해당 설치본 없음 — 이후 판마다 이 줄을 본다).
-- [ ] **비상 로그인 허용 접속 경로**(F-1375) — 인증 정책의 허용 접속 경로가 운영 기본값(**내부망만**)인지 본다. 빈 목록 = 제한 없음이다 — 비어 있으면 INSTALL.md §6 ‘설치 직후 점검’대로 내부망 대역을 넣는다.
+- [ ] **비상 로그인 허용 접속 경로**(F-1375) — 인증 정책의 허용 접속 경로가 운영 기본값(**내부망만**)인지 본다. 빈 목록 = 제한 없음이다 — 비어 있으면 INSTALL.md §6 ‘설치 직후 점검’대로(GET → `If-Match` PUT → 다시 GET) 내부망 대역을 넣는다. SSO 전용 모드로 바꾸기 전에는 이 목록이 비어 있지 않아야 한다(필수).
 - [ ] 디스크 — Docker 데이터 폴더에 새 이미지(묶음 안 이미지 tar 합 이상) · 백업 덤프(DB 크기 이상) 자리.
 
 ## 2. 사용자 입구 · 쓰는 서비스 닫기 → 대기열 비우기 (F-1181)
 1. 사용자 입구와 새 작업을 만드는 서비스를 먼저 멈춘다: `$DC stop web api erd-collab` — 새 산출물 · 알림 작업이 더 생기지 않는다. `job-worker`는 남겨 둔다.
 2. 줄 서 있던 작업을 job-worker가 끝낼 때까지 기다린다 — 아래 수가 0이 될 때까지 1분 간격으로 본다(대기 `created` · 재시도 `retry` · 실행 중 `active`):
    `$SQL -d neodb -Atc "SELECT name || ' ' || state || ' ' || count(*) FROM pgboss.job WHERE state IN ('created', 'retry', 'active') GROUP BY name, state ORDER BY 1"` → 출력 없음.
-   - 일정(cron)으로 다시 생기는 정리 작업은 끝난 뒤 새 판에서 다시 돈다 — 30분이 지나도 0이 안 되면 남은 작업 이름을 기록하고, 다시 만들 수 있는 산출물(내보내기 등)이면 사용자에게 다시 요청하도록 알린 뒤 넘어간다(옛 규칙 판을 담은 작업을 새 worker로 넘기지 않는다).
-3. `$DC stop job-worker`.
+   - 30분이 지나도 0이 안 되면 남은 작업을 둘로 나눈다 — 옛 규칙 판을 담은 작업을 새 worker로 넘기지 않는다:
+     - **다시 만들 수 있는 작업 = 일정(cron)으로 다시 생기는 작업**(이름이 `pgboss.schedule`에 있다 — 새 판 `worker-install` 뒤 새 판에서 다시 돈다)만 취소한다. 실행 중(`active`)인 것은 끝날 때까지 기다리고, 대기 · 재시도만 pg-boss 취소(`cancel`)와 같은 상태 변경으로 닫는다:
+       `$SQL -d neodb -c "UPDATE pgboss.job SET state = 'cancelled', completed_on = now() WHERE state IN ('created', 'retry') AND name IN (SELECT name FROM pgboss.schedule)"`.
+     - 그 밖의 작업(사용자가 요청한 산출물 · 반영 · 알림 등 — 일정에 없는 이름)이 남아 있으면 **전환을 중단**한다: 취소하거나 지우지 않고 `$DC start api erd-collab web`으로 옛 판 서비스를 다시 열어 작업이 끝나게 둔 뒤, 점검 시간을 다시 잡아 1부터 한다.
+3. `$DC stop job-worker` → 멈춘 뒤 남은 작업을 다시 센다: `$SQL -d neodb -Atc "SELECT count(*) FROM pgboss.job WHERE state IN ('created', 'retry', 'active')"` = `0`. 0이 아니면(멈추는 사이 들어왔거나 실행 중에 끊긴 작업) **전환을 중단**한다 — `$DC start job-worker api erd-collab web`으로 옛 판을 다시 열고 2부터 다시 한다(남은 작업을 그대로 두고 새 판으로 넘어가지 않는다).
 
 ## 3. 모두 멈춤 확인 (F-1117 · F-1188)
 1. `$DC ps --status running --services` 출력이 `postgres` 한 줄뿐이어야 한다 — 다른 줄이 있으면 멈추고 원인을 본다(다음으로 넘어가지 않는다).
 2. 앱 계정 접속 0: `$SQL -d postgres -Atc "SELECT count(*) FROM pg_stat_activity WHERE datname = 'neodb' AND usename = 'neodb_app'"` = `0`.
 
 ## 4. 백업 (전환 전에 — 되돌리기의 유일한 근거)
-1. `docker exec P-postgres pg_dump -U postgres -d neodb -Fc > neodb-before-V2.dump` → 종료 코드 0 · `docker exec -i P-postgres pg_restore -l < neodb-before-V2.dump | head`로 목록이 읽히는지.
-2. 행 수 기록: INSTALL.md §7 공통 준비 3의 `rowcount.sql`로 `rows-before-V2.txt`.
-3. 설정 · 비밀 폴더 사본: `cp -a H/neodb.env neodb.env.V1` · `tar -C S -cf secrets-V1.tar .`(root만 읽게 0600 — 값은 열어 보지 않는다).
+백업 파일(덤프 · 행 수 · 설정 · 비밀 사본)은 DB 전체와 비밀 값을 담는다 — **root 전용 폴더 안에서, `umask 077` 하위 셸로** 만든다(설치기는 umask 022로 일하므로 그냥 리디렉션 · `tar`하면 0644로 생겨 다른 사용자가 읽는다). 아래 명령은 모두 root로 이 폴더(`B`)에서 한다:
+0. `mkdir -m 0700 /var/backups/neodb-V2 && cd /var/backups/neodb-V2`(이미 있으면 `stat -c '%U %a' .` = `root 700`인지 본다). `B` = 이 폴더.
+1. `(umask 077; docker exec P-postgres pg_dump -U postgres -d neodb -Fc > neodb-before-V2.dump)` → 종료 코드 0 · `docker exec -i P-postgres pg_restore -l < neodb-before-V2.dump | head`로 목록이 읽히는지.
+2. 행 수 기록: INSTALL.md §7 공통 준비 3의 `rowcount.sql`로 `(umask 077; $SQL -d neodb -At -f - < rowcount.sql > rows-before-V2.txt)`.
+3. 설정 · 비밀 폴더 사본: `(umask 077; cp H/neodb.env neodb.env.V1 && tar -C S -cf secrets-V1.tar .)` → `stat -c '%a %n' *` 가 모두 `600`(값은 열어 보지 않는다).
 
 ## 5. 새 판 파일 · 이미지 준비 (서비스는 계속 멈춘 채)
 1. 묶음 검증 · 풀기: `mkdir -m 0700 /var/tmp/neodb-V2 && tar -xf neodb-V2.tar -C /var/tmp/neodb-V2` → `cd /var/tmp/neodb-V2/neodb-V2 && sha256sum -c SHA256SUMS`(서명이 있으면 먼저 `openssl dgst -sha256 -verify <공개 키> -signature SHA256SUMS.sig SHA256SUMS`). 하나라도 어긋나면 멈춘다.
@@ -54,6 +59,11 @@
 6. 사용자 확인 — 로그인 · 모델 열기 · 공동 편집 한 번 · 산출물 내보내기 한 번. 행 수가 `rows-before-V2.txt`보다 줄지 않았는지(마이그레이션이 지운 표는 `RELEASE.md`의 ‘되돌릴 수 없는 변경’에 적힌 것만).
 
 ## 7. 되돌리기 (전환이 실패했을 때)
-- **새 판에서 쓰기 서비스를 연 적이 없을 때**(6-2 ~ 6-3 실패 — `db-migrate` · `worker-install` 실패, 사용자 접속 전): `$DC2 down` → 마이그레이션이 돌았을 수 있으므로 DB를 백업으로 되돌린다 — INSTALL.md §7 방법 ②처럼 새 DB `neodb_restore`를 만들어 `neodb-before-V2.dump`를 `--exit-on-error --single-transaction`으로 복원 · 행 수(`rows-before-V2.txt`) 확인 → 이름 바꿔 끼우기(실패한 DB는 `neodb_failed_V2`로 남김) → `$DC up -d`(옛 판 V1 그대로). `current` · `history`는 바꾸지 않는다.
+- **새 판에서 쓰기 서비스를 연 적이 없을 때**(6-2 ~ 6-3 실패 — `db-migrate` · `worker-install` 실패, 사용자 접속 전): `$DC2 down`(새 판 컨테이너를 모두 내린다 — postgres 컨테이너도 내려가지만 볼륨 `P-pgdata`는 그대로) → 마이그레이션이 돌았을 수 있으므로 DB를 백업으로 되돌린다. **앱 서비스(`api` · `erd-collab` · `job-worker` · `web`)는 닫아 둔 채** 진행한다:
+  1. 옛 판(V1과 호환되는) postgres만 띄운다: `$DC up -d postgres` → `docker inspect -f '{{.State.Health.Status}}' P-postgres` = `healthy`가 될 때까지 기다리고, `$DC ps --status running --services` 출력이 `postgres` 한 줄뿐인지 본다.
+  2. 새 DB를 만들어 복원: INSTALL.md §7 방법 ② 1 · 2처럼 `neodb_restore`를 `OWNER neodb_owner`로 만들고 `20-database.sql`로 DB 권한을 맞춘 뒤 `docker exec -i P-postgres pg_restore -U postgres -d neodb_restore --exit-on-error --single-transaction < B/neodb-before-V2.dump`. 실패하면 멈춘다(앱 서비스는 계속 닫힌 채 — 지원 요청).
+  3. 확인: 행 수 `$SQL -d neodb_restore -At -f - < rowcount.sql` 결과가 `B/rows-before-V2.txt`와 같고, INSTALL.md §7 **확인**의 소유 · DB 권한(owner = `neodb_owner` · PUBLIC 항목 없음)이 맞는지. 하나라도 다르면 멈춘다.
+  4. DB 이름 전환: `$SQL -d postgres -c "ALTER DATABASE neodb RENAME TO neodb_failed_V2" -c "ALTER DATABASE neodb_restore RENAME TO neodb" -c "ALTER DATABASE neodb_failed_V2 ALLOW_CONNECTIONS false"`(실패한 DB는 지우지 않고 잠가 둔다).
+  5. 그 뒤에야 옛 서비스를 연다: `$DC up -d`(옛 판 V1 그대로) → §6 4와 같은 준비 확인. `current` · `history`는 바꾸지 않는다.
 - **새 판에서 쓰기 서비스를 연 뒤**(사용자 커밋이 있다): 백업으로 그냥 돌아가면 그 사이 커밋을 잃는다. 쓰기를 멈추고(위 2 · 3) 지금 DB를 덤프해 보존한 뒤, 원인을 고친 새 판(수정 판)으로 앞으로 나아가는 것을 먼저 검토한다. 옛 판으로 내려야 하면 되돌릴 수 없는 변경이 있는지 `RELEASE.md`로 확인하고, 운영 책임자 결정으로 한다(이 경우 전환 뒤 커밋을 옛 스키마로 옮기는 것은 판마다 다르다 — 지원 요청).
 - 되돌린 뒤에도 실패한 DB · 덤프 · `releases/V2`는 지우지 않는다(원인 확인 뒤 정리).

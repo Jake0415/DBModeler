@@ -325,10 +325,14 @@ trust_fail() { die "$EXIT_FAIL" "신뢰 경계에 맞지 않습니다 — $1($2)
 # 통과한 칸 캐시(F-337) — 이 실행 안에서 ‘root 소유 · 그룹 · 기타 쓰기 불가’로 통과한 칸(링크 아님)은 다시 stat하지 않는다.
 # TOCTOU 검토: 통과한 칸은 root만 바꿀 수 있고(그 조상도 모두 같은 검사를 먼저 통과 — 위쪽부터 본다), root의 변경은 위협 모델 밖이다(§0-1).
 # 그래서 캐시가 판정을 바꾸지 않는다. 캐시하지 않는 것: 거부 · sticky 폴더 통과(아래 칸에 따라 달라짐) · 링크 칸(매번 따라감) · 없는 칸(만든 뒤 처음 보는 칸은 캐시에 없음)
-TRUST_OK='|'
+# 항목 구분은 줄바꿈 — 경로에 들어올 수 있는 글자(| 등)로 나누면 ‘/a|/b’가 캐시의 /a · /b 두 항목으로 읽힌다(TP6702-01).
+# 줄바꿈이 든 칸은 캐시에 넣지도 찾지도 않는다(늘 stat) — 그래서 한 항목 = 한 줄 = 정확히 같은 경로만 맞는다.
+TRUST_OK=$NL
 # 한 칸(링크 아님) — $1 = 이름 · $2 = 칸 경로 · $3 = 그 아래 남은 칸
 trust_item() {
-  case "$TRUST_OK" in *"|$2|"*) return 0 ;; esac
+  _tcache=1
+  case "$2" in *"$NL"*) _tcache=0 ;; esac
+  if [ "$_tcache" = 1 ]; then case "$TRUST_OK" in *"$NL$2$NL"*) return 0 ;; esac; fi
   _to=$(stat -c '%u %a' "$2" 2>/dev/null) || trust_fail "$1" "$2" '소유 · 권한을 읽지 못했습니다'
   _tu=${_to%% *}
   _tm=${_to#* }
@@ -336,7 +340,7 @@ trust_item() {
   case "$_tm" in ''|*[!0-7]*) trust_fail "$1" "$2" "권한을 읽지 못했습니다($_to)" ;; esac
   [ "$_tu" = 0 ] || trust_fail "$1" "$2" "root 소유가 아닙니다(UID $_tu) — 운영자가 chown root:root '$2' 로 고치거나 root 소유 폴더를 줍니다"
   _tv=$((0$_tm))
-  if [ $((_tv & 18)) -eq 0 ]; then TRUST_OK="$TRUST_OK$2|"; return 0; fi
+  if [ $((_tv & 18)) -eq 0 ]; then [ "$_tcache" = 0 ] || TRUST_OK="$TRUST_OK$2$NL"; return 0; fi
   if [ -d "$2" ] && [ $((_tv & 512)) -ne 0 ]; then
     case "$3" in *[!/]*) return 0 ;; esac
     trust_fail "$1" "$2" "sticky 폴더(권한 $_tm) 자신은 다른 사용자도 쓸 수 있습니다 — 그 아래 root 소유 폴더를 줍니다"
@@ -847,6 +851,8 @@ cmd_install() {
   say "  준비 확인:$READY_LINES"
   states | sed 's/^/  상태: /'
   say '  다음: 첫 관리자 발급(neodb.sh admin-bootstrap — 아직 없음) · 백업 설정(T-P1-15b)'
+  # 새 설치는 인증 정책 행이 없어 비상 로그인 허용 접속 경로가 늘 빈 목록이다(제품 기본값 — D-184). 값을 바꾸지 않고 알리기만 한다(TP6702-05)
+  say "  경고: 비상 로그인 허용 접속 경로(breakGlassNets)가 빈 목록입니다 = 어느 주소에서든 비상 로그인을 받습니다. 첫 관리자 로그인 직후 기관 내부망 대역을 넣고, SSO 전용으로 바꾸기 전에 반드시 확인합니다(docs/INSTALL.md §6 ‘설치 직후 점검’)"
 }
 
 cmd="${1:-}"

@@ -115,7 +115,12 @@ sudo NEODB_SIGN_PUBKEY=/etc/neodb/release-pub.pem NEODB_REQUIRE_SIGNATURE=1 sh n
 
 ### 설치 직후 점검 — 비상 로그인 허용 접속 경로 (F-1375)
 - 인증 정책의 **비상 로그인 허용 접속 경로**(`breakGlassNets` — IPv4 대역 목록)는 제품 기본값이 **빈 목록 = 제한 없음**이다(어느 주소에서든 지정 관리자의 ID · 비밀번호 비상 로그인을 받는다 — 2단계 인증은 없고 사유 · 감사 · 다른 Admin 경보로 대신한다).
-- 운영 설치의 기본 운영값은 **내부망만**이다: 첫 관리자 로그인 직후 허용 접속 경로에 기관 내부망 대역(예: 관리 PC 대역 `10.20.0.0/16`, 최대 20개)을 넣는다. 이 판의 설정 화면에는 입력 칸이 없으므로 Admin 세션으로 API를 쓴다 — `GET /api/v1/auth/policy`로 지금 정책을 받아 `breakGlassNets`만 바꿔 `PUT /api/v1/auth/policy`로 보낸다(감사에 남는다). 바깥 주소에서 비상 로그인이 403(AUTH_SSO_ONLY)으로 거절되는지 한 번 확인한다.
+- 운영 설치의 기본 운영값은 **내부망만**이다: 첫 관리자 로그인 직후 허용 접속 경로에 기관 내부망 대역(예: 관리 PC 대역 `10.20.0.0/16`, 최대 20개)을 넣는다. `neodb.sh install`은 끝날 때 이 목록이 비어 있다는 **경고**를 낸다(새 설치는 늘 빈 목록 — 제품 기본값은 바꾸지 않는다, D-184).
+- 넣는 방법 — 이 판의 설정 화면에는 입력 칸이 없으므로 Admin 세션(브라우저에서 로그인한 세션 쿠키 · 같은 출처 `Origin` 헤더)으로 API를 쓴다(계약 `PUT /api/v1/auth/policy` — `If-Match` 필수):
+  1. `GET /api/v1/auth/policy` → 응답 본문과 응답 헤더 `ETag`(= `rev`)를 받는다.
+  2. 받은 본문에서 `mode` · `sso` · `breakGlassNets` 세 칸만 남기고(다른 칸을 보내면 400 VALIDATION_MALFORMED) `breakGlassNets`만 기관 대역 목록으로 바꿔 `PUT /api/v1/auth/policy`로 보낸다 — 헤더 `If-Match: <1의 ETag>`(빠지면 400 VALIDATION_REQUIRED_INPUT, 그 사이 다른 Admin이 바꿨으면 409 CONFLICT_STALE_REVISION → 1부터 다시). 200이면 감사 ‘인증 방식 변경’에 남는다.
+  3. 다시 `GET /api/v1/auth/policy`로 `breakGlassNets`가 넣은 목록과 같은지 · `ETag`가 올라갔는지 확인한다. 바깥 주소에서 비상 로그인이 403(AUTH_SSO_ONLY)으로 거절되는지 한 번 확인한다.
+- [ ] **SSO 전용(`mode` = `sso`)으로 바꾸기 전에 `breakGlassNets`에 기관 CIDR를 반드시 넣는다**(필수 — SSO 전용에서는 비상 로그인만 ID · 비밀번호로 남으므로, 빈 목록이면 바깥 어디서든 그 길이 열린다). 위 3의 다시 읽기로 목록이 비어 있지 않음을 확인한 뒤에만 모드를 바꾼다.
 - 되돌리기: 목록을 빈 목록으로 다시 보내면 제한 없음으로 돌아간다(설정값 — 감사에 남는다). 업그레이드 때마다 `docs/UPGRADE.md` 점검표에서 다시 본다.
 
 ## 7. 이미 C 로캘로 만든 DB 클러스터 (T-P2-010)
