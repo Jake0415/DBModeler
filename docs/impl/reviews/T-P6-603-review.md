@@ -16,3 +16,6 @@ F-257 ③의 공통 검증이 잘못된 참조 `postgres:5000:16.4`를 허용합
 `main...8545843a`의 4개 파일을 검토했습니다. 기존 단언에서 확인한 기대값 변경은 출처 없는 보고서를 `pass`에서 `not-run`으로 바꾼 한 건으로, F-257 ④와 일치합니다. 파일을 쓰지 않는 방식으로 `scan-verdict` 시험 35개를 실행해 기준 코드에서 28개 통과·7개 실패, 리뷰 코드에서 35개 통과를 확인했습니다. CLI 시험의 RED → GREEN은 작업자 보고에 근거하며 이번 세션에서는 재실행하지 않았습니다.
 
 - 조정자 판정: 높음 1(TP6603-01 registry-1.docker.io 거짓 통과 — 이번 정규화의 회귀) → 수정 1(opus-5-5 medium, 도구 작업). 중간 2 → F-1808 · F-1809.
+
+## 수정 1 (opus-5-5 medium, 8545843a..41f4fc32) — 조정자 확인
+- canonicalRepo에서 registry-1.docker.io → docker.io 치환 삭제(index.docker.io만 — distribution/reference normalize.go와 같음) + 기본 · 엄격 모드 거부 회귀 시험 5 · canonicalRepo 직접 시험. RED 1 실패 → GREEN 53 통과. 한 줄 회귀 수정이라 재리뷰 생략(조정자가 차이 확인) → 병합.
