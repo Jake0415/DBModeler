@@ -427,6 +427,32 @@ describe('[TP4303-01 · 07] 줄을 넣을 때 · 보내기 직전 받는 사람 
     expect(sent.map((m) => m.to).sort()).toEqual(['tda2@neodb.test', 'tda@neodb.test']);
   }, 60_000);
 
+  it('[N-07][F-1411] 계정 잠김으로 거듭 미뤄지면 미룬 횟수 · 첫 미룸 시각을 기록(last_error)하고 기준을 넘으면 경고 로그 — 보내면 기록을 지운다', async () => {
+    await sql("update notify.mails set status = 'failed', failed_at = now() where status = 'queued'");
+    await submit('REQ-M41');
+    expect((await deliver()).delivered).toBe(1);
+    const warns: Array<[string, Record<string, unknown>]> = [];
+    const log = { warn: (m: string, x: Record<string, unknown> = {}) => { warns.push([m, x]); }, info: () => undefined, error: () => undefined } as never;
+    const round = async (plusMs: number) => {
+      const hold = await holdUsers(['tda', 'tda2']);
+      const sending = sendQueuedMails(app.db, { transport: tr, env, lockTimeoutMs: 300, now: () => new Date(Date.now() + plusMs), log, lockedWarn: { times: 2, minutes: 60 } });
+      try { await Promise.race([sending, new Promise((res) => setTimeout(res, 5000))]); } finally { await hold.release(); await sending; }
+    };
+    await round(1000);
+    const r1 = await mailRows('mail:appr.line:appr:REQ-M41:%');
+    expect(r1.every((x) => /\(locked\) — 미룸 1회 · 처음 \S+$/.test(x.last_error ?? ''))).toBe(true);
+    const first = r1.map((x) => /처음 (\S+)$/.exec(x.last_error!)![1]);
+    expect(warns.filter(([m]) => m.includes('오래 미뤄짐'))).toEqual([]);
+    await round(120_000);
+    const r2 = await mailRows('mail:appr.line:appr:REQ-M41:%');
+    expect(r2.map((x) => /미룸 (\d+)회 · 처음 (\S+)$/.exec(x.last_error ?? '')?.slice(1))).toEqual(first.map((f) => ['2', f]));
+    const long = warns.filter(([m]) => m.includes('오래 미뤄짐'));
+    expect(long).toHaveLength(2);
+    expect(long[0]![1]).toMatchObject({ times: 2, since: first[0] });
+    expect(await sendQueuedMails(app.db, { transport: tr, env, now: () => new Date(Date.now() + 240_000) })).toEqual({ sent: 2, retried: 0, failed: 0 });
+    expect((await mailRows('mail:appr.line:appr:REQ-M41:%')).map((x) => x.last_error)).toEqual([null, null]);
+  }, 60_000);
+
   /**
    * 모의 SMTP 서버(TP4303-R06) — greetMs = 인사(220)를 늦춤, finalMs = DATA 끝 표시를 받은 뒤 최종 250을 늦춤. messages = 끝 표시까지 받은 메일 수.
    * 보내는 쪽은 실제 nodemailer SMTP 전송(smtpTransport — TLS · 인증 없음).

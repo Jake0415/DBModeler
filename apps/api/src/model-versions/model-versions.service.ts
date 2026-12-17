@@ -462,7 +462,7 @@ export class ModelVersionsService {
   private async commitSubmit(p: Pre, f: ModelFreezeResult, b: Built, c: Checked): Promise<ModelSubmitResult> {
     try {
       return await this.db.transaction(async (tx) => {
-        // 업무 잠금 — 시스템 행(FOR SHARE) → 버전 행(리비전 · 고정이 이 시도의 것인지 — 키 · 순번 · 해시 · 만료, TP2602-01) → 신청번호.
+        // 업무 잠금 — 시스템 행(FOR SHARE) → 버전 행(리비전 · 고정이 이 시도의 것인지 — 키 · 순번 · 해시 · 만료, TP2602-01) → 실행자 사용자 행(FOR SHARE) → 신청번호.
         // 시스템을 먼저(TP3016-01) — 가져오기 쓰기(model-imports writeTx: 시스템 FOR NO KEY UPDATE → 묶음 → 버전) · 영역 만들기 · 시스템 고치기와 같은
         // 시스템 → 버전 순이라야 같은 버전의 가져오기 취소와 교착하지 않는다.
         // 사본 스키마 = 저장 트랜잭션 시점 시스템 스키마(F-746 — 미리 검사 때 읽은 값은 고정 ~ 저장 사이 변경과 어긋난다). FOR SHARE로 커밋까지 붙든다
@@ -473,9 +473,10 @@ export class ModelVersionsService {
         if (v.freezeKey !== p.fkey) throw fail('CONFLICT_FROZEN', undefined, { detail: { reason: 'frozen_other_key' } });
         if (v.frozenSeq === null || Number(v.frozenSeq) !== f.seq || v.frozenHash !== f.hash) throw fail('CONFLICT_FROZEN', undefined, { detail: { reason: 'freeze_changed' } });
         if (freezeStateOf(v, new Date()) !== 'frozen') throw fail('CONFLICT_FROZEN', undefined, { detail: { reason: 'freeze_expired' } });
-        await tx.execute(sql`select pg_advisory_xact_lock(hashtextextended(${'appr:doc-id'}, 0))`);
-        // 실행자 재검사(세션 rev · 권한 · 영역 범위 — 지금 DB)
+        // 실행자 재검사(세션 rev · 권한 · 영역 범위 — 지금 DB). 사용자 행(FOR SHARE)은 신청번호 잠금보다 먼저(F-1743 — 사전 신청과 같은 순서:
+        // 실행자 행 → appr:doc-id). 번호 잠금을 쥔 채 IAM 회수가 잡은 사용자 행을 기다리면 그동안 모든 신청의 번호 발급이 멈춘다
         const me = await this.freshActor(tx, p.me, p.origin);
+        await tx.execute(sql`select pg_advisory_xact_lock(hashtextextended(${'appr:doc-id'}, 0))`);
         const { ctx, policy } = await loadRulesCtx(tx);
         if (!canUser(ctx, me, 'model.submit', { area: p.area.id })) throw fail('FORBIDDEN_STALE_PERMISSION');
         // 결재선 스냅샷 · 공백(사전 신청과 같은 규칙 — 업무 담당자가 할당돼 있으면 biz 단계)

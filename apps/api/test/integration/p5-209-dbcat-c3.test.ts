@@ -154,8 +154,16 @@ describe('통합: DB 카탈로그 C3 서버(T-P5-209)', () => {
           try {
             await c.query('begin');
             await c.query('select 1 from intake.batches where id = $1 for update', [body.expect.importBatchId]);
+            const me = (await c.query<{ pid: number }>('select pg_backend_pid() pid')).rows[0]!.pid;
             send(500, { code: 'audit_failed' });
-            await new Promise((r) => setTimeout(r, 300));
+            // [F-1675] 시간(300ms)에 기대지 않는다 — api 백엔드가 이 연결이 쥔 묶음 행을 실제로 기다리기 시작한 것(pg_locks not granted · pg_blocking_pids에 이 연결)을 본 뒤 교착을 만든다
+            for (let i = 0; ; i++) {
+              const { rows } = await c.query<{ n: string }>(
+                "select count(*) n from pg_locks l join pg_stat_activity a on a.pid = l.pid where not l.granted and a.pid <> $1 and $1 = any(pg_blocking_pids(l.pid))", [me]);
+              if (Number(rows[0]!.n) > 0) break;
+              if (i > 600) throw new Error('api가 묶음 행 잠금을 기다리지 않습니다(30초)');
+              await new Promise((r) => setTimeout(r, 50));
+            }
             await c.query('select 1 from dbcat.sources where id = $1 for update', [SRC]);
             deadlockApi = true;
           } finally {

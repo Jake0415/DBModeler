@@ -15,7 +15,7 @@ import type { BulkAlignPayload } from '../../src/std-align/bulk-payload.js';
 import { MODEL_APPLY_PORT, type ModelApplyPort } from '../../src/model-imports/apply.js';
 import { StdAlignModule } from '../../src/std-align/std-align.module.js';
 import { loadWorkModel, openTermDocs } from '../../src/std-align/context.js';
-import { applyChanges } from '../../src/std-align/std-align-calc.js';
+import { ALIGN_ACTS, alignFingerprint, alignRequestKey, applyChanges } from '../../src/std-align/std-align-calc.js';
 import { loadStdJudgeInput } from '../../src/model-versions/model-check.ctx.js';
 import { attrJudgeSig, entityJudgeSig, stdJudge } from '@neodb/rules';
 import { PW, addUser, appUrl, startApi, type Reply, type TestApi } from './api.js';
@@ -1335,6 +1335,35 @@ describe('통합: 표준 맞추기(T-P2-503b)', () => {
     expect(again.status, JSON.stringify(again.body)).toBe(200);
     expect(again.body).toMatchObject({ changeBatchId: cbId, seqFrom: 120, seqTo: 120 });
     expect(calls.length).toBe(n0);
+  });
+
+  it('[MD-52][F-750] 쓰기 칸이 늘기 전 판(was에 doc 없음)에서 끝난 엔터티 용어 적용 — 같은 키 재시도는 입력 검증(400)보다 먼저 첫 결과를 그대로 재생 · 다른 본문 409 · 키가 없으면 400', async () => {
+    const p = await preview('tmod', eHr, [PICKS[0]]);
+    expect(p.status, p.raw).toBe(200);
+    const basis = p.body.basis as Record<string, unknown>;
+    // 옛 판 본문: 엔터티 apply_term was에 doc이 없다(그때 쓰기 칸 = phys · term)
+    const oldPicks = [{ itemId: 'e1', kind: 'entity', action: 'apply_term', termId: 'ET-OLD', was: { name: '고객', phys: 'TB_CUST', term: null } }];
+    const body = { basis, picks: oldPicks };
+    const key = `k-${randomUUID()}`;
+    const requestKey = alignRequestKey(eHr, 1, 'tmod', key);
+    const cbId = randomUUID();
+    await pg.owner.db.transaction(async (tx) => {
+      await tx.insert(schema.changeBatches).values({ id: cbId, areaId: eHr, ver: 1, kind: 'bulk', by: 'tmod', seqFrom: 130, seqTo: 130, requestKey } as never);
+      await insertAudit(tx, { actor: { id: 'tmod', name: '시험 tmod' }, ip: null, kind: 'work', act: ALIGN_ACTS.align, target: '고객', why: null, sysCode: 'ERP', before: null,
+        after: { requestKey, fp: alignFingerprint(basis as never, oldPicks as never), apiReview: [], n: 1, applied: 1, changeBatchId: cbId, seqFrom: 130, seqTo: 130 } as never });
+    });
+    mode = { kind: 'ok' };
+    const n0 = calls.length;
+    const again = await apply('tmod', eHr, body, key);
+    expect(again.status, again.raw).toBe(200);
+    expect(again.body).toMatchObject({ changeBatchId: cbId, seqFrom: 130, seqTo: 130, applied: 1 });
+    // 같은 키 · 다른 본문(옛 형식) — 409(입력 검증 400이 아니라)
+    const other = await apply('tmod', eHr, { basis, picks: [{ ...oldPicks[0]!, termId: 'ET-OTHER' }] }, key);
+    expect(other).toMatchObject({ status: 409, body: { code: 'CONFLICT_DUPLICATE', field: 'Idempotency-Key' } });
+    expect(calls.length).toBe(n0);
+    // 끝난 키가 없는 옛 본문은 지금처럼 400(빠진 비교 칸)
+    const fresh = await apply('tmod', eHr, body, `k-${randomUUID()}`);
+    expect(fresh).toMatchObject({ status: 400, body: { code: 'VALIDATION_REQUIRED_INPUT', field: 'picks[0].was' } });
   });
 
   it('[MD-52][ST-R07] TP2503b-01 결재 중 버전은 신청자 · 결재선만 — 그 밖 계정은 목록 · 미리보기 · 적용 · 이름 판정 모두 404(투영 · 요약을 읽기 전에)', async () => {

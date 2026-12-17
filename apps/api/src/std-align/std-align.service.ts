@@ -294,9 +294,10 @@ export class StdAlignService {
   async apply(actor: Actor, rawAreaId: string, rawVer: string, idemKey: string, body: unknown, origin: WriteOrigin): Promise<StdAlignResult> {
     const area = await this.gate(actor, rawAreaId, 'model.edit', '표준 맞추기 적용');
     const ver = parseVer(rawVer);
-    const { source, basis: was, picks } = parseApply(body);
+    const { source, basis: was, picks, wasGap } = parseApply(body);
     const dbms = dbmsKey(await systemDbms(this.db, area.systemCode));
     // TP2503b-02 — 공용 멱등 기록이 없는 재시도(결과 불명 뒤 409로 키가 풀림)도 원본을 다시 계산하기 전에 기존 커밋 · 지문을 견준다
+    // F-750 — 쓰기 칸(WRITES)이 늘기 전 판에서 끝난 요청의 재시도(was에 새 칸 없음)도 비교 칸 검사(400)보다 먼저 기존 결과를 찾는다
     const fp = alignFingerprint(was, picks, source);
     const prior = await this.committed(alignRequestKey(area.id, ver, actor.id, idemKey));
     if (prior) {
@@ -304,6 +305,7 @@ export class StdAlignService {
       if (prior.fp !== fp) throw fail('CONFLICT_DUPLICATE', { label: '요청' }, { field: 'Idempotency-Key', detail: { reason: 'idempotency_key_reused' } });
       return this.resultOf(prior, prior.apiReview, prior.n, area, ver, dbms);
     }
+    if (wasGap) throw wasGap;
     type Out = { kind: 'done'; result: StdAlignResult } | { kind: 'send'; review: StdAlignReviewItem[]; n: number; req: ReturnType<typeof bulkRequest> };
     // 트랜잭션 A — 재검사 · 기준 비교 · 항목별 재검토 · 바꿀 항목 계산. 커밋한 뒤 collab을 부른다(F-422)
     const out = await this.db.transaction(async (tx): Promise<Out> => {

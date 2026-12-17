@@ -162,17 +162,19 @@ export function parseBasis(v: unknown): JudgeBasis {
   return { srcSeq: o.srcSeq as number | null, dictGen: o.dictGen as number, typeGen: o.typeGen as number, policyGen: o.policyGen as number, rulesVer: o.rulesVer as number };
 }
 
-export function parseApply(body: unknown): { source: AlignSource; basis: JudgeBasis; picks: ApplyPick[] } {
+/**
+ * 적용 본문. wasGap = 비교 필드(alignWatch)가 빠진 첫 pick의 400 오류 — 던지지 않고 돌려준다(F-750): 쓰기 칸이 늘기 전 판에서 끝난 요청을
+ * 같은 Idempotency-Key로 재시도하면 서비스가 기존 결과(지문 대조)를 먼저 찾고, 끝난 키가 없을 때만 이 오류를 던진다.
+ */
+export function parseApply(body: unknown): { source: AlignSource; basis: JudgeBasis; picks: ApplyPick[]; wasGap: Error | null } {
   const o = bodyOf(body);
   for (const k of Object.keys(o)) if (k !== 'picks' && k !== 'basis' && k !== 'source') throw fmt(k);
   const source = parseSource(o);
   const basis = parseBasis(o.basis);
   const picks = parsePicks(o, source);
-  picks.forEach((p, i) => {
-    // 비교 필드(alignWatch) 전체가 있어야 동료 편집을 견줄 수 있다(TP2501-07) — 빈 객체 · 일부 필드만이면 400
-    if (alignWasMissing(p).length) throw need(`picks[${i}].was`, '미리보기 당시 값');
-  });
-  return { source, basis, picks: picks as ApplyPick[] };
+  // 비교 필드(alignWatch) 전체가 있어야 동료 편집을 견줄 수 있다(TP2501-07) — 빈 객체 · 일부 필드만이면 400
+  const i = picks.findIndex((p) => alignWasMissing(p).length > 0);
+  return { source, basis, picks: picks as ApplyPick[], wasGap: i < 0 ? null : need(`picks[${i}].was`, '미리보기 당시 값') };
 }
 
 export interface JudgeNameInput { entityId?: string; name: string; phys?: string }

@@ -177,6 +177,17 @@ describe('통합: SSE(T-P3-702)', () => {
       expect(s.events.at(-1)).toEqual({ event: 'bye', data: { code: 'SESSION_REVOKED', reconnect: false } });
     });
 
+    it('[ARCH-13.6][F-1242] 사용 기한을 과거로 바꾼 직후 다른 프로세스가 먼저 회수 → 이 프로세스의 SSE는 SESSION_EXPIRED(회수 트랜잭션이 정한 이유)', async () => {
+      await addUser(pg.db, { id: 'tuntil', roles: ['modeler'] });
+      const s = await ready(await login('tuntil'));
+      const c2 = await login('tuntil');
+      await pg.owner.pool.query("update iam.users set until = '2000-01-01' where id = 'tuntil'");
+      // 다른 프로세스(apis[1])의 요청이 기한 지남을 먼저 보고 회수한다
+      expect((await apis[1]!.me(c2)).body).toMatchObject({ code: 'SESSION_EXPIRED' });
+      await until(() => s.ended, '끊김');
+      expect(s.events.at(-1)).toEqual({ event: 'bye', data: { code: 'SESSION_EXPIRED', reconnect: false } });
+    });
+
     it('[ARCH-13.6] 로그아웃 → 그 세션의 연결만 AUTH_REQUIRED(다른 기기는 그대로) — 다른 프로세스에 붙어 있어도', async () => {
       const c1 = await login('tmod'), c2 = await login('tmod');
       const s1 = await ready(c1, { api: 1 }), s2 = await ready(c2);

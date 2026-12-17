@@ -135,6 +135,11 @@ describe('통합: 로그인 · 비밀번호 변경 · 회수 경로', () => {
       await pg.db.update(schema.users).set({ lockUntil: new Date(Date.now() - 1000) }).where(eq(schema.users.id, id)); // 잠금 시간이 지남
       expect((await api.login(id, PW)).status).toBe(200);
       expect(await userRow(pg.db, id)).toMatchObject({ status: 'active', fails: 0, lockUntil: null });
+      // [F-1415] 시각 없는 locked(지금 코드가 만들지 않는 행) — 일반 로그인은 실패 잠금(시각 있음)만 잠김으로 본다: 통과하고 active로 푼다.
+      // 비상 로그인은 같은 행을 잠김으로 본다(auth-policy.service lockState — auth-sso.test TP4302-01). 차이는 의도(lockState 머리 주석)
+      await pg.db.update(schema.users).set({ status: 'locked', lockUntil: null }).where(eq(schema.users.id, id));
+      expect((await api.login(id, PW)).status).toBe(200);
+      expect(await userRow(pg.db, id)).toMatchObject({ status: 'active', fails: 0, lockUntil: null });
 
       await addUser(pg.db, { id: 'deny-stop', status: 'stopped' });
       expect((await api.login('deny-stop', PW)).body).toEqual(apiError('AUTH_ACCOUNT_STOPPED'));

@@ -26,11 +26,26 @@ export const SESS_REV_APP_NAME = 'neodb-api:sess-rev';
 export const SESS_REV_CONNECT = Symbol('SESS_REV_CONNECT');
 export const SESS_REV_OPTIONS = Symbol('SESS_REV_OPTIONS');
 
+/** 회수 이유 — 401 코드(판정 ①). 상태 기반 회수: 중지 = 회수, 기한만 지남 = 만료. 사람이 시킨 회수(상태 정상) = 회수 */
+export type SessRevWhy = 'SESSION_EXPIRED' | 'SESSION_REVOKED';
+
+/** 오늘(이 프로세스의 지역 날짜 'YYYY-MM-DD') — 사용 기한(date)과 견준다 */
+export const todayStr = (d = new Date()) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+
+/** 사람 단위 무효의 이유 — 중지 = 회수(목업 app.js 77줄 revoked=1), 기한만 지남 = 만료(126줄 expired=1). 유효하면 null */
+export const userDenied = (u: { status: string; until: string | null }, today: string): SessRevWhy | null =>
+  (u.status === 'stopped' ? 'SESSION_REVOKED' : u.until && u.until < today ? 'SESSION_EXPIRED' : null);
+
 export interface SessRevEvent {
   userId: string;
   rev: number;
   /** 사용자가 삭제됐다 — 그 사람의 세션은 rev와 상관없이 모두 끝났다(rev는 Number.MAX_SAFE_INTEGER). 구독자 통지에만 실린다 */
   gone?: true;
+  /**
+   * 이 rev까지의 회수 이유(F-1242) — 알림을 확인한 DB 읽기(회수 트랜잭션이 커밋한 상태: 중지 · 사용 기한)에서 정한다. payload는 믿지 않는다.
+   * 없으면 모름(요청 경로가 읽은 값 · 옛 연결 스냅샷) — 받는 쪽은 회수로 답한다. 구독자 통지에만 실린다
+   */
+  why?: SessRevWhy;
 }
 
 export const encodeSessRev = (e: SessRevEvent): string => JSON.stringify({ userId: e.userId, rev: e.rev });
@@ -46,6 +61,16 @@ export function decodeSessRev(payload: string | undefined): SessRevEvent | null 
   if (typeof rev !== 'number' || !Number.isSafeInteger(rev) || rev < 0) return null;
   return { userId, rev };
 }
+
+/** 회수 확인 · 다시 읽기 한 행 — 상태 칸(status · until)은 회수 이유를 정하는 데만 쓴다(F-1242) */
+interface RevRow { rev: string | number; status?: string; until?: string | null }
+const WHY_COLS = 'status, until::text AS until';
+/**
+ * 그 DB 읽기(회수 트랜잭션이 커밋한 상태)로 정한 회수 이유 — 상태 기반 회수(중지 · 기한 지남)는 그 이유, 상태가 정상이면 사람이 시킨 회수(SESSION_REVOKED).
+ * 오늘 날짜는 받는 프로세스의 지역 날짜(요청 경로 userDenied와 같다). 상태 칸이 없는 읽기는 모름(undefined)
+ */
+const whyOfRow = (r: RevRow): SessRevWhy | undefined =>
+  (typeof r.status === 'string' ? userDenied({ status: r.status, until: r.until ?? null }, todayStr()) ?? 'SESSION_REVOKED' : undefined);
 
 /** 수신 전용 연결 한 개 — 실제는 pg Client(db.provider), 단위 시험은 가짜 */
 export interface SessRevConn {
@@ -173,6 +198,8 @@ export class SessRevListener implements OnModuleInit, OnApplicationShutdown {
   private readonly log = new Logger('SessRev');
   private readonly o: Required<SessRevOptions>;
   private readonly table = new SessRevTable();
+  /** userId → 표의 값을 확인한 DB 읽기가 정한 회수 이유(F-1242). 표 값이 이유 없이 바뀌면 지운다 */
+  private readonly whys = new Map<string, { rev: number; why: SessRevWhy }>();
   private readonly subs = new Set<(e: SessRevEvent) => void>();
   private readonly sleeping = new Set<() => void>();
   /** 지금 쓰는 수신 연결(없으면 null) */
@@ -216,6 +243,14 @@ export class SessRevListener implements OnModuleInit, OnApplicationShutdown {
 
   /** 그 rev로 만든 세션이 회수됐다고 확실히 아는가 — false는 ‘모름’이다(호출자는 DB로 확인한다) */
   isRevoked(userId: string, rev: number): boolean { return this.table.isRevoked(userId, rev); }
+  /**
+   * 그 rev로 만든 세션을 끝낸 회수의 이유(F-1242) — 표의 지금 값을 확인한 DB 읽기가 정한 이유. 표가 그 뒤에 이유 없이 바뀌었거나(요청 경로 읽기)
+   * 그 세션이 회수되지 않았으면 undefined(모름 — 호출자가 정한다)
+   */
+  whyRevoked(userId: string, rev: number): SessRevWhy | undefined {
+    const w = this.whys.get(userId);
+    return w && this.table.isRevoked(userId, rev) && w.rev === this.table.get(userId) ? w.why : undefined;
+  }
   latest(userId: string): number | undefined { return this.table.get(userId); }
   /** DB에서 읽은(커밋된) rev를 표에 반영 — 다시 붙을 때 이 사용자들을 다시 읽는다. 커밋 전 값은 넣지 않는다(롤백되면 표가 앞서 간다) */
   observe(userId: string, rev: number): void { this.raise(userId, rev); }
@@ -242,11 +277,23 @@ export class SessRevListener implements OnModuleInit, OnApplicationShutdown {
   }
 
   /** 더 큰 값만 받는다. 올랐으면 구독자에게 알리고 true */
-  private raise(userId: string, rev: number): boolean {
-    if (!this.table.raise(userId, rev)) return false;
+  private raise(userId: string, rev: number, why?: SessRevWhy): boolean {
+    if (!this.table.raise(userId, rev)) {
+      if (why && this.table.get(userId) === rev) this.noteWhy(userId, rev, why); // 같은 값을 이유 없이 먼저 받았다(요청 경로) — 이유만 더한다
+      return false;
+    }
     this.link?.stale.delete(userId); // DB에서 읽은 더 큰 값이 들어왔다 — 더는 옛 연결 때 값이 아니다
-    this.emit({ userId, rev });
+    this.noteWhy(userId, rev, why);
+    this.emit({ userId, rev, ...(why ? { why } : {}) });
     return true;
+  }
+
+  /** 표의 지금 값(rev)의 회수 이유를 적는다 — 이유가 없으면 지운다(모름). 표와 같은 크기 한도 */
+  private noteWhy(userId: string, rev: number, why: SessRevWhy | undefined): void {
+    this.whys.delete(userId);
+    if (!why) return;
+    this.whys.set(userId, { rev, why });
+    if (this.whys.size > 50_000) this.whys.delete(this.whys.keys().next().value as string);
   }
 
   /**
@@ -257,20 +304,22 @@ export class SessRevListener implements OnModuleInit, OnApplicationShutdown {
    * 같은 값을 한 번 더 알리는 것은 해가 없다 — 알리는 값은 언제나 DB에서 읽은 값이고, 구독자는 그보다 작은 rev의 세션만 끝낸다
    * (몇 번을 받아도 결과가 같다).
    */
-  private align(userId: string, rev: number): void {
+  private align(userId: string, rev: number, why?: SessRevWhy): void {
     const cur = this.table.get(userId);
     this.table.set(userId, rev);
+    this.noteWhy(userId, rev, why);
     if (cur !== undefined && cur > rev) this.log.warn(`표의 rev가 DB보다 앞서 있어 DB 값으로 되돌렸습니다(${cur} → ${rev})`);
-    this.emit({ userId, rev });
+    this.emit({ userId, rev, ...(why ? { why } : {}) });
   }
 
   /**
    * DB에서 읽은 값을 표에 반영한다. 이 연결에서 그 사용자를 처음 확인하는 것이면 그 값으로 맞추고 언제나 알린다(align — 낮아질 수도, 같을 수도 있다),
-   * 이미 확인한 사용자면 더 큰 값만 받는다(raise — 늦게 도착한 옛 읽기가 새 값을 덮지 않게). 구독자에게 알렸으면 true
+   * 이미 확인한 사용자면 더 큰 값만 받는다(raise — 늦게 도착한 옛 읽기가 새 값을 덮지 않게). 구독자에게 알렸으면 true.
+   * why = 그 DB 읽기의 상태(중지 · 사용 기한)로 정한 회수 이유(F-1242)
    */
-  private learn(link: Link, userId: string, rev: number): boolean {
-    if (!link.stale.delete(userId)) return this.raise(userId, rev);
-    this.align(userId, rev);
+  private learn(link: Link, userId: string, rev: number, why?: SessRevWhy): boolean {
+    if (!link.stale.delete(userId)) return this.raise(userId, rev, why);
+    this.align(userId, rev, why);
     return true;
   }
 
@@ -280,6 +329,7 @@ export class SessRevListener implements OnModuleInit, OnApplicationShutdown {
    */
   private dropUser(userId: string): boolean {
     this.link?.stale.delete(userId);
+    this.whys.delete(userId);
     if (!this.table.forget(userId)) return false;
     this.emit({ userId, rev: Number.MAX_SAFE_INTEGER, gone: true });
     return true;
@@ -314,10 +364,10 @@ export class SessRevListener implements OnModuleInit, OnApplicationShutdown {
    * 질의가 나가 있는 동안에는 link.asking에 올려, 먼저 도착하는 다시 읽기 스냅샷(더 옛 값)이 그 사용자를 건드리지 않게 한다.
    */
   private async confirm(link: Link, e: SessRevEvent): Promise<void> {
-    let rows: Array<{ rev: string | number }>;
+    let rows: RevRow[];
     link.asking.set(e.userId, (link.asking.get(e.userId) ?? 0) + 1);
     try {
-      ({ rows } = await this.timed(link.conn.query<{ rev: string | number }>('SELECT sess_rev AS rev FROM iam.users WHERE id = $1', [e.userId]), '회수 확인', this.o.queryTimeoutMs));
+      ({ rows } = await this.timed(link.conn.query<RevRow>(`SELECT sess_rev AS rev, ${WHY_COLS} FROM iam.users WHERE id = $1`, [e.userId]), '회수 확인', this.o.queryTimeoutMs));
     } catch (err) {
       if (this.link === link) link.kick(new Error(`회수 알림을 확인하지 못했습니다 — 다시 붙어 DB에서 다시 읽습니다(${toError(err).message})`));
       return;
@@ -336,7 +386,7 @@ export class SessRevListener implements OnModuleInit, OnApplicationShutdown {
     const rev = Number(row.rev);
     if (!Number.isSafeInteger(rev)) { this.ignored++; return; }
     if (rev < e.rev) this.ignored++; // 실제보다 큰 rev를 알렸다 — DB의 값만 쓴다
-    if (this.learn(link, e.userId, rev)) this.log.log(`회수 알림 반영(rev ${rev})`);
+    if (this.learn(link, e.userId, rev, whyOfRow(row))) this.log.log(`회수 알림 반영(rev ${rev})`);
   }
 
   /** 연결 유지 — stop()까지: 붙기 → LISTEN → 다시 읽기 → 지켜보기 → (끊기면) 기다렸다 다시 */
@@ -411,7 +461,7 @@ export class SessRevListener implements OnModuleInit, OnApplicationShutdown {
   private async resync(link: Link): Promise<void> {
     const ids = this.table.userIds();
     if (!ids.length) return;
-    const { rows } = await link.conn.query<{ id: string; rev: string | number }>('SELECT id, sess_rev AS rev FROM iam.users WHERE id = ANY($1::text[])', [ids]);
+    const { rows } = await link.conn.query<RevRow & { id: string }>(`SELECT id, sess_rev AS rev, ${WHY_COLS} FROM iam.users WHERE id = ANY($1::text[])`, [ids]);
     if (this.link !== link) return; // 그 사이 연결이 바뀌었다 — 옛 연결의 읽기로 표를 덮어쓰지 않는다
     const found = new Set<string>();
     for (const r of rows) {
@@ -419,7 +469,7 @@ export class SessRevListener implements OnModuleInit, OnApplicationShutdown {
       if (link.asking.has(r.id)) continue; // 뒤따르는 확인 질의가 판정한다
       const rev = Number(r.rev);
       if (!Number.isSafeInteger(rev)) continue;
-      this.learn(link, r.id, rev);
+      this.learn(link, r.id, rev, whyOfRow(r));
     }
     for (const id of ids) if (!found.has(id) && !link.asking.has(id)) this.dropUser(id); // 끊긴 동안 삭제된 사용자
   }

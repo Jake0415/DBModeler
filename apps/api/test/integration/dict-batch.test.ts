@@ -136,6 +136,49 @@ describe('통합: 사전 엑셀 일괄 API(T-P3-103)', () => {
     expect((await upload('tmod', { kind: 'word', baselineId: 'BL-20260101-0000' }, { name: 'a.xlsx', data })).body).toMatchObject({ code: 'NOT_FOUND' });
   });
 
+  it('[T-P3-103][F-1545] 올리기 멱등 — 묶음이 커밋되는 순간 같은 키의 끝남 기록도 함께 커밋(업무 뒤 기록 전에 죽어도 같은 키로 묶음이 하나 더 생기지 않음) · 같은 키 재시도 = 같은 묶음', async () => {
+    const data = await xlsxOf(['단어명', '영문약어명', '영문명'], [['주소', 'ADDR', 'address']]);
+    const idem = `u-f1545-${Math.random()}`;
+    let atCommit: string | null = null;
+    // 업무 트랜잭션(묶음 insert) 안에서 다음 commit 직후 — 응답 전 · 인터셉터의 끝남 기록 전 — 다른 연결에서 본 키 상태
+    const outer = api.interleave('before', /insert into "intake"\."dict_batches"/i, async () => {
+      api.interleave('after', /^\s*commit\b/i, async () => {
+        atCommit = (await pg.owner.pool.query<{ state: string }>('select state from api.idempotency_keys where key = $1', [idem])).rows[0]?.state ?? 'none';
+      });
+    });
+    const u = await upload('tmod', { kind: 'word' }, { name: 'f1545.xlsx', data }, idem);
+    outer.off();
+    expect(u.status, JSON.stringify(u.body)).toBe(202);
+    expect(atCommit).toBe('done');
+    const again = await upload('tmod', { kind: 'word' }, { name: 'f1545.xlsx', data }, idem);
+    expect([again.status, again.body.id, again.headers.etag]).toEqual([202, u.body.id, '1']);
+    expect((await pg.db.select({ id: BT.id }).from(BT).where(eq(BT.fileName, 'f1545.xlsx'))).length).toBe(1);
+  });
+
+  it('[T-P3-103][F-1211] 보정본 숨김 열(항목 ID · 버전) — 코드값 행의 코드 칸을 다른 코드로 바꿔도 파일 값 그대로(처음 고칠 때의 값 · 두 번 바꿔도) · 변경점 시트에 내부 표시가 나오지 않는다', async () => {
+    const b = await readyBatch('tmod', 'code', [{ v: { grp: '원래코드F1211', v: '01', nm: '하나', ord: '1' } as DictRowValues, st: 'err', rule: 'C-NOGRP', bad: 'grp', why: '없는 코드', itemId: 'C-F1211', itemVer: 3 }]);
+    const f1 = await fixNow(b.id, 'cell', [{ n: 1, values: { grp: '새코드F1211' } }]);
+    expect(f1.body.skipped).toEqual([]);
+    await fixNow(b.id, 'cell', [{ n: 1, values: { grp: '또새코드F1211' } }]);
+    const [row] = await pg.db.select().from(RW).where(eq(RW.batchId, b.id));
+    expect(row!.itemId).not.toBe('C-F1211'); // 행의 항목 ID는 판정이 바꾼다(코드값 판정은 그룹으로) — 숨김 열만 파일 값
+    const res = await api.app.inject({ method: 'GET', url: `/api/v1/dict-batches/${b.id}/files/fixed`, cookies: { neodb_sid: ck.tmod! } });
+    expect(res.statusCode, res.body).toBe(200);
+    const wb = new ExcelJS.Workbook();
+    await wb.xlsx.load(res.rawPayload as never);
+    const ws = wb.worksheets[0]!;
+    const head = (ws.getRow(1).values as unknown[]).map((x) => String(x ?? ''));
+    const at = (k: string) => head.indexOf(k);
+    const idCol = at('항목 ID'), verCol = at('버전'); // domain HIDDEN_LABELS
+    expect([idCol > 0, verCol > 0]).toEqual([true, true]);
+    expect([ws.getRow(2).getCell(idCol).text, ws.getRow(2).getCell(verCol).text]).toEqual(['C-F1211', '3']);
+    const changes = wb.getWorksheet('변경점')!;
+    const cells: string[] = [];
+    changes.eachRow((r) => r.eachCell((c) => cells.push(c.text)));
+    expect(cells.join('|')).not.toMatch(/@/);
+    expect(cells).toContain('원래코드F1211');
+  });
+
   it('[T-P3-103][ST-R04] 20MB 상한 — 앱 전역 10MiB와 따로: 12MB CSV는 받고 20MB 넘으면 413', async () => {
     const line = '고객번호,번호V20,설명입니다\n';
     const big = Buffer.from(line.repeat(Math.ceil((12 * 1024 * 1024) / Buffer.byteLength(line))));
@@ -1854,9 +1897,43 @@ describe('통합: 사전 엑셀 일괄 API(T-P3-103)', () => {
         expect(((await req('GET', `/dict-batches/${id}`, { who: 'tout' })).body.batch as J).counts).toMatchObject({ err: 2, new: 2, chg: 0, missing: 0 });
         const f = await fix(id, [{ n: 5, choice: 'unuse', unuseWhy: '안 씀' }, { n: 1, values: { v: '09' } }]);
         expect(f.body, f.raw).toMatchObject({ skipped: [{ n: 5, why: '없는 행' }], counts: { err: 2, chg: 0, missing: 0 } });
+        // [F-1210] 이력 목록의 batch.counts도 같은 ‘보이는 분류’ — 못 보는 코드의 chg · missing 행을 세지 않는다(저장된 counts는 그 행까지 센다)
+        const stored = (await pg.db.select({ counts: BT.counts }).from(BT).where(eq(BT.id, id)))[0]!.counts as J;
+        expect(stored).toMatchObject({ chg: 1, err: 0 });
+        const mine = (await req('GET', '/dict-batches?who=me', { who: 'tout' })).body.items as J[];
+        expect(mine.find((x) => x.id === id)!.counts).toMatchObject({ err: 2, new: 2, chg: 0, missing: 0 });
         // 다시 볼 수 있으면 저장된 분류 그대로
         await grant();
         expect(await ns('?st=chg')).toEqual([1, [[1, 'chg']]]);
+      });
+
+      it('[R-28][F-1211 · TP6205-01] 보정본 숨김 열 — 코드 칸을 공개 코드로 고친 뒤 열람권을 잃으면 파일의 원래 항목 ID · 버전(못 보는 전용 코드)을 쓰지 않는다(D-118 가림)', async () => {
+        await grant();
+        const id = await upX([['자릿전용', '09', '아홉', 9]]); // 사전에 없는 값(새 코드값) — 고칠 수 있는 행
+        const [before] = await pg.db.select().from(RW).where(eq(RW.batchId, id));
+        expect([before!.itemId, before!.st]).toEqual(['C-971', 'new']);
+        const f = await fix(id, [{ n: 1, values: { grp: '자릿공개' } }], false);
+        expect(f.status, f.raw).toBe(200);
+        const [after] = await pg.db.select().from(RW).where(eq(RW.batchId, id));
+        expect([after!.itemId, (after!.fixed as J | null)?.['@fileId']], f.raw).toEqual(['C-972', 'C-971']);
+        const hidden = async () => {
+          const res = await api.app.inject({ method: 'GET', url: `/api/v1/dict-batches/${id}/files/fixed`, cookies: { neodb_sid: ck.tout! } });
+          expect(res.statusCode, res.body).toBe(200);
+          const wb = new ExcelJS.Workbook();
+          await wb.xlsx.load(res.rawPayload as never);
+          const ws = wb.worksheets[0]!;
+          const head = (ws.getRow(1).values as unknown[]).map((x) => String(x ?? ''));
+          const all: string[] = [];
+          wb.eachSheet((s) => s.eachRow((row) => row.eachCell((c) => all.push(c.text))));
+          return { cols: [ws.getRow(2).getCell(head.indexOf('항목 ID')).text, ws.getRow(2).getCell(head.indexOf('버전')).text], all: all.join('|') };
+        };
+        // 볼 수 있으면 파일 값 그대로(F-1211)
+        const seen = await hidden();
+        expect(seen.cols).toEqual(['C-971', String(before!.itemVer ?? '')]);
+        await revoke();
+        const cut = await hidden();
+        expect(cut.cols).toEqual(['', '']);
+        expect(cut.all).not.toMatch(/C-971/);
       });
 
       /* ---------- 수정 3 — 규칙 A(저장된 item_id가 못 보는 코드면 이름이 무엇이든 가린다) · 규칙 B(앞 판정은 그룹이 그대로이고 가려지지 않는 행에서만) ---------- */

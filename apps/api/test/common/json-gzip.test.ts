@@ -1,7 +1,7 @@
 import { gunzipSync } from 'node:zlib';
 import { describe, expect, it } from 'vitest';
 import type { FastifyReply } from 'fastify';
-import { GZIP_MIN_BYTES, acceptsGzip, maybeGzipJson } from '../../src/common/json-gzip.js';
+import { GZIP_MIN_BYTES, JSON_MAX_BYTES, acceptsGzip, maybeGzipJson } from '../../src/common/json-gzip.js';
 
 // T-P6-203 · F-1036 — 렌더 입력(사본 본문) 응답 gzip. 본문 JSON은 같고 전송만 줄인다
 
@@ -30,6 +30,34 @@ describe('[F-1036] maybeGzipJson', () => {
     expect(acceptsGzip('gzip;q=0')).toBe(false);
     expect(acceptsGzip('identity')).toBe(false);
     expect(acceptsGzip(undefined)).toBe(false);
+  });
+
+  it('[F-1746] 명시한 gzip 값이 *보다 우선(RFC 9110 §12.5.3) — gzip;q=0 · *;q=1은 거절 · *;q=0만이면 거절 · 대소문자 · 공백 · 여러 줄', () => {
+    expect(acceptsGzip('gzip;q=0, *;q=1')).toBe(false);
+    expect(acceptsGzip('*;q=1, gzip;q=0')).toBe(false);
+    expect(acceptsGzip('*;q=0')).toBe(false);
+    expect(acceptsGzip('br, *;q=0')).toBe(false);
+    expect(acceptsGzip('br, *;q=0.5')).toBe(true);
+    expect(acceptsGzip('*;q=0, gzip')).toBe(true);
+    expect(acceptsGzip(' GZIP ; Q=0 , * ')).toBe(false);
+    expect(acceptsGzip('  Gzip ;q=0.001 ')).toBe(true);
+    expect(acceptsGzip(['br', 'gzip;q=0', '*'])).toBe(false);
+    expect(acceptsGzip('gzip;q=0.000')).toBe(false);
+    expect(acceptsGzip('gzip;q=abc')).toBe(false);
+  });
+
+  it('[F-1747] 압축 전 크기 상한 — 넘으면 압축 · 직렬화 결과를 보내지 않고 500 SERVER_INTERNAL(detail reason response_too_large · bytes · maxBytes) · gzip을 받지 않아도 같다', async () => {
+    const input = bigInput();
+    const raw = Buffer.byteLength(JSON.stringify(input));
+    for (const enc of ['gzip', undefined]) {
+      const { reply } = fakeReply();
+      await expect(maybeGzipJson(input, enc, reply, raw - 1)).rejects.toMatchObject({
+        status: 500, response: { code: 'SERVER_INTERNAL', detail: { reason: 'response_too_large', bytes: raw, maxBytes: raw - 1 } },
+      });
+    }
+    const { reply } = fakeReply();
+    expect(Buffer.isBuffer(await maybeGzipJson(input, 'gzip', reply, raw))).toBe(true);
+    expect(JSON_MAX_BYTES).toBe(64 * 1024 * 1024);
   });
 
   it('측정 — 엔터티 300 · 속성 9,000 렌더 입력: gzip이면 풀어서 같은 JSON · 크기 1/5 이하', async () => {

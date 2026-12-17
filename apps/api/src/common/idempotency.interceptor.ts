@@ -23,6 +23,9 @@ import { fail } from './errors.js';
  * - 같은 키 + 다른 지문(끝남) · 같은 키 처리 중 → 409 CONFLICT_DUPLICATE(detail.reason = idempotency_key_reused | idempotency_in_progress). 새 오류 코드 없음.
  * - 업무 실패(4xx · 5xx 예외)와 실제 응답 상태가 2xx가 아닌 응답은 저장하지 않고 행을 지운다 → 같은 키로 다시 시도할 수 있다(TP2011-04).
  * - 지문에는 정규화한 쿼리도 넣는다 — 쿼리가 동작을 바꿀 수 있으므로 쿼리만 다른 재사용도 409(TP2011-03).
+ *   계약 밖 쿼리도 넣는다(F-353 결정 — 지시서 추천 ‘계약 쿼리만’과 다름, 조정자 검토): ① 지금 Idempotency-Key가 있는 operation 중 계약 쿼리 매개변수가 있는 것이 없다 —
+ *   ‘계약 쿼리만’은 곧 ‘쿼리를 보지 않음’이다. ② 핸들러가 @Query() 전체를 받는 경우 계약 밖 쿼리도 동작을 바꿀 수 있다. ③ 다른 URL의 요청에 저장된 응답을
+ *   재생하는 것(조용한 오답)보다 409(새 키로 다시)가 안전하다. 정규화(키 · 값 순서)는 하므로 같은 쿼리를 순서만 바꿔 보낸 재시도는 재생한다(시험 [F-353]).
  *
  * 순서: 전역 가드(AppGuard — 세션 · 출처 · 권한) 뒤에 돈다(Nest 요청 수명 주기 — 가드 → 인터셉터). 권한 없는 요청은 키를 저장하기 전에 403.
  * 대상 범위(TP2011-01): 가드는 대상 없이 권한만 본다. 대상(시스템 등)이 있는 operation은 `@IdempotencyScope(검사)`로 서비스의 범위 검사를 등록하고,
@@ -41,6 +44,7 @@ import { fail } from './errors.js';
  *
  * 트랜잭션 한계(packages/db idempotency.ts 머리 참고): 차지 · 끝남 기록은 업무 트랜잭션과 따로다. 업무 커밋 뒤 끝남 기록 전에 죽으면 행이 처리 중으로 남고,
  * 하트비트가 끊긴 뒤 staleMs(IDEMPOTENCY_STALE_SEC)가 지나면 다음 재시도가 다시 차지해 업무를 한 번 더 부른다 — 그때 중복 생성은 업무 고유 제약 409가 막는다.
+ * 고유 제약이 없는 생성(엑셀 일괄 묶음 올리기 — 매번 새 묶음)은 업무 트랜잭션 안에서 끝남을 기록한다(completeIdempotencyInTx — F-1545): 업무와 끝남이 한 커밋.
  */
 
 export const IDEMPOTENCY_HEADER = 'Idempotency-Key';
@@ -155,6 +159,21 @@ const badKey = () => fail('VALIDATION_MALFORMED', undefined, { field: IDEMPOTENC
 export const IDEMPOTENCY_MISSING = 'neodb:idempotencyMissing';
 export const IdempotencyMissing = (code: 'VALIDATION_REQUIRED_INPUT') => SetMetadata(IDEMPOTENCY_MISSING, code);
 const missingKey = (code: 'VALIDATION_REQUIRED_INPUT' | undefined) => (code ? fail(code, { label: IDEMPOTENCY_HEADER }, { field: IDEMPOTENCY_HEADER }) : badKey());
+/** 요청 → 이 요청이 차지한 멱등 키(차지 토큰 포함). 요청 객체가 사라지면 같이 사라진다 */
+const idemClaims = new WeakMap<object, KeyScope & { token: string }>();
+
+/**
+ * 업무 트랜잭션 안에서 끝남 기록(F-1545 · TP5003-04) — 업무 커밋과 같은 커밋에 그 키를 ‘끝남 + 응답’으로 남긴다. 그러면 업무 커밋 뒤 인터셉터의 끝남 기록 전에
+ * 프로세스가 끝나도 처리 중 기록이 만료돼 같은 키로 업무가 한 번 더 도는 일이 없다(다음 재시도는 이 응답을 재생). 응답은 인터셉터가 저장할 것과 같아야 한다
+ * (상태 · 본문 · Location · ETag). 키 없이 온 요청(선택 키)이면 아무것도 하지 않는다. 차지를 잃었으면(처리 중 만료 뒤 다른 시도가 차지) 409 처리 중 — 업무를 롤백한다.
+ * 인터셉터의 끝남 기록은 그 뒤에 0행으로 지나간다(이미 끝남).
+ */
+export async function completeIdempotencyInTx(tx: Parameters<typeof completeIdempotency>[0], req: object, response: StoredResponse): Promise<void> {
+  const own = idemClaims.get(req);
+  if (!own) return;
+  if (!(await completeIdempotency(tx, { ...own, response }))) throw duplicate('idempotency_in_progress');
+}
+
 const duplicate = (reason: 'idempotency_key_reused' | 'idempotency_in_progress') =>
   fail('CONFLICT_DUPLICATE', { label: '요청' }, { field: IDEMPOTENCY_HEADER, detail: { reason } });
 
@@ -210,6 +229,7 @@ export class IdempotencyInterceptor implements NestInterceptor {
         if (claim.kind === 'conflict') throw duplicate('idempotency_key_reused');
         if (claim.kind === 'in_progress') throw duplicate('idempotency_in_progress');
         const own = { ...scope, token: claim.token };
+        idemClaims.set(req, own); // 업무 트랜잭션 안 끝남 기록(completeIdempotencyInTx — F-1545)이 이 차지를 쓴다
         // 하트비트 — 처리 중인 동안 claimed_at 갱신(실행 중 다시 차지 방지 · TP2011-02). 끄는 곳은 settle 하나뿐(수명 규칙 · 머리 주석)
         const beat = setInterval(() => {
           touchIdempotency(this.db, own).catch((e: unknown) => this.log.warn(`멱등 키 하트비트 실패(${scope.operationId}): ${msg(e)}`));

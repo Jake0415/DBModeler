@@ -34,4 +34,14 @@ describe('명령 본체', () => {
   it('[TP4303-04] 제품 outbox 처리기 — 토픽마다 하나(auth.break_glass 포함, 처리기 없이 전달 완료로 끝나는 토픽이 없다)', () => {
     expect(Object.keys(productionOutboxHandlers).sort()).toEqual([...OUTBOX_LIMITS.topics].sort());
   });
+
+  it('[F-1715] 제품 outbox 처리기 항목은 모두 함수(소스 글자가 아니라 실제 등록 값) · 토픽 목록과 같은 순서 없는 집합 · 빠진 토픽 · 남는 키 없음', () => {
+    const entries = Object.entries(productionOutboxHandlers);
+    expect(entries.length).toBe(OUTBOX_LIMITS.topics.length);
+    for (const [topic, h] of entries) {
+      expect(OUTBOX_LIMITS.topics as readonly string[], topic).toContain(topic);
+      expect(typeof h, topic).toBe('function');
+    }
+    for (const t of OUTBOX_LIMITS.topics) expect(Object.hasOwn(productionOutboxHandlers, t), t).toBe(true);
+  });
 });

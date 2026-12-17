@@ -141,7 +141,7 @@ export class ModelImportsService {
     const choices = { ...DEFAULT_IMPORT_CHOICES, ...(b.choices as Partial<ImportChoices>) };
     const view = viewPlan(plan, visible);
     // 사전 기준 표준 예상(F-735 ① · BH-import-excel-090) — 사전 · 결재가 바뀌고 pend가 호출자마다 달라 저장하지 않고 응답 때 계산
-    const stdEst = await loadStdEst(this.db, actor, draft as ModelDefDraft, plan);
+    const stdEst = await loadStdEst(this.db, actor, draft as ModelDefDraft, plan, b.systemCode);
     return {
       batchId: b.id, draftVer: d.draftVer, planSeq: d.planSeq, plannedAt: d.plannedAt.toISOString(),
       draft: draft as ModelDefDraft, plan: { ...view, summary: { ...view.summary, stdEst } }, commitGate: importCommitGate(b.target, plan.summary, choices),

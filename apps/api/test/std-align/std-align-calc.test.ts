@@ -101,7 +101,8 @@ describe('[MD-52] 본문 검사표', () => {
     ['picks 상한 초과', { basis: BASIS, picks: Array.from({ length: PICKS_MAX + 1 }, () => ok.picks[0]) }, 400, 'VALIDATION_FORMAT', 'picks'],
   ];
   it.each(cases)('[MD-52] 적용 — %s → %i %s(field %s)', (_n, body, status, code, field) => {
-    expect(err(() => parseApply(body))).toMatchObject({ status, code, field });
+    // F-750 — 빠진 비교 칸은 서비스가 기존 결과를 찾은 뒤 던진다(wasGap) — 던지는 오류는 같다
+    expect(err(() => { const r = parseApply(body); if (r.wasGap) throw r.wasGap; })).toMatchObject({ status, code, field });
   });
   it('[MD-52] 적용 — 비교 필드 전체가 있으면 통과(값 null 허용)', () => {
     expect(parseApply(ok).picks[0]).toMatchObject({ itemId: 'a1', was });

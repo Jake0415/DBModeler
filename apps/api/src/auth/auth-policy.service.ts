@@ -24,6 +24,11 @@ const same = (a: PolicyRow, b: AuthPolicyBody) => JSON.stringify(auditVal(a)) ==
  * 지금 유효한 잠김(TP4302-01) — 실패 잠금(lock_until 있음)은 그 시각 전까지만, 관리자 잠금(status locked · lock_until 없음)은 풀 때까지.
  * 실패 잠금 시간이 지난 행은 DB에 status locked로 남아 있어도(다음 로그인 성공이 푼다) 잠김이 아니다 — 로그인(auth.controller checkPassword)과 같은 기준.
  * 시각 없는 locked는 지금 코드가 만들지 않지만(잠금은 실패 잠금뿐) 비상 로그인은 더 엄격하게 잠김으로 본다.
+ * 일반 로그인과의 차이(F-1415 — 의도, 시험으로 고정: auth.session.test [F-1415] · auth-sso.test TP4302-01):
+ *  - 일반 로그인(auth.controller checkPassword · session startLogin)은 실패 잠금(lock_until이 지금보다 뒤)만 잠김 — 시각 없는 locked는 통과하고 성공이 active로 푼다.
+ *    잠김 응답(AUTH_ACCOUNT_LOCKED)이 ‘N분 뒤’ 문구(남은 분)를 요구해 시각 없는 잠금을 나타낼 수 없고, 관리자 잠금 기능이 목업에 없다.
+ *  - 비상 로그인은 SSO를 건너뛰는 강한 경로라 시각 없는 locked도 자격 없음(AUTH_SSO_ONLY · 감사 ‘locked’)으로 닫는 쪽을 고른다.
+ *  관리자 잠금 기능이 생기면(시각 없는 locked를 만드는 경로) 일반 로그인도 이 함수로 맞추고 응답 문구를 따로 정한다.
  */
 export function lockState(u: { status: string; lockUntil: Date | null }, now: number): 'locked' | 'open' {
   if (u.lockUntil !== null) return u.lockUntil.getTime() > now ? 'locked' : 'open';

@@ -98,12 +98,22 @@ export function stdMarkOf(useTerms: ReadonlySet<string>, ctx: CheckCtxInput): (l
 export async function loadStdMark(db: Db | DbTx, names: readonly string[], system: string): Promise<(logical: string) => StdMark> {
   const uniq = [...new Set(names)];
   if (!uniq.length) return () => 'ok';
+  const { useTerms, ctx } = await loadStdInput(db, uniq, system);
+  return stdMarkOf(useTerms, ctx);
+}
+
+/**
+ * 표준 판정 입력 — 논리명 가운데 ‘사용’ 용어 이름 · 단어 분해 입력(사전 단어 + 결재 중 신규 단어). 사전 범위 = 기관 공통 + system 전용(TP5G6F6-02).
+ * 반영 · DDL 리버스 점검(loadStdMark)과 계획 응답 미리 보기(std-est loadStdEst — F-1732)가 같은 입력을 쓴다
+ */
+export async function loadStdInput(db: Db | DbTx, names: readonly string[], system: string): Promise<{ useTerms: Set<string>; ctx: CheckCtxInput }> {
+  const uniq = [...new Set(names)];
   const T = schema.terms;
   // 이름 배열은 매개변수 하나(text[]) — 고유명마다 바인드하면 65,535개 한도를 넘는다(TPG6F19-02)
-  const used = await db.select({ name: T.name }).from(T)
-    .where(and(sql`${T.name} = any(${sql.param(uniq)}::text[])`, eq(T.status, 'active'), or(eq(T.scope, 'common'), eq(T.targetSystem, system))));
+  const used = uniq.length ? await db.select({ name: T.name }).from(T)
+    .where(and(sql`${T.name} = any(${sql.param(uniq)}::text[])`, eq(T.status, 'active'), or(eq(T.scope, 'common'), eq(T.targetSystem, system)))) : [];
   const j = judgeDictOf(await readJudgeDictRows(db, { attrs: [], entities: [], docs: [], termIds: [], system }));
-  return stdMarkOf(new Set(used.map((u) => u.name)), { dict: j.dict.entries, open: j.dict.open ?? [] });
+  return { useTerms: new Set(used.map((u) => u.name)), ctx: { dict: j.dict.entries, open: j.dict.open ?? [] } };
 }
 
 export interface DdlReadDto { dialect: DdlDialect; notes: DdlNote[]; stats: DdlParseStats; reverse: DdlReverseCheck }

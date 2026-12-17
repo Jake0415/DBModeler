@@ -108,6 +108,29 @@ describe('통합: 세션 회수 전파 — 인스턴스 두 개', () => {
     expect(p95).toBeLessThan(5_000); // 넉넉한 상한 — 측정값은 보고에
   });
 
+  it('[ARCH-13.6][F-1242] 사용 기한을 과거로 바꾼 직후 A가 먼저 회수 — B의 다음 요청은 DB를 읽지 않고 SESSION_EXPIRED(회수 트랜잭션이 정한 이유) · 수동 회수는 그대로 SESSION_REVOKED', async () => {
+    const id = await addUser(pg.db, { id: 'until-race' });
+    const c = (await A.login(id, PW)).cookie!, c2 = (await A.login(id, PW)).cookie!;
+    expect((await B.me(c)).status).toBe(200); // B는 이 세션을 기억한다(그때의 사용 기한 = 없음)
+    const before = (await userRow(pg.db, id)).sessRev;
+    await pg.pool.query("update iam.users set until = '2000-01-01' where id = $1", [id]);
+    const heard = B.heard(id, before + 1);
+    expect((await A.me(c2)).body).toEqual(SESSION_EXPIRED); // A가 기한 지남을 보고 회수
+    await heard;
+    const { result, hits } = await B.dbHits(() => B.me(c));
+    expect(result.body).toEqual(SESSION_EXPIRED);
+    expect(hits).toBe(0);
+    // 기한을 되돌린 뒤 사람이 시킨 회수는 회수로 답한다
+    await pg.pool.query('update iam.users set until = null where id = $1', [id]);
+    const c3 = (await A.login(id, PW)).cookie!;
+    expect((await B.me(c3)).status).toBe(200);
+    const r1 = (await userRow(pg.db, id)).sessRev;
+    const heard2 = B.heard(id, r1 + 1);
+    await A.sessions.revokeAll(id);
+    await heard2;
+    expect((await B.me(c3)).body).toEqual(SESSION_REVOKED);
+  });
+
   it('[ARCH-13.6] 회수한 인스턴스 자신과, 그 세션을 본 적 없는 인스턴스도 401(DB 검사)', async () => {
     const id = await addUser(pg.db, { id: 'unseen' });
     const c = (await A.login(id, PW)).cookie!;
@@ -286,7 +309,7 @@ describe('통합: 세션 회수 전파 — 인스턴스 두 개', () => {
   it('[ARCH-13.6] (TP104-23) B의 표가 DB보다 앞선 채 다시 붙어, 다시 읽은 스냅샷(3) 바로 뒤에 A의 회수(4) 알림이 도착해도 — B의 표 = 4 · 구독자 통지 1', async () => {
     const { id, got, cookie: c3 } = await revokedDuringResync('ahead', 3);
     expect(B.revs.latest(id)).toBe(4);
-    expect(got).toEqual([{ userId: id, rev: 4 }]); // 9 → 3 → 4가 아니라, 확인한 값 4를 한 번
+    expect(got).toEqual([{ userId: id, rev: 4, why: 'SESSION_REVOKED' }]); // (F-1242 — 확인한 DB 상태가 정상 = 사람이 시킨 회수) 9 → 3 → 4가 아니라, 확인한 값 4를 한 번
 
     // 회수된 세션(rev 3)은 DB를 읽지 않고 401, 새 세션(rev 4)은 200 — 앞선 표로 생긴 거짓 거부도 풀렸다
     const after = await B.dbHits(() => B.me(c3));
@@ -301,7 +324,7 @@ describe('통합: 세션 회수 전파 — 인스턴스 두 개', () => {
   it('[ARCH-13.6] (TP104-27) B의 표 9 · 다시 읽은 스냅샷 8 · 그 뒤 A의 회수 9 — 값이 B의 옛 표와 같아도 구독자는 그 회수를 통지받는다(표 9 · 통지 [9])', async () => {
     const { id, got, cookie: c8 } = await revokedDuringResync('ahead-same', 8);
     expect(B.revs.latest(id)).toBe(9);
-    expect(got).toEqual([{ userId: id, rev: 9 }]); // rev 8 세션을 끝내는 진짜 회수다 — ‘옛 표와 같다’고 넘기지 않는다
+    expect(got).toEqual([{ userId: id, rev: 9, why: 'SESSION_REVOKED' }]); // rev 8 세션을 끝내는 진짜 회수다 — ‘옛 표와 같다’고 넘기지 않는다
 
     // 회수된 세션(rev 8)은 DB를 읽지 않고 401, 새 세션(rev 9)은 200
     const after = await B.dbHits(() => B.me(c8));
