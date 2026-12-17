@@ -44,3 +44,15 @@ TP6102-02는 카드별 `at`·`fresh`가 계약에 포함되고 요약 칸과 배
 `git diff --check`는 통과했습니다. PostgreSQL 통합 시험은 재실행하지 않았습니다.
 
 - 조정자 판정: 02 · 04 해결. **RR1-01 기각**(막는 실패 아님) — d7cc82d3의 옛 0048은 main에 병합된 적이 없고 이 worktree DB(t-p3-107)에만 적용됐다. 첫 출시 전이라 설치된 곳도 없다(F-807 기각과 같은 근거). 수정 2에서 worktree DB를 -Reset해 최종 0048을 처음부터 적용하고 통합으로 확인한다. **RR1-02 채택**(TP6102-03 미해결 — 재시도 예정 killed가 fail) → 수정 2(opus-5-5 medium).
+
+## 재리뷰 2 (gpt-6.2-sol · medium, 8ce73b9b..f16a0210)
+
+치명 0 · 높음 0 · 중간 0 · 낮음 0 — 통과
+
+**TP6102-RR1-02 해결.** `8ce73b9b..f16a0210` 변경분을 검토했습니다. 재시도 예정인 `killed`는 성공 이력이 없거나 오래돼도 `ok`를 반환하며 알림을 열지 않습니다. `killed`는 `retryExhausted: true`일 때만 `fail`을 반환하고, 예약 누락(`missed`)은 `fail`을 반환합니다. [알림 판정 코드](/C:/Users/ysh/orca/workspaces/DBModeler/t-p3-107/packages/rules/src/ops.ts:80) · [운영 설계 §8.10 T-09](/C:/Users/ysh/orca/workspaces/DBModeler/t-p3-107/docs/arch/04-ops-self-check-plan.md:270)
+
+201 워커는 `ops.job_runs.attempt`와 큐의 최대 시도 횟수로 `retryExhausted`를 계산해 전달할 수 있습니다. 검증 범위는 입력 계약과 규칙 단위 테스트까지입니다. [시도 횟수 스키마](/C:/Users/ysh/orca/workspaces/DBModeler/t-p3-107/packages/db/migrations/0048_p6_102_ops.sql:67)
+
+`ops.test.ts` 28개 통과, `git diff --check` 통과. 파일 변경은 없었습니다.
+
+- 조정자 판정: 통과 → 병합. infra/postgres/initdb/10-roles.sql 수정은 조정자 허용(역할 생성 위치가 infra — NOLOGIN 역할 멱등 생성 · ops 권한 재부여). 201 할 일: retryExhausted 계산 · cards · opsRecoverPoint · ops.open_checks_stale, infra 할 일: 두 운영 역할 LOGIN · 비밀번호 · compose 연결.
