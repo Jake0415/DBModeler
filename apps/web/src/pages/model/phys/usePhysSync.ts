@@ -24,7 +24,11 @@ export interface PhysSync {
   /** 이 화면이 부른 반영의 저장 순번(앞 저장 바로 다음일 때만) — 없으면 0 */
   seq: number;
   apply(): void;
+  /** 처음 기준을 잡는 중이라 쓰기를 보류해야 하나(부르는 순간 값 — TP6R06-03) */
+  holding(): boolean;
 }
+/** 처음 기준을 잡는 동안 편집하려 할 때 */
+export const SYNC_HOLD = '물리 기준을 잡는 중입니다 — 잠시 뒤 다시 하세요';
 export const SYNC_CANT = '지금은 이 영역을 편집할 수 없습니다';
 export const SYNC_WAIT = '서버에 저장되지 않은 편집이 있습니다 — 저장이 확인된 뒤 반영하세요';
 const NONE: readonly SyncDiffItem[] = [];
@@ -102,13 +106,20 @@ export function usePhysSync(p: PhysSyncInput): PhysSync {
 
   // 처음 기준(목업 2764) — 이 화면에서 한 번. 실패해도 알리지 않는다(다음에 열 때 다시)
   const started = useRef(false);
+  /**
+   * 처음 기준을 잡는 중 — 그동안 편집(쓰기)을 막는다(TP6R06-03 · 목업 2924 · 02-flows §5.6.1). 서버는 RPC를 실행하는 순간의 저장본으로 기준을 만들므로,
+   * 응답 전에 한 논리 편집이 먼저 저장되면 그 변경이 기준에 섞여 대기로 잡히지 않는다 — 기준이 확정될 때까지 쓰기를 보류해 연 때 저장본이 기준이 되게 한다.
+   */
+  const starting = useRef(false);
   // 판정은 문서를 받은 직후 한 번뿐 — 빈 영역에 그리는 도중 첫 저장을 기준으로 삼으면 그 뒤에 그린 것이 곧바로 ‘대기’가 된다
   const opened = p.on && p.editable && online && !waiting;
   useEffect(() => {
     if (!opened || started.current) return;
     started.current = true;
     const { p: x, hash: h } = live.current;
-    if (canStartBasis({ editable: x.editable, work: x.work, hash: h, ents: x.items.entities.filter((e) => !e.ref).length, online: true, waiting: false })) void run(null);
+    if (!canStartBasis({ editable: x.editable, work: x.work, hash: h, ents: x.items.entities.filter((e) => !e.ref).length, online: true, waiting: false })) return;
+    starting.current = true;
+    void run(null).finally(() => (starting.current = false));
   }, [opened]);
 
   // 물리 · 통합에서 한 내 편집 — 기준도 함께(목업 686)
@@ -162,5 +173,5 @@ export function usePhysSync(p: PhysSyncInput): PhysSync {
     l.p.toast(`논리 변경 ${n}건을 물리에 반영했습니다 — 물리 보기 · DDL이 지금 논리 모델과 같습니다`, 'success', [{ label: '실행 취소', fn: () => void undo() }]);
     l.p.onApplied?.();
   };
-  return { base, list, why: p.editable ? null : SYNC_CANT, taking: take.take, seq, apply: () => void apply() };
+  return { base, list, why: p.editable ? null : SYNC_CANT, taking: take.take, seq, apply: () => void apply(), holding: () => starting.current };
 }

@@ -218,6 +218,36 @@ describe('처음 기준(목업 2764)', () => {
   });
 });
 
+describe('처음 기준 — 기준을 잡는 동안 편집 보류(TP6R06-03 · 목업 2924)', () => {
+  it('기준 응답이 늦어도 그사이 편집은 막는다(연 때 저장본이 기준) — 응답 뒤에는 편집된다', async () => {
+    let release!: () => void;
+    const gate = new Promise<void>((f) => (release = f));
+    const r = await open({
+      work: 'doing',
+      path: '/model?area=a1',
+      answer: (s) => (s.path === 'phys-basis' ? (gate.then(() => ({ status: 200, body: { seq: 1, basis: null, same: true } })) as never) : undefined),
+    });
+    await waitFor(() => expect(r.of('POST', 'phys-basis').map((x) => x.body)).toEqual([{ expectHash: null }]));
+    fireEvent.click($('#n-e-cust')!);
+    fireEvent.keyDown($('#cv')!, { key: 'Delete' });
+    await waitFor(() => expect(toasts()).toContain('물리 기준을 잡는 중입니다 — 잠시 뒤 다시 하세요'));
+    expect(screen.queryByRole('dialog')).toBeNull();
+    await act(async () => release());
+    await new Promise((f) => setTimeout(f, 50));
+    fireEvent.click($('#n-e-cust')!);
+    fireEvent.keyDown($('#cv')!, { key: 'Delete' });
+    await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeNull());
+  });
+  it('기준 요청이 실패해도 보류는 풀린다', async () => {
+    const r = await open({ work: 'doing', path: '/model?area=a1', answer: (s) => (s.path === 'phys-basis' ? { status: 500, body: { code: 'X', message: 'x' } } : undefined) });
+    await waitFor(() => expect(r.of('POST', 'phys-basis').length).toBe(1));
+    await new Promise((f) => setTimeout(f, 50));
+    fireEvent.click($('#n-e-cust')!);
+    fireEvent.keyDown($('#cv')!, { key: 'Delete' });
+    await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeNull());
+  });
+});
+
 describe('처음 기준 — 여는 순간만', () => {
   it('빈 영역을 열어 그리는 도중에는 기준을 잡지 않는다(게이트 A 띠가 접히던 회귀)', async () => {
     const full = sampleSnapshot();
