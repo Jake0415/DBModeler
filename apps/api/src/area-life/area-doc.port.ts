@@ -1,13 +1,23 @@
 /**
- * 업무 영역 옮기기 · 복제가 작업본(collab Yjs 문서)을 고치는 포트(T-P6-202 · D-185).
- * 지금 collab RPC에는 컬럼 타입 바꾸기 · 영역 참조 다시 잇기 · 문서 복사 경로가 없다 — 뒤 작업(T-P6-303: model-doc BATCH_KINDS area_retype · area_relink · area_clone
- * + collab RPC)이 실제 구현을 이 포트 자리에 끼운다. 연결 자리는 한 곳(area-life.module.ts의 AREA_DOC_PORT provider — areaDocPortFromEnv).
- * 포트가 없는 동안: 작업본 변경이 필요 없는 옮기기(변환 0 · 다시 이음 0)는 그대로 하고, 변경이 필요한 옮기기 · 복제 · 모두 처리는
- * 트랜잭션 전에 503 SERVER_UNAVAILABLE(detail.reason = area_doc_pending)로 막는다(DB · 감사 바꾸지 않음).
+ * 업무 영역 옮기기 · 복제가 작업본(collab Yjs 문서)을 고치는 포트(T-P6-202 · D-185 · T-P6-303 · D-186).
+ * 실제 구현 = collab 묶음 경로(@neodb/model-doc area-doc.ts — area_retype · area_clone · area_revert) + 문서 전체 막기 경로(area-docs/holds).
+ * 연결 자리는 한 곳(area-life.module.ts의 AREA_DOC_PORT provider — areaDocPortFromEnv). COLLAB_RPC_URL이 없으면 null → 변경이 필요한 옮기기 · 복제 · 모두 처리는
+ * 트랜잭션 전에 503 SERVER_UNAVAILABLE(detail.reason = area_doc_pending)로 막는다(D-185 되돌리기 경로 — DB · 감사 바꾸지 않음).
  *
- * 호출 규칙: api는 영역 행을 잠근 트랜잭션 안에서 부르고, 포트가 던지면(AreaDocPortError 포함) 트랜잭션 전체를 되돌린다(Y-02 — 작업본 · 영역 행이 함께).
- * 포트 구현은 requestKey로 멱등이어야 한다(같은 키 재요청 = 첫 결과). 결과 수가 요청과 다르면 api는 받은 수를 응답 · 감사에 쓴다.
+ * 호출 규칙(D-186 — collab은 별도 DB 연결이라 api가 영역 · 버전 행을 잠근 트랜잭션 안에서는 부를 수 없다):
+ *  ① 영역을 잠근 트랜잭션(tx1) 안에서 hold(on) — 그 문서 편집을 막고(실패면 tx1 되돌림 = 아무것도 안 바뀜), DB 쓰기 · 감사(작업본 대기 표시 doc.state pending) 커밋.
+ *  ② 커밋 뒤 retype · cloneDoc(같은 requestKey 재요청 = 첫 결과). 그 묶음 커밋이 막기를 푼다.
+ *  ③ 성공이면 tx2(반영 감사 doc.state done · 복제 멱등 끝남 기록). 포트 실패면 hold(off) + 보상 tx(자기가 바꾼 칸만 · rev 다시 읽어) → 409 area_doc_failed.
+ *     tx2가 실패하면(Y-02) revert(작업본 되돌림) + 보상 tx.
+ *  ④ api가 커밋 뒤 · 포트 전에 멈추면 대기 표시가 남는다 — 서비스의 recoverAreaDocs가 같은 requestKey로 다시 보내거나 보상한다.
  */
+import { readFileSync } from 'node:fs';
+import { COLLAB_RPC_PREFIX, COLLAB_RPC_REQUEST_ID_HEADER, COLLAB_RPC_SECRET_FILE_DEFAULT, COLLAB_RPC_SECRET_FILE_ENV, COLLAB_RPC_SECRET_HEADER, COLLAB_RPC_URL_ENV } from '@neodb/domain';
+import {
+  BATCH_CLIENT_TIMEOUT_MS_DEFAULT, areaHoldPath, areaRevertKey, batchPath, parseBatchFailure, parseBatchReply,
+  type AreaClonePayload, type AreaRetypePayload, type AreaRevertPayload, type BatchReply, type BatchRequest,
+} from '@neodb/model-doc';
+
 export const AREA_DOC_PORT = Symbol('AREA_DOC_PORT');
 
 /** 속성 하나의 타입 바꾸기 — 대상 DBMS 매핑으로 바꾼 값(len · scale null = 칸 지움) */
@@ -15,9 +25,13 @@ export interface AreaRetype { entityId: string; attrId: string; type: string; le
 /** 참조 다시 잇기 — 이 문서의 참조 엔터티 중 ref.area = from인 것을 to(이름 toName · 참조 버전 0 · 대기 — Y-03)로 */
 export interface AreaRelink { from: string; to: string; toName: string }
 export interface AreaDocRef { areaId: string; ver: number }
+/** 실행자 — collab이 area.manage · 세션 rev로 다시 본다 */
+export interface AreaDocActor { id: string; name: string; sessRev: number }
+/** 묶음 감사 칸(collab이 결과 칸을 더해 같은 트랜잭션에 쓴다) — sysCode = 감사 열람 범위 */
+export interface AreaDocAudit { sysCode: string; ip: string | null }
 
 /** 옮기기: 같은 문서(영역 id 그대로)에 타입 바꾸기 + 참조 다시 잇기를 한 묶음으로 */
-export interface AreaRetypeRequest { requestKey: string; doc: AreaDocRef; retype: AreaRetype[]; relink: AreaRelink[]; actor: { id: string; name: string } }
+export interface AreaRetypeRequest { requestKey: string; doc: AreaDocRef; retype: AreaRetype[]; relink: AreaRelink[]; actor: AreaDocActor; audit: AreaDocAudit }
 export interface AreaRetypeReply { converted: number; relinked: number }
 
 /**
@@ -25,26 +39,126 @@ export interface AreaRetypeReply { converted: number; relinked: number }
  * dropRefsTo의 영역을 가리키는 참조 엔터티(와 그 엔터티에 닿는 관계 · 보기 자리)는 빼고 넣는다
  */
 export interface AreaCloneRequest {
-  requestKey: string; from: AreaDocRef; to: AreaDocRef; retype: AreaRetype[]; relink: AreaRelink[]; dropRefsTo: string[]; actor: { id: string; name: string };
+  requestKey: string; from: AreaDocRef; to: AreaDocRef; retype: AreaRetype[]; relink: AreaRelink[]; dropRefsTo: string[]; actor: AreaDocActor; audit: AreaDocAudit;
 }
 export interface AreaCloneReply { converted: number; relinked: number; dropped: number }
+/** 되돌림(D-186 보상) — of = 되돌릴 묶음의 requestKey, doc = 그 묶음의 문서. 앞선 묶음이 없으면 바꾸지 않고 restored 0 */
+export interface AreaRevertRequest { of: string; doc: AreaDocRef; actor: AreaDocActor; audit: AreaDocAudit }
 
 export interface AreaDocPort {
+  /** 문서 전체 편집 막기(on) · 풀기(off). key = 묶음 requestKey */
+  hold(key: string, docs: AreaDocRef[], on: boolean, requestId: string): Promise<void>;
   retype(req: AreaRetypeRequest, requestId: string): Promise<AreaRetypeReply>;
   cloneDoc(req: AreaCloneRequest, requestId: string): Promise<AreaCloneReply>;
+  revert(req: AreaRevertRequest, requestId: string): Promise<{ restored: number }>;
 }
 
-/** 포트 실패(거절 · 전송) — api는 409 CONFLICT_STATE(area_doc_failed)로 답하고 트랜잭션을 되돌린다 */
+/** 포트 실패(거절 · 전송 · 결과 불명) — api는 보상 tx 뒤 409 CONFLICT_STATE(area_doc_failed)로 답한다 */
 export class AreaDocPortError extends Error {
-  constructor(message: string, readonly reason: string = 'area_doc_failed') { super(message); }
+  constructor(message: string, readonly reason: string = 'area_doc_failed', readonly status: number | null = null) { super(message); }
 }
+
+/** fetch 한 번의 결과 — status 0 = 전송 실패 · 시간 초과 */
+type Sent = { status: number; body: unknown };
+
+export interface CollabAreaDocOptions { url: string; secretFile: string; timeoutMs: number; fetch?: typeof fetch; log?: (m: string) => void; tries?: number }
 
 /**
- * 포트 연결 자리 — 지금은 늘 null(collab 경로 없음). 시험은 모듈의 AreaDocPortRef.port에 가짜 포트를 넣는다.
- * T-P6-303이 COLLAB_RPC 환경값으로 실제 HTTP 포트를 만들어 돌려주게 바꾼다.
+ * collab 실제 포트. 결과 불명(전송 실패 · 시간 초과 · 503)이면 같은 requestKey로 tries번까지 다시 보낸다(collab 재응답 = 첫 결과) —
+ * 그래도 불명이면 AreaDocPortError(서비스가 보상 + revert로 되돌림).
  */
-export function areaDocPortFromEnv(_env: NodeJS.ProcessEnv = process.env): AreaDocPort | null {
-  return null;
+export class CollabAreaDocPort implements AreaDocPort {
+  constructor(private readonly o: CollabAreaDocOptions) {}
+
+  private secret(): string {
+    try {
+      return readFileSync(this.o.secretFile, 'utf8').split(/\r?\n/)[0]!.trim();
+    } catch {
+      return '';
+    }
+  }
+
+  private async post(path: string, body: unknown, requestId: string): Promise<Sent> {
+    const secret = this.secret();
+    if (!secret) {
+      (this.o.log ?? ((m: string) => console.error(m)))(`[api] collab 내부 RPC 비밀 파일을 읽을 수 없습니다(${this.o.secretFile}) — 설정 오류`);
+      return { status: 401, body: null };
+    }
+    const ac = new AbortController();
+    const timer = setTimeout(() => ac.abort(), this.o.timeoutMs);
+    try {
+      const res = await (this.o.fetch ?? fetch)(`${this.o.url.replace(/\/+$/, '')}${path}`, {
+        method: 'POST', signal: ac.signal, body: JSON.stringify(body),
+        headers: { 'content-type': 'application/json', [COLLAB_RPC_SECRET_HEADER]: secret, [COLLAB_RPC_REQUEST_ID_HEADER]: requestId },
+      });
+      const text = await res.text();
+      let parsed: unknown = null;
+      try { parsed = text ? JSON.parse(text) : null; } catch { parsed = null; }
+      return { status: res.status, body: parsed };
+    } catch {
+      return { status: 0, body: null };
+    } finally {
+      clearTimeout(timer);
+    }
+  }
+
+  private async batch<P>(doc: AreaDocRef, req: BatchRequest<P>, requestId: string): Promise<BatchReply> {
+    const tries = Math.max(1, this.o.tries ?? 2);
+    let last: Sent = { status: 0, body: null };
+    for (let i = 0; i < tries; i++) {
+      last = await this.post(batchPath(COLLAB_RPC_PREFIX, doc.areaId, doc.ver), req, requestId);
+      if (last.status === 200) {
+        const r = parseBatchReply(last.body);
+        if (r) return r;
+        continue; // 형식이 틀린 응답 = 결과 불명 — 같은 키로 다시
+      }
+      if (last.status !== 0 && last.status !== 503) break; // 확정 실패(4xx · 500 audit_failed)
+    }
+    const f = parseBatchFailure(last.body);
+    throw new AreaDocPortError(`작업본 묶음 ${req.kind} 실패(${last.status || '전송'}${f ? ` ${f.code}` : ''}${f?.message ? ` — ${f.message}` : ''})`, 'area_doc_failed', last.status || null);
+  }
+
+  private envelope<P>(kind: BatchRequest['kind'], requestKey: string, act: string, target: string, actor: AreaDocActor, audit: AreaDocAudit, requestId: string, payload: P): BatchRequest<P> {
+    return {
+      kind, requestKey, baseSeq: 0, expect: { importBatchId: null, importBatchRev: null }, actor: { ...actor },
+      origin: { ip: audit.ip, ua: null, requestId },
+      audit: { act, kind: 'admin', target, why: '', sysCode: audit.sysCode },
+      payload,
+    };
+  }
+
+  async hold(key: string, docs: AreaDocRef[], on: boolean, requestId: string): Promise<void> {
+    const r = await this.post(areaHoldPath(COLLAB_RPC_PREFIX), { key, on, docs }, requestId);
+    if (r.status !== 200) throw new AreaDocPortError(`작업본 편집 막기 ${on ? '걸기' : '풀기'} 실패(${r.status || '전송'})`, 'area_doc_failed', r.status || null);
+  }
+
+  async retype(q: AreaRetypeRequest, requestId: string): Promise<AreaRetypeReply> {
+    const payload: AreaRetypePayload = { retype: q.retype, relink: q.relink };
+    const r = await this.batch(q.doc, this.envelope('area_retype', q.requestKey, '업무 영역 작업본 타입 · 참조 바꾸기', q.doc.areaId, q.actor, q.audit, requestId, payload), requestId);
+    return { converted: r.areaDoc?.converted ?? 0, relinked: r.areaDoc?.relinked ?? 0 };
+  }
+
+  async cloneDoc(q: AreaCloneRequest, requestId: string): Promise<AreaCloneReply> {
+    const payload: AreaClonePayload = { from: q.from, retype: q.retype, relink: q.relink, dropRefsTo: q.dropRefsTo };
+    const r = await this.batch(q.to, this.envelope('area_clone', q.requestKey, '업무 영역 작업본 복제', `${q.from.areaId} → ${q.to.areaId}`, q.actor, q.audit, requestId, payload), requestId);
+    return { converted: r.areaDoc?.converted ?? 0, relinked: r.areaDoc?.relinked ?? 0, dropped: r.areaDoc?.dropped ?? 0 };
+  }
+
+  async revert(q: AreaRevertRequest, requestId: string): Promise<{ restored: number }> {
+    const payload: AreaRevertPayload = { of: q.of };
+    const r = await this.batch(q.doc, this.envelope('area_revert', areaRevertKey(q.of), '업무 영역 작업본 되돌림', q.doc.areaId, q.actor, q.audit, requestId, payload), requestId);
+    return { restored: r.areaDoc?.converted ?? 0 };
+  }
+}
+
+/** 포트 연결 자리 — COLLAB_RPC_URL이 있으면 collab 실제 포트, 없으면 null(D-185 503 area_doc_pending 경로). 시험은 모듈의 AreaDocPortRef.port를 바꿔 끼운다 */
+export function areaDocPortFromEnv(env: NodeJS.ProcessEnv = process.env): AreaDocPort | null {
+  const url = env[COLLAB_RPC_URL_ENV]?.trim();
+  if (!url) return null;
+  const raw = env.COLLAB_BATCH_CLIENT_TIMEOUT_MS?.trim();
+  const t = raw ? Number(raw) : BATCH_CLIENT_TIMEOUT_MS_DEFAULT;
+  if (!Number.isInteger(t) || t < 1) throw new Error(`COLLAB_BATCH_CLIENT_TIMEOUT_MS 값이 올바르지 않습니다(1 이상의 정수): ${raw}`);
+  return new CollabAreaDocPort({ url, secretFile: env[COLLAB_RPC_SECRET_FILE_ENV]?.trim() || COLLAB_RPC_SECRET_FILE_DEFAULT, timeoutMs: t });
 }
 
 /** 모듈 provider 값 — 서비스는 부를 때마다 ref.port를 본다(시험이 바꿔 끼울 수 있게) */

@@ -7,6 +7,7 @@
  * 이력 다시 모음(AreaUse) → rules areaLifeGate → 쓰기 → 감사(같은 트랜잭션 — 실패하면 전부 되돌림 · 500 SERVER_AUDIT_FAILED).
  * 권한은 PERMS 한 곳(@neodb/rules): area.manage(Admin) — 보관함 · 자동 영구 삭제는 model.view, 정리 요청은 model.edit + rules areaRequestGate.
  * 작업본을 고치는 옮기기 · 복제는 AREA_DOC_PORT(area-doc.port.ts · D-185) — 포트가 없으면 트랜잭션 전에 503 area_doc_pending.
+ * 포트가 있으면 D-186 순서: tx1(잠금 · 판정 · 편집 막기 · DB 쓰기 · 감사 + 작업본 대기 표시) 커밋 → 포트 → tx2(반영 감사) · 실패면 보상 tx + 409 area_doc_failed.
  */
 import { createHash, randomUUID } from 'node:crypto';
 import { Inject, Injectable, Logger } from '@nestjs/common';
@@ -32,7 +33,11 @@ import { isModelerCandidate } from '../catalog/modeler-candidates.js';
 import { orgNotify } from '../org/org-store.js';
 import { systemTypeMap } from '../model-imports/plan-context.js';
 import { loadLogicalTypes } from '../types/type-rows.js';
-import { AREA_DOC_PORT, AreaDocPortError, AreaDocPortRef, type AreaDocPort, type AreaRelink } from './area-doc.port.js';
+import {
+  AREA_DOC_PORT, AreaDocPortError, AreaDocPortRef, type AreaCloneRequest, type AreaDocPort, type AreaDocRef, type AreaRelink, type AreaRetypeRequest,
+} from './area-doc.port.js';
+/** 작업본 변경 결과 수(포트 응답) */
+type AreaDocCounts = { converted: number; relinked: number; dropped: number };
 import {
   cloneRefPlan, denyError, denyOf, docPending, moveRefPlan, parseBulkBody, parseCleanupBody, parseCloneBody, parseEmptyBody, parseMoveBody, parsePurgeBody,
   parseRequestBody, parseTargetQuery, planHashOf, typePlan, type DocEnt, type SysTypes,
@@ -66,6 +71,11 @@ export class AreaLifeService {
   constructor(@InjectDb() private readonly db: Db, private readonly catalog: CatalogService, @Inject(AREA_DOC_PORT) private readonly docs: AreaDocPortRef) {}
 
   private get port(): AreaDocPort | null { return this.docs.port; }
+
+  /** D-186 ④ 앱이 뜨면 이전 프로세스가 남긴 작업본 대기를 정리한다(기다리지 않음) */
+  onApplicationBootstrap(): void {
+    void this.recoverQuietly();
+  }
 
   // ---- 권한
 
@@ -355,7 +365,7 @@ export class AreaLifeService {
   }
 
   /** 옮기기 한 건(트랜잭션 안) — 단건 · 모두 처리가 같이 쓴다 */
-  private async moveIn(tx: DbTx, actor: Actor, origin: WriteOrigin, a: LockedArea, t: SysInfo | null, why?: string): Promise<AreaMoveResult & { needed: boolean }> {
+  private async moveIn(tx: DbTx, actor: Actor, origin: WriteOrigin, a: LockedArea, t: SysInfo | null, held: DocHold[], why?: string): Promise<AreaMoveResult & { needed: boolean; job: DocJob | null }> {
     await lockVersions(tx, a.id);
     const g = await refGraph(tx);
     const use = await areaUseOf(tx, a.id, g);
@@ -364,34 +374,147 @@ export class AreaLifeService {
     const p = await this.movePlanOf(tx, a, g, t!);
     const needed = p.tp.changes.length > 0 || p.mv.relink.length > 0;
     if (needed && !this.port) throw docPending();
-    const un = await tx.delete(UA).where(eq(UA.areaId, a.id)).returning({ u: UA.userId });
+    // D-186 ① 작업본 변경이 있으면 커밋 전에 그 문서 편집을 막는다(실패면 이 트랜잭션 전체 되돌림 — 아무것도 안 바뀜). 포트 호출은 커밋 뒤(finishDoc)
+    const doc = { areaId: a.id, ver: p.ver };
+    const key = `area_move:${a.id}:${a.rev}`;
+    if (needed) await this.holdDoc(held, key, [doc], origin);
+    const un = await tx.delete(UA).where(eq(UA.areaId, a.id)).returning({ u: UA.userId, by: UA.by, at: UA.at });
     if (un.length) {
       await this.audit(tx, actor, origin, {
         act: AREA_LIFE_AUDIT.unassign, target: tgt(a), why: `영역을 다른 시스템으로 옮겨 할당 ${un.length}건을 지움(FB-7, F7-04)`, sysCode: a.systemCode, before: { users: un.map((x) => x.u).sort() }, after: null,
       }, '옮기');
     }
-    let converted = 0, relinked = 0;
-    if (needed) {
-      const r = await this.callPort(() => this.port!.retype({ requestKey: `area_move:${a.id}:${a.rev}`, doc: { areaId: a.id, ver: p.ver }, retype: p.tp.changes, relink: p.mv.relink, actor: { id: actor.id, name: actor.name } }, rid(origin)));
-      converted = r.converted;
-      relinked = r.relinked;
-    }
+    const converted = p.tp.changes.length, relinked = p.mv.relinkedEnts;
+    const job: DocJob | null = needed ? {
+      kind: 'move', key, areaId: a.id, name: a.name, from: a.systemCode, to: t!.code, rev: a.rev + 1, users: un.map((x) => ({ u: x.u, by: x.by, at: new Date(x.at).toISOString() })).sort((x, y) => (x.u < y.u ? -1 : 1)), sysCode: a.systemCode,
+      req: { requestKey: key, doc, retype: p.tp.changes, relink: p.mv.relink, actor: docActor(actor, origin), audit: { sysCode: t!.code, ip: origin.ip } },
+    } : null;
     await tx.update(AREA).set({ systemCode: t!.code, rev: a.rev + 1 }).where(eq(AREA.id, a.id));
     await this.audit(tx, actor, origin, {
       act: AREA_LIFE_AUDIT.move, target: tgt(a), why: `${p.src.name} → ${t!.name}${converted ? ` · 컬럼 타입 ${converted}개 변환` : ''}${relinked ? ` · 참조 ${relinked}개 다시 이음` : ''}${why ? ` · ${why}` : ''}`,
-      sysCode: a.systemCode, before: { system: a.systemCode }, after: { system: t!.code },
+      sysCode: a.systemCode, before: { system: a.systemCode }, after: { system: t!.code, ...(job ? { doc: pendingMark(job) } : {}) },
     }, '옮기');
-    return { areaId: a.id, target: t!.code, converted, relinked, unassigned: un.length, message: areaLifeDone('move', { name: a.name, system: t!.name, converted }), needed };
+    return { areaId: a.id, target: t!.code, converted, relinked, unassigned: un.length, message: areaLifeDone('move', { name: a.name, system: t!.name, converted }), needed, job };
   }
 
-  private async callPort<T>(f: () => Promise<T>): Promise<T> {
+  /** D-186 ① 문서 편집 막기 — 건 것은 held에 적어 실패 · 끝에서 푼다. 막기를 못 걸면 409 area_doc_failed(트랜잭션 되돌림) */
+  private async holdDoc(held: DocHold[], key: string, docs: AreaDocRef[], origin: WriteOrigin): Promise<void> {
     try {
-      return await f();
+      await this.port!.hold(key, docs, true, rid(origin));
     } catch (e) {
-      if (e instanceof AppError) throw e;
-      const reason = e instanceof AreaDocPortError ? e.reason : 'area_doc_failed';
-      throw new AppError(409, 'CONFLICT_STATE', '작업본을 고치지 못해 아무것도 바꾸지 않았습니다 — 잠시 뒤 다시 시도하세요', undefined, { reason });
+      throw docFailed(e);
     }
+    held.push({ key, docs });
+  }
+  private async releaseHolds(held: readonly DocHold[], origin: WriteOrigin): Promise<void> {
+    for (const h of held) await this.port?.hold(h.key, h.docs, false, rid(origin)).catch((e) => this.log.warn(`작업본 막기 풀기 실패 ${h.key}: ${errText(e)}`));
+  }
+
+  /**
+   * D-186 ② ~ ③ 커밋 뒤 작업본 반영. 성공 → tx2(반영 감사 doc.state done · 복제 멱등 끝남 기록 done) → 실제 수.
+   * 포트 실패 → 막기 풂 · 보상 tx(compensate) → 409 area_doc_failed. tx2 실패(Y-02) → 포트 revert(작업본 되돌림) · 보상 tx → 그 오류.
+   * actor · origin null = 복구(recoverAreaDocs — 시스템 감사).
+   */
+  private async finishDoc(actor: Actor | null, origin: WriteOrigin | null, job: DocJob, tx2?: (tx: DbTx, c: AreaDocCounts) => Promise<void>): Promise<AreaDocCounts> {
+    const port = this.port;
+    const req = origin ? rid(origin) : randomUUID();
+    let c: AreaDocCounts;
+    try {
+      if (!port) throw new AreaDocPortError('작업본 포트가 없습니다');
+      if (job.kind === 'move') {
+        const r = await port.retype(job.req, req);
+        c = { converted: r.converted, relinked: r.relinked, dropped: 0 };
+      } else c = await port.cloneDoc(job.req, req);
+    } catch (e) {
+      await port?.hold(job.key, job.kind === 'move' ? [job.req.doc] : [job.req.to], false, req).catch(() => undefined);
+      await this.compensate(actor, origin, job, `작업본을 고치지 못함(${errText(e)})`);
+      throw docFailed(e);
+    }
+    try {
+      await this.db.transaction(async (tx) => {
+        await this.audit(tx, actor, origin, {
+          act: DOC_DONE_ACT, target: job.kind === 'move' ? `${job.name} (${job.areaId})` : `${job.name} (${job.cloneId})`, sysCode: job.kind === 'move' ? job.to : job.sysCode,
+          why: `${job.kind === 'move' ? '옮기기' : '복제'} 작업본 반영 · 컬럼 타입 ${c.converted}개 변환 · 참조 ${c.relinked}개 다시 이음${c.dropped ? ` · 참조 ${c.dropped}개 제외` : ''}`,
+          before: null, after: { doc: { state: 'done', key: job.key }, ...c },
+        }, job.kind === 'move' ? '옮기' : '복제하');
+        if (tx2) await tx2(tx, c);
+      });
+    } catch (e) {
+      // Y-02 — 작업본은 바뀌었는데 DB 단계를 못 남겼다: 작업본을 되돌리고 보상한다(못 되돌리면 감사 · 로그)
+      this.log.warn(`작업본 반영 뒤 DB 단계 실패 ${job.key}: ${errText(e)} — 작업본 되돌림`);
+      try {
+        await port!.revert({ of: job.key, doc: job.kind === 'move' ? job.req.doc : job.req.to, actor: job.req.actor, audit: job.req.audit }, req);
+      } catch (re) {
+        this.log.error(`작업본 되돌림 실패 ${job.key}: ${errText(re)} — 작업본이 DB와 다를 수 있음(수동 확인)`);
+      }
+      await this.compensate(actor, origin, job, `작업본 반영 뒤 DB 단계 실패(${errText(e)})`);
+      throw e;
+    }
+    return c;
+  }
+
+  /**
+   * D-186 보상 tx — 자기가 바꾼 칸만, 행을 다시 잠가 rev로 확인한 뒤 되돌린다. 옮기기 = 원래 시스템 · 지운 할당 복원 · rev+1, 복제 = 새 영역 행 삭제(이력 없음).
+   * 그 사이 다른 변경이 있었으면(rev · 시스템 다름 · 복제본에 이력) 되돌리지 않고 감사(result failed) · 로그로 남긴다. 어느 쪽이든 대기 표시를 닫는다(doc.state reverted).
+   */
+  private async compensate(actor: Actor | null, origin: WriteOrigin | null, job: DocJob, why: string): Promise<void> {
+    try {
+      await this.db.transaction(async (tx) => {
+        let done = false;
+        if (job.kind === 'move') {
+          const a = await areaRow(tx, job.areaId, true);
+          if (a && a.rev === job.rev && a.systemCode === job.to) {
+            await tx.update(AREA).set({ systemCode: job.from, rev: a.rev + 1 }).where(eq(AREA.id, a.id));
+            if (job.users.length) await tx.insert(UA).values(job.users.map((x) => ({ userId: x.u, areaId: a.id, by: x.by, at: new Date(x.at) }))).onConflictDoNothing();
+            done = true;
+          }
+        } else {
+          const a = await areaRow(tx, job.cloneId, true);
+          if (a) {
+            await lockVersionsThenHeads(tx, a.id);
+            try {
+              await tx.transaction(async (sp) => { await sp.delete(AREA).where(eq(AREA.id, a.id)); });
+              done = true;
+            } catch (e) {
+              if (!fkViolation(e)) throw e;
+            }
+          }
+        }
+        await this.audit(tx, actor, origin, {
+          act: DOC_UNDO_ACT, target: job.kind === 'move' ? `${job.name} (${job.areaId})` : `${job.name} (${job.cloneId})`, sysCode: job.kind === 'move' ? job.from : job.sysCode,
+          why: `${why} — ${done ? (job.kind === 'move' ? '원래 시스템으로 되돌림' : '복제본을 지움') : '그 사이 바뀌어 되돌리지 못함(수동 확인)'}`,
+          before: job.kind === 'move' ? { system: job.to } : { id: job.cloneId }, after: { doc: { state: 'reverted', key: job.key }, ...(job.kind === 'move' && done ? { system: job.from, users: job.users } : {}), undone: done },
+        }, '되돌리');
+        if (!done) this.log.error(`작업본 실패 보상 못 함 ${job.key} — 그 사이 영역이 바뀜(수동 확인)`);
+      });
+    } catch (e) {
+      this.log.error(`작업본 실패 보상 트랜잭션 실패 ${job.key}: ${errText(e)} — 대기 표시가 남아 복구(recoverAreaDocs)가 다시 본다`);
+    }
+  }
+
+  /**
+   * D-186 ④ 복구 — 커밋 뒤 포트 전에 api가 멈춰 대기 표시(감사 after.doc.state pending)만 남은 일을 같은 requestKey로 다시 보낸다(collab 재응답 = 첫 결과).
+   * 실패면 보상. 끝난 · 되돌린 표시(done · reverted)가 있는 키는 건너뛴다. ageSec = 이보다 오래된 대기만(진행 중인 요청과 겹치지 않게).
+   */
+  async recoverAreaDocs(ageSec = AREA_DOC_RECOVER_AGE_SEC): Promise<number> {
+    if (!this.port) return 0;
+    const rows = await this.db.execute<{ doc: PendingMark }>(sql`select e.after->'doc' as doc from audit.events e
+      where e.act in (${AREA_LIFE_AUDIT.move}, ${AREA_LIFE_AUDIT.clone}) and e.after->'doc'->>'state' = 'pending'
+        and e.at < now() - make_interval(secs => ${ageSec}) and e.at > now() - interval '7 days'
+        and not exists (select 1 from audit.events d where d.act in (${DOC_DONE_ACT}, ${DOC_UNDO_ACT}) and d.after->'doc'->>'key' = e.after->'doc'->>'key' and d.at >= e.at)
+      order by e.at limit 50`);
+    let n = 0;
+    for (const r of (rows as unknown as { rows?: Array<{ doc: PendingMark }> }).rows ?? (rows as unknown as Array<{ doc: PendingMark }>)) {
+      const job = r.doc?.job;
+      if (!job) continue;
+      try {
+        await this.finishDoc(null, null, job);
+        n += 1;
+      } catch (e) {
+        this.log.warn(`작업본 대기 복구 ${job.key}: ${errText(e)}`);
+      }
+    }
+    return n;
   }
 
   /** 포트 없이 옮길 수 있나(트랜잭션 전 판정 — D-185) */
@@ -409,15 +532,33 @@ export class AreaLifeService {
     this.manageGate(actor, '업무 영역 옮기기');
     const id = areaIdOrNull(rawId);
     if (id && !this.port && (await this.moveNeedsDoc(id, p.target))) throw docPending();
-    return this.manage(actor, origin, '업무 영역 옮기기', rawId, async (tx, a, t) => {
-      if (a.rev !== rev) throw fail('CONFLICT_STALE_REVISION');
-      const { needed: _n, ...r } = await this.moveIn(tx, actor, origin, a, t);
-      return r;
-    }, () => denyOf('name_taken_move'), p.target);
+    await this.recoverQuietly();
+    const held: DocHold[] = [];
+    let out;
+    try {
+      out = await this.manage(actor, origin, '업무 영역 옮기기', rawId, async (tx, a, t) => {
+        if (a.rev !== rev) throw fail('CONFLICT_STALE_REVISION');
+        return this.moveIn(tx, actor, origin, a, t, held);
+      }, () => denyOf('name_taken_move'), p.target);
+    } catch (e) {
+      await this.releaseHolds(held, origin); // tx1이 커밋되지 않았다 — 건 막기만 푼다
+      throw e;
+    }
+    const { needed: _n, job, ...r } = out;
+    if (!job) return r;
+    const c = await this.finishDoc(actor, origin, job);
+    return { ...r, converted: c.converted, relinked: c.relinked };
+  }
+
+  /** 옮기기 · 복제 · 모두 처리 앞에서 오래된 작업본 대기를 정리(D-186 ④) — 실패는 기록만 */
+  private async recoverQuietly(): Promise<void> {
+    await this.recoverAreaDocs().catch((e) => this.log.warn(`작업본 대기 복구 실패: ${errText(e)}`));
   }
 
   /** 복제 한 건(트랜잭션 안) */
-  private async cloneIn(tx: DbTx, actor: Actor, origin: WriteOrigin, a: LockedArea, t: SysInfo | null, rawName: string, key: string, pending: ReadonlySet<string> = new Set()): Promise<AreaCloneResult> {
+  private async cloneIn(
+    tx: DbTx, actor: Actor, origin: WriteOrigin, a: LockedArea, t: SysInfo | null, rawName: string, key: string, held: DocHold[], pending: ReadonlySet<string> = new Set(),
+  ): Promise<AreaCloneResult & { job: DocJob }> {
     await lockVersions(tx, a.id);
     const g = await refGraph(tx);
     const use = await areaUseOf(tx, a.id, g);
@@ -430,21 +571,41 @@ export class AreaLifeService {
     const owner = a.owner && isModelerCandidate(ctx, users.get(a.owner), t!.code) ? a.owner : null;
     const [row] = await tx.insert(AREA).values({ systemCode: t!.code, name, description: a.description, owner, createdBy: actor.id, copiedFrom: a.id }).returning({ id: AREA.id });
     const nid = row!.id;
-    const r = await this.callPort(() => this.port!.cloneDoc({
-      requestKey: `area_clone:${a.id}:${key}`, from: { areaId: a.id, ver: p.ver }, to: { areaId: nid, ver: 1 },
-      retype: p.tp.changes, relink: p.cl.relink, dropRefsTo: p.cl.dropRefsTo, actor: { id: actor.id, name: actor.name },
-    }, rid(origin)));
+    // D-186 ① 새 문서(v1) 편집을 커밋 전에 막고, 작업본 복사는 커밋 뒤(finishDoc)
+    const requestKey = `area_clone:${a.id}:${key}`;
+    const to = { areaId: nid, ver: 1 };
+    await this.holdDoc(held, requestKey, [to], origin);
+    const job: DocJob = {
+      kind: 'clone', key: requestKey, areaId: a.id, cloneId: nid, name, sysCode: t!.code,
+      req: {
+        requestKey, from: { areaId: a.id, ver: p.ver }, to, retype: p.tp.changes, relink: p.cl.relink, dropRefsTo: p.cl.dropRefsTo,
+        actor: docActor(actor, origin), audit: { sysCode: t!.code, ip: origin.ip },
+      },
+    };
+    const r = { converted: p.tp.changes.length, relinked: p.cl.relinkedEnts, dropped: p.cl.lost };
     await this.audit(tx, actor, origin, {
       act: AREA_LIFE_AUDIT.clone, target: `${tgt(a)} → ${name} (${nid})`,
       why: `대상 ${t!.name} · v1 작업 중${r.converted ? ` · 컬럼 타입 ${r.converted}개 변환` : ''}${r.relinked ? ` · 참조 ${r.relinked}개 다시 이음` : ''}${r.dropped ? ` · 참조 ${r.dropped}개 제외` : ''}`,
-      sysCode: t!.code, before: null, after: { id: nid, name, system: t!.code, copiedFrom: a.id },
+      sysCode: t!.code, before: null, after: { id: nid, name, system: t!.code, copiedFrom: a.id, doc: pendingMark(job) },
     }, '복제하');
-    return { areaId: a.id, cloneId: nid, name, target: t!.code, converted: r.converted, relinked: r.relinked, dropped: r.dropped, message: areaLifeDone('clone', { name, system: t!.name }) };
+    return { areaId: a.id, cloneId: nid, name, target: t!.code, ...r, message: areaLifeDone('clone', { name, system: t!.name }), job };
+  }
+
+  /** 복제 한 건 커밋 뒤 — 작업본 복사 · tx2(반영 감사 + done: 멱등 끝남 기록). 실제 수로 응답 */
+  private async finishClone(actor: Actor, origin: WriteOrigin, out: AreaCloneResult & { job: DocJob }, done?: (tx: DbTx, r: AreaCloneResult) => Promise<void>): Promise<AreaCloneResult> {
+    const { job, ...base } = out;
+    let res: AreaCloneResult = base;
+    await this.finishDoc(actor, origin, job, async (tx, c) => {
+      res = { ...base, converted: c.converted, relinked: c.relinked, dropped: c.dropped };
+      if (done) await done(tx, res);
+    });
+    return res;
   }
 
   /**
-   * 복제 한 건. done = 멱등 키 끝남 기록(TP6202-06 — 컨트롤러가 completeIdempotencyInTx를 넘긴다): 복제 행 · 감사 · 성공 응답을 한 커밋에 남겨,
-   * 커밋 직후 중단돼도 같은 키 재시도는 첫 201 · cloneId를 재생한다(이름 겹침 409로 끝나지 않는다)
+   * 복제 한 건. done = 멱등 키 끝남 기록(TP6202-06 — 컨트롤러가 completeIdempotencyInTx를 넘긴다). D-186: 복제 행 · 감사(작업본 대기) 커밋 → 작업본 복사 →
+   * 반영 감사 · 성공 응답을 한 커밋(tx2)에 남긴다 — 같은 키 재시도는 첫 201 · cloneId를 재생한다. 작업본 복사가 실패하면 복제 행을 지우고(보상) 409 area_doc_failed
+   * (끝남 기록 없음 — 같은 키로 다시 시도할 수 있다). 커밋 뒤 · 복사 전 중단은 recoverAreaDocs가 이어서 처리한다.
    */
   async clone(
     actor: Actor, rawId: string, ifMatch: string | undefined, key: string | undefined, body: unknown, origin: WriteOrigin,
@@ -456,12 +617,19 @@ export class AreaLifeService {
     this.manageGate(actor, '업무 영역 복제');
     if (!this.port) throw docPending();
     const k = createHash('sha256').update(`${actor.id}:${key}`).digest('hex').slice(0, 32);
-    return this.manage(actor, origin, '업무 영역 복제', rawId, async (tx, a, t) => {
-      if (a.rev !== rev) throw fail('CONFLICT_STALE_REVISION');
-      const r = await this.cloneIn(tx, actor, origin, a, t, p.name, k);
-      if (done) await done(tx, r);
-      return r;
-    }, () => denyOf('name_taken_clone', `같은 이름의 업무 영역이 대상 시스템에 있습니다`), p.target);
+    await this.recoverQuietly();
+    const held: DocHold[] = [];
+    let out;
+    try {
+      out = await this.manage(actor, origin, '업무 영역 복제', rawId, async (tx, a, t) => {
+        if (a.rev !== rev) throw fail('CONFLICT_STALE_REVISION');
+        return this.cloneIn(tx, actor, origin, a, t, p.name, k, held);
+      }, () => denyOf('name_taken_clone', `같은 이름의 업무 영역이 대상 시스템에 있습니다`), p.target);
+    } catch (e) {
+      await this.releaseHolds(held, origin);
+      throw e;
+    }
+    return this.finishClone(actor, origin, out, done);
   }
 
   // ---- 모두 옮기기 · 복제
@@ -530,6 +698,7 @@ export class AreaLifeService {
     const c = await this.bulkCompute(this.db, actor, from, to);
     if (c.planHash !== p.planHash) throw new AppError(409, AREA_BULK_PLAN_CHANGED.code, AREA_BULK_PLAN_CHANGED.msg, undefined, { reason: AREA_BULK_PLAN_CHANGED.reason });
     const todo = c.rows.filter((r) => r.action !== 'skip');
+    await this.recoverQuietly();
     if (!this.port && todo.some((r) => c.needs.get(r.areaId))) throw docPending();
     const k = createHash('sha256').update(`${actor.id}:${key}`).digest('hex').slice(0, 32);
     const pending = new Set(todo.map((r) => r.areaId));
@@ -545,25 +714,40 @@ export class AreaLifeService {
       if (r.action === 'skip') { rows.push({ areaId: r.areaId, name: r.name, result: 'skip', text: `${r.name} — 건너뜀(${r.skipWhy ?? ''})`, openId: null }); continue; }
       try {
         if (r.action === 'clone') {
-          const out = await this.catalog.write(actor, origin, 'area.manage', (tx) => lockPlanned(tx, r.areaId), async (tx, { a, t }) => {
-            const cr = await this.cloneIn(tx, actor, origin, a, t, a.name, `${k}:${a.id}`, pending);
-            let off = false;
-            if (p.offOriginals) {
-              const fresh = (await areaRow(tx, a.id, true))!;
+          // D-186: 복제 행 커밋 → 작업본 복사(finishClone — 실패면 복제 행 보상 · 409) → 원본 사용 중지(따로 커밋 — 복사가 실패하면 원본은 그대로)
+          const held: DocHold[] = [];
+          let c1;
+          try {
+            c1 = await this.catalog.write(actor, origin, 'area.manage', (tx) => lockPlanned(tx, r.areaId), (tx, { a, t }) => this.cloneIn(tx, actor, origin, a, t, a.name, `${k}:${a.id}`, held, pending));
+          } catch (e) {
+            await this.releaseHolds(held, origin);
+            throw e;
+          }
+          const cr = await this.finishClone(actor, origin, c1);
+          let off = false;
+          if (p.offOriginals) {
+            off = await this.catalog.write(actor, origin, 'area.manage', async (tx) => ({ system: null, locked: await lockArea(tx, r.areaId) }), async (tx, fresh) => {
               const why = `‘${to.name}’ 시스템으로 복제함 — 복제본 ‘${cr.name}’`;
-              const d = areaLifeGate('off', this.gateInput(fresh, await areaUseOf(tx, a.id, EMPTY_GRAPH), { why }));
-              if (!d) {
-                await tx.update(AREA).set({ off: true, offAt: sql`now()`, offBy: actor.id, offWhy: why, rev: fresh.rev + 1 }).where(eq(AREA.id, a.id));
-                await this.audit(tx, actor, origin, { act: AREA_LIFE_AUDIT.off, target: tgt(a), why, sysCode: a.systemCode, before: { state: 'live' }, after: { state: 'off' } }, '사용 중지하');
-                off = true;
-              }
-            }
-            return { cr, off };
-          });
+              const d = areaLifeGate('off', this.gateInput(fresh, await areaUseOf(tx, fresh.id, EMPTY_GRAPH), { why }));
+              if (d) return false;
+              await tx.update(AREA).set({ off: true, offAt: sql`now()`, offBy: actor.id, offWhy: why, rev: fresh.rev + 1 }).where(eq(AREA.id, fresh.id));
+              await this.audit(tx, actor, origin, { act: AREA_LIFE_AUDIT.off, target: tgt(fresh), why, sysCode: fresh.systemCode, before: { state: 'live' }, after: { state: 'off' } }, '사용 중지하');
+              return true;
+            });
+          }
+          const out = { cr, off };
           map.set(r.areaId, out.cr.cloneId);
           rows.push({ areaId: r.areaId, name: r.name, result: 'ok', text: `${r.name} — 복제${out.cr.converted ? ` · 타입 ${out.cr.converted}` : ''}${out.cr.relinked ? ` · 참조 ${out.cr.relinked} 이음` : ''}${out.cr.dropped ? ` · 참조 ${out.cr.dropped} 빠짐` : ''}${out.off ? ' · 원본 사용 중지' : ''}`, openId: out.cr.cloneId });
         } else {
-          const out = await this.catalog.write(actor, origin, 'area.manage', (tx) => lockPlanned(tx, r.areaId), (tx, { a, t }) => this.moveIn(tx, actor, origin, a, t));
+          const held: DocHold[] = [];
+          let m;
+          try {
+            m = await this.catalog.write(actor, origin, 'area.manage', (tx) => lockPlanned(tx, r.areaId), (tx, { a, t }) => this.moveIn(tx, actor, origin, a, t, held));
+          } catch (e) {
+            await this.releaseHolds(held, origin);
+            throw e;
+          }
+          const out = m.job ? { ...m, ...(await this.finishDoc(actor, origin, m.job)) } : m;
           map.set(r.areaId, r.areaId);
           rows.push({ areaId: r.areaId, name: r.name, result: 'ok', text: `${r.name} — 옮김${out.converted ? ` · 타입 ${out.converted}` : ''}${out.relinked ? ` · 참조 ${out.relinked} 이음` : ''}`, openId: r.areaId });
         }
@@ -613,7 +797,11 @@ export class AreaLifeService {
       // 실행 직전 실행자 재검사(TP6202-04) — 재검사 실패(401 · 403)는 그대로 던지고, 포트 실패만 기록하고 다음으로
       n += await this.catalog.write(actor, origin, 'area.manage', async () => ({ system: null, locked: null }), async () => {
         try {
-          return (await port.retype({ requestKey: `area_relink:${nid}:${k}`, doc: { areaId: nid, ver: v.ver }, retype: [], relink: links, actor: { id: actor.id, name: actor.name } }, rid(origin))).relinked;
+          // 다시 잇기만 하는 묶음 — 영역 행을 잠그지 않은 트랜잭션이라 collab 묶음과 잠금이 겹치지 않는다(D-186 밖). 실패는 기록만(영역은 이미 옮겨짐)
+          const sysCode = g.nodes.find((x) => x.id === nid)?.systemCode ?? '';
+          return (await port.retype({
+            requestKey: `area_relink:${nid}:${k}`, doc: { areaId: nid, ver: v.ver }, retype: [], relink: links, actor: docActor(actor, origin), audit: { sysCode, ip: origin.ip },
+          }, rid(origin))).relinked;
         } catch (e) {
           this.log.warn(`모두 옮기기 참조 다시 잇기 실패 ${nid}: ${e instanceof Error ? e.message : String(e)}`);
           return 0;
@@ -669,6 +857,27 @@ export class AreaLifeService {
       return { kind, to: admins.length, message: `Admin에게 ‘${a.name}’ ${what} 요청을 보냈습니다 · 감사 로그에 기록` };
     });
   }
+}
+
+/** D-186 작업본 대기 · 반영 · 되돌림 감사 act(대기 표시는 옮기기 · 복제 감사 after.doc — state pending · done · reverted) */
+export const DOC_DONE_ACT = '업무 영역 작업본 반영';
+export const DOC_UNDO_ACT = '업무 영역 작업본 실패로 되돌림';
+/** 복구가 볼 대기의 나이(초) — 포트 기한(COLLAB_BATCH_CLIENT_TIMEOUT_MS 20초 · 재시도)보다 넉넉히 */
+export const AREA_DOC_RECOVER_AGE_SEC = 120;
+interface DocHold { key: string; docs: AreaDocRef[] }
+/** 커밋 뒤 작업본 반영 일 — 대기 표시에 그대로 남겨 복구가 다시 쓴다 */
+type DocJob =
+  | { kind: 'move'; key: string; areaId: string; name: string; from: string; to: string; rev: number; users: Array<{ u: string; by: string; at: string }>; sysCode: string; req: AreaRetypeRequest }
+  | { kind: 'clone'; key: string; areaId: string; cloneId: string; name: string; sysCode: string; req: AreaCloneRequest };
+interface PendingMark { state: 'pending'; key: string; job: DocJob }
+const pendingMark = (job: DocJob): PendingMark => ({ state: 'pending', key: job.key, job });
+const docActor = (actor: Actor, origin: WriteOrigin) => ({ id: actor.id, name: actor.name, sessRev: origin.rev ?? 0 });
+const errText = (e: unknown): string => (e instanceof Error ? e.message : String(e));
+/** 포트 실패 → 409 CONFLICT_STATE(area_doc_failed) — 권한 · 세션 오류(AppError)는 그대로 */
+function docFailed(e: unknown): AppError {
+  if (e instanceof AppError) return e;
+  const reason = e instanceof AreaDocPortError ? e.reason : 'area_doc_failed';
+  return new AppError(409, 'CONFLICT_STATE', '작업본을 고치지 못해 되돌렸습니다 — 잠시 뒤 다시 시도하세요', undefined, { reason });
 }
 
 /** 모두 옮기기 — 잠근 행이 계획 당시와 달라 실행하지 않음(TP6202-03) */

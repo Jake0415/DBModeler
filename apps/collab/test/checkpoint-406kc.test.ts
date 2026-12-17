@@ -43,7 +43,8 @@ describe('[ARCH-13.1] 등록표 · domain 계약과 같음', () => {
     const k = defaultBatchKinds();
     // bulk = T-P2-503c(뒤에 더해짐)
     // T-P5-103(D-161): import_ddl · move_* 가 뒤에 더해짐 · T-P5-403: lib_flag · T-P5-214: import_dbcat
-    expect([...k.keys()]).toEqual(['import_excel', 'restore', 'checkpoint_restore', 'bulk', 'import_ddl', 'import_dbcat', 'move_out', 'move_in', 'move_revert', 'move_follow', 'lib_flag']);
+    // T-P6-303: area_retype · area_clone · area_revert
+    expect([...k.keys()]).toEqual(['import_excel', 'restore', 'checkpoint_restore', 'bulk', 'import_ddl', 'import_dbcat', 'move_out', 'move_in', 'move_revert', 'move_follow', 'lib_flag', 'area_retype', 'area_clone', 'area_revert']);
     expect(k.get('import_excel')).toBe(importExcelKind);
     expect(k.get('restore')).toBe(restoreKind);
     expect(checkpointRestoreKind).toMatchObject({ checkpointKind: 'before_restore', batchKind: 'restore', recordRequestKey: true });

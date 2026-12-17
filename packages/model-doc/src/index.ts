@@ -23,3 +23,4 @@ export * from './entity-move.js';
 export * from './ref-import.js';
 export * from './undo.js';
 export * from './w2-fields.js';
+export * from './area-doc.js';

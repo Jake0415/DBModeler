@@ -37472,6 +37472,24 @@
               }
             },
             "description": "오류 — SERVER_INTERNAL · SERVER_AUDIT_FAILED"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "examples": {
+                  "SERVER_UNAVAILABLE": {
+                    "value": {
+                      "code": "SERVER_UNAVAILABLE",
+                      "message": "요청을 처리하지 못했습니다. DB에 연결하지 못했습니다. 잠시 후 다시 시도하세요"
+                    }
+                  }
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            },
+            "description": "오류 — SERVER_UNAVAILABLE"
           }
         },
         "summary": "다른 시스템으로 복제(대상에 v1 작업 중 복제본 — 원본은 그대로)",
@@ -37497,6 +37515,7 @@
           "CONFLICT_STATE",
           "LOCK_HELD",
           "SERVER_INTERNAL",
+          "SERVER_UNAVAILABLE",
           "SERVER_AUDIT_FAILED"
         ],
         "x-perm": "area.manage"
@@ -40872,6 +40891,24 @@
               }
             },
             "description": "오류 — SERVER_INTERNAL · SERVER_AUDIT_FAILED"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "examples": {
+                  "SERVER_UNAVAILABLE": {
+                    "value": {
+                      "code": "SERVER_UNAVAILABLE",
+                      "message": "요청을 처리하지 못했습니다. DB에 연결하지 못했습니다. 잠시 후 다시 시도하세요"
+                    }
+                  }
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            },
+            "description": "오류 — SERVER_UNAVAILABLE"
           }
         },
         "summary": "다른 시스템으로 옮기기(확정본 · 결재 문서 없는 영역)",
@@ -40896,6 +40933,7 @@
           "CONFLICT_STATE",
           "LOCK_HELD",
           "SERVER_INTERNAL",
+          "SERVER_UNAVAILABLE",
           "SERVER_AUDIT_FAILED"
         ],
         "x-perm": "area.manage"
@@ -83355,6 +83393,24 @@
               }
             },
             "description": "오류 — SERVER_INTERNAL · SERVER_AUDIT_FAILED"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "examples": {
+                  "SERVER_UNAVAILABLE": {
+                    "value": {
+                      "code": "SERVER_UNAVAILABLE",
+                      "message": "요청을 처리하지 못했습니다. DB에 연결하지 못했습니다. 잠시 후 다시 시도하세요"
+                    }
+                  }
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            },
+            "description": "오류 — SERVER_UNAVAILABLE"
           }
         },
         "summary": "모두 옮기기 · 복제 실행(계획 순서대로 — 한 영역이 막혀도 나머지는 한다)",
@@ -83377,6 +83433,7 @@
           "CONFLICT_STALE_REVISION",
           "CONFLICT_STATE",
           "SERVER_INTERNAL",
+          "SERVER_UNAVAILABLE",
           "SERVER_AUDIT_FAILED"
         ],
         "x-perm": "area.manage"

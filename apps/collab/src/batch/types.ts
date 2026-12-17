@@ -43,6 +43,8 @@ export interface BuildResult {
    * 있으면(빈 목록 포함) 응답에 review 칸이 붙는다.
    */
   skipped?: BatchReviewItem[];
+  /** (선택 · T-P6-303) 영역 작업본 변경 결과 수 — 응답 areaDoc · 감사 after.areaDoc */
+  areaDoc?: { converted: number; relinked: number; dropped: number };
   /** (선택) 감사 after에 더할 칸(결과 칸 changeBatchId · seqFrom · seqTo보다 먼저) */
   auditAfter?: Record<string, unknown>;
   /** (선택) batch 알림에 더할 칸(checkpoint_restore mode — BH-522) */
@@ -79,6 +81,8 @@ export interface BatchKindHandler {
    * 업무 상태(edit 아님 · 확정 · 삭제)는 그대로 본다.
    */
   systemRecovery?: boolean;
+  /** (선택 · T-P6-303) 실행자 재검사 권한 — 기본 model.edit(그 시스템). 영역 옮기기 · 복제 작업본 묶음(area_retype · area_clone)은 area.manage */
+  actorPerm?: 'model.edit' | 'area.manage';
   /**
    * (선택 · T-P5-103) build 전에 읽을 다른 문서 — 공통 흐름이 적재(또는 적재된 것)한 상태의 복제를 build의 prepared.docs로 넘긴다(문서 이름 → Y.Doc).
    * 없는 영역 · 버전은 빠진다(처리기가 not_found로 답한다).

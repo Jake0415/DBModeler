@@ -459,7 +459,7 @@ export function planBatch(
       ctl.applyBatch(update, seq, cpSeq, { t: 'batch', kind: req.kind, changeBatchId, seqTo: seq, ...(built.notice?.mode ? { mode: built.notice.mode } : {}) });
       applyMoveHold(deps, built.moveHold); // T-P5-103 이동 막기 — 커밋 뒤에만
       deps.log(`${tag} — 반영 순번 ${seq} · 묶음 ${changeBatchId}`);
-      return ok({ seqFrom: seq, seqTo: seq, changeBatchId, createdIds: built.createdIds, linkedRelIds: built.linkedRelIds, replayed: false, ...(built.applied !== undefined ? { applied: built.applied } : {}), ...(built.skipped ? { review: built.skipped } : {}) });
+      return ok({ seqFrom: seq, seqTo: seq, changeBatchId, createdIds: built.createdIds, linkedRelIds: built.linkedRelIds, replayed: false, ...(built.applied !== undefined ? { applied: built.applied } : {}), ...(built.skipped ? { review: built.skipped } : {}), ...(built.areaDoc ? { areaDoc: built.areaDoc } : {}) });
     };
     const input = { db: deps.store.db, areaId, ver, req, handler: h, ctx, built, update, keys: [...keys], sec, seq, cpSeq, cpState: before, cpStats, editors: () => ctl.userIds(), deadline, now, signal: deps.signal, memFrozen: ctl.isFrozen };
     return { input, applied };

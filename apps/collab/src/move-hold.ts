@@ -93,7 +93,8 @@ export class MoveHolds {
     const t = this.now();
     for (const [k, h] of this.holds) {
       if (h.until <= t) continue;
-      for (const d of h.docs) if (d.name === name && keys.some((x) => d.keys.includes(x))) return k;
+      // T-P6-303: keys ['*'] = 문서 전체 막기(영역 옮기기 · 복제 — area-hold 경로)
+      for (const d of h.docs) if (d.name === name && keys.length > 0 && (d.keys.includes('*') || keys.some((x) => d.keys.includes(x)))) return k;
     }
     return null;
   }

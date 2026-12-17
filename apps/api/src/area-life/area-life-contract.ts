@@ -37,6 +37,13 @@ const TARGET_REQ = { name: 'target', in: 'query', required: true, schema: { type
 
 export const AREA_LIFE_PARAMS = { CODE, AREA_ID, IF_MATCH, IDEM, TARGET_OPT, TARGET_REQ } as const;
 
+/**
+ * F-1807(TP6202-08 · T-P6-303) 작업본 포트 오류 — 옮기기 · 복제 · 모두 처리(areasMove · areasClone · areasBulkRun)의 응답 계약에 넣는다:
+ * 503 SERVER_UNAVAILABLE(detail.reason area_doc_pending — 포트 환경값 없음, D-185) · 409 CONFLICT_STATE(detail.reason area_doc_failed — 포트 실패 뒤 보상, D-186).
+ */
+export const AREA_DOC_ERRORS = ['CONFLICT_STATE', 'SERVER_UNAVAILABLE'] as const;
+export const AREA_DOC_ERROR_OPS = ['areasMove', 'areasClone', 'areasBulkRun'] as const;
+
 export const AREA_LIFE_OPS = {
   areasArchive: { summary: '보관함 — 사용 중지한 영역 · 삭제한 영역(30일 보관)', description: '권한: model.view(담당 범위 밖 시스템은 403 FORBIDDEN_SCOPE). 모든 역할이 본다 — [다시 사용] · [되살리기] · [영구 삭제] 버튼은 area.manage만(그 밖은 숨김, R-17). 삭제됨 행: 예정일 · 남은 기간 글(domain holdLeftText) · 지남. 정렬: 사용 중지 · 삭제한 시각 최근 먼저.' },
   areasPurgeExpired: { summary: '보관 기간이 지난 삭제 영역 자동 영구 삭제(시스템 홈을 열 때 한 번 — 누가 열든)', description: '권한: model.view — 누가 열든 돈다(BH-system-071 · 목업 purgeExpiredAreas). 정기 작업(worker AREA_PURGE_JOB · 매일 00:20 KST)도 같은 절차. 후보 = 그 시스템의 deleted_at 있고 holdExpired(purge_at). 각 영역은 자기 트랜잭션 · 행 잠금 뒤 areaLifeGate(\'auto_purge\') — 이력이 생겼거나 결재 중이면 건너뛴다. 감사 who = 시스템. 응답 purged는 area.manage가 있을 때만 세부, 아니면 빈 목록 + count. 할 것이 없어도 200.' },
