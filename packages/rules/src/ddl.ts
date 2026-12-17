@@ -19,7 +19,7 @@ type PhysTypeSpecs = Map<string, PhysTypeSpec[]>;
 
 /**
  * DBMS · 타입별 인수 범위(재리뷰 TP6R05-RR1-02) — 기본 매핑 표(DEFAULT_TYPE_RULES)에 있는 인수 받는 타입마다 공식 문서의 범위.
- * 가변 인수(n · p,s)는 이 표로 검증하고, 표에 없는 이름(시스템 매핑이 더한 타입)은 매핑 규칙의 lo · hi로 검증한다.
+ * 가변 인수(n · p,s)는 이 표와 매핑 규칙 중 더 작은 상한을 쓴다. 표에 없는 이름은 매핑 규칙의 lo · hi로 검증한다.
  * - Oracle 19c SQL Language Reference ‘Data Types’: CHAR 1 ~ 2000, VARCHAR2 1 ~ 4000(MAX_STRING_SIZE 표준), NUMBER p 1 ~ 38 · s -84 ~ 127(s > p 허용), TIMESTAMP 소수 초 0 ~ 9.
  * - Tibero: Oracle 호환 — 기본 매핑과 같이 Oracle 범위를 쓴다(Tibero가 더 넓은 범위는 막힐 수 있으나 잘못된 SQL은 나가지 않는다).
  * - PostgreSQL 17 ‘Numeric Types’ · ‘Character Types’ · ‘Date/Time Types’: NUMERIC p 1 ~ 1000 · s -1000 ~ 1000, CHAR · VARCHAR 1 ~ 10485760, TIMESTAMP · TIME 0 ~ 6.
@@ -63,7 +63,7 @@ function physTypeSpecs(types: readonly LogicalType[], dbms: string, systemMap?: 
       const range = table[name]; // 범위 표(공식 문서, 이름은 대문자라 Object 원형 키와 겹치지 않음) — 없으면 매핑 규칙 범위
       const spec: PhysTypeSpec = !arg ? { shape: 'none', lo: 0, hi: null }
         : /^\d+$/.test(arg) ? { shape: 'n', lo: Number(arg), hi: Number(arg) } // 고정 매핑(TIMESTAMP(0)) — 그 값만
-        : range ? { shape: arg === 'p,s' ? 'ps' : 'n', ...range }
+        : range ? { shape: arg === 'p,s' ? 'ps' : 'n', ...range, hi: Math.min(range.hi, r.hi ?? range.hi) }
         : arg === 'p,s' ? { shape: 'ps', lo: Math.max(1, r.lo ?? 1), hi: r.hi ?? null }
         : { shape: 'n', lo: r.lo ?? 0, hi: r.hi ?? null };
       out.set(name, [...(out.get(name) ?? []), spec]);

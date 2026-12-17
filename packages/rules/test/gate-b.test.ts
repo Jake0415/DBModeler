@@ -110,13 +110,24 @@ describe('[F-1773] 게이트 B — 가져온 물리 타입(VARCHAR2 등)은 이 
       [['TIMESTAMP(7)', null, null], ['TIMESTAMP', 7, null], ['TIMESTAMP(7) WITH TIME ZONE', null, null], ['NUMERIC(0)', null, null], ['NUMERIC(1001)', null, null],
         ['NUMERIC(10,1001)', null, null], ['NUMERIC(10,-1001)', null, null], ['VARCHAR(0)', null, null], ['VARCHAR(10485761)', null, null], ['CHAR(0)', null, null]]);
   });
-  it('[F-1773] MySQL 인수 범위 — DECIMAL p 1 ~ 65 · s 0 ~ 30 · s ≤ p, DATETIME 0 ~ 6, CHAR 0 ~ 255, VARCHAR 0 ~ 65535', () => {
+  it('[F-1773] MySQL 인수 범위 — DECIMAL p 1 ~ 65 · s 0 ~ 30 · s ≤ p, DATETIME 0 ~ 6, CHAR 0 ~ 255, VARCHAR 기본 매핑 상한 16383', () => {
     edge('MySQL',
       [['DECIMAL(1)', null, null], ['DECIMAL(65,30)', null, null], ['DECIMAL(5,5)', null, null], ['DATETIME(0)', null, null], ['DATETIME(6)', null, null], ['CHAR(0)', null, null], ['CHAR(255)', null, null],
-        ['VARCHAR(0)', null, null], ['VARCHAR(65535)', null, null]],
-      ['DECIMAL(1)', 'DECIMAL(65,30)', 'DECIMAL(5,5)', 'DATETIME(0)', 'DATETIME(6)', 'CHAR(0)', 'CHAR(255)', 'VARCHAR(0)', 'VARCHAR(65535)'],
+        ['VARCHAR(0)', null, null], ['VARCHAR(16383)', null, null]],
+      ['DECIMAL(1)', 'DECIMAL(65,30)', 'DECIMAL(5,5)', 'DATETIME(0)', 'DATETIME(6)', 'CHAR(0)', 'CHAR(255)', 'VARCHAR(0)', 'VARCHAR(16383)'],
       [['DECIMAL(0)', null, null], ['DECIMAL(66)', null, null], ['DECIMAL(65,31)', null, null], ['DECIMAL(4,5)', null, null], ['DECIMAL(10,-1)', null, null], ['DATETIME(7)', null, null], ['DATETIME', 7, null],
-        ['CHAR(256)', null, null], ['VARCHAR(65536)', null, null]]);
+        ['CHAR(256)', null, null], ['VARCHAR(16384)', null, null], ['VARCHAR', 16384, null], ['VARCHAR(65535)', null, null], ['VARCHAR(65536)', null, null]]);
+  });
+  it('[F-1773] 시스템 매핑과 DBMS 중 더 작은 상한을 쓴다 — MySQL CHAR는 매핑 상한 20, VARCHAR는 DBMS 상한 65535', () => {
+    const typeMap = { code: 'SYS', rules: { C: [{ lo: 1, hi: 20, t: 'CHAR(n)' }], V: [{ lo: 1, hi: null, t: 'VARCHAR(n)' }] } };
+    const model = one([A('a', '가', 'A', 'CHAR(20)', null), A('b', '나', 'B', 'CHAR(21)', null),
+      A('c', '다', 'C', 'VARCHAR(65535)', null), A('d', '라', 'D', 'VARCHAR(65536)', null)]);
+    const r = ddl(input('MySQL', { model, typeMap }));
+    expect(r.gate.block.filter((f) => f.id === 'GB-COL-TYPE').map((f) => f.msg)).toEqual([
+      '표.나: 타입 없음 — 물리 타입 형식 오류(CHAR(21))', '표.라: 타입 없음 — 물리 타입 형식 오류(VARCHAR(65536))',
+    ]);
+    expect(r.text).toMatch(/A\s+CHAR\(20\)/);
+    expect(r.text).toMatch(/C\s+VARCHAR\(65535\)/);
   });
   it('[F-1773] 고정 매핑(PostgreSQL D → TIMESTAMP(0))만 있으면 지정 값만 — TIMESTAMP(0) · 이름만 통과, TIMESTAMP(3) 거부 · 범위 표에 없는 이름은 매핑 규칙 범위', () => {
     const sys = (rules: Record<string, { lo: number | null; hi: number | null; t: string }[]>) => ({ code: 'SYS', rules });
