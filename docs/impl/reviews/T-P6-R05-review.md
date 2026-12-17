@@ -22,3 +22,22 @@ G1의 변경 파일별 줄 커버리지 80%를 충족한 실행 증거가 없습
 `main...f36b72bd`의 15개 파일을 읽기 전용으로 검토했고 `git diff --check`가 통과했습니다. 시험은 직접 실행하지 않았습니다. 작업자 보고상 가져오기 E2E 묶음은 메모리 부족으로 중단됐으며, `std-import-g6b14-a`와 F-1773의 S-18 ⑨는 미실행입니다. 조정자가 처리하기로 한 기대값 변경 2건은 지적 건수에서 제외했습니다.
 
 - 조정자 판정: 높음 3(TP6R05-01 ~ 03) → 수정 1(opus-5-5 medium, task_736793dbef3a) — E2E 기대값 2건(model-g6b06:466 · req-g6b16-b:259, D-182) 쓰기 범위 허용 + 남은 가져오기 E2E 10파일 실행 포함. 중간 2 → F-1802 · F-1803.
+
+## 재리뷰 1 (gpt-6.2-sol · medium, f36b72bd..e76b1924)
+
+치명 0 · 높음 2 · 중간 0 · 낮음 0
+
+**[TP6R05-RR1-01] 높음 · [packages/rules/src/ddl.ts:79](/C:/Users/ysh/orca/workspaces/DBModeler/t-p3-107/packages/rules/src/ddl.ts:79)**  
+MySQL에서 `type: 'DATETIME', len: 3`으로 가져온 컬럼은 게이트 B를 통과하지만 DDL에는 `DATETIME`으로 출력되어 소수 초 정밀도가 사라집니다. 인수 없는 매핑이 먼저 선택되기 때문입니다. 기존 구현과 목업 `typeStr`은 별도 길이 필드를 다시 붙입니다. 길이가 주어지면 해당 인수를 받는 매핑을 우선하고, `DATETIME`과 길이 `3`을 따로 저장한 경우에도 `DATETIME(3)`이 출력되는지 단언하세요. [목업 `typeStr`](/C:/Users/ysh/orca/workspaces/DBModeler/t-p3-107/docs/ux/mockups/assets/app.js:540)
+
+**[TP6R05-RR1-02] 높음 · [packages/rules/src/ddl.ts:38](/C:/Users/ysh/orca/workspaces/DBModeler/t-p3-107/packages/rules/src/ddl.ts:38) · [ddl.ts:83](/C:/Users/ysh/orca/workspaces/DBModeler/t-p3-107/packages/rules/src/ddl.ts:83)**  
+TP6R05-01의 DBMS별 인수 검증이 남아 있습니다. Oracle에서 유효한 `NUMBER(4,5)`와 `NUMBER(10,-2)`를 이번 수정이 `GB-COL-TYPE`으로 막습니다. PostgreSQL에서는 고정 매핑 `TIMESTAMP(0)`을 `0~9`로 확장해 문서상 최대 정밀도인 `6`을 넘는 `TIMESTAMP(7)`을 그대로 출력합니다. 고정 매핑은 지정된 값만 허용하고, 가변 인수는 DBMS와 타입별 범위로 검증하세요. [Oracle 숫자 타입](https://docs.oracle.com/en/database/oracle/oracle-database/19/sqlrf/Data-Types.html) · [PostgreSQL 날짜·시간 타입](https://www.postgresql.org/docs/17/datatype-datetime.html)
+
+- **TP6R05-01 미해결.** 잘못된 괄호·후행 문자열·세미콜론·주석을 차단하고 검증된 조각으로 재조립하는 변경은 확인했습니다. `number`에 별도 정밀도 `15`와 소수 `2`를 준 기존 사례도 `NUMBER(15,2)`로 출력됨을 확인했습니다.
+- **TP6R05-02 해결.** 통합 시험이 업로드 응답에서 물리명이 다른 컬럼의 `std_unmapped: comb`를 단언하고, 확정 문서에서 두 컬럼의 `s`와 `term`을 모두 비교합니다. [통합 시험](/C:/Users/ysh/orca/workspaces/DBModeler/t-p3-107/apps/api/test/integration/model-ddl-move.test.ts:157)
+- **TP6R05-03 해결, 작업자 보고 기준.** 대상 소스 8개 모두 단위 또는 통합 중 한 층에서 줄 커버리지 80% 이상입니다. 이전 미달 3개는 `std-est.ts` 통합 97.3%, `ddl-upload.service.ts` 통합 95.1%, `batch-protocol.ts` 단위 92.0%입니다.
+- **E2E 회귀 확인.** `model-g6b06`과 `req-g6b16-b`는 시험 자료의 물리명만 바꿨고, 기존 태그와 단언을 유지했습니다. 작업자 보고에서 두 파일은 각각 47건과 15건 통과했습니다. 후속 E2E 8개 파일은 메모리 부족으로 중단됐거나 미실행 상태입니다.
+
+`f36b72bd..e76b1924`의 변경분을 검토했고 `git diff --check`가 통과했습니다. DDL 출력과 게이트 판정은 기존 빌드에서 직접 확인했습니다. 통합 시험·E2E·커버리지는 재실행하지 않았습니다.
+
+- 조정자 판정: RR1-01(수정 1 회귀 — DATETIME 길이 사라짐) · RR1-02(TP6R05-01 잔여 — DBMS별 인수 범위) 높음 2 → 수정 2(opus-5-5 medium) + 남은 가져오기 E2E 8파일. 02 · 03 해결.
