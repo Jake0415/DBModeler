@@ -287,6 +287,42 @@ describe('처음 기준 — 기준을 잡는 동안 편집 보류(TP6R06-03 · �
     await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeNull());
     expect(r.of('POST', 'phys-basis')).toHaveLength(2);
   });
+  it('[TP6R06-RR3-01] 기한 뒤 다시 불러오기가 500 · 503 · 전송 오류 · 기한 초과로 실패해도 성공할 때까지 편집을 막는다', async () => {
+    const was = physStart.ms;
+    physStart.ms = 200;
+    restores.push(() => void (physStart.ms = was));
+    let outcome = '기한 초과';
+    const r = await open({
+      work: 'doing',
+      path: '/model?area=a1',
+      answer: (s) => {
+        if (s.path !== 'phys-basis') return undefined;
+        if (outcome === '기한 초과') return new Promise(() => {}) as never;
+        if (outcome === '500') return { status: 500, body: { code: 'SERVER_AUDIT_FAILED', message: 'x' } };
+        if (outcome === '503') return { status: 503, body: { code: 'SERVER_UNAVAILABLE', message: 'x' } };
+        if (outcome === '전송 오류') throw new TypeError('Failed to fetch');
+        return { status: 200, body: { seq: 1, basis: { n: 1, hash: H2, at: '', by: 'tmod' }, same: false } };
+      },
+    });
+    const retry = () => screen.getByRole('button', { name: '다시 불러오기' });
+    await screen.findByText('물리 기준을 잡지 못했습니다');
+    for (const failure of ['500', '503', '전송 오류', '기한 초과']) {
+      outcome = failure;
+      await act(async () => { fireEvent.click(retry()); });
+      if (failure === '기한 초과') await waitFor(() => expect(r.of('POST', 'phys-basis').at(-1)?.signal?.aborted).toBe(true));
+      fireEvent.click($('#n-e-cust')!);
+      fireEvent.keyDown($('#cv')!, { key: 'Delete' });
+      expect(screen.queryByRole('dialog'), failure).toBeNull();
+      expect(screen.getByText('물리 기준을 잡지 못했습니다')).toBeTruthy();
+    }
+    outcome = '성공';
+    await act(async () => { fireEvent.click(retry()); });
+    expect(r.of('POST', 'phys-basis')).toHaveLength(6);
+    expect(screen.queryByText('물리 기준을 잡지 못했습니다')).toBeNull();
+    fireEvent.click($('#n-e-cust')!);
+    fireEvent.keyDown($('#cv')!, { key: 'Delete' });
+    await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeNull());
+  });
   it('기준 요청이 실패해도 보류는 풀린다', async () => {
     const r = await open({ work: 'doing', path: '/model?area=a1', answer: (s) => (s.path === 'phys-basis' ? { status: 500, body: { code: 'X', message: 'x' } } : undefined) });
     await waitFor(() => expect(r.of('POST', 'phys-basis').length).toBe(1));
