@@ -3,7 +3,7 @@
 //   ① 고칠 판이 있는 High · Critical 1건 이상 ② 예외 목록 밖 Critical ③ 만료된 예외 ④ 예외에 있지만 이미 고칠 판이 생긴 항목
 //   (+ 예외 칸이 틀린 항목: 이유 없음 · fixState 밖 값 · 만료일 꼴 · 오늘 + 90일 초과)
 // 엄격 모드(NEODB_SCAN_STRICT=1): 예외를 무시하고 High · Critical 0(원래 I-04).
-// 스캔 결과가 없으면 ‘미실행’ — 통과가 아니다(종료 코드 2).
+// 스캔 결과가 없으면 ‘미실행’ — 통과가 아니다(종료 코드 2). 보고서 출처(source)가 없어 대상과 대조할 수 없어도 미실행(F-257 ④).
 
 export const HIGH = ['High', 'Critical'];
 // Grype 값의 허용 목록(D-023) — 대소문자까지 정확히. 이 밖의 값은 ‘모르는 값’ = 미실행
@@ -35,6 +35,21 @@ export function parseRef(ref) {
   const tag = colon > slash ? name.slice(colon + 1) : null;
   if (!REPO_RE.test(repo) || (tag !== null && !TAG_RE.test(tag))) return null;
   return { repo, tag, digest };
+}
+
+/**
+ * 저장소 이름 정규화(F-257 ②) — docker 규칙: 첫 칸에 . · : 가 있거나 localhost면 레지스트리, 아니면 docker.io.
+ * docker.io(index.docker.io · registry-1.docker.io 포함)의 한 칸짜리 이름은 library/를 붙인다.
+ * 'postgres' ≡ 'library/postgres' ≡ 'docker.io/library/postgres' → 'docker.io/library/postgres'
+ */
+export function canonicalRepo(repo) {
+  const parts = String(repo).split('/');
+  const first = parts[0];
+  const hasHost = parts.length > 1 && (first.includes('.') || first.includes(':') || first === 'localhost');
+  let host = hasHost ? parts.shift() : 'docker.io';
+  if (host === 'index.docker.io' || host === 'registry-1.docker.io') host = 'docker.io';
+  if (host === 'docker.io' && parts.length === 1) parts.unshift('library');
+  return `${host}/${parts.join('/')}`;
 }
 export const FIX_STATES = ['wont-fix', 'not-fixed'];
 export const EXCEPTION_MAX_DAYS = 90;
@@ -71,6 +86,9 @@ function targetsProblem(list, format) {
   if (blank) return `대상 선언(${format})에 이름이 없는 항목 ${blank}개`;
   const dup = dupsOf(list);
   if (dup.length) return `대상 선언(${format})이 겹침: ${dup.map(([r, n]) => `${r}(${n}번)`).join(', ')}`;
+  // 대상은 태그나 다이제스트가 있는 완전한 참조여야 출처와 대조할 수 있다(TP118B-09) — 판정 함수를 직접 불러도 같은 검사(F-257 ③)
+  const bad = list.filter((x) => { const r = parseRef(x); return !r || (!r.tag && !r.digest); });
+  if (bad.length) return `대상 선언(${format})에 불완전하거나 꼴이 틀린 참조(태그 · 다이제스트 필요): ${bad.join(', ')}`;
   return null;
 }
 
@@ -87,10 +105,7 @@ export function declaredTargets(m) {
   else if ('sbom' in m) { format = 'sbom[].image'; list = Array.isArray(m.sbom) ? m.sbom.map((x) => x?.image) : m.sbom; }
   else return { problem: '대상 선언이 없음(refs · images[].ref · sbom[].image 중 하나가 있어야 함)' };
   const p = targetsProblem(list, format);
-  if (p) return { problem: p };
-  // 대상은 태그나 다이제스트가 있는 완전한 참조여야 출처와 대조할 수 있다(TP118B-09)
-  const bad = list.filter((x) => { const r = parseRef(x); return !r || (!r.tag && !r.digest); });
-  return bad.length ? { problem: `대상 선언(${format})에 불완전하거나 꼴이 틀린 참조(태그 · 다이제스트 필요): ${bad.join(', ')}` } : { format, targets: list };
+  return p ? { problem: p } : { format, targets: list };
 }
 
 const isStrAny = (v) => typeof v === 'string';
@@ -104,7 +119,8 @@ const fail = (problem) => ({ problem });
  *   syft v1.57.2 CycloneDX 디코더는 component.version(= --source-version 태그)을 manifestDigest에 넣는다 — sha256:이 아니면 태그로 읽는다
  */
 function sourceProblem(source, image) {
-  if (source === undefined) return null;
+  // 출처가 없으면 보고서가 어느 이미지를 스캔했는지 대조할 수 없다 — 통과가 아니라 미실행(F-257 ④)
+  if (source === undefined || source === null) return 'source가 없음 — 보고서 출처를 선언 대상과 대조할 수 없음';
   if (!isObj(source)) return 'source가 객체가 아님';
   if (!isStr(source.type)) return 'source.type이 없음';
   if (source.type !== 'image') return `source.type이 image가 아님(${source.type}) — 이미지 대상과 대조할 수 없음`;
@@ -136,16 +152,27 @@ function sourceProblem(source, image) {
       lists[k].push({ raw: x, ...r });
     }
   }
-  // 저장소 — 모든 칸이 대상 저장소와 같아야 한다
-  if (u.repo !== want.repo) return `source.target.userInput(${t.userInput})의 저장소가 선언 대상(${image})과 다름`;
-  for (const k of ['tags', 'repoDigests']) for (const r of lists[k]) if (r.repo !== want.repo) return `source.target.${k}(${r.raw})의 저장소가 선언 대상 저장소(${want.repo})와 다름`;
-  // 칸끼리 충돌
+  // 저장소 — 모든 칸이 대상 저장소와 같아야 한다. docker.io/library 표기 차이는 같은 저장소로 본다(F-257 ②)
+  const wantRepo = canonicalRepo(want.repo);
+  if (canonicalRepo(u.repo) !== wantRepo) return `source.target.userInput(${t.userInput})의 저장소가 선언 대상(${image})과 다름`;
+  for (const k of ['tags', 'repoDigests']) for (const r of lists[k]) if (canonicalRepo(r.repo) !== wantRepo) return `source.target.${k}(${r.raw})의 저장소가 선언 대상 저장소(${want.repo})와 다름`;
+  // 칸끼리 충돌 — 대상과 직접 대조하지 않는 칸도 서로 맞아야 한다(F-257 ①)
   if (u.tag && mdTag && u.tag !== mdTag) return `source 칸끼리 태그가 충돌(userInput ${u.tag} · manifestDigest ${mdTag})`;
   if (u.digest && mdDigest && u.digest !== mdDigest) return `source 칸끼리 다이제스트가 충돌(userInput ${u.digest} · manifestDigest ${mdDigest})`;
+  const listedTags = lists.tags.map((r) => r.tag);
+  const listedDigests = lists.repoDigests.map((r) => r.digest);
+  if (listedTags.length) {
+    if (u.tag && !listedTags.includes(u.tag)) return `source 칸끼리 태그가 어긋남(userInput ${u.tag}이 tags ${listedTags.join(', ')}에 없음)`;
+    if (mdTag && !listedTags.includes(mdTag)) return `source 칸끼리 태그가 어긋남(manifestDigest ${mdTag}이 tags ${listedTags.join(', ')}에 없음)`;
+  }
+  if (listedDigests.length) {
+    if (u.digest && !listedDigests.includes(u.digest)) return `source 칸끼리 다이제스트가 어긋남(userInput ${u.digest}이 repoDigests에 없음)`;
+    if (mdDigest && !listedDigests.includes(mdDigest)) return `source 칸끼리 다이제스트가 어긋남(manifestDigest ${mdDigest}이 repoDigests에 없음)`;
+  }
   // 태그 대조
   if (want.tag) {
     const primary = [u.tag, mdTag].filter(Boolean);
-    const listed = lists.tags.map((r) => r.tag);
+    const listed = listedTags;
     if (!primary.length && !listed.length) { if (!want.digest) return `source에 대조할 태그가 없음(선언 대상 태그 ${want.tag})`; }
     for (const x of primary) if (x !== want.tag) return `source 태그(${x})가 선언 대상 태그(${want.tag})와 다름`;
     if (listed.length && !listed.includes(want.tag)) return `source.target.tags(${listed.join(', ')})에 선언 대상 태그(${want.tag})가 없음`;
@@ -153,7 +180,7 @@ function sourceProblem(source, image) {
   // 다이제스트 대조
   if (want.digest) {
     const primary = [u.digest, mdDigest].filter(Boolean);
-    const listed = lists.repoDigests.map((r) => r.digest);
+    const listed = listedDigests;
     if (!primary.length && !listed.length) return `source에 대조할 다이제스트가 없음(선언 대상 ${want.digest})`;
     for (const x of primary) if (x !== want.digest) return `source 다이제스트(${x})가 선언 대상 다이제스트(${want.digest})와 다름`;
     if (listed.length && !listed.includes(want.digest)) return `source.target.repoDigests에 선언 대상 다이제스트(${want.digest})가 없음`;
@@ -270,6 +297,12 @@ export function scanExitCode(verdict) { return verdict === 'pass' ? 0 : verdict 
 
 const dayNum = (d) => Date.parse(`${d}T00:00:00Z`) / 86400000;
 const addDays = (d, n) => new Date((dayNum(d) + n) * 86400000).toISOString().slice(0, 10);
+/** 있는 날짜인지 — Date.parse는 2027-02-29를 3월 1일로 보정하므로, 만든 날짜를 다시 YYYY-MM-DD로 되돌려 같은지 본다(F-253 ①) */
+export function isRealDate(d) {
+  if (typeof d !== 'string' || !DATE_RE.test(d)) return false;
+  const n = dayNum(d);
+  return !Number.isNaN(n) && new Date(n * 86400000).toISOString().slice(0, 10) === d;
+}
 
 /** 예외 항목 하나의 칸 검사 — 문제 문장 목록 */
 function checkException(e, today) {
@@ -277,12 +310,12 @@ function checkException(e, today) {
   const name = `${e.id ?? '(id 없음)'}/${e.package ?? '?'}/${e.image ?? '?'}`;
   for (const f of FIELDS) if (!e[f] || !String(e[f]).trim()) p.push(`예외 ${name}: ${f} 칸이 비어 있습니다`);
   if (e.fixState && !FIX_STATES.includes(e.fixState)) p.push(`예외 ${name}: fixState는 ${FIX_STATES.join(' · ')} 중 하나여야 합니다(${e.fixState})`);
-  if (e.expires && (!DATE_RE.test(e.expires) || Number.isNaN(dayNum(e.expires)))) p.push(`예외 ${name}: expires는 YYYY-MM-DD 꼴이어야 합니다(${e.expires})`);
+  if (e.expires && !isRealDate(e.expires)) p.push(`예외 ${name}: expires는 YYYY-MM-DD 꼴이어야 합니다(${e.expires})`);
   else if (e.expires && dayNum(e.expires) - dayNum(today) > EXCEPTION_MAX_DAYS) p.push(`예외 ${name}: 만료일 ${e.expires}이 오늘 + ${EXCEPTION_MAX_DAYS}일을 넘습니다`);
   return p;
 }
 
-const isExpired = (e, today) => DATE_RE.test(e.expires ?? '') && dayNum(e.expires) < dayNum(today);
+const isExpired = (e, today) => isRealDate(e.expires) && dayNum(e.expires) < dayNum(today);
 
 /**
  * 판정. scans: [{ image: 'neodb/api:태그', doc: grype JSON }] (없으면 미실행), expected: 선언한 대상 참조 목록(필수 — 없거나 비면 미실행, 대상마다 결과 하나), exceptions: 예외 항목 목록, strict, today: 'YYYY-MM-DD'.
@@ -334,9 +367,12 @@ export function judgeScans({ scans, expected = null, exceptions = [], strict = f
 
 const short = (list, n = 5) => (list.length > n ? `${list.slice(0, n).join(', ')} 외 ${list.length - n}건` : list.join(', '));
 
-/** 스캔 결과에서 예외 후보 만들기 — 고칠 판 없는(fixed가 아닌) 기반 이미지(deb) High · Critical만, (id, 패키지, 종류, 저장소) 중복 없이 */
+/**
+ * 스캔 결과에서 예외 후보 만들기 — 고칠 판 없는(fixed가 아닌) 기반 이미지(deb) High · Critical만, (id, 패키지, 종류, 저장소) 중복 없이.
+ * expected(선언한 대상 목록)는 직접 호출에도 필수 — 받은 결과로 대상을 만들면 누락을 못 잡는다(F-254)
+ */
 export function makeExceptions(scans, { today, days = EXCEPTION_MAX_DAYS, expected } = {}) {
-  const input = normalizeScans(scans, expected ?? (Array.isArray(scans) ? scans.map((x) => x?.image) : null));
+  const input = normalizeScans(scans, expected);
   if (!input.ok) throw new Error(`예외를 만들 스캔 입력이 틀림(미실행): ${input.reason}`);
   const exceptions = [];
   const skipped = [];

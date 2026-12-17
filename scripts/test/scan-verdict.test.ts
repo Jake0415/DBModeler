@@ -16,7 +16,11 @@ const grype = (...ms: M[]) => ({ matches: ms.map(match), descriptor: { name: 'gr
 const ex = (o: Partial<Record<string, string>> = {}) => ({
   id: 'CVE-2025-0001', package: 'libc6', type: 'deb', image: 'neodb/api', reason: '기반 이미지(Debian) 패키지 · 고칠 판 없음', fixState: 'wont-fix', expires: '2027-03-01', ...o,
 });
-const api = (...ms: M[]) => ({ image: 'neodb/api:0.1.0-b20261206', doc: grype(...ms) });
+/** 보고서에 선언 대상과 같은 출처(source.target.userInput = 대상 참조)를 붙인다 — 출처 없는 보고서는 미실행(F-257 ④) */
+const sourced = <T extends object>(image: string, doc: T) => ({ ...doc, source: { type: 'image', target: { userInput: image } } });
+/** { image, doc(출처 붙음) } — 판정 입력 한 건 */
+const at = (image: string, doc: object) => ({ image, doc: sourced(image, doc) });
+const api = (...ms: M[]) => at('neodb/api:0.1.0-b20261206', grype(...ms));
 
 describe('[T-P1-18b] 이미지 스캔 판정 — 기본 모드', () => {
   it('[I-04][D-019] 고칠 판이 있는 High가 1건이라도 있으면 실패한다', () => {
@@ -73,7 +77,7 @@ describe('[T-P1-18b] 이미지 스캔 판정 — 기본 모드', () => {
   });
 
   it('[D-019] 예외는 이미지 · 패키지 · id가 모두 맞을 때만 적용된다', () => {
-    const scans = [{ image: 'neodb/postgres:0.1.0-b20261206', doc: grype({ id: 'CVE-2025-0001', pkg: 'libc6', sev: 'Critical', fix: 'wont-fix' }) }];
+    const scans = [at('neodb/postgres:0.1.0-b20261206', grype({ id: 'CVE-2025-0001', pkg: 'libc6', sev: 'Critical', fix: 'wont-fix' }))];
     const r = judge({ scans, exceptions: [ex({ image: 'neodb/api' })], strict: false, today: TODAY });
     expect(r.verdict).toBe('fail');
     expect(r.images[0]).toMatchObject({ image: 'postgres', unexceptedCritical: 1 });
@@ -126,7 +130,7 @@ describe('[T-P1-18b] 예외 파일 읽기 · 쓰기 · 만들기', () => {
       api({ id: 'CVE-1', pkg: 'libc6', sev: 'High', fix: 'wont-fix' }, { id: 'CVE-1', pkg: 'libc6', sev: 'High', fix: 'wont-fix' }, { id: 'CVE-2', pkg: 'zlib1g', sev: 'Critical', fix: 'unknown' },
         { id: 'CVE-3', pkg: 'openssl', sev: 'High', fix: 'fixed' }, { id: 'CVE-4', pkg: 'bash', sev: 'Medium', fix: 'wont-fix' }, { id: 'GHSA-x', pkg: 'lodash', sev: 'High', fix: 'not-fixed', type: 'npm' }),
     ];
-    const r = makeExceptions(scans, { today: TODAY });
+    const r = makeExceptions(scans, { today: TODAY, expected: [scans[0]!.image] });
     expect(r.exceptions).toEqual([
       { id: 'CVE-1', package: 'libc6', type: 'deb', image: 'neodb/api', reason: '기반 이미지(Debian) 패키지 · 고칠 판 없음', fixState: 'wont-fix', expires: '2027-03-06' },
       { id: 'CVE-2', package: 'zlib1g', type: 'deb', image: 'neodb/api', reason: '기반 이미지(Debian) 패키지 · 고칠 판 없음', fixState: 'not-fixed', expires: '2027-03-06' },
@@ -151,7 +155,7 @@ describe('[T-P1-18b] 수정 2 — 리뷰 높음(TP118B-01 · 02)', () => {
 
   it('[I-04][D-019][TP118B-01] 선언한 대상마다 결과가 정확히 하나 있어야 판정한다 — 빠지거나 겹치면 미실행', () => {
     const a = api();
-    const p = { image: 'neodb/postgres:0.1.0-b20261206', doc: grype() };
+    const p = at('neodb/postgres:0.1.0-b20261206', grype());
     const expected = [a.image, p.image];
     expect(judgeScans({ scans: [a, p], expected, exceptions: [], strict: false, today: TODAY }).verdict).toBe('pass');
     const missing = judgeScans({ scans: [a], expected, exceptions: [], strict: false, today: TODAY });
@@ -160,7 +164,7 @@ describe('[T-P1-18b] 수정 2 — 리뷰 높음(TP118B-01 · 02)', () => {
     const dup = judgeScans({ scans: [a, a, p], expected, exceptions: [], strict: true, today: TODAY });
     expect(dup.verdict).toBe('not-run');
     expect(dup.reason).toMatch(/결과가 2개.*neodb\/api/);
-    const extra = judgeScans({ scans: [a, p, { image: 'neodb/web:t', doc: grype() }], expected, exceptions: [], strict: false, today: TODAY });
+    const extra = judgeScans({ scans: [a, p, at('neodb/web:t', grype())], expected, exceptions: [], strict: false, today: TODAY });
     expect(extra.verdict).toBe('not-run');
     expect(extra.reason).toMatch(/선언하지 않은 대상.*neodb\/web/);
   });
@@ -171,7 +175,7 @@ describe('[T-P1-18b] 수정 2 — 리뷰 높음(TP118B-01 · 02)', () => {
     expect(own.verdict).toBe('pass');
     expect(own.images[0]).toMatchObject({ excepted: 1 });
     for (const image of ['evil/api:0.1.0', 'registry.local/neodb/api:0.1.0', 'neodb/api-old:1']) {
-      const r = judge({ scans: [{ image, doc: grype(crit) }], exceptions: [ex()], strict: false, today: TODAY });
+      const r = judge({ scans: [at(image, grype(crit))], exceptions: [ex()], strict: false, today: TODAY });
       expect(r.verdict, image).toBe('fail');
       expect(r.images[0]).toMatchObject({ excepted: 0, unexceptedCritical: 1 });
     }
@@ -193,7 +197,7 @@ describe('[T-P1-18b] 수정 3 — 스캔 입력 검증(validateScanInput) 한 �
   const A = 'neodb/api:t';
   const B = 'neodb/postgres:t';
   const good = grype({ id: 'CVE-1', pkg: 'libc6', sev: 'High', fix: 'wont-fix' });
-  const docs: Record<string, unknown> = { 'a.json': good, 'b.json': good };
+  const docs: Record<string, unknown> = { 'a.json': sourced(A, good), 'b.json': sourced(B, good) };
   const readDoc = (p: string) => { if (!(p in docs)) throw new Error(`스캔 결과 파일이 없습니다: ${p}`); return docs[p]; };
   const manifest = (o: Record<string, unknown> = {}) => ({ refs: [A, B], scan: { status: 'done', results: [{ image: A, path: 'a.json' }, { image: B, path: 'b.json' }] }, ...o });
 
@@ -228,22 +232,22 @@ describe('[T-P1-18b] 수정 3 — 스캔 입력 검증(validateScanInput) 한 �
       { vulnerability: { id: '', severity: 'High' }, artifact: a }, { vulnerability: v }, { vulnerability: v, artifact: { type: 'deb' } }, { vulnerability: v, artifact: { name: 'libc6' } },
       { vulnerability: { ...v, fix: 'fixed' }, artifact: a }, { vulnerability: { ...v, fix: { state: 3 } }, artifact: a }];
     for (const m of bads) {
-      const doc = { matches: [good.matches[0], m] };
-      const r = validateScanInput({ manifest: manifest(), readDoc: (p: string) => (p === 'b.json' ? doc : good) });
+      const doc = sourced(B, { matches: [good.matches[0], m] });
+      const r = validateScanInput({ manifest: manifest(), readDoc: (p: string) => (p === 'b.json' ? doc : docs['a.json']) });
       expect(r.ok, JSON.stringify(m)).toBe(false);
       expect(r.reason).toMatch(/스캔 결과\(neodb\/postgres:t\): matches\[1\]/);
-      const scans = [{ image: A, doc: good }, { image: B, doc }];
+      const scans = [at(A, good), { image: B, doc }];
       for (const strict of [false, true]) {
         const j = judgeScans({ scans, expected: [A, B], exceptions: [], strict, today: TODAY });
         expect(j.verdict, JSON.stringify(m)).toBe('not-run');
       }
-      expect(() => makeExceptions(scans, { today: TODAY })).toThrow(/미실행/);
+      expect(() => makeExceptions(scans, { today: TODAY, expected: [A, B] })).toThrow(/미실행/);
     }
-    for (const doc of [null, 'x', [], { matches: 'x' }]) expect(validateScanInput({ manifest: manifest(), readDoc: (p: string) => (p === 'b.json' ? doc : good) }).ok).toBe(false);
+    for (const doc of [null, 'x', [], { matches: 'x' }]) expect(validateScanInput({ manifest: manifest(), readDoc: (p: string) => (p === 'b.json' ? doc : docs['a.json']) }).ok).toBe(false);
   });
 
   it('[I-04][D-019][TP118B-01][TP118B-06] judgeScans · makeExceptions는 선언한 대상(expected) 없이 · 결과 0개로 판정 · 생성하지 않는다', () => {
-    const scans = [{ image: A, doc: good }];
+    const scans = [at(A, good)];
     for (const expected of [null, undefined, [], [''], [A, A]]) {
       expect(judgeScans({ scans, expected, exceptions: [], strict: false, today: TODAY }).verdict, JSON.stringify(expected)).toBe('not-run');
     }
@@ -259,13 +263,13 @@ describe('[T-P1-18b] 수정 4 — 스키마(허용 목록) 검증 · 정규화 �
   const a = { name: 'libc6', version: '1.0', type: 'deb' };
   const one = (m: unknown) => ({ matches: [m] });
   const manifest = { refs: [A, B], scan: { status: 'done', results: [{ image: A, path: 'a.json' }, { image: B, path: 'b.json' }] } };
-  const viaInput = (bDoc: unknown) => validateScanInput({ manifest, readDoc: (p: string) => (p === 'b.json' ? bDoc : grype({ id: 'CVE-9', pkg: 'zlib1g', sev: 'Low', fix: 'not-fixed' })) });
+  const viaInput = (bDoc: object) => validateScanInput({ manifest, readDoc: (p: string) => (p === 'b.json' ? sourced(B, bDoc) : sourced(A, grype({ id: 'CVE-9', pkg: 'zlib1g', sev: 'Low', fix: 'not-fixed' }))) });
   /** 같은 잘못된 원소를 입력 검증 · 두 모드 판정 · 예외 생성 모두에 넣는다 — 전부 미실행(throw 없음 · 예외 생성은 미실행 throw) */
   const expectRejected = (m: unknown, label: string) => {
     const r = viaInput(one(m));
     expect(r.ok, label).toBe(false);
     expect(r.reason, label).toMatch(/스캔 결과\(neodb\/postgres:t\)/);
-    const scans = [{ image: A, doc: grype() }, { image: B, doc: one(m) }];
+    const scans = [at(A, grype()), at(B, one(m))];
     for (const strict of [false, true]) expect(judgeScans({ scans, expected: [A, B], exceptions: [ex({ image: 'neodb/postgres' })], strict, today: TODAY }).verdict, `${label} strict=${strict}`).toBe('not-run');
     expect(() => makeExceptions(scans, { today: TODAY, expected: [A, B] }), label).toThrow(/미실행/);
   };
@@ -303,7 +307,7 @@ describe('[T-P1-18b] 수정 4 — 스키마(허용 목록) 검증 · 정규화 �
 
   it('[I-04][D-019][D-023] 판정은 검증된 정규화 객체만 읽는다 — normalizeScans가 쓰는 칸만 남긴 사본을 돌려준다', () => {
     const doc = { matches: [{ vulnerability: { ...v, severity: 'Critical', extra: { x: 1 } }, artifact: { ...a, extra: 1 }, matchDetails: [{ x: 1 }] }], descriptor: {} };
-    const r = normalizeScans([{ image: A, doc }], [A]);
+    const r = normalizeScans([at(A, doc)], [A]);
     expect(r).toEqual({ ok: true, scans: [{ image: A, matches: [{ id: 'CVE-1', severity: 'Critical', fixState: 'not-fixed', fixVersions: [], name: 'libc6', version: '1.0', type: 'deb' }] }] });
     expect(normalizeScans([{ image: A, doc }], null).ok).toBe(false);
   });
@@ -317,7 +321,7 @@ describe('[T-P1-18b] 수정 4 — 보고서 출처(source)와 선언 대상 대�
   it('[I-04][D-019][D-023][TP118B-09] syft SBOM 출처(userInput = 저장소 · manifestDigest = 태그)가 선언 대상과 같으면 판정한다', () => {
     expect(judgeOne(src({ userInput: 'neodb/api', manifestDigest: '0.1.0-t', imageID: 'x' })).verdict).toBe('pass');
     expect(judgeOne(src({ userInput: A })).verdict).toBe('pass');
-    expect(judgeOne(grype()).verdict).toBe('pass'); // 출처가 없으면 대조하지 않는다
+    expect(judgeOne(grype()).verdict).toBe('not-run'); // 출처가 없으면 대조할 수 없어 미실행(F-257 ④ — T-P6-603)
   });
 
   it('[I-04][D-019][D-023][TP118B-09] 출처가 다른 이미지 · 다른 태그 · 꼴이 틀리면 미실행 — 두 모드 · 예외 생성 모두', () => {
@@ -398,7 +402,7 @@ describe('[T-P1-18b] 수정 5 — 출처 대조 완전하게(TP118B-09) · 패�
   });
 
   it('[I-04][D-019][D-023][TP118B-11] artifact.type은 syft v1.57.2(grype 0.122.1) 패키지 종류 허용 목록 — 대소문자 정확히', () => {
-    const withType = (type: string) => ({ matches: [{ vulnerability: { id: 'CVE-1', severity: 'High', fix: { state: 'not-fixed', versions: [] } }, artifact: { name: 'x', version: '1', type } }] });
+    const withType = (type: string) => sourced(TAGGED, { matches: [{ vulnerability: { id: 'CVE-1', severity: 'High', fix: { state: 'not-fixed', versions: [] } }, artifact: { name: 'x', version: '1', type } }] });
     for (const type of ['deb', 'R-package', 'UnknownPackage', 'java-archive', 'go-module', 'msrc-kb', 'apple-app-bundle', 'model']) {
       expect(judgeScans({ scans: [{ image: TAGGED, doc: withType(type) }], expected: [TAGGED], exceptions: [], strict: true, today: TODAY }).verdict, type).toBe('fail');
     }
@@ -406,5 +410,112 @@ describe('[T-P1-18b] 수정 5 — 출처 대조 완전하게(TP118B-09) · 패�
       expect(judgeScans({ scans: [{ image: TAGGED, doc: withType(type) }], expected: [TAGGED], exceptions: [], strict: true, today: TODAY }).verdict, type).toBe('not-run');
     }
     expect(PACKAGE_TYPES).toHaveLength(45);
+  });
+});
+
+describe('[T-P6-603] 스캔 판정 엄격 모드 정리(F-253 · F-254 · F-257)', () => {
+  const H = (c: string) => `sha256:${c.repeat(64)}`;
+  const TAGGED = 'neodb/api:0.1.0-t';
+  const DIGESTED = `neodb/api@${H('a')}`;
+  const low = () => grype({ id: 'CVE-1', pkg: 'libc6', sev: 'Low', fix: 'not-fixed' });
+  const withTarget = (target: unknown) => ({ ...low(), source: { type: 'image', target } });
+  const one = (image: string, doc: unknown, strict = false) => judgeScans({ scans: [{ image, doc }], expected: [image], exceptions: [], strict, today: TODAY });
+
+  it('[D-019][F-253] 없는 날짜(2027-02-29 · 2026-04-31 · 2026-13-01 · 00일)는 만료일 꼴 오류 — 다음 달로 보정해 통과시키지 않는다', () => {
+    for (const expires of ['2027-02-29', '2026-04-31', '2026-13-01', '2026-12-00', '2026-02-30']) {
+      const r = judge({ scans: [api()], exceptions: [ex({ expires })], strict: false, today: TODAY });
+      expect(r.verdict, expires).toBe('fail');
+      expect(r.problems.join('\n'), expires).toMatch(/expires는 YYYY-MM-DD 꼴/);
+    }
+    // 있는 날짜는 그대로 — 2027-02-28(오늘 + 84일)
+    expect(judge({ scans: [api()], exceptions: [ex({ expires: '2027-02-28' })], strict: false, today: TODAY }).verdict).toBe('pass');
+    // 윤년 2월 29일은 있는 날짜 — 꼴 오류가 아니라 90일 초과로만 걸린다
+    const leap = judge({ scans: [api()], exceptions: [ex({ expires: '2028-02-29' })], strict: false, today: TODAY });
+    expect(leap.problems.join('\n')).not.toMatch(/YYYY-MM-DD/);
+    expect(leap.problems.join('\n')).toMatch(/90일을 넘습니다/);
+  });
+
+  it('[D-019][F-254] makeExceptions는 직접 호출에도 선언 대상(expected)이 필수 — 생략하면 받은 결과로 대상을 만들지 않고 미실행 오류', () => {
+    const scans = [api({ id: 'CVE-1', pkg: 'libc6', sev: 'High', fix: 'wont-fix' })];
+    const image = scans[0]!.image;
+    for (const opts of [{ today: TODAY }, { today: TODAY, expected: null }, { today: TODAY, expected: [] }]) {
+      expect(() => makeExceptions(scans, opts), JSON.stringify(opts)).toThrow(/미실행.*expected/);
+    }
+    expect(() => makeExceptions(scans)).toThrow(/미실행/);
+    // 결과가 빠진 대상(누락)을 잡는다
+    expect(() => makeExceptions(scans, { today: TODAY, expected: [image, 'neodb/web:0.1.0-t'] })).toThrow(/결과가 없는 대상: neodb\/web/);
+    expect(makeExceptions(scans, { today: TODAY, expected: [image] }).exceptions).toHaveLength(1);
+  });
+
+  it('[I-04][F-257 ①] 한 보고서 안 출처 칸끼리(manifestDigest ↔ repoDigests · userInput ↔ tags) 어긋나면 미실행 — 대상과 직접 대조하지 않는 칸도 본다', () => {
+    const bad: Array<[string, unknown, RegExp]> = [
+      // 태그 대상: 다이제스트 칸끼리 어긋남
+      [TAGGED, { userInput: TAGGED, manifestDigest: H('a'), repoDigests: [`neodb/api@${H('b')}`] }, /manifestDigest.*repoDigests/],
+      [TAGGED, { userInput: `${TAGGED}@${H('a')}`, repoDigests: [`neodb/api@${H('b')}`] }, /userInput.*repoDigests/],
+      // 다이제스트 대상: 태그 칸끼리 어긋남
+      [DIGESTED, { userInput: 'neodb/api:0.1.0-t', repoDigests: [DIGESTED], tags: ['neodb/api:0.1.0-u'] }, /userInput.*tags/],
+      [DIGESTED, { userInput: 'neodb/api', manifestDigest: '0.1.0-t', repoDigests: [DIGESTED], tags: ['neodb/api:0.1.0-u'] }, /manifestDigest.*tags/],
+    ];
+    for (const [image, target, re] of bad) {
+      for (const strict of [false, true]) {
+        const r = one(image, withTarget(target), strict);
+        expect(r.verdict, `${image} ${JSON.stringify(target)}`).toBe('not-run');
+        expect(r.reason, `${image} ${JSON.stringify(target)}`).toMatch(re);
+      }
+      expect(() => makeExceptions([{ image, doc: withTarget(target) }], { today: TODAY, expected: [image] })).toThrow(/미실행/);
+    }
+    // 칸끼리 맞으면 판정
+    expect(one(TAGGED, withTarget({ userInput: TAGGED, manifestDigest: H('a'), repoDigests: [`neodb/api@${H('a')}`], tags: [TAGGED, 'neodb/api:latest'] })).verdict).toBe('pass');
+    expect(one(DIGESTED, withTarget({ userInput: 'neodb/api:0.1.0-t', repoDigests: [DIGESTED], tags: [TAGGED] })).verdict).toBe('pass');
+  });
+
+  it('[I-04][F-257 ②] docker.io/library 저장소 이름을 정규화한다 — 같은 저장소의 다른 표기는 거짓 거부하지 않고, 다른 저장소는 그대로 거부', () => {
+    const same: Array<[string, unknown]> = [
+      ['postgres:16.4', { userInput: 'docker.io/library/postgres:16.4' }],
+      ['postgres:16.4', { userInput: 'index.docker.io/library/postgres', manifestDigest: '16.4' }],
+      ['docker.io/library/postgres:16.4', { userInput: 'postgres', manifestDigest: '16.4', tags: ['library/postgres:16.4'] }],
+      ['library/postgres:16.4', { userInput: 'postgres:16.4', repoDigests: [`docker.io/library/postgres@${H('c')}`] }],
+      ['neodb/api:0.1.0-t', { userInput: 'docker.io/neodb/api:0.1.0-t' }],
+      [`postgres@${H('d')}`, { userInput: 'docker.io/library/postgres', repoDigests: [`postgres@${H('d')}`] }],
+    ];
+    for (const [image, target] of same) expect(one(image, withTarget(target)).verdict, `${image} ${JSON.stringify(target)}`).toBe('pass');
+    const other: Array<[string, unknown]> = [
+      ['postgres:16.4', { userInput: 'docker.io/other/postgres:16.4' }],
+      ['postgres:16.4', { userInput: 'reg.local/postgres:16.4' }],
+      ['postgres:16.4', { userInput: 'reg.local:5000/library/postgres:16.4' }],
+      ['localhost/postgres:16.4', { userInput: 'postgres:16.4' }],
+      ['neodb/api:0.1.0-t', { userInput: 'docker.io/library/api:0.1.0-t' }],
+    ];
+    for (const [image, target] of other) {
+      const r = one(image, withTarget(target));
+      expect(r.verdict, `${image} ${JSON.stringify(target)}`).toBe('not-run');
+      expect(r.reason).toMatch(/저장소/);
+    }
+  });
+
+  it('[I-04][F-257 ③] 판정 함수 · 예외 생성을 직접 불러도 선언 대상(expected)은 태그나 다이제스트가 있는 완전한 참조여야 한다', () => {
+    for (const image of ['neodb/api', 'neodb/api:', 'neodb/api@sha256:abc', 'Neodb/API:1']) {
+      for (const strict of [false, true]) {
+        const r = judgeScans({ scans: [{ image, doc: withTarget({ userInput: image }) }], expected: [image], exceptions: [], strict, today: TODAY });
+        expect(r.verdict, `${image} strict=${strict}`).toBe('not-run');
+        expect(r.reason, image).toMatch(/불완전|꼴/);
+      }
+      expect(() => makeExceptions([{ image, doc: withTarget({ userInput: image }) }], { today: TODAY, expected: [image] }), image).toThrow(/미실행/);
+      expect(normalizeScans([{ image, doc: withTarget({ userInput: image }) }], [image]).ok, image).toBe(false);
+    }
+  });
+
+  it('[I-04][F-257 ④] 출처(source)가 없는 보고서는 미실행 — 통과가 아니다(두 모드 · 예외 생성 · 입력 검증)', () => {
+    for (const doc of [low(), { ...low(), source: null }, { ...low(), source: undefined }]) {
+      for (const strict of [false, true]) {
+        const r = one(TAGGED, doc, strict);
+        expect(r.verdict, `strict=${strict}`).toBe('not-run');
+        expect(r.reason).toMatch(/source가 없음/);
+      }
+      expect(() => makeExceptions([{ image: TAGGED, doc }], { today: TODAY, expected: [TAGGED] })).toThrow(/미실행.*source가 없음/);
+    }
+    const manifest = { refs: [TAGGED], scan: { status: 'done', results: [{ image: TAGGED, path: 'a.json' }] } };
+    expect(validateScanInput({ manifest, readDoc: () => low() }).reason).toMatch(/source가 없음/);
+    expect(validateScanInput({ manifest, readDoc: () => sourced(TAGGED, low()) }).ok).toBe(true);
   });
 });
