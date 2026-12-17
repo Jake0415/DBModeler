@@ -1,0 +1,30 @@
+# T-P6-301 리뷰
+
+## 리뷰 1(gpt-6.2-sol medium, main...5a1de927) — 높음 3 → 수정 1
+
+치명 0 · 높음 3 · 중간 3 · 낮음 0
+
+**[TP6301-01] 높음 · [move-recover.ts:214](C:/Users/ysh/orca/workspaces/DBModeler/t-p3-109/apps/collab/src/batch/move-recover.ts:214)**  
+다른 인스턴스가 `move_out`을 커밋하기 전에 원본 문서를 열어 둔 인스턴스는 DB에서 미완료 이동을 찾아도 편집을 막지 못합니다. `hold()`는 로컬 Y.Doc에 빼기 묶음이 없으면 바로 반환하고, 다음 대조에서도 같은 로컬 상태를 읽습니다. 새 시험은 빼기가 이미 반영된 문서로 시작해 이 경우를 놓칩니다. T-P6-301의 F-1609에 맞춰 DB에 기록된 빼기 갱신에서 차단할 항목을 식별하거나, 문서 상태를 DB와 맞춘 뒤 차단을 설치하세요. 빼기 전 문서를 열어 둔 인스턴스에서도 편집이 거절되는지 확인해야 합니다.
+
+**[TP6301-02] 높음 · [move-recover.ts:245](C:/Users/ysh/orca/workspaces/DBModeler/t-p3-109/apps/collab/src/batch/move-recover.ts:245)**  
+차단 해제 대조가 최대 100행인 조회 결과를 전체 결과로 취급합니다. 미완료 이동이 101건이면 결과에서 밀린 키의 차단을 완료로 판단해 풉니다. 이어지는 문서별 조회도 오래된 100건으로 잘리므로 같은 키를 다시 차단하지 못할 수 있습니다. T-P6-301의 F-1617에 따라 기존 차단 키는 누락 없이 조회해 해제 여부를 결정하고, 새 차단 조회는 다음 페이지까지 진행하도록 고치세요.
+
+**[TP6301-03] 높음 · [move-recover.ts:334](C:/Users/ysh/orca/workspaces/DBModeler/t-p3-109/apps/collab/src/batch/move-recover.ts:334)**  
+DB 시계는 인스턴스 간 시각 차이를 없애지만 이동이 아직 실행 중인지는 알려주지 않습니다. `COLLAB_MOVE_RECOVER_AGE_MS=0`이 허용되고, 양수여도 실행 중 지연이 그 값을 넘으면 다른 인스턴스가 먼저 원본을 복구해 진행 중인 `move_in`을 취소할 수 있습니다. 넣기와 되돌리기의 커밋은 기존 트랜잭션에서 서로 배제되지만, F-1616이 요구한 실행 중 이동 보호는 남습니다. 이동 키별 DB 잠금이나 만료를 관리하는 실행 상태를 실제 이동과 복구가 함께 확인하도록 고치고, 나이 기준을 넘겨도 실행 중인 두 인스턴스 경합을 검증하세요.
+
+**[TP6301-04] 중간 · [move-run.ts:80](C:/Users/ysh/orca/workspaces/DBModeler/t-p3-109/apps/collab/src/batch/move-run.ts:80)**  
+F-1628 주석은 원본을 복구한 503에서 새 이동 키가 필요하다고 설명합니다. 실제 API는 collab의 503을 `unknown`으로 처리하고 공개 응답을 `409 CONFLICT_STATE`의 `collab_unavailable`로 바꿉니다. 호출자는 `reverted`를 받지 못해 진행 중인 이동과 이미 복구된 이동을 구분할 수 없습니다. 이번 변경 범위에서는 내부 RPC와 공개 API의 응답 및 재시도 동작을 각각 정확히 문서화하세요. [API 응답 변환](C:/Users/ysh/orca/workspaces/DBModeler/t-p3-109/apps/api/src/model-cross-area/collab-move.client.ts:36)
+
+**[TP6301-05] 중간 · [p6-301.test.ts:225](C:/Users/ysh/orca/workspaces/DBModeler/t-p3-109/apps/collab/test/p6-301.test.ts:225)**  
+F-1701 시험은 승계 엔터티 ID를 직접 넘겨 분류 함수만 검증합니다. 실제 `move_in`에서 ID 전달이 빠지거나 감사 행에 `secInherited`를 연결하는 코드가 빠져도 통과합니다. 코드상 `secInherited`는 이동 감사의 `after`로 들어가며 RPC 응답으로 전달되는 경로는 발견되지 않았습니다. 기존 속성 ID를 재사용하는 참조 사본을 실제로 이동시켜 이동 감사에 값이 남고, 별도 보안 감사 행과 RPC 응답에는 노출되지 않는지 확인하세요.
+
+**[TP6301-06] 중간 · [config.ts:139](C:/Users/ysh/orca/workspaces/DBModeler/t-p3-109/apps/collab/src/config.ts:139)**  
+F-1415의 계산은 API `idleMinOf`와 일치합니다. 다만 이전 collab이 시작 시 거부하던 `SESSION_IDLE_MIN=abc`나 소수 입력도 이제 각각 30분과 내림한 값으로 조용히 적용됩니다. 두 서비스의 유효값은 일치시키고, 명시한 값이 보정되면 시작 로그에 설정명과 적용값을 남기세요.
+
+F-1615의 `rev + 1` 단언 변경은 타당합니다. API는 고정 기록과 확정 신청 커밋에서 `expectedRev`를 비교하고, 웹은 현재 버전의 `rev`를 보냅니다. 새 통합 단언은 복구 이후 이전 `rev`로 고정 기록이 실패하는 것을 확인합니다. 실제 두 인스턴스의 메모리 고정은 시험에서 실행하지 않습니다. F-1674의 기한·종료 신호 재확인과 F-1123의 `0 → 1ms` 보정에서도 추가 지적은 없었습니다.
+
+F-1730은 목업도 분류를 기록하므로 기존 동작을 유지한 근거가 맞습니다. F-544는 `neodb_app`에 체크포인트 `DELETE` 권한이 없어 현재 역할에서 정리하려면 마이그레이션이 필요합니다. 후속 설계에서는 구조 기준 §13.1의 자동 시점 보관 규칙과 작업자 제안의 삭제 대상이 일치하는지 확인해야 합니다.
+
+`main...5a1de927`을 정적으로 검토했고 `git diff --check`를 통과했습니다. 리뷰에서는 테스트를 실행하지 않았습니다. 공동 편집 통합 전체는 작업자 보고에서도 메모리 부족으로 완료되지 않았습니다.
+- 조정자 판정: 01 · 02 · 03 → 수정 1. 04 · 05 · 06 중간 → F-1754 ~ F-1756. 작업자 자진 보고(run.ts import 한 줄 sed -i)는 결과 이상 없음 — 기록만.

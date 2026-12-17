@@ -1,0 +1,53 @@
+# T-P6-101 리뷰
+
+## 리뷰 1(gpt-6.2-sol medium, main...3601da41) — 치명 1 · 높음 6 → 수정 1
+
+치명 1 · 높음 6 · 중간 1 · 낮음 1
+
+**[TP6101-01] 치명 · `packages/db/migrations/0047_p6_101_area_life.sql:13`**  
+문제 — F-385로 가져오기 묶음이 시스템 영구 삭제 후에도 남지만, 현재 코드 예약 해제는 그 묶음을 검사하지 않습니다. 같은 코드가 새 시스템에 배정되면 `batchForView`는 과거 묶음의 `systemCode`를 새 시스템의 조회 범위로 판정하므로, 새 시스템에만 권한이 있는 계정이 이전 시스템의 가져오기 자료를 볼 수 있습니다.  
+근거 — 설계 §13.1·§13.2, `apps/api/src/catalog/system-life.service.ts:292`, `apps/api/src/model-imports/access.ts:69`. 작업자 보고에는 예약 해제 검사를 T-P6-202로 넘긴다고 적혀 있습니다.  
+고칠 방향 — 0047이 적용되는 시점부터 보존 묶음이 있는 코드의 예약 해제를 차단하거나, 묶음의 조회 범위를 재사용 가능한 시스템 코드와 분리합니다. 시스템 영구 삭제와 묶음 보존은 계속 허용하고, 코드 재사용으로 과거 묶음이 노출되지 않는지 검증합니다.
+
+**[TP6101-02] 높음 · `packages/db/migrations/0047_p6_101_area_life.sql:24`**  
+문제 — 기존 새 영역 가져오기 취소는 `deleted_at`, `deleted_by`, `purge_at`을 쓰고 `off`를 기본값 `false`로 둡니다. 0047 이후에는 새 제약이 이 갱신을 거절해 영역째 취소가 실패합니다. 새 통합 시험은 `off`와 `off_at`을 직접 채우므로 이 회귀를 잡지 못합니다.  
+근거 — `model-imports.openapi.json:2303`의 `areaDeleted: true` 계약, `apps/api/src/model-imports/model-imports.service.ts:650`, `apps/api/test/integration/model-imports.test.ts:197`.  
+고칠 방향 — 기존 쓰기 경로가 새 제약과 호환되도록 0047에서 처리하거나, 기존 경로의 갱신과 제약 적용을 같은 배포로 묶습니다.
+
+**[TP6101-03] 높음 · `packages/db/migrations/0047_p6_101_area_life.sql:27`**  
+문제 — 새 `reject_ck`는 모든 요청 종류의 거절에 `NULL`을 허용합니다. 추가로 0036이 허용했던 공백만 들어 있는 거절 사유나, 거절 외 상태의 빈 문자열이 기존 행에 있으면 0047 적용 자체가 실패합니다. 새 통합 시험도 `role_change` 대신 `role_grant`의 `NULL` 거절을 성공으로 고정합니다.  
+근거 — `docs/impl/specs/T-P5-002.md:20`, F-1599, `packages/db/migrations/0036_p4_101_org.sql:25`, `packages/db/test/integration/p6-101-area-life.integration.ts:97`.  
+고칠 방향 — 사유 선택은 `role_change`의 거절에만 적용합니다. 기존 제약이 허용한 값의 처리 방침을 마련하고, 0046에서 해당 행을 넣은 뒤 올리는 시험과 종류별 거절 시험을 추가합니다.
+
+**[TP6101-04] 높음 · `packages/api-client/contract/fragments/area-life.openapi.json:281`**  
+문제 — 정리 요청의 `x-perm`과 `areaRequestGate`는 `model.edit`만 요구합니다. 이 권한은 `biz`에도 있으므로 계약대로 구현하면 담당 시스템의 업무 담당자도 요청을 보내고 Admin 알림을 발생시킬 수 있습니다. 목업은 Admin이 아닌 모델러에게 이 동작을 제공합니다.  
+근거 — W-7, BH-system-068, `docs/ux/mockups/system.html:174`, `packages/rules/src/perms.ts:37`, `packages/rules/src/area-life.ts:117`.  
+고칠 방향 — PERMS는 유지하고, 요청 전용 판정에서 현재 모델러 역할과 담당 범위를 함께 검사합니다. `biz` 단독 및 `admin`·`modeler` 겸임의 거절을 시험합니다.
+
+**[TP6101-05] 높음 · `packages/api-client/contract/fragments/area-life.openapi.json:54`**  
+문제 — 정리 미리보기는 `deny`에 실행용 `areaLifeGate(kind)` 결과를 넣도록 합니다. GET에는 사유 입력이 없어서 이력 있는 정상 영역도 `why_required`가 됩니다. 목업은 이 경우 사유 입력란을 열고 제출 시 검사합니다. 복제 미리보기에도 같은 문제가 있습니다. GET은 복제 이름을 받지 않는데 실행용 판정은 `cloneName`이 없으면 `name_required`를 반환합니다.  
+근거 — `docs/ux/mockups/system.html:209`, `docs/ux/mockups/system.html:226`, `docs/ux/mockups/system.html:263`, `packages/rules/src/area-life.ts:76`, `packages/rules/src/area-life.ts:105`, `area-life.openapi.json:168`.  
+고칠 방향 — 미리보기는 권한·상태·대상 조건을 판정하고, 사유와 복제 이름은 실행 시 검증하도록 계약을 명시합니다. 이력 있는 영역의 두 미리보기를 실제 규칙 출력으로 시험합니다.
+
+**[TP6101-06] 높음 · `packages/api-client/contract/fragments/area-life.openapi.json:168`**  
+문제 — 계약은 변환 불가 타입이 있으면 [옮기기]를 비활성화하도록 합니다. 목업은 그 타입을 그대로 남긴다는 경고와 매핑 링크를 보여 주고 이동을 허용합니다. 현재 계약대로 구현하면 Admin이 DBMS가 다른 시스템으로 영역을 옮기는 경로가 막힙니다.  
+근거 — BH-system-037, `docs/ux/mockups/system.html:214`, `docs/ux/mockups/system.html:221`.  
+고칠 방향 — `typeBlocked`를 경고용 데이터로 정의하고, 변환 불가 타입을 유지한 채 이동할 수 있음을 계약과 시험에 반영합니다.
+
+**[TP6101-07] 높음 · `packages/api-client/contract/fragments/area-life.openapi.json:187`**  
+문제 — 단건 이동 계약은 컬럼 변환과 끊기는 참조를 설명하지만, 기존 업무 담당자 영역 할당 정리와 그 감사 기록, 대상에 있는 복제본으로 참조를 다시 잇는 동작이 빠져 있습니다. 미리보기도 끊기는 참조를 한 방향으로만 정의해 목업에서 따로 보여 주는 양방향 영향 목록을 구성하기 어렵습니다.  
+근거 — FB-7·F7-04, `docs/ux/mockups/assets/app.js:619`, `docs/ux/mockups/system.html:211`, `packages/domain/src/area-life.ts:238`.  
+고칠 방향 — 이동 계약에 할당 해제와 감사, 대상 복제본으로의 참조 재연결을 명시하고, 미리보기에서 들어오는 참조와 나가는 참조를 구분할 수 있게 합니다.
+
+**[TP6101-08] 중간 · `packages/api-client/contract/fragments/area-life.openapi.json:305`**  
+문제 — `If-Match`가 필수이고 오래된 rev는 `409 CONFLICT_STALE_REVISION`으로 합의돼 있습니다. 누락·형식 오류는 공통 정의에 없으며, `restore`·`revive`·`purge`·`move`의 `x-errors` 일부에는 기존 rev 파서가 반환하는 `400 VALIDATION_REQUIRED_INPUT` 또는 `400 VALIDATION_FORMAT`이 빠져 있습니다. 현재 계약 시험은 헤더 참조와 409만 확인합니다.  
+근거 — 설계 §6, `apps/api/src/catalog/catalog-input.ts:188`, `packages/api-client/test/p6-101-area-life-contract.test.ts:108`.  
+고칠 방향 — 기존 파서와 같은 누락·형식·오래된 rev 응답을 공통 계약에 적고, 헤더를 받는 모든 operation에서 확인합니다.
+
+**[TP6101-09] 낮음 · `packages/db/test/integration/p6-101-area-life.integration.ts:108`**  
+문제 — F-1608 시험은 `before_move` 삽입 성공과 알 수 없는 종류 거절을 표방하지만, 실제 단언은 제약 정의의 문자열 검색입니다. 복제 원본 FK 시험에 붙인 `BH-system-039`도 해당 ID가 요구하는 결재 중 이동 차단을 검증하지 않습니다.  
+근거 — 시험 계획 §1 T4, `docs/impl/trace/behaviors/system.json:546`.  
+고칠 방향 — F-1608은 실제 삽입 성공과 `23514`를 단언하고, FK 시험의 추적 태그를 검증하는 동작에 맞춥니다.
+
+`main...3601da41`을 읽기 전용으로 검토했습니다. KST 기준 예정일 당일은 보관에 포함되고 다음 날 00:00부터 만료되는 동작이 목업의 날짜 비교와 일치합니다. `before_move`는 DB와 전체 종류 목록에 추가됐고 기존 collab 이동은 `before_bulk`를 계속 써서 현 경로의 런타임 충돌은 확인되지 않았습니다. 0047 스냅샷 차이와 `git diff --check`를 확인했으며, API 클라이언트 생성물과 OpenAPI 묶음은 변경 목록에 없었습니다. 전체 통합 시험과 마이그레이션 롤백은 실행하지 않았습니다.
+- 조정자 판정: 01 ~ 07 → 수정 1. 08 중간 · 09 낮음 → F-1757 · F-1758.

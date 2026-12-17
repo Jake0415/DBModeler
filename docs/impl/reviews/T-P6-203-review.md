@@ -28,3 +28,17 @@ F-607의 도메인 추정은 동률에서 기존 순서를 보존합니다. F-73
 
 `git diff --check`를 통과했습니다. 분해 비교 7건은 기존 결과와 일치했고, Fastify에서 작은 응답·헤더 미지정·gzip 응답을 확인했습니다. DB 통합 시험과 Chromium 렌더링은 재실행하지 않았습니다.
 - 조정자 판정: TP6203-01 높음 → 수정 1. 02 ~ 06 중간 → followups F-1743 ~ F-1747.
+
+## 재리뷰 1(gpt-6.2-sol medium, f00ac6ac...0d08771e) — 통과(중간 1)
+
+치명 0 · 높음 0 · 중간 1 · 낮음 0
+
+**TP6203-01 재리뷰** (`f00ac6ac...0d08771e`)  
+부분 문자열 생성은 이름 길이 `n`과 사전·결재 중 단어의 서로 다른 길이 수 `k`에 대해 최대 `n × k + 1`회로 줄었습니다. 두 입력에서 단어 길이 집합이 비거나 바뀌는 경우를 포함해 35개 비교에서 분해 결과가 기존 `decomposeName`과 일치했습니다.
+
+**[TP6203-RR1-01] 중간 · 후속 · [decompose-index.test.ts:76](/C:/Users/ysh/orca/workspaces/DBModeler/t-p3-106/apps/api/test/common/decompose-index.test.ts:76)**  
+문제는 새 동등성 시험이 운영 코드의 `stdMarkOf`를 직접 호출하는 데 그쳐, 긴 DDL `COMMENT`가 `ddlReverseCheck`에서 논리명으로 전달되고 역검사 결과에 반영되는 구간을 다루지 않는다는 점입니다.  
+고칠 방향은 긴 `COMMENT`가 있는 DDL을 파싱한 뒤, `stdMarkOf`를 연결한 역검사 결과를 `decomposeName` 기준 결과와 비교하는 것입니다.
+
+관련 단위시험 17개가 통과했습니다. 별도 검증에서도 긴 DDL `COMMENT` 2건의 역검사 결과가 기준과 일치했습니다. DB 통합시험은 이번 재리뷰에서 재실행하지 않았습니다.
+- 조정자 판정: 통과 → 병합. RR1-01 중간 → F-1753.

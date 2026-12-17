@@ -1751,3 +1751,9 @@
 | F-1750 | [T-P6-403 리뷰 1 · TP6403-05] CompareDialog.tsx:108 — 비교 조회 실패 시 settled가 비어 '비교하는 중' 안내가 오류와 함께 남음(F-1683) | 중간 | P6(402) | 열림 |
 | F-1751 | [T-P6-403 리뷰 1 · TP6403-06] apps/web/src/pages/model/panel/W2Rows.tsx:195 — 하위 ID 키에 Y.Map이 아닌 값이면 화면은 삭제로 빼고 collab supersOf는 missing — 서버와 같은 조건으로(F-1679) | 중간 | P6(402) | 열림 |
 | F-1752 | [T-P6-403 리뷰 1 · TP6403-07] apps/web/test/dict-history-compare.test.ts:323 — F-1681 칸 오류 시험에 BH-dict-history-026 태그(그 행은 ?cmp= 주소 동기화 · 초점 복귀). F-1681 식별자로 | 낮음 | P6(402) | 열림 |
+| F-1753 | [T-P6-203 재리뷰 1 · TP6203-RR1-01] apps/api/test/common/decompose-index.test.ts:76 — 긴 DDL COMMENT가 ddlReverseCheck 논리명으로 가서 역검사 결과에 반영되는 구간 시험 없음(stdMarkOf 직접 호출뿐) | 중간 | P6(205) | 열림 |
+| F-1754 | [T-P6-301 리뷰 1 · TP6301-04] apps/collab/src/batch/move-run.ts:80 — F-1628 주석은 503 reverted로 새 키가 필요하다지만 API(collab-move.client.ts:36)는 409 collab_unavailable로 바꿔 reverted를 잃음. 내부 RPC · 공개 API 응답 · 재시도 문서화 | 중간 | P6(205) | 열림 |
+| F-1755 | [T-P6-301 리뷰 1 · TP6301-05] apps/collab/test/p6-301.test.ts:225 — F-1701 시험이 분류 함수만 검증. 실제 move_in에서 감사 after.secInherited · 보안 감사 행 · RPC 응답 비노출 확인 | 중간 | P6(302) | 열림 |
+| F-1756 | [T-P6-301 리뷰 1 · TP6301-06] apps/collab/src/config.ts:139 — SESSION_IDLE_MIN=abc · 소수를 예전엔 거부, 이제 조용히 30 · 내림. 보정 시 시작 로그에 설정명 · 적용값 | 중간 | P6(302) | 열림 |
+| F-1757 | [T-P6-101 리뷰 1 · TP6101-08] area-life.openapi.json:305 — If-Match 누락 · 형식 오류 응답(400 VALIDATION_REQUIRED_INPUT · VALIDATION_FORMAT)이 공통 계약 · 일부 x-errors에 없음, 시험은 409만 | 중간 | P6(202) | 열림 |
+| F-1758 | [T-P6-101 리뷰 1 · TP6101-09] packages/db/test/integration/p6-101-area-life.integration.ts:108 — F-1608 시험이 제약 정의 문자열 검색뿐(실제 삽입 · 23514 단언 아님), FK 시험의 BH-system-039 태그가 검증 동작과 다름 | 낮음 | P6(202) | 열림 |
