@@ -3,7 +3,7 @@
 // TP6301-RR1-02 연결 획득부터 잠금 조회까지 하나의 기한(0이면 즉시) — 풀이 꽉 차도 재요청은 기한 안 503, 복구 즉시 시도는 막기 경로, 늦게 온 연결은 돌려준다.
 import { EventEmitter } from 'node:events';
 import { Document } from '@hocuspocus/server';
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { addEntity, createDoc, docName, entitiesMap, moveOutEntity, type BatchRequest } from '@neodb/model-doc';
 import type { DbTx } from '@neodb/db';
 import { loadConfig } from '../src/config.js';
@@ -216,6 +216,68 @@ describe('[TP6301-RR1-01] 잠금 연결이 끊김 — 프로세스 유지 · 한
   });
 });
 
+describe('이동 잠금의 실행 경계와 기한', () => {
+  it('[ERD-06][TP6301-RR2-02] sweep이 잃은 잠금을 onOpen이 다시 잡아도 앞선 복구가 그 잠금으로 커밋하지 않는다', async () => {
+    const f = fakePool();
+    const started = Promise.withResolvers<void>(), resume = Promise.withResolvers<void>();
+    const writes: string[] = [];
+    const s = instance(pgMoveLocks(f.pool), { rows: [pend()], run: async (d) => {
+      started.resolve();
+      await resume.promise;
+      await d.leaseGuard!(txOf(true));
+      writes.push('revert');
+      return ok(RV);
+    } });
+    const sweep = s.rec.sweep(0);
+    await started.promise;
+    f.clients[0]!.emit('error', new Error('끊김'));
+    const open = s.rec.onOpen(SRC, 1);
+    await vi.waitFor(() => expect(f.log).toContain(`2:try:neodb:move:${KEY}`));
+    resume.resolve();
+    const results = await Promise.all([sweep, open]);
+    expect(writes).toEqual([]);
+    expect(results).toEqual(Array(2).fill({ found: 1, recovered: 0, failed: 1 }));
+    expect(s.holds.has(KEY)).toBe(true);
+    expect(f.pool.idleCount).toBe(1);
+  });
+
+  it('[ERD-06][TP6301-RR2-03] 연결을 기다린 시간도 포함해 조회 도중 기한이 끝나면 연결을 버리고 재요청에 503을 돌려준다', async () => {
+    vi.useFakeTimers();
+    try {
+      const f = fakePool(1);
+      const c = await f.pool.connect();
+      const late = Promise.withResolvers<{ rows: [{ ok: true }] }>();
+      vi.spyOn(c, 'query').mockReturnValueOnce(late.promise);
+      const s = instance(pgMoveLocks(f.pool), { lockWaitMs: 60 });
+      const reply = runMove({ ...s.deps, moveRecovery: s.rec }, body, null, async () => ok(RV));
+      await vi.advanceTimersByTimeAsync(40);
+      c.release();
+      await vi.advanceTimersByTimeAsync(20);
+      expect(f.log).toEqual(['1:release', '1:release:err']);
+      expect((await reply).status).toBe(503);
+      late.resolve({ rows: [{ ok: true }] });
+      await vi.advanceTimersByTimeAsync(1);
+      expect(f.pool.totalCount).toBe(0);
+      expect(f.log).toEqual(['1:release', '1:release:err']);
+    } finally { vi.useRealTimers(); }
+  });
+
+  it('[ERD-06][TP6301-RR2-03] 재시도 간격보다 남은 기한이 짧으면 기한 뒤에는 조회를 시작하지 않는다', async () => {
+    vi.useFakeTimers();
+    try {
+      const f = fakePool();
+      const locks = pgMoveLocks(f.pool, 50);
+      const first = await locks.acquire('k', 0);
+      const second = locks.acquire('k', 20);
+      await vi.advanceTimersByTimeAsync(25);
+      await first!();
+      await vi.advanceTimersByTimeAsync(30);
+      expect(await second).toBeNull();
+      expect(f.log.filter((l) => l.startsWith('2:'))).toEqual(['2:try:neodb:move:k', '2:release']);
+    } finally { vi.useRealTimers(); }
+  });
+});
+
 describe('[TP6301-RR1-02] 잠금 풀 포화 — 연결 획득까지 하나의 기한', () => {
   const fill = async (f: ReturnType<typeof fakePool>) => { const held: FakeClient[] = []; for (let i = 0; i < 8; i++) held.push(await f.pool.connect()); return held; };
 
@@ -267,12 +329,12 @@ const NAME = docName(AREA, 1);
 const cfgOf = () => loadConfig({ DATABASE_URL: 'postgres://x@y/z', COLLAB_RETRY_BASE_MS: '10', COLLAB_RETRY_MAX_MS: '20', COLLAB_SAVE_OP_TIMEOUT_MS: '200', COLLAB_CHECKPOINT_EVERY: '100000', COLLAB_BATCH_TIMEOUT_MS: '2000' });
 const ctls: DocCtl[] = [];
 afterEach(() => { for (const c of ctls.splice(0)) c.dispose(); });
-function fakeStore() {
+function fakeStore(tx: unknown = { execute: async () => ({ rows: [] }) }) {
   const store = {
     async saveBatch() { /* 없음 */ }, async readUpdates() { return []; }, async insertCheckpoint() { /* 없음 */ },
     async load() { return { cp: null, ups: [] }; }, async baseSnapshot() { return null; }, async lastDailyFirst() { return null; },
     async readTarget() { return { systemCode: 'HR', state: 'edit' as const }; }, async batchCommitted() { return false; },
-    db: { transaction: async <T,>(fn: (tx: unknown) => Promise<T>) => fn({ execute: async () => ({ rows: [] }) }) },
+    db: { transaction: async <T,>(fn: (tx: unknown) => Promise<T>) => fn(tx) },
   };
   return store as unknown as Store;
 }
@@ -290,6 +352,41 @@ const req: BatchRequest = {
 } as unknown as BatchRequest;
 
 describe('[TP6301-RR1-01] runBatch 쓰기 경계', () => {
+  it('[ERD-06][TP6301-RR2-01] 이동 잠금 확인 직후 연결이 끊기면 같은 연결의 COMMIT도 실패하여 문서에 반영하지 않는다', async () => {
+    const f = fakePool();
+    const client = await f.pool.connect();
+    const query = client.query.bind(client);
+    const commands: string[] = [];
+    vi.spyOn(client, 'query').mockImplementation(async (q, params) => {
+      if (typeof q === 'string') return query(q, params);
+      const text = (q as { text: string }).text;
+      if (text.includes('pg_locks')) return { rows: [{ ok: true }] };
+      commands.push(text);
+      if (text === 'commit') {
+        client.emit('error', new Error('끊김'));
+        throw new Error('Connection terminated unexpectedly');
+      }
+      return { rows: [] };
+    });
+    client.release();
+    const s = instance(pgMoveLocks(f.pool));
+    const store = fakeStore(txOf(true));
+    const doc = new Document(NAME);
+    const ctl = new DocCtl(doc.name, doc, AREA, 1, 'HR', 'edit', store, cfgOf());
+    ctl.attach();
+    ctls.push(ctl);
+    const r = await runMove({ ...s.deps, moveRecovery: s.rec }, body, null, async (d, area) =>
+      area === TGT ? ok(RV) : runBatch({
+        ...d, store, cfg: cfgOf(), ctls: new Map([[NAME, ctl]]), kinds: new Map([[testKind.kind, testKind]]),
+        isShuttingDown: () => false, openDoc: async () => ({ disconnect: async () => undefined }),
+        runTx: (input) => input.db.transaction(async () => ({ kind: 'done' as const })),
+      }, AREA, 1, req, null));
+    expect(r.status).toBe(503);
+    expect(commands.slice(0, 2)).toEqual(['begin', 'commit']);
+    expect(entitiesMap(doc).has('new-e')).toBe(false);
+    expect(f.log.filter((l) => l.endsWith('release:err'))).toHaveLength(1);
+  });
+
   it('[ERD-06] TP6301-RR1-01 deps.leaseGuard는 저장 트랜잭션 본문 뒤(커밋 전)에 같은 트랜잭션으로 불리고 · 거절하면 커밋하지 않고 503 · 문서에 반영하지 않는다', async () => {
     const store = fakeStore();
     const doc = new Document(NAME);

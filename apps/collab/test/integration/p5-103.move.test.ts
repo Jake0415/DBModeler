@@ -15,7 +15,9 @@ import {
 import { moveFollowKind, moveInKind, moveRevertKind } from '../../src/batch/kinds/move.js';
 import { BatchError, type BatchKindHandler } from '../../src/batch/types.js';
 import { startCollab, type CollabServer } from '../../src/server.js';
-import { pendingMovesSql, pgMoveLocks } from '../../src/batch/move-recover.js';
+import { pendingMovesSql, pgMoveLocks, type MoveLease } from '../../src/batch/move-recover.js';
+import { moveKeyFor } from '../../src/batch/move-run.js';
+import type { SQL } from 'drizzle-orm';
 import { PgDialect } from 'drizzle-orm/pg-core';
 import { createDb } from '@neodb/db';
 import { TestClient, waitFor } from './client.js';
@@ -774,6 +776,100 @@ describe('통합: 엔터티 영역 이동 · 참조 가져오기 · 자동 배�
     } finally {
       await p1.end();
       await p2.end();
+    }
+  });
+
+  // 이 시험 컨테이너에서 해당 요청의 세션만 끊고 잠금이 풀릴 때까지 기다린다.
+  async function cutMove(key: string) {
+    const { rows } = await w.pg.pool.query<{ cut: boolean }>(`select pg_terminate_backend(pid, 3000) as cut from pg_locks
+      where locktype = 'advisory' and granted and objsubid = 1 and database = (select oid from pg_database where datname = current_database())
+      and classid = ((hashtextextended($1, 0) >> 32) & 4294967295)::oid and objid = (hashtextextended($1, 0) & 4294967295)::oid`, ['neodb:move:' + key]);
+    expect(rows).toEqual([{ cut: true }]);
+  }
+
+  it('[ERD-06][TP6301-RR2-01] 마지막 확인 뒤 COMMIT 직전에 잠금 연결을 끊고 다른 세션이 같은 키를 잡으면 이전 넣기와 되돌리기는 저장되지 않는다', async () => {
+    const { src, tgt } = await pair();
+    const body = await moveBody(src, tgt);
+    const key = moveKeyFor(body.requestKey);
+    const { pool } = createDb(w.appUrl, 1);
+    let next: MoveLease | null = null;
+    const hook = vi.spyOn(latchedIn, 'businessTx').mockImplementationOnce(async (tx, req, ctx) => {
+      await moveInKind.businessTx(tx, req, ctx);
+      const execute = tx.execute.bind(tx);
+      vi.spyOn(tx, 'execute').mockImplementation(((q: SQL) => {
+        if (new PgDialect().sqlToQuery(q).sql !== 'commit') return execute(q);
+        return (async () => {
+          await cutMove(key);
+          next = await pgMoveLocks(pool).acquire(key, 1000);
+          return execute(q);
+        })();
+      }) as typeof tx.execute);
+    });
+    try {
+      const r = await post(body);
+      expect(next).not.toBeNull();
+      expect(r).toMatchObject({ status: 503, body: { step: 'in', reverted: false } });
+      expect(await moveRows(tgt)).toBe(0);
+      expect(await moveRows(src)).toBe(1);
+      expect(await lastSeq(tgt)).toBe(0);
+    } finally {
+      hook.mockRestore();
+      await (next as MoveLease | null)?.();
+      await pool.end();
+      await srv.moveRecovery.sweep(0);
+    }
+  });
+
+  it('[ERD-06][TP6301-RR2-02] sweep 도중 끊긴 잠금을 onOpen이 다시 잡아도 복구가 커밋되지 않고 다음 sweep만 한 번 되돌린다', async () => {
+    const { src, tgt } = await pair();
+    await open(src);
+    const body = await moveBody(src, tgt);
+    beforeIn = () => freeze(tgt, 'rr2-target').then(() => undefined);
+    revertFails = 3;
+    expect(await post(body)).toMatchObject({ status: 423, body: { reverted: false } });
+    await w.sql(`update model.change_batches set at = now() - interval '1 hour' where area_id = $1 and kind = 'move'`, [src]);
+    const gate = Promise.withResolvers<void>();
+    const prepare = vi.spyOn(flakyRevert, 'prepare').mockImplementationOnce(async () => { await gate.promise; });
+    const recover = vi.spyOn(srv.moveRecovery, 'recover');
+    const sweep = srv.moveRecovery.sweep(0);
+    try {
+      await vi.waitFor(() => expect(prepare).toHaveBeenCalledOnce());
+      await cutMove(moveKeyFor(body.requestKey));
+      const openRecovery = srv.moveRecovery.onOpen(src, 1);
+      await vi.waitFor(() => expect(recover).toHaveBeenCalledTimes(2));
+      gate.resolve();
+      for (const r of await Promise.all([sweep, openRecovery])) expect(r).toMatchObject({ recovered: 0, failed: 1 });
+      expect(await moveRows(src)).toBe(1);
+      expect(srvLive(src)).toBe(false);
+      expect(await srv.moveRecovery.sweep(0)).toMatchObject({ recovered: 1, failed: 0 });
+      expect(await moveRows(src)).toBe(2);
+      expect(srvLive(src)).toBe(true);
+    } finally {
+      gate.resolve();
+      prepare.mockRestore();
+      recover.mockRestore();
+      await sweep;
+    }
+  });
+
+  it('[ERD-06][TP6301-RR2-03] 조회가 기한보다 늦게 끝나도 Postgres에 잠금이 남지 않는다', async () => {
+    const { pool } = createDb(w.appUrl, 2);
+    const c = await pool.connect();
+    const { pid } = (await c.query('select pg_backend_pid() as pid')).rows[0];
+    const query = c.query.bind(c);
+    vi.spyOn(c, 'query').mockImplementationOnce(((text: string, params: unknown[]) =>
+      query(text + ' from pg_sleep(0.3)', params)) as typeof c.query);
+    let late: MoveLease | null = null;
+    try {
+      late = await pgMoveLocks({ connect: async () => c }).acquire('rr2-late', 80);
+      expect(late).toBeNull();
+      await vi.waitFor(async () => expect(await w.sql('select pid from pg_stat_activity where pid = $1', [pid])).toEqual([]));
+      const next = await pgMoveLocks(pool).acquire('rr2-late', 0);
+      expect(next).not.toBeNull();
+      await next!();
+    } finally {
+      await late?.();
+      await pool.end();
     }
   });
 
