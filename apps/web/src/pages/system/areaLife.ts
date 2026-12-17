@@ -36,10 +36,17 @@ export const LIFE_FAIL: Readonly<Record<LifeAct, string>> = Object.freeze({
 });
 
 /**
- * 503 area_doc_pending(D-185 — 작업본 변경 경로가 아직 없음, T-P6-303): 서버는 트랜잭션 전에 막아 아무것도 바꾸지 않았다.
- * 목업 실패 알림의 머리(‘…하지 못했습니다’)는 그대로 두고, 이유만 사실대로 바꾼다(‘이름이 겹치거나’처럼 틀린 이유를 보이지 않음)
+ * 503 area_doc_pending은 두 경우에 온다(같은 detail.reason — TP6402-04):
+ * ① 실행 전 막힘(D-185 — 작업본 포트 미구성): 서버는 트랜잭션 전에 막아 아무것도 바꾸지 않았다. 문구 = apps/api area-life-plan.ts AREA_DOC_PENDING_MSG.
+ * ② 결과 확인 대기(T-P6-303 TP6303-02 docUnsettled): 작업본 반영 · 되돌림 결과를 아직 모른다 — 바뀌었을 수 있다.
+ * 둘을 가르는 응답 근거는 문구뿐이다. ①의 문구와 정확히 같을 때만 ‘바꾸지 않았다’고 하고, 그 밖(②의 문구 · 문구 없음 · 다른 문구)은 결과 불명으로 본다.
  */
+export const DOC_NOT_STARTED_MSG = '작업본 변경 준비 중 — 잠시 뒤 다시 시도하세요';
+/** ① 목업 실패 알림의 머리(‘…하지 못했습니다’)는 그대로 두고, 이유만 사실대로 바꾼다(‘이름이 겹치거나’처럼 틀린 이유를 보이지 않음) */
 export const docPendingText = (act: LifeAct): string => `${LIFE_FAIL[act].split(' — ')[0]} — 작업본을 바꾸는 기능이 아직 준비되지 않았습니다 · 아무것도 바꾸지 않았습니다`;
+const ACT_WORD: Readonly<Record<LifeAct, string>> = Object.freeze({ move: '옮기기', clone: '복제', off: '사용 중지', delete: '삭제', restore: '다시 사용', revive: '되살리기', purge: '영구 삭제', request: '요청', bulk: '모두 처리' });
+/** ② 결과 불명 — 실패라고도 성공이라고도 하지 않고 결과 확인을 안내한다 */
+export const docUnsettledText = (act: LifeAct): string => `${ACT_WORD[act]} 결과를 아직 확인하지 못했습니다 — 바뀌었을 수 있으니 잠시 뒤 목록에서 결과를 확인해 주세요`;
 
 export type LifeFailure =
   | { kind: 'session' }
@@ -48,7 +55,9 @@ export type LifeFailure =
   | { kind: 'blocked'; text: string }
   /** 입력 칸 오류(사유 · 복제본 이름 · 확인 칸) */
   | { kind: 'field'; text: string }
-  | { kind: 'toast'; text: string };
+  | { kind: 'toast'; text: string }
+  /** 결과 불명(503 area_doc_pending — 실행 전 막힘 문구가 아님, TP6402-04): 같은 입력으로 다시 실행하게 두지 않고 결과 확인을 안내 */
+  | { kind: 'unsettled'; text: string };
 
 const reasonOf = (e: ApiError | undefined): AreaLifeDenyReason | null => {
   const v = (e?.detail as { reason?: unknown } | undefined)?.reason;
@@ -65,7 +74,7 @@ export function lifeFail(r: Failed | undefined, act: LifeAct): LifeFailure {
   const { status, error: e } = r;
   if (status === 401 || isPwChangeOnly(status, e)) return { kind: 'session' };
   if (actorRefused(r)) return { kind: 'actor' };
-  if (status === 503 && rawReason(e) === 'area_doc_pending') return { kind: 'toast', text: docPendingText(act) };
+  if (status === 503 && rawReason(e) === 'area_doc_pending') return e.message === DOC_NOT_STARTED_MSG ? { kind: 'toast', text: docPendingText(act) } : { kind: 'unsettled', text: docUnsettledText(act) };
   if (e.code === 'FORBIDDEN_STALE_PERMISSION') return { kind: 'toast', text: LIFE_ROLE_CHANGED };
   const why = reasonOf(e);
   if (why === 'review' || why === 'review_request') return { kind: 'blocked', text: e.message || AREA_LIFE_DENY[why].msg({}) };

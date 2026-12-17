@@ -29,6 +29,8 @@ import {
   daysUntil,
   deleteDoneText,
   docPendingText,
+  docUnsettledText,
+  DOC_NOT_STARTED_MSG,
   guessHistory,
   historyFacts,
   lifeFail,
@@ -67,10 +69,20 @@ describe('[BH-system-041][BH-system-044][BH-system-047][BH-system-050][BH-system
     expect(lifeFail(err(409, 'SESSION_ACTOR_MISMATCH'), 'revive')).toEqual({ kind: 'actor' });
     expect(lifeFail(undefined, 'clone')).toEqual({ kind: 'toast', text: LIFE_FAIL.clone });
   });
-  it('503 area_doc_pending(D-185) — 실패 머리 + 아무것도 바꾸지 않았음', () => {
-    const f = lifeFail(err(503, 'SERVER_UNAVAILABLE', 'x', { reason: 'area_doc_pending' }), 'move');
+  it('503 area_doc_pending(D-185) — 실행 전 막힘(포트 미구성 문구)만 ‘아무것도 바꾸지 않았음’', () => {
+    const f = lifeFail(err(503, 'SERVER_UNAVAILABLE', DOC_NOT_STARTED_MSG, { reason: 'area_doc_pending' }), 'move');
+    expect(DOC_NOT_STARTED_MSG).toBe('작업본 변경 준비 중 — 잠시 뒤 다시 시도하세요');
     expect(f).toEqual({ kind: 'toast', text: '옮기지 못했습니다 — 작업본을 바꾸는 기능이 아직 준비되지 않았습니다 · 아무것도 바꾸지 않았습니다' });
     expect(docPendingText('bulk')).toBe('처리하지 못했습니다 — 작업본을 바꾸는 기능이 아직 준비되지 않았습니다 · 아무것도 바꾸지 않았습니다');
+  });
+  it('(TP6402-04) 503 area_doc_pending — 결과 확인 대기(TP6303-02) · 근거 없음은 결과 불명: ‘결과를 확인해 주세요’', () => {
+    const unsettled = err(503, 'SERVER_UNAVAILABLE', '작업본 반영 결과를 아직 확인하지 못했습니다 — 잠시 뒤 다시 확인하세요', { reason: 'area_doc_pending' });
+    expect(lifeFail(unsettled, 'move')).toEqual({ kind: 'unsettled', text: '옮기기 결과를 아직 확인하지 못했습니다 — 바뀌었을 수 있으니 잠시 뒤 목록에서 결과를 확인해 주세요' });
+    expect(lifeFail(unsettled, 'clone')).toEqual({ kind: 'unsettled', text: docUnsettledText('clone') });
+    expect(docUnsettledText('clone')).toBe('복제 결과를 아직 확인하지 못했습니다 — 바뀌었을 수 있으니 잠시 뒤 목록에서 결과를 확인해 주세요');
+    expect(docUnsettledText('bulk')).toBe('모두 처리 결과를 아직 확인하지 못했습니다 — 바뀌었을 수 있으니 잠시 뒤 목록에서 결과를 확인해 주세요');
+    // 문구가 없거나 다르면(근거 없음) 바뀌지 않았다고 단정하지 않는다
+    expect(lifeFail(err(503, 'SERVER_UNAVAILABLE', '', { reason: 'area_doc_pending' }), 'bulk')).toEqual({ kind: 'unsettled', text: docUnsettledText('bulk') });
     // 다른 503은 목업 실패 알림
     expect(lifeFail(err(503, 'SERVER_UNAVAILABLE', 'x'), 'clone')).toEqual({ kind: 'toast', text: LIFE_FAIL.clone });
   });

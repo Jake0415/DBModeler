@@ -3,7 +3,9 @@
  * 요청 234 ~ 244 · 보관함 269 ~ 300 · 모두 옮기기 · 복제 301 ~ 344). 문구 · 판정은 areaLife.ts, API는 api-client(T-P6-101 계약 · 202 구현)만.
  * - 권한(R-17): 옮기기 · 복제 · 사용 중지 · 삭제 · 되살리기 · 영구 삭제 · 모두 처리 = area.manage(Admin) — 없으면 숨김. 모델러(Admin 아님)는 [Admin에게 요청].
  *   지금만 못 함(결재 중 · 담당 밖)은 흐리게 + 이유(aria-describedby). 실행 직전 사용자 다시 확인(checkUser — 다른 탭에서 바뀜), 서버도 다시 판정(409 · 403).
- * - 503 area_doc_pending(D-185 — 작업본 변경 경로가 아직 없음): 아무것도 바뀌지 않았다고 알리고 창 · 입력을 그대로 둔다(버튼 다시 켬).
+ * - 503 area_doc_pending: 실행 전 막힘(D-185 포트 미구성 문구)이면 아무것도 바뀌지 않았다고 알리고 창 · 입력을 그대로 둔다(버튼 다시 켬).
+ *   그 밖(결과 확인 대기 TP6303-02 · 근거 없음)은 결과 불명 — 옮기기 · 복제는 창을 닫고 목록을 다시 읽으며, 모두 처리는 확인 단계 · 계획을 그대로 둔 채 실행을 잠근다(TP6402-04).
+ * - 옮기기 · 복제 실행은 고른 대상 = 미리보기 응답 대상일 때만(TP6402-05).
  */
 import { useEffect, useId, useRef, useState } from 'react';
 import { keepPreviousData, useQuery } from '@tanstack/react-query';
@@ -309,7 +311,9 @@ export function MoveDialog({ area, system, systems, onClose, onCloned, onDone }:
   const nameHit = deny?.reason === 'name_taken_move';
   const bannerText = blocked || (deny && !nameHit && deny.reason !== 'no_target' ? deny.msg : '');
   const noTarget = !list.length;
-  const disabled = busy || !!bannerText || noTarget || nameHit || !t;
+  // (TP6402-05) 대상을 바꾼 직후 keepPreviousData로 이전 대상의 미리보기(타입 변환 · 참조 · 막힘)가 남는다 — 응답 대상 = 고른 대상일 때만 실행
+  const stale = !!target && p.target !== target;
+  const disabled = busy || stale || !!bannerText || noTarget || nameHit || !t;
   const label = mode === 'clone' ? '복제' : '옮기기';
   const focusId = bannerText || noTarget ? 'am-cancel' : 'am-sys';
   const go = async () => {
@@ -350,6 +354,8 @@ export function MoveDialog({ area, system, systems, onClose, onCloned, onDone }:
       setErr(f.text);
       document.getElementById('am-name')?.focus();
     } else if (f.kind === 'toast') toast(f.text, 'danger');
+    // 결과 불명 — 바뀌었을 수 있으니 같은 미리보기로 다시 실행하게 두지 않는다: 창을 닫고 목록을 다시 읽으며 결과 확인을 안내
+    else if (f.kind === 'unsettled') onDone(f.text, 'info');
   };
   const refs = refLines(p);
   return (
@@ -503,6 +509,7 @@ export function OffDialog({ area, system, after, onClose, onDone }: { area: Area
       document.getElementById('ao-why')?.focus();
       toast(f.text, 'danger');
     } else if (f.kind === 'toast') toast(f.text, 'danger');
+    else if (f.kind === 'unsettled') onDone(f.text, 'info');
   };
   return (
     <FormDialog
@@ -689,6 +696,7 @@ export function PurgeDialog({ item, onClose, onDone }: { item: AreaArchiveItem; 
       setErr(f.text);
       document.getElementById('ap-ok')?.focus();
     } else if (f.kind === 'toast' || f.kind === 'blocked') toast(f.text, 'danger');
+    else if (f.kind === 'unsettled') onDone(f.text, 'info', 'del');
   };
   return (
     <FormDialog
@@ -789,6 +797,7 @@ export function Archive({
       if (r.ok) return onDone(act === 'restore' ? restoreDoneText(item.name) : reviveDoneText(item.name), 'success');
       const f = fail(r, act);
       if (f && (f.kind === 'toast' || f.kind === 'blocked' || f.kind === 'field')) toast(f.text, 'danger');
+      else if (f?.kind === 'unsettled') onDone(f.text, 'info');
     } finally {
       setBusy(false);
     }
@@ -945,6 +954,8 @@ export function BulkDialog({ system, firstAreaId, onClose }: { system: System; f
   const [owners, setOwners] = useState(true);
   const [busy, setBusy] = useState(false);
   const [res, setRes] = useState<AreaBulkResult | null>(null);
+  /** 결과 불명 안내(TP6402-04) — 있으면 실행 잠금 · 닫을 때 목록을 다시 읽는다 */
+  const [unsettled, setUnsettled] = useState('');
   const [resTo, setResTo] = useState<{ code: string; name: string } | null>(null);
   const headRef = useRef<HTMLHeadingElement>(null);
   useEffect(() => {
@@ -962,7 +973,7 @@ export function BulkDialog({ system, firstAreaId, onClose }: { system: System; f
   const runnable = !!plan && plan.rows.some((r) => r.action !== 'skip');
   const warn = plan ? bulkWarn(plan.rows, tName) : null;
   const go = async () => {
-    if (busy || !plan || !runnable || !t) return;
+    if (busy || unsettled || !plan || !runnable || !t) return;
     setBusy(true);
     const ok = await guard(true);
     if (!alive.current) return;
@@ -987,6 +998,12 @@ export function BulkDialog({ system, firstAreaId, onClose }: { system: System; f
     }
     const f = fail(r, 'bulk');
     if (!f) return;
+    if (f.kind === 'unsettled') {
+      // (TP6402-04) 결과 불명 — 일부가 처리됐을 수 있다: 확인 단계를 풀지 않고 계획도 다시 읽지 않으며 실행을 잠근다(닫으면 목록을 다시 읽음)
+      toast(f.text, 'info');
+      setUnsettled(f.text);
+      return;
+    }
     if (f.kind !== 'session' && f.kind !== 'actor') toast(f.text, 'danger');
     // 계획이 바뀌었으면 다시 계산하고 확인 단계를 푼다
     setArmed(false);
@@ -999,20 +1016,26 @@ export function BulkDialog({ system, firstAreaId, onClose }: { system: System; f
       focusId="bk-sys"
       backTo="#bulk-btn"
       xwide
-      onClose={() => onClose(!!res)}
+      onClose={() => onClose(!!res || !!unsettled)}
       foot={
         <>
-          <button type="button" className="btn" id="bk-cancel" onClick={() => onClose(!!res)}>
-            {res ? '닫기' : '취소'}
+          <button type="button" className="btn" id="bk-cancel" onClick={() => onClose(!!res || !!unsettled)}>
+            {res || unsettled ? '닫기' : '취소'}
           </button>
           {!res && (
-            <button type="button" className="btn primary" id="bk-go" disabled={busy || !runnable} onClick={() => void go()}>
+            <button type="button" className="btn primary" id="bk-go" disabled={busy || !!unsettled || !runnable} onClick={() => void go()}>
               {armed && warn ? `${warn.n}개 처리 확인` : '모두 처리'}
             </button>
           )}
         </>
       }
     >
+      {!res && unsettled && (
+        <div className="banner warning u-mb-8" role="alert">
+          <Icon name="warn" />
+          <div>{unsettled}</div>
+        </div>
+      )}
       {!res && (
         <div id="bk-plan">
           <div className="caption muted u-mb-8">DBMS를 잘못 넣은 시스템을 바로잡을 때 씁니다. 다른 영역이 참조하는 영역부터 차례로 처리하고, 서로 참조하는 영역은 끝난 뒤 새 영역끼리 다시 잇습니다. 사용 중지한 영역은 대상이 아닙니다.</div>

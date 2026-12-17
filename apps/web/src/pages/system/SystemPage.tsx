@@ -908,8 +908,14 @@ export function SystemPage() {
   const today = useToday();
   const toast = useToast();
   const one = useSystem(code);
-  // 삭제 · 사용 중지한 시스템(BH-system-073): catalogGetSystem은 404 — 설정 권한자는 systemLifeList, 그 밖은 DB 카탈로그 원천 목록의 시스템 상태로 안다
-  const gone = !!code && one.error instanceof CatalogError && one.error.status === 404;
+  // 삭제 · 사용 중지한 시스템(BH-system-073): 삭제는 catalogGetSystem 404, 사용 중지는 200이지만 시스템 목록(사용 중만)에 없다(TP6402-03).
+  // 상세가 200이면 조회 범위 안이므로 목록에 없음 = 사용 중지. 설정 권한자는 systemLifeList, 그 밖은 DB 카탈로그 원천 목록의 시스템 상태로 이름을 안다
+  const nf = !!code && one.error instanceof CatalogError && one.error.status === 404;
+  const list = useSystems((!code && !resolveArea) || nf || (!!code && one.isSuccess));
+  // 캐시 목록(방금 만든 시스템이 아직 없을 수 있음)으로 판정하지 않는다 — 다시 읽는 중이면 기다린다
+  const inList = !!list.data?.some((s) => s.code === code);
+  const offHint = !!code && one.isSuccess && list.isSuccess && !list.isFetching && !inList;
+  const gone = nf || offHint;
   const settings = canNow(me, 'settings', today);
   const admin = useQuery({
     queryKey: ['catalog', 'system-admin-of', code ?? ''],
@@ -922,19 +928,27 @@ export function SystemPage() {
   });
   const actor = meToActor(me);
   const dbcat = useSources(gone && !settings && canUser(rulesCtxFor(actor, today), actor, 'dbcat.view') ? code : null);
+  // 이름이 든 알림은 dbcat.view + 조회 범위를 통과한 DB 카탈로그 응답에서만. 사용 중지는 근거(목록에 없음)가 있으니 응답이 없어도 이름 없이 알린다
   const goneSys = dbcat.data?.sys && (dbcat.data.sys.deleted || dbcat.data.sys.off) ? dbcat.data.sys : null;
-  const list = useSystems((!code && !resolveArea) || !!goneSys);
-  const alt = goneSys ? (list.data?.find((s) => s.code !== code) ?? null) : null;
+  const redirect: { name: string | null; state: 'deleted' | 'stopped' } | null = goneSys
+    ? { name: goneSys.name || null, state: goneSys.deleted ? 'deleted' : 'stopped' }
+    : offHint && !settings && dbcat.fetchStatus !== 'fetching'
+      ? { name: null, state: 'stopped' }
+      : null;
+  const alt = redirect ? (list.data?.find((s) => s.code !== code) ?? null) : null;
+  const redirectName = redirect?.name ?? null;
+  const redirectState = redirect?.state ?? null;
   useEffect(() => {
-    if (!goneSys || !alt) return;
-    toast(sysRedirectText(goneSys.name || null, goneSys.deleted ? 'deleted' : 'stopped', alt.name), 'info');
+    if (!redirectState || !alt) return;
+    toast(sysRedirectText(redirectName, redirectState, alt.name), 'info');
     void nav({ pathname: loc.pathname, search: `?system=${encodeURIComponent(alt.code)}` }, { replace: true });
-  }, [goneSys, alt, toast, nav, loc.pathname]);
+  }, [redirectName, redirectState, alt, toast, nav, loc.pathname]);
   const q = code ? one : list;
   const system: System | undefined = code ? one.data : list.data?.[0];
   if (resolveArea) return <div className="pad" aria-busy="true" />;
   if (gone && settings && admin.data && admin.data.state !== 'active') return <GoneSystemHome sa={admin.data} />;
-  const goneWait = gone && (settings ? admin.isPending : dbcat.fetchStatus === 'fetching' || (!!goneSys && (!list.data || !!alt)));
+  // 목록(사용 중 여부)은 기다리지 않는다 — 목록이 늦어도 홈은 그린다(TP2407f-R1-02). 목록이 와서 사용 중지로 판정되면 그때 안내 · 이동으로 바뀐다
+  const goneWait = gone && (settings ? admin.isPending : dbcat.fetchStatus === 'fetching' || (!!redirect && (!list.data || !!alt)));
   if (goneWait) return <div className="pad" aria-busy="true" />;
   if (q.error) return <CatalogFail error={q.error} onRetry={() => void q.refetch()} scope={code ? { need: NEED_SCOPE, what: SCOPE_WHAT } : undefined} />;
   if (!system) {
