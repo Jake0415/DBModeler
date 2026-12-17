@@ -61,8 +61,12 @@ export function useEntityJudge(areaId: string, ver: number, entityId: string | n
   const q = useQuery<StdAlignRow[]>({
     queryKey: ['std-align', 'entity', areaId, ver, entityId ?? '', sigKey, attrKey],
     enabled: !!entityId,
-    // 지문이 바뀌어 새 열쇠를 읽는 동안 앞 판정을 그대로 둔다(옛 행은 아래에서 거른다)
-    placeholderData: (prev) => prev,
+    // 지문이 바뀌어 새 열쇠를 읽는 동안 앞 판정을 그대로 둔다(옛 행은 아래에서 거른다).
+    // 영역 · 버전 · 엔터티가 같을 때만 — 다른 엔터티면 속성 ID가 겹쳐도 앞 판정을 넘기지 않는다(F-1720 · TP5G6F4-02)
+    placeholderData: (prev, prevQ) => {
+      const k = prevQ?.queryKey;
+      return k && k[2] === areaId && k[3] === ver && k[4] === (entityId ?? '') ? prev : undefined;
+    },
     // 행이 없거나 입력이 지금과 다른 속성이 있으면 3초마다 — 실패한 조회도 세어 상한에서 멈춘다
     refetchInterval: (qq) => {
       const st = qq.state;

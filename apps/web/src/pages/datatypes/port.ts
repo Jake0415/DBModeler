@@ -143,7 +143,9 @@ export const typesPort = {
   status: (api: ApiClient, ab: string, body: TypeStatusBody, rev: number): Promise<ApiResult<TypeSaved>> => api.call('typesSetStatus', { path: one(ab), body, headers: match(rev) }),
   request: (api: ApiClient, body: TypeRequestBody, key: string): Promise<ApiResult<TypeRequest>> => api.call('typeRequestsCreate', { body, headers: { 'Idempotency-Key': key } }),
   reject: (api: ApiClient, id: string, body: { why: string }, rev: number): Promise<ApiResult<TypeRequest>> => api.call('typeRequestsReject', { path: { id }, body, headers: match(rev) }),
+  /** 매핑 저장 — 계약(typesUpdateSystemMap)은 If-Match(rev)만 받는다(멱등 키 없음). 결과를 모르면 getMap으로 반영 여부를 먼저 확인한다(TP6403-RR1-02) */
   saveMap: (api: ApiClient, code: string, body: { rules: TypeMap; reason: string }, rev: number) => api.call('typesUpdateSystemMap', { path: { code }, body, headers: match(rev) }),
+  getMap: (api: ApiClient, code: string) => api.call('typesGetSystemMap', { path: { code } }),
 };
 
 /* ---------- 읽기 ---------- */

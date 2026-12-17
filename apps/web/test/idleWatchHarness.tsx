@@ -12,7 +12,7 @@ function Where() {
   return <output data-testid="where">{l.pathname + l.search}</output>;
 }
 
-export function mountIdle(me: () => Promise<Response>) {
+export function mountIdle(me: () => Promise<Response>, queryClient: QueryClient = new QueryClient()) {
   const calls: string[] = [];
   const api = createApiClient({
     fetch: async (u, init = {}) => {
@@ -23,7 +23,7 @@ export function mountIdle(me: () => Promise<Response>) {
     },
   });
   render(
-    <AppProviders api={api} queryClient={new QueryClient()}>
+    <AppProviders api={api} queryClient={queryClient}>
       <MemoryRouter initialEntries={['/dictionary?q=1']}>
         <ToastProvider>
           <IdleWatch />

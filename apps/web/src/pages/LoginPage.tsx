@@ -25,6 +25,7 @@ import { flashState } from '../shell/Toast';
 import { clearTree } from '../shell/treeCmdBus';
 import { startSession } from '../shell/idleRules';
 import { ME_QUERY_KEY } from '../session/SessionGate';
+import { endSession } from '../session/sessionIdentity';
 import { STATE_CHANGED, changeFailure, loginFailure } from '../session/authError';
 import { AUTH_DEFAULTS, pwProblems, pwRuleText } from '../session/pwRules';
 import { returnName, safeReturnTo } from '../session/returnTo';
@@ -111,7 +112,8 @@ export function LoginPage() {
     };
   }, [secret]);
   // 로그인 화면에 왔다 = 지금 캐시의 세션을 더는 믿지 않는다(만료 · 회수 · 로그아웃 · 변경 전용 세션 뒤) — TP108-01
-  useEffect(() => qc.clear(), [qc]);
+  // 캐시 밖 계정별 보관물 · 늦은 응답도 함께 버린다(epoch 올림, TP6403-01)
+  useEffect(() => endSession(qc), [qc]);
   // 인증 방식(로그인 전 공개 값) — 받지 못하면 ID · 비밀번호 화면 그대로
   useEffect(() => {
     const ac = new AbortController();
@@ -189,7 +191,7 @@ export function LoginPage() {
     clear('pw');
     if (r?.ok) {
       // 서버 세션이 이 계정으로 바뀌었다 — 갈래(변경 단계 · 이동)보다 먼저 이전 세션의 캐시를 비운다(TP108-01)
-      qc.clear();
+      endSession(qc); // 로그인 화면에 온 뒤 앞 세션이 보낸 요청의 늦은 응답도 버린다(TP6403-01)
       clearTree(); // 이전 세션의 모델 트리 자료 · 이어받을 명령도(TP2406g-R1-01)
       // 새 세션 표지 · 지난 세션의 공유 유휴 시각 비우기(TP4004-R1 · R2 — 다른 탭의 지난 세션이 이 세션을 로그아웃하지 않게)
       startSession(window.localStorage);

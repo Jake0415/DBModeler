@@ -422,7 +422,9 @@ describe('④ 로그인 화면 임시 비밀번호 변경의 행위자 거절(TP
     expect(currentActor()).toBe('tdatmp');
     type('새 비밀번호', 'Fresh!pw2y');
     type('새 비밀번호 확인', 'Fresh!pw2y');
+    const epochBeforeSubmit = identityEpochNow();
     fireEvent.click(screen.getByRole('button', { name: '비밀번호 바꾸고 계속' }));
+    return epochBeforeSubmit;
   }
   const location = () => screen.getByTestId('location').textContent;
   const loginWithTemp = () => {
@@ -456,10 +458,9 @@ describe('④ 로그인 화면 임시 비밀번호 변경의 행위자 거절(TP
     await port.restore(req);
     await port.restore(req);
     expect(keys[1]).toBe(keys[0]); // 같은 정체 · 결과 모름 → 같은 키
-    const before = identityEpochNow();
     const f = loginWithTemp();
     f.password.push({ status: 409, body: MISMATCH, me: meOf('tda') });
-    await changeOnLogin(f);
+    const before = await changeOnLogin(f);
     await waitFor(() => expect(location()).toBe('/'));
     expect(identityEpochNow()).toBe(before + 1);
     await port.restore(req);

@@ -1,10 +1,13 @@
 /** 시스템별 매핑 탭 — 목업 datatypes.html 95 ~ 116 · 378 ~ 415줄. 초안(MapDraft)은 화면이 들고 있어 탭을 바꿔도 남는다 */
 import { useEffect, useState, type Dispatch, type SetStateAction } from 'react';
+import { useQueryClient } from '@tanstack/react-query';
 import type { System, SystemTypeMap } from '@neodb/api-client';
 import { TYPE_ARG_NAME, type TypeMap, type TypeRule } from '@neodb/domain';
 import { canUser, defaultSystemTypeMap, typeFits, typeMapRowCheck, typeRulesText } from '@neodb/rules';
 import { useApi, useMeData, useToday } from '../../context';
 import { canNow, meToActor, rulesCtxFor } from '../../session/access';
+import { actorSource } from '../../session/actor';
+import { identityEpochNow, useIdentityEpoch } from '../../session/sessionIdentity';
 import { ConfirmDialog } from '../../shell/ConfirmDialog';
 import { Icon } from '../../shell/icons';
 import { useToast } from '../../shell/Toast';
@@ -13,7 +16,7 @@ import { useTypeMap } from '../system/useCatalog';
 import { KindTag } from './bits';
 import { logicalOf, mapOf, typesPort, type DataType } from './port';
 import { useSend, type Pins } from './send';
-import { addRule, changedAbs, choose, dbmsText, editRule, mapBody, newDraft, rebase, setRules, type MapDraft } from './typeRules';
+import { addRule, changedAbs, choose, dbmsText, editRule, mapApplied, mapBody, newDraft, rebase, sentDraft, setRules, type MapDraft } from './typeRules';
 
 export const LEAVE = { title: '저장하지 않은 매핑', body: '이 시스템에 저장하지 않은 매핑 변경이 있습니다. 버리면 되돌릴 수 없습니다.', ok: '버리고 이동' };
 const num = (n: number | null) => (n == null || Number.isNaN(n) ? '' : String(n));
@@ -31,6 +34,8 @@ interface Props {
 export function MapTab({ sys, systems, types, onPick, draft, setDraft, pins }: Props) {
   const api = useApi();
   const me = useMeData();
+  const epoch = useIdentityEpoch();
+  const readActor = actorSource(useQueryClient());
   const today = useToday();
   const toast = useToast();
   const actor = meToActor(me);
@@ -55,12 +60,17 @@ export function MapTab({ sys, systems, types, onPick, draft, setDraft, pins }: P
   // 서버 값이 오면 초안을 연다. 고치던 것이 있으면 그 칸만 남기고 나머지는 새 값으로(저장 중 · 결과를 모르는 동안은 그대로)
   const m = q.data;
   useEffect(() => {
-    if (!m || m.systemCode !== code || w.locked) return;
+    if (!m || m.systemCode !== code) return;
+    if (w.locked) {
+      // 화면을 떠났다 오면 초안이 없다 — 고정한 본문으로 다시 세워 [저장]이 같은 본문을 다시 보내게(TP6403-02)
+      if (!d && w.sent) setDraft(sentDraft(mapOf(m), (w.sent.body as { rules: TypeMap }).rules));
+      return;
+    }
     if (!d) setDraft(newDraft(mapOf(m)));
     else if (JSON.stringify(m.rules) !== JSON.stringify(d.saved) || m.rev !== d.rev) {
       if (m.rev >= d.rev) setDraft(rebase(d, mapOf(m)));
     }
-  }, [m, code, d, w.locked, setDraft]);
+  }, [m, code, d, w.locked, w.sent, setDraft]);
   useEffect(() => {
     if (!focus) return;
     document.getElementById(focus)?.focus();
@@ -82,9 +92,19 @@ export function MapTab({ sys, systems, types, onPick, draft, setDraft, pins }: P
   };
   const save = async () => {
     if (!d || ro) return;
+    // 결과를 모르는 저장을 다시 누름 — 매핑 PUT 계약에는 멱등 키가 없어(If-Match만) 서버가 이미 반영했는지 지금 값으로 먼저 확인한다(TP6403-RR1-02).
+    // 반영됐으면(rev가 넘어갔고 보낸 칸이 그대로) 다시 보내지 않고 그 값을 결과로. 아니면 같은 본문 · 같은 If-Match로 다시 보낸다 — 그사이 바뀌었으면 409(두 번 반영 없음)
+    const pending = !!w.sent;
     await w.send(
       () => ({ body: mapBody(d, logical), rev: d.rev }),
-      (s) => typesPort.saveMap(api, code, s.body as { rules: TypeMap; reason: string }, s.rev),
+      async (s) => {
+        const body = s.body as { rules: TypeMap; reason: string };
+        const cur = pending ? await typesPort.getMap(api, code) : null;
+        // PUT의 행위자 헤더는 전송할 때 정해진다. 확인을 기다린 사이 세션이 바뀌면 앞 계정의 본문을 버린다.
+        if (epoch !== identityEpochNow() || readActor() !== me.id) return null;
+        if (cur?.ok && cur.data.rev !== s.rev && mapApplied(cur.data.rules as TypeMap, body.rules)) return cur;
+        return typesPort.saveMap(api, code, body, s.rev);
+      },
     );
   };
 
@@ -126,7 +146,7 @@ export function MapTab({ sys, systems, types, onPick, draft, setDraft, pins }: P
         >
           되돌리기
         </button>
-        <button type="button" className="btn sm primary" id="tm-save" disabled={ro || !n || (!w.sent && (!!bad || both.length > 0)) || w.busy} onClick={() => void save()}>
+        <button type="button" className="btn sm primary" id="tm-save" disabled={ro || (!n && !w.sent) || (!w.sent && (!!bad || both.length > 0)) || w.busy} onClick={() => void save()}>
           {n ? `저장 (${n})` : '저장'}
         </button>
       </div>

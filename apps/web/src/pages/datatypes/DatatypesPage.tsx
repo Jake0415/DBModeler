@@ -5,6 +5,7 @@
  */
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent } from 'react';
 import { useBlocker, useLocation, useNavigate } from 'react-router';
+import { useQueryClient } from '@tanstack/react-query';
 import { TYPE_ARG_NAME, TYPE_KIND_NAME, type Dbms, type TypeKind } from '@neodb/domain';
 import { typeSample, typeScopeText } from '@neodb/rules';
 import { useMeData, useToday } from '../../context';
@@ -25,7 +26,7 @@ import { MoveDialog, RejectDialog, RequestDialog, StatusDialog, type ReqPre } fr
 import { LEAVE, MapTab } from './MapTab';
 import { LogTab, ReqsTab } from './OtherTabs';
 import { logicalOf, useCurSystem, useTypeRequests, useTypes, type DataType, type TypeRequest } from './port';
-import { Pins } from './send';
+import { pinsFor } from './send';
 import { TypeDialog, type TypePre } from './TypeDialog';
 import { PARTIAL, changedAbs, typeMatch, type MapDraft } from './typeRules';
 import './datatypes.css';
@@ -74,7 +75,8 @@ function Body() {
   const [open, setOpen] = useState<Open | null>(null);
   const [pickSys, setPickSys] = useState<string | null>(null);
   const [draft, setDraft] = useState<MapDraft | null>(null);
-  const [pins] = useState(() => new Pins());
+  // 보내는 중 상태는 화면 밖(앱 · 계정마다)에 — 다른 화면에 갔다 와도 잇는다(F-1185)
+  const pins = pinsFor(useQueryClient(), useIdentityEpoch());
 
   const tabs = [{ id: 'types', label: '논리 타입 · 축약명' }, { id: 'map', label: '시스템별 매핑' }, ...(showReqs ? [{ id: 'reqs', label: '타입 추가 요청' }] : []), { id: 'log', label: '변경 이력' }];
   const tab = tabFromHash(loc.hash, tabs);

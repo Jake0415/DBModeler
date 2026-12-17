@@ -2,7 +2,7 @@
  * 앱 뿌리 — 공급자(API · Query · 오늘) + 경로.
  * /login · /error 는 세션 없이, 나머지는 SessionGate(authGetMe) 뒤 셸 안에서 그린다.
  */
-import type { ReactNode } from 'react';
+import { useContext, type ReactNode } from 'react';
 import { QueryClientProvider, type QueryClient } from '@tanstack/react-query';
 import { Navigate, Route, Routes } from 'react-router';
 import type { ApiClient } from '@neodb/api-client';
@@ -40,6 +40,7 @@ import { TermWizardPage } from './pages/term-wizard/TermWizardPage';
 import { SETTINGS_NEED, SETTINGS_WHAT } from './pages/settings/userRules';
 import { SCREENS, type Screen } from './screens';
 import { RequirePerm } from './session/RequirePerm';
+import { SessionEndContext, SessionEndWatch } from './session/SessionEndWatch';
 import { SessionGate } from './session/SessionGate';
 
 /** today = 공용 오늘(권한 · 사용 기한, 기본 브라우저 날짜) · apprToday = 결재 머문 일 · 기한(기본 KST — 시험이 today만 주면 그 값, TP4107-R05) */
@@ -48,7 +49,9 @@ export function AppProviders(props: { api: ApiClient; queryClient: QueryClient; 
     <ApiContext.Provider value={props.api}>
       <TodayContext.Provider value={props.today ?? (() => localToday())}>
         <ApprTodayContext.Provider value={props.apprToday ?? props.today ?? (() => orgToday())}>
-          <QueryClientProvider client={props.queryClient}>{props.children}</QueryClientProvider>
+          <QueryClientProvider client={props.queryClient}>
+            <SessionEndWatch>{props.children}</SessionEndWatch>
+          </QueryClientProvider>
         </ApprTodayContext.Provider>
       </TodayContext.Provider>
     </ApiContext.Provider>
@@ -160,13 +163,14 @@ function screenElement(s: Screen): ReactNode {
 }
 
 export function AppRoutes() {
+  const sessionEnds = useContext(SessionEndContext);
   return (
     <Routes>
       <Route path="/login" element={<LoginPage />} />
       <Route path="/error" element={<ErrorPage />} />
       {/* 공식 ERD 인쇄 전용(T-P3-503) — 셸 · 세션 없이 일회 토큰(rt)으로만(D-095 ③) */}
       <Route path={ERD_PRINT_PATH} element={<PrintErdPage />} />
-      <Route element={<SessionGate />}>
+      <Route element={<SessionGate key={sessionEnds} />}>
         {SCREENS.map((s) => (
           <Route key={s.path} path={s.path} element={screenElement(s)} />
         ))}

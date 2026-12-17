@@ -63,7 +63,8 @@ export function useImportCands(snapId: string): { cands: ImportCand[] | null; er
   });
   // 이번 방문에 난 실패만(이전 방문의 403이 캐시에 남아 재진입을 막지 않게 — TP5216-02).
   // queryFn은 DbcatError만 던진다(응답 유실도 status 0 결과) — 그 밖 예외는 서버 실패와 같게(다시 시도)
-  const e = useVisitError(q);
+  // 기준은 판(쿼리 키)마다 — 대조 탭을 둔 채 판을 바꿔도 새 판의 첫 실패를 보인다(TP6403-03)
+  const e = useVisitError(q, candsKey(snapId));
   const error = e instanceof DbcatError ? e : e ? new DbcatError(0, { code: 'SERVER_INTERNAL', message: e.message }) : null;
   return { cands: q.data ?? null, error, retry: () => void q.refetch() };
 }

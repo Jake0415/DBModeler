@@ -4,6 +4,15 @@ import { act, cleanup, fireEvent, screen } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { AUTO_KEY, IDLE_MS, KEEP_TEXT, SESSION_KEY, SHARED_KEY, TOUCH_KEY, WAIT_MS, WARN_MS } from '../src/shell/idleRules';
 import { mountIdle as mount } from './idleWatchHarness';
+import { createElement } from 'react';
+import { renderHook, waitFor } from '@testing-library/react';
+import { QueryClient } from '@tanstack/react-query';
+import { createApiClient } from '@neodb/api-client';
+import { AppProviders } from '../src/App';
+import { useMe } from '../src/session/SessionGate';
+import { ME_QUERY_KEY, identityEpochNow } from '../src/session/sessionIdentity';
+import { meOf } from './fixtures';
+import { type Pins, pinsFor } from '../src/pages/datatypes/send';
 
 const WARN = '5분 뒤 세션이 끝납니다';
 const json = (status: number, body: unknown) => new Response(JSON.stringify(body), { status, headers: { 'content-type': 'application/json' } });
@@ -172,5 +181,80 @@ describe('IdleWatch(BH-_shell-061)', () => {
     await act(() => vi.advanceTimersByTimeAsync(90e3));
     expect(me(calls)).toBe(1);
     expect(localStorage.getItem(AUTO_KEY)).toMatch(/^:\d+$/);
+  });
+});
+
+describe('TP6403-RR1-01 — 세션 끝(유휴 만료 · 다른 탭 로그아웃)이면 캐시와 계정 정체 epoch(보내기 Pins)를 함께 버린다', () => {
+  beforeEach(() => {
+    localStorage.clear();
+    vi.useFakeTimers({ toFake: ['setTimeout', 'setInterval', 'clearTimeout', 'clearInterval', 'Date'] });
+  });
+  afterEach(() => {
+    cleanup();
+    vi.useRealTimers();
+  });
+  /** 앞 세션의 캐시 · 보내기 Pins — 끝난 뒤 하나도 이어지지 않아야 한다 */
+  const before = (qc: QueryClient) => {
+    qc.setQueryData(['types', 'list', identityEpochNow()], { items: ['앞 계정'] });
+    return { epoch: identityEpochNow(), pins: pinsFor(qc, identityEpochNow()) };
+  };
+  const nothingLeft = (qc: QueryClient, b: { epoch: number; pins: Pins }) => {
+    expect(identityEpochNow()).toBeGreaterThan(b.epoch);
+    expect(pinsFor(qc, identityEpochNow())).not.toBe(b.pins);
+    expect(qc.getQueryCache().getAll().filter((q) => q.state.data !== undefined)).toEqual([]);
+  };
+  it('서버 쪽 유휴 만료(401)로 만료 화면에 가면', async () => {
+    const qc = new QueryClient();
+    const b = before(qc);
+    mount(() => Promise.resolve(json(401, { code: 'SESSION_EXPIRED', message: '만료' })), qc);
+    await act(() => vi.advanceTimersByTimeAsync(WARN_MS + 15e3));
+    fireEvent.keyDown(document.body, { key: 'Shift' });
+    await act(() => vi.advanceTimersByTimeAsync(10));
+    expect(screen.getByTestId('where').textContent).toMatch(/^\/error\?code=expired&from=/);
+    nothingLeft(qc, b);
+  });
+  it('30분 유휴로 스스로 로그아웃하고 만료 화면에 가면', async () => {
+    localStorage.setItem(SESSION_KEY, 'mine');
+    const qc = new QueryClient();
+    const b = before(qc);
+    const calls = mount(meOk, qc);
+    await act(() => vi.advanceTimersByTimeAsync(WARN_MS + 15e3));
+    await act(() => vi.advanceTimersByTimeAsync(5 * 60e3 + 15e3));
+    expect(screen.getByTestId('where').textContent).toMatch(/^\/error\?code=expired&from=/);
+    expect(calls).toContain('POST /api/v1/auth/logout');
+    nothingLeft(qc, b);
+  });
+  it('다른 탭이 로그아웃해 세션 표지를 지우면(storage 신호) 이 탭도', async () => {
+    localStorage.setItem(SESSION_KEY, 'mine');
+    const qc = new QueryClient();
+    mount(meOk, qc);
+    const b = before(qc);
+    localStorage.removeItem(SESSION_KEY);
+    act(() => {
+      window.dispatchEvent(new StorageEvent('storage', { key: SESSION_KEY, oldValue: 'mine', newValue: null, storageArea: localStorage }));
+    });
+    nothingLeft(qc, b);
+  });
+  it('나 조회가 401로 세션 끊김을 알리면(확인된 세션이 있던 때) — epoch를 올려 그 세션의 보내기 상태 · 늦은 응답을 버린다', async () => {
+    vi.useRealTimers();
+    const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    qc.setQueryData(ME_QUERY_KEY, meOf('tda'));
+    const b = { epoch: identityEpochNow(), pins: pinsFor(qc, identityEpochNow()) };
+    const api = createApiClient({ fetch: async () => json(401, { code: 'SESSION_EXPIRED', message: '만료' }) });
+    const { result } = renderHook(() => useMe(), { wrapper: ({ children }) => createElement(AppProviders, { api, queryClient: qc, children }) });
+    await act(() => qc.refetchQueries({ queryKey: ME_QUERY_KEY }));
+    await waitFor(() => expect(result.current.error?.status).toBe(401));
+    expect(identityEpochNow()).toBeGreaterThan(b.epoch);
+    expect(pinsFor(qc, identityEpochNow())).not.toBe(b.pins);
+  });
+  it('다른 탭의 새 로그인(표지 바뀜)은 세션 끝 신호가 아니다 — 계정 바뀜은 행위자 확인(BH-_shell-062)이 맡는다', async () => {
+    localStorage.setItem(SESSION_KEY, 'mine');
+    const qc = new QueryClient();
+    mount(meOk, qc);
+    const b = before(qc);
+    act(() => {
+      window.dispatchEvent(new StorageEvent('storage', { key: SESSION_KEY, oldValue: 'mine', newValue: 'other', storageArea: localStorage }));
+    });
+    expect([identityEpochNow(), pinsFor(qc, identityEpochNow())]).toEqual([b.epoch, b.pins]);
   });
 });
