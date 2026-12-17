@@ -26,6 +26,8 @@ export interface PhysSync {
   apply(): void;
   /** 처음 기준을 잡는 중이라 쓰기를 보류해야 하나(부르는 순간 값 — TP6R06-03) */
   holding(): boolean;
+  /** 처음 기준 요청의 기한이 지났을 때만 다시 불러올 수 있다 */
+  retryStart: (() => void) | null;
 }
 /** 처음 기준을 잡는 동안 편집하려 할 때 */
 export const SYNC_HOLD = '물리 기준을 잡는 중입니다 — 잠시 뒤 다시 하세요';
@@ -34,7 +36,7 @@ export const SYNC_WAIT = '서버에 저장되지 않은 편집이 있습니다 �
 const NONE: readonly SyncDiffItem[] = [];
 /** 물리 편집이 이어질 때 기다리는 시간 */
 const TAKE_MS = 600;
-/** 처음 기준 요청의 기한 — 넘으면 취소하고 편집 보류를 푼다(TP6R06-RR1-03). 시험에서 줄일 수 있게 객체로 둔다 */
+/** 처음 기준 요청의 기한 — 넘으면 요청만 취소하고 편집 보류는 유지한다(D-183). 시험에서 줄일 수 있게 객체로 둔다 */
 export const physStart = { ms: 10_000 };
 
 export interface PhysSyncInput {
@@ -114,13 +116,24 @@ export function usePhysSync(p: PhysSyncInput): PhysSync {
     }
   };
 
-  // 처음 기준(목업 2764) — 이 화면에서 한 번. 실패해도 알리지 않는다(다음에 열 때 다시)
+  // 처음 기준(목업 2764) — 자동 요청은 이 화면에서 한 번
   const started = useRef(false);
   /**
    * 처음 기준을 잡는 중 — 그동안 편집(쓰기)을 막는다(TP6R06-03 · 목업 2924 · 02-flows §5.6.1). 서버는 RPC를 실행하는 순간의 저장본으로 기준을 만들므로,
    * 응답 전에 한 논리 편집이 먼저 저장되면 그 변경이 기준에 섞여 대기로 잡히지 않는다 — 기준이 확정될 때까지 쓰기를 보류해 연 때 저장본이 기준이 되게 한다.
    */
   const starting = useRef(false);
+  const [timedOut, setTimedOut] = useState(false);
+  const startBasis = async () => {
+    const { p: x } = live.current;
+    if (busy.current || x.closed() || !x.on || !x.editable) return;
+    starting.current = true;
+    setTimedOut(false);
+    const result = await run(null, undefined, physStart.ms);
+    // 오류 응답은 종전처럼 해제한다. 기한에 취소한 요청은 서버가 아직 처리 중일 수 있다(TP6R06-RR2-03).
+    if (result) starting.current = false;
+    else if (!x.closed()) setTimedOut(true);
+  };
   // 판정은 문서를 받은 직후 한 번뿐 — 빈 영역에 그리는 도중 첫 저장을 기준으로 삼으면 그 뒤에 그린 것이 곧바로 ‘대기’가 된다
   const opened = p.on && p.editable && online && !waiting;
   useEffect(() => {
@@ -128,9 +141,7 @@ export function usePhysSync(p: PhysSyncInput): PhysSync {
     started.current = true;
     const { p: x, hash: h } = live.current;
     if (!canStartBasis({ editable: x.editable, work: x.work, hash: h, ents: x.items.entities.filter((e) => !e.ref).length, online: true, waiting: false })) return;
-    starting.current = true;
-    // 응답 · 오류 없이 멈춘 요청도 기한에 끝낸다 — 보류가 영영 남지 않게(TP6R06-RR1-03)
-    void run(null, undefined, physStart.ms).finally(() => (starting.current = false));
+    void startBasis();
   }, [opened]);
 
   // 물리 · 통합에서 한 내 편집 — 기준도 함께(목업 686)
@@ -184,5 +195,6 @@ export function usePhysSync(p: PhysSyncInput): PhysSync {
     l.p.toast(`논리 변경 ${n}건을 물리에 반영했습니다 — 물리 보기 · DDL이 지금 논리 모델과 같습니다`, 'success', [{ label: '실행 취소', fn: () => void undo() }]);
     l.p.onApplied?.();
   };
-  return { base, list, why: p.editable ? null : SYNC_CANT, taking: take.take, seq, apply: () => void apply(), holding: () => starting.current };
+  const retryStart = timedOut && p.on && p.editable ? () => void startBasis() : null;
+  return { base, list, why: p.editable ? null : SYNC_CANT, taking: take.take, seq, apply: () => void apply(), holding: () => starting.current, retryStart };
 }

@@ -245,7 +245,7 @@ function StdScreen({ forced }: { forced: ForcedRO }) {
   // F-017(목업 118 ~ 123): 가져오기 요약은 한 번만 — 띠를 그리는 방문(from=import)만 요약을 묻는다. 이 화면을 연 때 이미 소비된 imp면 묻지 않는다(새로 고침 = 중립 문구)
   const impReq = search.from === 'import' && search.imp ? search.imp : '';
   const impFresh = useRef(new Map<string, boolean>());
-  if (impReq && !impFresh.current.has(impReq)) impFresh.current.set(impReq, !importUsed(impReq));
+  if (impReq && !impFresh.current.has(impReq)) impFresh.current.set(impReq, importUsed(impReq) === false);
   const impArg = impReq && impFresh.current.get(impReq) ? impReq : '';
   const listQ = useQuery({
     queryKey: [...STD_KEY, areaId, ver, impArg],
@@ -267,7 +267,7 @@ function StdScreen({ forced }: { forced: ForcedRO }) {
   });
   // 열람 판정 대기 · 열람 제한이면 같은 버전의 캐시 행 · 집계 · 칩도 그리지 않는다(목업 145 areaView.hidden · TPG6F06-04)
   const data = verKnown && !hidden ? listQ.data : undefined;
-  // 짝이 맞은 요약이 열람 가능한 띠에 올 때 — 그리는 그 자리에서 표시 권한을 확인 · 소비한다(동기 — 기다리는 틈 없음 · TP6R06-01 · 02 · RR1-01 · RR1-02).
+  // 짝이 맞은 요약이 열람 가능한 띠에 올 때 표시 권한을 확인 · 소비한다(TP6R06-01 · 02 · RR1-01 · RR1-02).
   // 먼저 소비한 탭만 요약, 늦은 탭 · 소비를 남기지 못한 탭은 중립 문구. 이 화면에 머무는 동안은 그대로(imp마다 한 번 — 다시 그려도 · StrictMode 두 번 실행도 같은 결과)
   const impWant = impArg && data?.import ? impArg : '';
   // 소비는 화면에 실제로 붙은 뒤(그려지기 전 layout effect)에만 — 버려지는 렌더가 소비하지 않게
@@ -275,11 +275,18 @@ function StdScreen({ forced }: { forced: ForcedRO }) {
   const [impWon, setImpWon] = useState<ReadonlyMap<string, boolean>>(new Map());
   useLayoutEffect(() => {
     if (!impWant) return;
-    let ok = impClaims.current.get(impWant);
-    if (ok === undefined) impClaims.current.set(impWant, (ok = claimImport(impWant)));
-    setImpWon((m) => (m.get(impWant) === ok ? m : new Map(m).set(impWant, ok)));
+    let active = true;
+    const show = (ok: boolean) => {
+      if (!active) return;
+      impClaims.current.set(impWant, ok);
+      setImpWon((m) => (m.get(impWant) === ok ? m : new Map(m).set(impWant, ok)));
+    };
+    const result = impClaims.current.get(impWant) ?? claimImport(impWant, () => active);
+    if (typeof result === 'boolean') show(result);
+    else void result.then(show);
+    return () => { active = false; };
   }, [impWant]);
-  /** 표시 권한을 확인하기 전 — 띠 글을 그리지 않는다(출처 문구 ↔ 중립 문구가 바뀌어 보이지 않게 · 그리기 전에 바로 정해짐) */
+  /** 표시 권한을 확인하기 전 — 띠 글을 그리지 않는다(출처 문구 ↔ 중립 문구가 바뀌어 보이지 않게) */
   const impWaiting = !!impWant && !impWon.has(impWant);
   const impShown = impWant && impWon.get(impWant) ? (data?.import ?? null) : null;
   const rows = useMemo(() => data?.items ?? [], [data]);
