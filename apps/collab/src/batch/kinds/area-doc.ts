@@ -36,12 +36,17 @@ export const judgeAreaActorDb: AreaActorJudge = async (q, actor) => {
 };
 
 /**
- * 재응답 — 같은 요청 키의 첫 묶음이 있으면 ① (area_revert 밖) 실행자를 지금 다시 판정(거부면 403) ② 첫 묶음의 문서 · 실행자(area_revert는 보지 않음) · 지문이
+ * 재응답 — 같은 키 되돌림 표시가 있으면(첫 묶음이 있든 없든 — RR1-02) 409 stale(reverted). 같은 요청 키의 첫 묶음이 있으면 ① (area_revert 밖) 실행자를 지금 다시 판정(거부면 403) ② 첫 묶음의 문서 · 실행자(area_revert는 보지 않음) · 지문이
  * 이 요청과 같을 때만 첫 결과(+ 감사 after.areaDoc). 다르면 409 stale.
  */
 export async function replayAreaDoc(q: DbTx, req: BatchRequest, at: BatchWhere, judge: AreaActorJudge = judgeAreaActorDb): Promise<BatchReply | null> {
-  const [cb] = rowsOf<{ id: string; area_id: string; ver: number | string; by: string }>(
-    await q.execute(sql`select id, area_id, ver, by from model.change_batches where request_key = ${req.requestKey}`));
+  // tomb = 같은 키 되돌림 묶음(area_revert:<키>)이 커밋됐나 — 첫 묶음과 함께 읽는다(area_revert 자신은 보지 않음)
+  const [cb] = rowsOf<{ id: string; area_id: string; ver: number | string; by: string; tomb?: boolean }>(
+    await q.execute(sql`select id, area_id, ver, by, exists(select 1 from model.change_batches t where t.request_key = ${areaRevertKey(req.requestKey)}) as tomb
+      from model.change_batches where request_key = ${req.requestKey}`));
+  // (수정 2 TP6303-RR1-02) 원래 묶음 · 되돌림 둘 다 커밋됐으면 되돌림 표시가 원래 성공보다 먼저 — 원복된 문서를 성공으로 재응답하지 않는다(실행자 판정 전).
+  // api는 이 거절을 받으면 같은 키 커밋 · 되돌림 여부를 DB로 보고 보상을 이어 간다
+  if (cb?.tomb && req.kind !== 'area_revert') throw new BatchError('stale', {}, 'reverted — 이 요청 키는 이미 되돌렸습니다(새 요청으로 다시 하세요)');
   if (!cb) {
     // (수정 1 TP6303-02) 되돌림 표시 — api가 결과 불명 뒤 이 키를 되돌렸으면(area_revert:<키> 묶음 커밋) 늦게 온 원래 묶음은 적용하지 않는다.
     // 트랜잭션 안 재응답(tx.ts)은 버전 행 잠금 아래라 되돌림 커밋과 직렬화된다

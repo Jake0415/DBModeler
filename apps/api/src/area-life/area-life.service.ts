@@ -34,6 +34,7 @@ import { isModelerCandidate } from '../catalog/modeler-candidates.js';
 import { orgNotify } from '../org/org-store.js';
 import { systemTypeMap } from '../model-imports/plan-context.js';
 import { loadLogicalTypes } from '../types/type-rows.js';
+import { AreaDocKeyLocks } from './area-doc-lock.js';
 import {
   AREA_DOC_PORT, AreaDocPortError, AreaDocPortRef, type AreaCloneRequest, type AreaDocPort, type AreaDocRef, type AreaRelink, type AreaRetypeRequest,
 } from './area-doc.port.js';
@@ -69,7 +70,10 @@ type SysInfo = { code: string; name: string; dbms: string; off: boolean; deleted
 @Injectable()
 export class AreaLifeService {
   private readonly log = new Logger('AreaLifeService');
-  constructor(@InjectDb() private readonly db: Db, private readonly catalog: CatalogService, @Inject(AREA_DOC_PORT) private readonly docs: AreaDocPortRef) {}
+  constructor(
+    @InjectDb() private readonly db: Db, private readonly catalog: CatalogService, @Inject(AREA_DOC_PORT) private readonly docs: AreaDocPortRef,
+    private readonly keyLocks: AreaDocKeyLocks,
+  ) {}
 
   private get port(): AreaDocPort | null { return this.docs.port; }
 
@@ -418,12 +422,34 @@ export class AreaLifeService {
    * D-186 ② ~ ③ 커밋 뒤 작업본 반영. 성공 → tx2(반영 감사 doc.state done · 복제 멱등 끝남 기록 · 모두 처리 원본 사용 중지) → 실제 수.
    * (수정 1 TP6303-03) 작업 키별로 직렬화한다(권고 잠금 — keyLocked) — 복구 · 같은 키 재시도 · 다른 복구가 같은 대기 일을 함께 처리하지 않게.
    * 잠근 뒤 최종 상태(반영 · 되돌림 감사)를 다시 보고, 이미 끝났으면 그 결과만 쓴다(반영 감사를 겹쳐 쓰지 않고, 성공한 일을 되돌리지 않음).
-   * recover = 복구(recoverAreaDocs — actor · origin null = 시스템 감사): 잠금을 기다리지 않고(잡혀 있으면 DocBusy — 건너뜀) 보내기 전에 막기를 다시 건다(TP6303-05).
+   * mode recover = 복구(recoverAreaDocs — actor · origin null = 시스템 감사): 잠금을 기다리지 않고(잡혀 있으면 DocBusy — 건너뜀) 보내기 전에 막기를 다시 건다(TP6303-05).
+   * mode resume = 대기 일의 같은 키 재시도(resumeClone): 잠금을 기다린 뒤 최종 상태를 보고, 포트 호출 전에 막기를 다시 건다(수정 2 TP6303-RR1-04 — collab 재시작 · 기한 만료).
+   * (수정 2 TP6303-RR1-05) tx2가 없으면 대기 기록의 의도(복제 job.off — 원본 사용 중지)로 같은 tx2를 만든다(복구도 정상 요청과 같은 커밋).
    */
-  private async finishDoc(actor: Actor | null, origin: WriteOrigin | null, job: DocJob, tx2?: (tx: DbTx, c: AreaDocCounts) => Promise<void>, recover = false): Promise<AreaDocCounts> {
-    const out = await this.keyLocked(job.key, !recover, () => this.finishDocLocked(actor, origin, job, tx2, recover));
+  private async finishDoc(actor: Actor | null, origin: WriteOrigin | null, job: DocJob, tx2?: (tx: DbTx, c: AreaDocCounts) => Promise<void>, mode: DocMode = 'normal'): Promise<AreaDocCounts> {
+    const step = tx2 ?? this.intentTx2(actor, origin, job);
+    const out = await this.keyLocked(job.key, mode !== 'recover', () => this.finishDocLocked(actor, origin, job, step, mode));
     if (!out) throw new DocBusy();
     return out.v;
+  }
+
+  /** (TP6303-RR1-05) 대기 기록에 남긴 tx2 의도 — 지금은 모두 처리 복제의 원본 사용 중지 */
+  private intentTx2(actor: Actor | null, origin: WriteOrigin | null, job: DocJob): ((tx: DbTx, c: AreaDocCounts) => Promise<void>) | undefined {
+    if (job.kind !== 'clone' || !job.off) return undefined;
+    return async (tx) => { await this.offOriginal(tx, actor, origin, job); };
+  }
+
+  /**
+   * 모두 처리 복제의 원본 사용 중지(TP6303-08 · RR1-05) — tx2 안(반영 감사와 한 커밋). 막는 조건이면 그대로 두고 false.
+   * 실행자가 없으면(복구) 사용 중지한 사람 = 원래 실행자(job.req.actor) · 감사는 시스템
+   */
+  private async offOriginal(tx: DbTx, actor: Actor | null, origin: WriteOrigin | null, job: Extract<DocJob, { kind: 'clone' }>): Promise<boolean> {
+    const fresh = await lockArea(tx, job.areaId);
+    const why = job.off!;
+    if (areaLifeGate('off', this.gateInput(fresh, await areaUseOf(tx, fresh.id, EMPTY_GRAPH), { why }))) return false;
+    await tx.update(AREA).set({ off: true, offAt: sql`now()`, offBy: actor?.id ?? job.req.actor.id, offWhy: why, rev: fresh.rev + 1 }).where(eq(AREA.id, fresh.id));
+    await this.audit(tx, actor, origin, { act: AREA_LIFE_AUDIT.off, target: tgt(fresh), why, sysCode: fresh.systemCode, before: { state: 'live' }, after: { state: 'off' } }, '사용 중지하');
+    return true;
   }
 
   /**
@@ -434,7 +460,7 @@ export class AreaLifeService {
    * ④ tx2 실패(Y-02) → 같은 키 되돌림 → 되돌렸으면 보상, 뒤 편집이 있어 collab이 거절하면(changed_after — TP6303-01) DB를 건드리지 않고 실패만 감사,
    *  되돌림 결과 불명이면 대기로 둔다(복구가 같은 키로 다시 보내 재응답 → tx2).
    */
-  private async finishDocLocked(actor: Actor | null, origin: WriteOrigin | null, job: DocJob, tx2: ((tx: DbTx, c: AreaDocCounts) => Promise<void>) | undefined, recover: boolean): Promise<AreaDocCounts> {
+  private async finishDocLocked(actor: Actor | null, origin: WriteOrigin | null, job: DocJob, tx2: ((tx: DbTx, c: AreaDocCounts) => Promise<void>) | undefined, mode: DocMode): Promise<AreaDocCounts> {
     const fin = await this.docFinal(job.key);
     if (fin) {
       if (fin.act === DOC_UNDO_ACT) throw docFailed(new AreaDocPortError('이미 되돌린 작업본 일입니다'));
@@ -446,22 +472,40 @@ export class AreaLifeService {
     if (!port) throw docUnsettled();
     const req = origin ? rid(origin) : randomUUID();
     const docs = [docOf(job)];
-    if (recover) {
-      // TP6303-05 — 막기가 풀렸을 수 있다(기한 · collab 재시작): 같은 키로 다시 걸고(기한 새로) 보낸다. 못 걸면 대기로 둔다
-      try { await port.hold(job.key, docs, true, req); } catch (e) { this.log.warn(`작업본 대기 복구 막기 실패 ${job.key}: ${errText(e)}`); throw docUnsettled(); }
+    const again = mode !== 'normal';
+    if (again) {
+      // TP6303-05 · RR1-04 — 대기 일을 다시 볼 때(복구 · 같은 키 재시도) 막기가 풀렸을 수 있다(기한 · collab 재시작): 잠금 아래 최종 상태를 본 뒤(위)
+      // 같은 키로 다시 걸고(기한 새로) 보낸다. 못 걸면 대기로 둔다
+      try { await port.hold(job.key, docs, true, req); } catch (e) { this.log.warn(`작업본 대기 막기 다시 걸기 실패 ${job.key}: ${errText(e)}`); throw docUnsettled(); }
     }
     let c: AreaDocCounts | null;
-    let replayed = recover; // 재응답(이미 커밋된 묶음)은 collab이 막기를 풀지 않는다 — 끝에서 푼다
+    let replayed = again; // 재응답(이미 커밋된 묶음)은 collab이 막기를 풀지 않는다 — 끝에서 푼다
     try {
       c = await this.sendDoc(port, job, req);
     } catch (e) {
       const kind = e instanceof AreaDocPortError ? e.kind : 'unknown';
+      // (수정 2 TP6303-RR1-01 · 02) 실패 종류와 상관없이 같은 키의 커밋 · 되돌림을 DB로 먼저 본다 — 앞 시도(응답 유실 · 대기 재처리)가 이미 커밋했을 수 있다
+      const st = await this.docState(job);
+      if (st.reverted) {
+        // 되돌림 묶음이 커밋됨(원래 묶음이 있었든 없었든 작업본은 원래대로) — 원래 성공으로 보지 않고 DB도 보상
+        await this.compensate(actor, origin, job, `작업본을 같은 키로 이미 되돌림(${errText(e)})`);
+        await port.hold(job.key, docs, false, req).catch(() => undefined);
+        throw docFailed(e);
+      }
       if (kind !== 'unknown') {
+        if (st.counts) {
+          // 앞 시도가 커밋됐는데 이번 응답은 거절(실행자 회수 · 권한 회수 등) — 작업본만 대상 시스템 기준으로 남지 않게 같은 키를 되돌리고(시스템 복구 권한)
+          // 그 결과에 맞춰 DB를 보상한다. 응답은 원래 실패(401 · 403 · 409). 되돌림 결과 불명이면 DB를 건드리지 않고 대기(복구가 다시 본다)
+          const rv = await this.revertDoc(port, job, req);
+          if (rv === 'unknown') throw kind === 'revoked' || kind === 'forbidden' ? docFailed(e) : docUnsettled();
+          await this.compensate(actor, origin, job, `작업본이 커밋된 뒤 재요청 거절 — 같은 키 ${rv === 'reverted' ? '되돌림' : '되돌림 거절(뒤 편집)'}(${errText(e)})`, rv === 'reverted');
+          throw docFailed(e);
+        }
         await this.compensate(actor, origin, job, `작업본을 고치지 못함(${errText(e)})`);
         await port.hold(job.key, docs, false, req).catch(() => undefined);
         throw docFailed(e);
       }
-      c = await this.committedCounts(job);
+      c = st.counts;
       if (!c) {
         const rv = await this.revertDoc(port, job, req);
         if (rv === 'unknown') throw docUnsettled();
@@ -470,7 +514,7 @@ export class AreaLifeService {
           throw docFailed(e);
         }
         // collab이 되돌림을 거절(뒤 편집) — 그 사이 원래 묶음이 커밋됐으면 완료로, 아니면 DB를 건드리지 않고 실패만 남긴다
-        c = await this.committedCounts(job);
+        c = (await this.docState(job)).counts;
         if (!c) {
           await this.compensate(actor, origin, job, `작업본 결과 불명 · 되돌림 거절(${errText(e)})`, false);
           throw docFailed(e);
@@ -527,14 +571,12 @@ export class AreaLifeService {
     }
   }
 
-  /** (TP6303-03) 작업 키별 직렬화 — 권고 잠금(트랜잭션 잠금 · 행은 잠그지 않아 collab 묶음과 겹치지 않음)을 쥔 채 fn. wait false면 잡혀 있을 때 null */
+  /**
+   * (TP6303-03) 작업 키별 직렬화 — 권고 잠금(트랜잭션 잠금 · 행은 잠그지 않아 collab 묶음과 겹치지 않음)을 쥔 채 fn. wait false면 잡혀 있을 때 null.
+   * (수정 2 TP6303-RR1-03) 잠금 연결은 요청 풀과 따로(AreaDocKeyLocks) — fn이 요청 풀 연결을 구해도 풀 고갈 교착이 없다
+   */
   private async keyLocked<T>(key: string, wait: boolean, fn: () => Promise<T>): Promise<{ v: T } | null> {
-    return this.db.transaction(async (lk) => {
-      const id = sql`hashtextextended(${`area_doc:${key}`}, 0)`;
-      if (wait) await lk.execute(sql`select pg_advisory_xact_lock(${id})`);
-      else if (!rowsOf<{ ok: boolean }>(await lk.execute(sql`select pg_try_advisory_xact_lock(${id}) as ok`))[0]?.ok) return null;
-      return { v: await fn() };
-    });
+    return this.keyLocks.run(key, wait, fn);
   }
 
   /** 그 키의 최종 상태(반영 · 되돌림 감사) — 키는 일마다 하나(옮기기 = 영역 · rev, 복제 = 복제본 id 포함) */
@@ -543,12 +585,16 @@ export class AreaLifeService {
       where act in (${DOC_DONE_ACT}, ${DOC_UNDO_ACT}) and after->'doc'->>'key' = ${key} order by id desc limit 1`))[0] ?? null;
   }
 
-  /** (TP6303-02) 결과 불명 뒤 — collab이 그 키 묶음을 커밋했나(change_batches.request_key, collab과 같은 DB). 있으면 그 결과 수(collab 감사 after.areaDoc · 없으면 계획 수) */
-  private async committedCounts(job: DocJob): Promise<AreaDocCounts | null> {
-    const r = rowsOf<{ c: AreaDocCounts | null }>(await this.db.execute(sql`select (select a.after->'areaDoc' from audit.events a where a.after->>'changeBatchId' = cb.id::text order by a.id limit 1) as c
-      from model.change_batches cb where cb.request_key = ${job.key} limit 1`));
-    if (!r.length) return null;
-    return r[0]!.c ?? plannedCounts(job);
+  /**
+   * (TP6303-02 · RR1-01 · 02) 포트 실패 뒤 — collab이 그 키 묶음을 커밋했나(change_batches.request_key, collab과 같은 DB) · 같은 키 되돌림(area_revert:<키>)도 커밋됐나.
+   * counts = 원래 묶음 결과 수(collab 감사 after.areaDoc · 없으면 계획 수, 커밋 없으면 null) · reverted = 되돌림 묶음 있음(원래 성공보다 우선)
+   */
+  private async docState(job: DocJob): Promise<{ counts: AreaDocCounts | null; reverted: boolean }> {
+    const [r] = rowsOf<{ has: boolean; c: AreaDocCounts | null; rv: boolean }>(await this.db.execute(sql`select
+        exists(select 1 from model.change_batches cb where cb.request_key = ${job.key}) as has,
+        (select a.after->'areaDoc' from model.change_batches cb join audit.events a on a.after->>'changeBatchId' = cb.id::text where cb.request_key = ${job.key} order by a.id limit 1) as c,
+        exists(select 1 from model.change_batches t where t.request_key = ${areaRevertKey(job.key)}) as rv`));
+    return { counts: r?.has ? (r.c ?? plannedCounts(job)) : null, reverted: !!r?.rv };
   }
 
   /** tx2 — 실행자가 있으면 실행 직전 재검사(catalog.write: 세션 rev · area.manage — TP6202-04), 복구는 그냥 트랜잭션 */
@@ -629,7 +675,7 @@ export class AreaLifeService {
       if (!job) continue;
       try {
         // TP6303-03 · 05: 키 잠금(잡혀 있으면 건너뜀 — 다른 쪽이 처리 중) · 막기 다시 걸고 보냄 · 잠근 뒤 최종 상태 재확인
-        await this.finishDoc(null, null, job, undefined, true);
+        await this.finishDoc(null, null, job, undefined, 'recover');
         n += 1;
       } catch (e) {
         if (!(e instanceof DocBusy)) this.log.warn(`작업본 대기 복구 ${job.key}: ${errText(e)}`);
@@ -679,6 +725,7 @@ export class AreaLifeService {
   /** 복제 한 건(트랜잭션 안) */
   private async cloneIn(
     tx: DbTx, actor: Actor, origin: WriteOrigin, a: LockedArea, t: SysInfo | null, rawName: string, key: string, held: DocHold[], pending: ReadonlySet<string> = new Set(), fp = '',
+    offWhy?: string,
   ): Promise<AreaCloneResult & { job: Extract<DocJob, { kind: 'clone' }> }> {
     await lockVersions(tx, a.id);
     const g = await refGraph(tx);
@@ -699,6 +746,8 @@ export class AreaLifeService {
     await this.holdDoc(held, requestKey, [to], origin);
     const job: Extract<DocJob, { kind: 'clone' }> = {
       kind: 'clone', key: requestKey, areaId: a.id, cloneId: nid, name, sysCode: t!.code, rev: row!.rev, idem: `${a.id}:${key}`, fp,
+      // (RR1-05) 원본 사용 중지 의도를 대기 기록(감사 after.doc.job)에 남긴다 — tx1 뒤 중단돼도 복구가 같은 tx2를 한다
+      ...(offWhy ? { off: offWhy } : {}),
       req: {
         requestKey, from: { areaId: a.id, ver: p.ver }, to, retype: p.tp.changes, relink: p.cl.relink, dropRefsTo: p.cl.dropRefsTo,
         actor: docActor(actor, origin), audit: { sysCode: t!.code, ip: origin.ip },
@@ -713,15 +762,22 @@ export class AreaLifeService {
     return { areaId: a.id, cloneId: nid, name, target: t!.code, ...r, message: areaLifeDone('clone', { name, system: t!.name }), job };
   }
 
-  /** 복제 한 건 커밋 뒤 — 작업본 복사 · tx2(반영 감사 + done: 멱등 끝남 기록). 실제 수로 응답 */
-  private async finishClone(actor: Actor, origin: WriteOrigin, out: AreaCloneResult & { job: DocJob }, done?: (tx: DbTx, r: AreaCloneResult) => Promise<void>): Promise<AreaCloneResult> {
+  /**
+   * 복제 한 건 커밋 뒤 — 작업본 복사 · tx2(반영 감사 + 대기 기록의 의도(원본 사용 중지 — RR1-05) + done: 멱등 끝남 기록). 실제 수로 응답.
+   * resume = 대기 일의 같은 키 재시도(포트 전에 막기를 다시 건다 — RR1-04). off = 원본을 사용 중지했나(모두 처리 결과 문구)
+   */
+  private async finishClone(
+    actor: Actor, origin: WriteOrigin, out: AreaCloneResult & { job: Extract<DocJob, { kind: 'clone' }> }, done?: (tx: DbTx, r: AreaCloneResult) => Promise<void>, resume = false,
+  ): Promise<AreaCloneResult & { off: boolean }> {
     const { job, ...base } = out;
     let res: AreaCloneResult = base;
+    let off = false;
     await this.finishDoc(actor, origin, job, async (tx, c) => {
       res = { ...base, converted: c.converted, relinked: c.relinked, dropped: c.dropped };
+      if (job.off) off = await this.offOriginal(tx, actor, origin, job);
       if (done) await done(tx, res);
-    });
-    return res;
+    }, resume ? 'resume' : 'normal');
+    return { ...res, off };
   }
 
   /**
@@ -746,8 +802,9 @@ export class AreaLifeService {
     await this.catalog.write(actor, origin, 'area.manage', async () => ({ system: null, locked: null }), async () => null);
     const t = await this.system(this.db, job.sysCode);
     const base = { areaId: job.areaId, cloneId: job.cloneId, name: job.name, target: job.sysCode, message: areaLifeDone('clone', { name: job.name, system: t?.name ?? job.sysCode }) };
-    // 키 잠금 안에서 최종 상태를 다시 본다(finishDoc) — 대기면 같은 requestKey로 복사 · tx2, 복구가 이미 반영했으면 끝남 기록만(포트 안 부름)
-    return this.finishClone(actor, origin, { ...base, converted: 0, relinked: 0, dropped: 0, job }, done);
+    // 키 잠금 안에서 최종 상태를 다시 본다(finishDoc) — 대기면 막기를 다시 걸고(RR1-04) 같은 requestKey로 복사 · tx2, 복구가 이미 반영했으면 끝남 기록만(포트 안 부름)
+    const { off: _off, ...r } = await this.finishClone(actor, origin, { ...base, converted: 0, relinked: 0, dropped: 0, job }, done, true);
+    return r;
   }
 
   /**
@@ -780,7 +837,8 @@ export class AreaLifeService {
       await this.releaseHolds(held, origin);
       throw e;
     }
-    return this.finishClone(actor, origin, out, done);
+    const { off: _off, ...r } = await this.finishClone(actor, origin, out, done);
+    return r;
   }
 
   // ---- 모두 옮기기 · 복제
@@ -869,21 +927,16 @@ export class AreaLifeService {
           const held: DocHold[] = [];
           let c1;
           try {
-            c1 = await this.catalog.write(actor, origin, 'area.manage', (tx) => lockPlanned(tx, r.areaId), (tx, { a, t }) => this.cloneIn(tx, actor, origin, a, t, a.name, `${k}:${a.id}`, held, pending));
+            c1 = await this.catalog.write(actor, origin, 'area.manage', (tx) => lockPlanned(tx, r.areaId), (tx, { a, t }) => this.cloneIn(
+              tx, actor, origin, a, t, a.name, `${k}:${a.id}`, held, pending, '', p.offOriginals ? `‘${to.name}’ 시스템으로 복제함 — 복제본 ‘${a.name.trim()}’` : undefined,
+            ));
           } catch (e) {
             await this.releaseHolds(held, origin);
             throw e;
           }
-          let off = false;
-          const cr = await this.finishClone(actor, origin, c1, p.offOriginals ? async (tx, res) => {
-            const fresh = await lockArea(tx, r.areaId);
-            const why = `‘${to.name}’ 시스템으로 복제함 — 복제본 ‘${res.name}’`;
-            if (areaLifeGate('off', this.gateInput(fresh, await areaUseOf(tx, fresh.id, EMPTY_GRAPH), { why }))) return;
-            await tx.update(AREA).set({ off: true, offAt: sql`now()`, offBy: actor.id, offWhy: why, rev: fresh.rev + 1 }).where(eq(AREA.id, fresh.id));
-            await this.audit(tx, actor, origin, { act: AREA_LIFE_AUDIT.off, target: tgt(fresh), why, sysCode: fresh.systemCode, before: { state: 'live' }, after: { state: 'off' } }, '사용 중지하');
-            off = true;
-          } : undefined);
-          const out = { cr, off };
+          // 원본 사용 중지는 대기 기록의 의도(job.off)로 tx2에서(finishClone — 복구도 같은 동작, RR1-05)
+          const cr = await this.finishClone(actor, origin, c1);
+          const out = { cr, off: cr.off };
           map.set(r.areaId, out.cr.cloneId);
           rows.push({ areaId: r.areaId, name: r.name, result: 'ok', text: `${r.name} — 복제${out.cr.converted ? ` · 타입 ${out.cr.converted}` : ''}${out.cr.relinked ? ` · 참조 ${out.cr.relinked} 이음` : ''}${out.cr.dropped ? ` · 참조 ${out.cr.dropped} 빠짐` : ''}${out.off ? ' · 원본 사용 중지' : ''}`, openId: out.cr.cloneId });
         } else {
@@ -1017,7 +1070,10 @@ interface DocHold { key: string; docs: AreaDocRef[] }
 type DocJob =
   | { kind: 'move'; key: string; areaId: string; name: string; from: string; to: string; rev: number; users: Array<{ u: string; by: string; at: string }>; sysCode: string; req: AreaRetypeRequest }
   // rev = 복제 당시 복제본 rev(보상 대조 — TP6303-01) · idem = 원본 id:멱등 키(이어 하기 — 요청 키는 시도마다 다름) · fp = 원래 요청 지문(대상 · 이름 · If-Match — TP6303-04)
-  | { kind: 'clone'; key: string; areaId: string; cloneId: string; name: string; sysCode: string; rev?: number; idem?: string; fp?: string; req: AreaCloneRequest };
+  // off = 모두 처리의 원본 사용 중지 사유(있으면 tx2에서 원본 사용 중지 — 복구도 같은 동작, RR1-05)
+  | { kind: 'clone'; key: string; areaId: string; cloneId: string; name: string; sysCode: string; rev?: number; idem?: string; fp?: string; off?: string; req: AreaCloneRequest };
+/** 작업본 일 처리 방식 — normal = 요청 안 첫 처리 · resume = 대기 일의 같은 키 재시도 · recover = 복구(시스템) */
+type DocMode = 'normal' | 'resume' | 'recover';
 interface PendingMark { state: 'pending'; key: string; job: DocJob }
 const pendingMark = (job: DocJob): PendingMark => ({ state: 'pending', key: job.key, job });
 const docActor = (actor: Actor, origin: WriteOrigin) => ({ id: actor.id, name: actor.name, sessRev: origin.rev ?? 0 });

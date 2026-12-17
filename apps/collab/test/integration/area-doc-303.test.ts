@@ -83,6 +83,9 @@ describe('통합: 영역 옮기기 · 복제 작업본 묶음(T-P6-303)', () => 
     const cb = await w.sql<{ kind: string; request_key: string }>(`select kind, request_key from model.change_batches where id = $1`, [r.body!.changeBatchId]);
     expect(cb).toEqual([{ kind: 'bulk', request_key: key }]);
     expect((await w.sql<{ label: string }>(`select label from model.ydoc_checkpoints where area_id = $1 and kind = 'before_bulk'`, [areaId])).map((x) => x.label)).toEqual(['업무 영역 옮기기 전']);
+    // (TP6303-RR1-06) 커밋이 막기를 풀었다 — area_revert 전에, 막힌 접속자가 같은 문서 막기 풂(moving on:false)을 받는다
+    await waitFor(() => blocked.of('moving').some((x) => x.on === false), 10_000, '막기 풂 알림(area_retype 커밋)');
+    expect(blocked.of('moving').map((x) => x.on)).toEqual([true, false]);
     // 같은 키 = 첫 결과(다시 쓰지 않음) · 다른 본문 = 409
     expect((await batch(areaId, 'area_retype', key, retypeP)).body).toMatchObject({ replayed: true, changeBatchId: r.body!.changeBatchId, areaDoc: { converted: 1, relinked: 1, dropped: 0 } });
     expect((await batch(areaId, 'area_retype', key, { ...retypeP, relink: [] })).status).toBe(409);
@@ -92,6 +95,10 @@ describe('통합: 영역 옮기기 · 복제 작업본 묶음(T-P6-303)', () => 
     // 참조 비교는 키 순서와 무관하게(되돌림은 변경 전 값을 그대로 쓰지만 Y 맵 값의 키 순서는 다를 수 있다)
     const refIs = (want: { area: string; id: string; ver: number }) => { const x = entitiesMap(m.doc).get('r1')?.get('ref') as Record<string, unknown> | undefined; return !!x && x.area === want.area && x.id === want.id && x.ver === want.ver && Object.keys(x).length === 3; };
     await waitFor(() => attrsOf(m.doc, 'e1')?.get('a1')?.get('type') === 'VARCHAR2' && refIs({ area: B, id: 'x1', ver: 2 }), 10_000, `되돌림 반영(응답 ${JSON.stringify(rv.body)})`);
+    // (TP6303-RR1-02) 원래 묶음 · 되돌림 둘 다 커밋된 뒤 원래 묶음 재요청 = 되돌림 표시가 원래 성공보다 먼저(409 stale reverted — 원복된 문서를 성공으로 재응답하지 않음)
+    const again = await batch(areaId, 'area_retype', key, retypeP);
+    expect([again.status, again.body?.code], JSON.stringify(again.body)).toEqual([409, 'stale']);
+    expect(String(again.body?.message)).toContain('reverted');
     // 커밋이 막기를 풀었다 — 편집이 다시 저장된다
     const saved = async (after: number, what: string) => {
       for (let t0 = Date.now(); (await seqNow()) <= after; await new Promise((res) => setTimeout(res, 20))) {

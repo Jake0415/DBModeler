@@ -1,5 +1,5 @@
 // T-P6-303 collab 단위 — 영역 옮기기 · 복제 작업본 묶음(area_retype · area_clone · area_revert) 처리기 · 재응답 · 실행자 판정(area.manage) · 문서 전체 막기 경로.
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import * as Y from 'yjs';
 import { AREA_HOLD_TTL_MS, addEntity, attrsOf, createDoc, docName, parseBatchRequest, readEntityById, type BatchRequest } from '@neodb/model-doc';
 import { judgeBatchActor } from '../src/batch/tx.js';
@@ -120,6 +120,11 @@ describe('[TP6303-02] 되돌림 표시(tombstone) — 되돌림이 먼저 커밋
   it('첫 묶음 없음 + area_revert:<키> 묶음 있음 → 409 stale(reverted), 없으면 null(처음 적용)', async () => {
     await expect(replayAreaDoc(fake([[], [{ x: 1 }]]), r, { areaId: A, ver: 1 }, async () => null)).rejects.toMatchObject({ code: 'stale', message: expect.stringContaining('reverted') });
     expect(await replayAreaDoc(fake([[], []]), r, { areaId: A, ver: 1 }, async () => null)).toBeNull();
+  });
+  it('(TP6303-RR1-02) 첫 묶음 있음 + 되돌림 묶음도 있음 → 원래 성공을 재응답하지 않고 409 stale(reverted) — 실행자 판정보다 먼저', async () => {
+    const judge = vi.fn(async () => null);
+    await expect(replayAreaDoc(fake([[{ id: 'cb-1', area_id: A, ver: 1, by: 'adm', tomb: true }]]), r, { areaId: A, ver: 1 }, judge)).rejects.toMatchObject({ code: 'stale', message: expect.stringContaining('reverted') });
+    expect(judge).not.toHaveBeenCalled();
   });
 });
 
