@@ -6,7 +6,7 @@ import { fileURLToPath } from 'node:url';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { migrate } from 'drizzle-orm/node-postgres/migrator';
 import { createDb, saveRulePolicy, writeOutbox, type Db } from '@neodb/db';
-import { DICT_BATCH_LIMITS, defaultCheckPolicy, defaultPolicyBody, dictBatchTokenBody } from '@neodb/domain';
+import { DICT_BATCH_FILE_EXTS, DICT_BATCH_LIMITS, IMPORT_ISSUE_CODES, defaultCheckPolicy, defaultPolicyBody, dictBatchTokenBody } from '@neodb/domain';
 import { PgBoss } from 'pg-boss';
 import type { Pool } from 'pg';
 import { startRolePg, type RolePg } from '../../../api/test/integration/pg.js';
@@ -224,6 +224,18 @@ describe('사전 일괄 검증 — 다른 종류 · 파일 오류', () => {
     // 머리글 1 + 데이터 = 상한은 통과(F-418 — 데이터 행 기준)
     const edge = await writeBook(t.file(), { 용어: [TERM_HEAD, ...Array.from({ length: 3 }, (_, i) => [`고객번호${i}`, '번호V20'])] });
     expect(await runDictBatch(deps({ limits: { ...DICT_BATCH_LIMITS, rows: 3 } }), await newBatch(edge))).toBe('ready');
+  });
+
+  it('[F-998] 옛 엑셀(.xls, OLE 머리) — 올리기는 받고(확장자 목록), worker 읽기는 FILE_UNREADABLE + 도메인 안내 문구 그대로(.xlsx로 저장 안내)', async () => {
+    // 기존 의존성(exceljs)에 BIFF 읽기가 없어 .xls 스트리밍 읽기는 하지 않는다 — 안내 문구 · 오류 코드만 고정한다
+    expect(DICT_BATCH_FILE_EXTS).toContain('.xls');
+    const xls = t.file('.xls');
+    fs.writeFileSync(xls, Buffer.concat([Buffer.from([0xd0, 0xcf, 0x11, 0xe0, 0xa1, 0xb1, 0x1a, 0xe1]), Buffer.alloc(504)]));
+    const id = await newBatch(xls, { fileType: 'xls' });
+    expect(await runDictBatch(deps(), id)).toBe('failed');
+    const b = await batch(id);
+    expect([b.status, b.error_code, b.error_msg]).toEqual(['failed', 'FILE_UNREADABLE', IMPORT_ISSUE_CODES.FILE_UNREADABLE.msg]);
+    expect(String(b.error_msg)).toContain('.xlsx로 저장해 다시 올리세요');
   });
 
   it('[T-P3-102] 서명 키가 없으면 숨김 항목 ID를 믿지 않고 이름+약어로 짝짓는다', async () => {

@@ -102,11 +102,13 @@ export interface JobRegistry {
   get(name: string): JobDefinition | undefined;
   /** 런타임이 pg-boss를 시작해 작업을 연결한 뒤 부른다 — 작업 보내기 · 깨우기(LISTEN)처럼 시작된 boss가 필요한 것(T-P2-302 · D-038 ④) */
   bind?(sender: JobSender): Promise<void> | void;
-  /** 정상 종료 시작 때(boss 멈추기 전) */
+  /** 정상 종료 시작 때(boss 멈추기 전) — 깨우기(LISTEN) · 주기 보내기를 닫는다. 보내기(sender)는 남긴다 — 실행 중 작업이 아직 쓴다(F-423) */
+  quiesce?(): Promise<void> | void;
+  /** 정상 종료에서 실행 중 작업이 끝난 뒤(boss.stop graceful 뒤) — 보내기 해제 · 남은 깨우기 정리(F-423) */
   unbind?(): Promise<void> | void;
 }
 
-export interface RegistryHooks { bind?: JobRegistry['bind']; unbind?: JobRegistry['unbind'] }
+export interface RegistryHooks { bind?: JobRegistry['bind']; quiesce?: JobRegistry['quiesce']; unbind?: JobRegistry['unbind'] }
 
 /** 등록표 — 주입 가능(제품은 src/jobs/index.ts의 목록, 시험은 시험용 목록) */
 export function createRegistry(defs: readonly JobDefinition<never>[], hooks: RegistryHooks = {}): JobRegistry {
@@ -117,7 +119,7 @@ export function createRegistry(defs: readonly JobDefinition<never>[], hooks: Reg
     byName.set(d.name, d);
   }
   const list = Object.freeze([...byName.values()]);
-  return { list: () => list, get: (name) => byName.get(name), ...(hooks.bind ? { bind: hooks.bind } : {}), ...(hooks.unbind ? { unbind: hooks.unbind } : {}) };
+  return { list: () => list, get: (name) => byName.get(name), ...(hooks.bind ? { bind: hooks.bind } : {}), ...(hooks.quiesce ? { quiesce: hooks.quiesce } : {}), ...(hooks.unbind ? { unbind: hooks.unbind } : {}) };
 }
 
 /** pg-boss 큐 설정(createQueue · updateQueue) — 정의를 그대로 옮긴다 */

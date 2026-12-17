@@ -139,9 +139,13 @@ export interface InstallResult {
 /** pg-boss 예약 API 중 설치가 쓰는 것 — 시험은 가짜로 */
 export interface ScheduleBoss {
   schedule(name: string, cron: string, data: object, options: { tz: string; singletonKey?: string }): Promise<void>;
-  unschedule(name: string): Promise<void>;
+  /** pg-boss 12: key를 빼면 빈 키('') 예약만 지운다(F-368) */
+  unschedule(name: string, key?: string): Promise<void>;
   getSchedules(): Promise<Array<{ name: string; key?: string; cron?: string }>>;
 }
+
+/** 예약 행 표시 — 빈 키는 이름만, 키가 있으면 이름#키 */
+const scheduleLabel = (name: string, key: string) => (key ? `${name}#${key}` : name);
 
 /**
  * 예약 맞추기(T-P2-203) — 정의에 cron이 있으면 schedule(이름, cron, {}, UTC): pg-boss는 (이름, 키) 하나에 한 행(upsert)이라 다시 실행해도 예약 하나.
@@ -157,9 +161,16 @@ export async function syncSchedules(boss: ScheduleBoss, registry: JobRegistry): 
     await boss.schedule(d.name, d.cron, {}, { tz: 'UTC', ...(key ? { singletonKey: key } : {}) });
     scheduled.push(d.name);
   }
+  // F-368: 등록표 작업의 예약은 (이름, 빈 키) 하나뿐이다 — cron 없는 작업의 예약은 키와 상관없이, cron 작업은 키 있는 옛 예약을 지운다.
+  // unschedule(name)은 빈 키만 지우므로 행마다 키를 넘기고, 다시 읽어 실제로 사라진 행만 removed로 알린다.
+  const cronNames = new Set(registry.list().filter((d) => d.cron).map((d) => d.name));
   const plain = new Set(registry.list().filter((d) => !d.cron).map((d) => d.name));
-  const removed = [...new Set((await boss.getSchedules()).map((s) => s.name).filter((n) => plain.has(n)))];
-  for (const n of removed) await boss.unschedule(n);
+  const stale = (await boss.getSchedules())
+    .map((s) => ({ name: s.name, key: s.key ?? '' }))
+    .filter((s) => plain.has(s.name) || (cronNames.has(s.name) && s.key !== ''));
+  for (const s of stale) await boss.unschedule(s.name, s.key);
+  const left = new Set((await boss.getSchedules()).map((s) => scheduleLabel(s.name, s.key ?? '')));
+  const removed = [...new Set(stale.map((s) => scheduleLabel(s.name, s.key)))].filter((l) => !left.has(l)).sort();
   return { scheduled, removed };
 }
 

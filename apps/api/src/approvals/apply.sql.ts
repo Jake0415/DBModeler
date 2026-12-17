@@ -204,7 +204,17 @@ export async function lockApply(tx: DbTx, keys: readonly string[]): Promise<void
 
 /** 사전 행 잠금 — 잠금 순서 규칙 ②: lockPlan이 정한 (종류 순위, id) 순서 그대로(수정 대상 FOR UPDATE · 최종 참조 FOR KEY SHARE) */
 export async function lockRows(tx: DbTx, rows: ReadonlyArray<{ kind: DictKind; id: string; update: boolean }>): Promise<void> {
-  for (const l of rows) await tx.execute(sql`select 1 from ${ident(KIND_TABLE_NAME[l.kind])} where id = ${l.id} ${sql.raw(l.update ? 'for update' : 'for key share')}`);
+  // F-1249: 같은 (종류, 잠금 방식)이 이어지는 구간마다 한 문장 — 주어진 순서(ordinality)로 정렬한 뒤 잠그므로(LockRows가 Sort 위) 행마다 잠그던 순서 그대로다.
+  // 매개변수는 배열 하나라 구간 길이와 상관없이 한도(65,535) 안이다
+  for (let i = 0; i < rows.length;) {
+    const { kind, update } = rows[i]!;
+    let j = i;
+    while (j < rows.length && rows[j]!.kind === kind && rows[j]!.update === update) j++;
+    const ids = rows.slice(i, j).map((r) => r.id);
+    await tx.execute(sql`select 1 from ${ident(KIND_TABLE_NAME[kind])} t join unnest(${sql.param(ids)}::text[]) with ordinality as u(id, o) on t.id = u.id
+      order by u.o ${sql.raw(update ? 'for update of t' : 'for key share of t')}`);
+    i = j;
+  }
 }
 
 /**
@@ -258,17 +268,18 @@ export async function loadFacts(tx: DbTx, items: readonly RecheckItem[]): Promis
       if (!facts.domains.has(r.name)) facts.domains.set(r.name, r.id);
     }
   }
-  // MD-11 — 단어 · 도메인을 쓰는 살아 있는 항목(이름 순 5개 + 수)
-  for (const x of items) {
-    if (x.op === 'add' || !x.itemId || (x.kind !== 'word' && x.kind !== 'domain')) continue;
-    const q: SQL = x.kind === 'word'
-      ? sql`select name from dict.terms where status = 'active' and word_ids @> array[${x.itemId}]::text[]
-          union all select name from dict.entity_terms where status = 'active' and word_ids @> array[${x.itemId}]::text[]`
-      : sql`select name from dict.terms where status = 'active' and domain_id = ${x.itemId}
-          union all select name from dict.codes where status = 'active' and domain_id = ${x.itemId}`;
-    const got = await rowsOf<{ n: number; names: string[] | null }>(tx.execute(sql`select count(*)::int as n, (array_agg(name order by name))[1:5] as names from (${q}) d`));
-    const g = got[0];
-    if (g && g.n > 0) facts.dependents.set(factKey(x.kind, x.itemId), { n: g.n, names: g.names ?? [] });
+  // MD-11 — 단어 · 도메인을 쓰는 살아 있는 항목(이름 순 5개 + 수). F-1249: 항목마다 한 문장 → 종류마다 한 문장(id 배열 + lateral, 항목별 결과는 그대로)
+  for (const kind of ['word', 'domain'] as const) {
+    const ids = [...new Set(items.filter((x) => x.kind === kind && x.op !== 'add' && x.itemId).map((x) => x.itemId!))];
+    if (!ids.length) continue;
+    const q: SQL = kind === 'word'
+      ? sql`select name from dict.terms where status = 'active' and word_ids @> array[x.id]::text[]
+          union all select name from dict.entity_terms where status = 'active' and word_ids @> array[x.id]::text[]`
+      : sql`select name from dict.terms where status = 'active' and domain_id = x.id
+          union all select name from dict.codes where status = 'active' and domain_id = x.id`;
+    const got = await rowsOf<{ id: string; n: number; names: string[] | null }>(tx.execute(sql`select x.id, d.n, d.names from unnest(${sql.param(ids)}::text[]) as x(id)
+      cross join lateral (select count(*)::int as n, (array_agg(name order by name))[1:5] as names from (${q}) q) d where d.n > 0`));
+    for (const g of got) facts.dependents.set(factKey(kind, g.id), { n: g.n, names: g.names ?? [] });
   }
   return { facts, rows };
 }
