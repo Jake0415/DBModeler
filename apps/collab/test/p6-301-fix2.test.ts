@@ -162,17 +162,21 @@ describe('[TP6301-RR1-01] 잠금 연결이 끊김 — 프로세스 유지 · 한
     const s = instance(pgMoveLocks(f.pool, 1));
     const end = await s.rec.begin(KEY);
     const seen: Array<{ text: string; params: unknown[] }> = [];
-    await expect(s.rec.guard(txOf(true, seen), KEY)).resolves.toBeUndefined();
+    const guard = end.write!.leaseGuard;
+    await expect(guard(txOf(true, seen))).resolves.toBeUndefined();
     expect(seen[0]!.text).toMatch(/pg_locks/);
     expect(seen[0]!.params).toContain(1001); // 잠금 연결의 backend pid
     expect(seen[0]!.params).toContain(`neodb:move:${KEY}`);
-    await expect(s.rec.guard(txOf(false), KEY)).rejects.toSatisfy((e: unknown) => e instanceof BatchError && e.code === 'unavailable');
+    await expect(guard(txOf(false))).rejects.toSatisfy((e: unknown) => e instanceof BatchError && e.code === 'unavailable');
     f.clients[0]!.emit('error', new Error('끊김'));
-    await expect(s.rec.guard(txOf(true), KEY)).rejects.toSatisfy((e: unknown) => e instanceof BatchError && e.code === 'unavailable');
-    await expect(s.rec.guard(txOf(false), 'other-key')).resolves.toBeUndefined(); // 이 프로세스가 쥔 잠금이 아니면 보지 않는다
+    await expect(guard(txOf(true))).rejects.toSatisfy((e: unknown) => e instanceof BatchError && e.code === 'unavailable');
+    const other = await s.rec.begin('other-key');
+    await expect(other.write!.leaseGuard(txOf(true))).resolves.toBeUndefined();
+    other();
     end();
     await new Promise((r) => setTimeout(r, 5));
-    await expect(s.rec.guard(txOf(false), KEY)).resolves.toBeUndefined(); // 놓은 뒤에는 잠금 목록에서 빠진다
+    await expect(guard(txOf(true))).rejects.toMatchObject({ code: 'unavailable' }); // 종료한 실행은 다시 쓸 수 없다
+    expect(s.rec.active(KEY)).toBe(false);
   });
 
   it('[ERD-06] TP6301-RR1-01 이동 도중 잠금 연결이 끊김 — 프로세스 유지 · 그 이동의 쓰기는 커밋되지 않고(쓰기 경계 거절) 503 · 연결 반환 1회', async () => {

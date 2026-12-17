@@ -23,7 +23,14 @@ import { secChangesBetween, splitInheritedSec } from '../sec-audit.js';
 import { beginMoveIn, type MoveRefs } from './move-follow.js';
 import { BatchError, CommitUnknownError, type BatchKindHandler, type BatchWhere, type BuildResult, type ExtraDocRef } from './types.js';
 
-export interface BatchDeps {
+/** 이동 실행이 잡은 잠금 연결과 그 잠금의 검사 함수. */
+export interface MoveWrite {
+  leaseDb?: Pick<Db, 'transaction'>;
+  leaseGuard(tx: DbTx): Promise<void>;
+}
+export type MoveTurn = (() => void) & { write?: MoveWrite };
+
+export interface BatchDeps extends Partial<MoveWrite> {
   store: Store;
   cfg: CollabConfig;
   ctls: Map<string, DocCtl>;
@@ -41,8 +48,6 @@ export interface BatchDeps {
   moveHolds?: MoveHolds;
   /** (수정 2 TP5103-01) 미완료 원본 복구 — 같은 키 재요청 · 복구 실패 붙들기(move-recover.ts). 없으면 이어서 처리하지 않는다(시험용) */
   moveRecovery?: MoveRecoveryPort;
-  /** (TP6301-RR1-01) 쓰기 경계 — 저장 트랜잭션 본문 끝(커밋 직전)에 같은 트랜잭션으로 부른다. 던지면 커밋하지 않는다(이동 키 잠금을 잃은 이동 · 복구) */
-  leaseGuard?: (tx: DbTx) => Promise<void>;
 }
 
 /** (TP6301-RR1-01) 트랜잭션 본문이 끝난 뒤 커밋 전에 guard를 같은 트랜잭션으로 부르는 db */
@@ -58,20 +63,18 @@ export function leaseGuarded(db: Pick<Db, 'transaction'>, guard: (tx: DbTx) => P
 /** runMove가 쓰는 미완료 복구 포트(move-recover.ts MoveRecovery가 구현) */
 export interface MoveRecoveryPort {
   /** 이 이동을 이 프로세스가 처리 중 — 주기 처리 · 문서 열기가 건너뛴다. 돌려준 함수로 끝 */
-  begin(moveKey: string): (() => void) | Promise<() => void>;
+  begin(moveKey: string): MoveTurn | Promise<MoveTurn>;
   /** 이 이동 키의 미완료 복구 또는 되돌리기 커밋과 처음 실패 응답 */
   pending(moveKey: string): Promise<PendingMove | null>;
   /** 실행자 재판정(원본 영역의 시스템 기준) — 통과면 null */
   judge(areaId: string, actor: BatchRequest['actor']): Promise<'revoked' | 'forbidden' | null>;
   /** 시스템 복구를 이어서 한다 */
-  recover(p: PendingMove): Promise<RecoverOutcome>;
+  recover(p: PendingMove, write?: MoveWrite): Promise<RecoverOutcome>;
   /** 복구 실패 — 원본 막기를 기한 없이 붙든다 */
   keep(moveKey: string): void;
   /** (F-1616) 다른 인스턴스가 처리 중일 수 있는 미완료 이동 — 되돌리지 않고 열린 원본 문서에 막기만 건다 */
   hold?(p: PendingMove): unknown;
   rememberFailure(moveKey: string, outBatchId: string, actor: BatchRequest['actor'], failure: RpcReply): Promise<void>;
-  /** (TP6301-RR1-01) 쓰기 경계 — 이 이동 키 잠금을 잃었으면 던진다(BatchError unavailable) */
-  guard?(tx: DbTx, moveKey: string): Promise<void>;
 }
 
 /** 미완료 복구 기록 — 근거는 빼기 묶음 행(change_batches kind move · request_key move:<이동 키>:out) */
@@ -381,7 +384,7 @@ async function apply(
     plan = result;
     input = plan.input;
   }
-  if (deps.leaseGuard) input = { ...input, db: leaseGuarded(input.db, deps.leaseGuard) };
+  if (deps.leaseGuard) input = { ...input, db: leaseGuarded(deps.leaseDb ?? input.db, deps.leaseGuard) };
   let res;
   try {
     res = await (deps.runTx ?? runBatchTx)(input);

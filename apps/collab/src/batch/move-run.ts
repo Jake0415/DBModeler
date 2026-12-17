@@ -11,7 +11,7 @@ import {
 } from '@neodb/model-doc';
 import type { RpcReply, RpcRoute } from '../rpc/server.js';
 import { REVERT_TRIES } from './move-recover.js';
-import { runBatch, type BatchDeps } from './run.js';
+import { runBatch, type BatchDeps, type MoveTurn, type MoveWrite } from './run.js';
 
 export const moveKeyFor = (requestKey: string): string => requestKey.startsWith(MOVE_REQUEST_KEY_PREFIX)
   ? requestKey.slice(MOVE_REQUEST_KEY_PREFIX.length)
@@ -48,7 +48,7 @@ export async function runMove(deps: BatchDeps, body: unknown, requestId: string 
   const key = moveKeyFor(m.requestKey);
   const fp = moveFingerprint(m);
   const rec = deps.moveRecovery;
-  let end: (() => void) | undefined;
+  let end: MoveTurn | undefined;
   try {
     end = await rec?.begin(key);
   } catch (e) {
@@ -56,17 +56,14 @@ export async function runMove(deps: BatchDeps, body: unknown, requestId: string 
     deps.log(`[collab] 이동 ${key} — ${(e as Error).message}`);
     return { status: BATCH_HTTP.unavailable, body: { code: 'unavailable', message: '같은 이동이 아직 진행 중입니다 — 잠시 뒤 다시 시도', step: 'out', reverted: false } };
   }
-  // (TP6301-RR1-01) 이 이동의 묶음은 커밋 직전에 이동 키 잠금을 아직 쥐었는지 본다 — 잃었으면 커밋하지 않는다
-  const guard = rec?.guard?.bind(rec);
-  const d: BatchDeps = guard ? { ...deps, leaseGuard: (tx) => guard(tx, key) } : deps;
   try {
-    return await moveSteps(d, m, key, fp, requestId, run);
+    return await moveSteps(deps, m, key, fp, requestId, run, end?.write);
   } finally {
     end?.();
   }
 }
 
-async function moveSteps(deps: BatchDeps, m: MoveRequest, key: string, fp: string, requestId: string | null, run: Step): Promise<RpcReply> {
+async function moveSteps(deps: BatchDeps, m: MoveRequest, key: string, fp: string, requestId: string | null, run: Step, write?: MoveWrite): Promise<RpcReply> {
   const rec = deps.moveRecovery;
   if (rec) {
     // 같은 요청이면 권한과 무관하게 원본부터 복구한다. 넣기가 이미 커밋된 경우만 정상 재응답 경로를 탄다.
@@ -85,7 +82,7 @@ async function moveSteps(deps: BatchDeps, m: MoveRequest, key: string, fp: strin
         return { status: BATCH_HTTP.unavailable, body: { code: 'unavailable', message: '이전 이동이 아직 진행 중일 수 있습니다 — 잠시 뒤 다시 시도', step: 'in', reverted: false } };
       }
       const verdict = await rec.judge(m.from.areaId, m.actor).catch(() => 'unavailable' as const);
-      const r = p.revertBatchId ? 'recovered' : await rec.recover(p);
+      const r = p.revertBatchId ? 'recovered' : await rec.recover(p, write);
       if (r !== 'resolved') {
         // (F-1628) 대체 응답: 처음 실패 응답이 남지 않은 미완료 기록(그 실패를 적는 감사도 DB 503으로 못 남겼고 이 프로세스 메모리에도 없음 — 예: 재시작)은
         // 503 unavailable '이전 이동이 완료되지 않았습니다' + step in + reverted(이번 복구 결과)로 답한다. api는 다른 503과 같이 ‘다시 시도’로 보이며,
@@ -98,6 +95,7 @@ async function moveSteps(deps: BatchDeps, m: MoveRequest, key: string, fp: strin
       }
     }
   }
+  if (write) deps = { ...deps, ...write };
   const outP: MoveOutPayload = { moveKey: key, entityId: m.entityId, target: { areaId: m.to.areaId, ver: m.to.ver }, fp };
   const out = await run(deps, m.from.areaId, m.from.ver, stepReq(m, 'move_out', m.from.baseSeq, outP, 'source'), requestId);
   if (out.status !== 200) return failOf(out, { step: 'out', reverted: false });
