@@ -195,6 +195,7 @@
 | [D-184](decisions/D-184-break-glass-nets-install.md) | 비상 로그인 허용 접속 경로 — 제품 기본값(빈 목록 = 모두 허용) 유지, 설치 절차에서 기관 CIDR을 SSO 전용 전 필수 단계 · install 경고, 실제 값은 G7 사람 확인 | 보안 기본값(위임 모드) | 아니오 | 조정자 결정(위임 모드) | 사후 검토 |
 | [D-185](decisions/D-185-area-doc-port.md) | 영역 옮기기 · 복제 · 모두 처리의 작업본 변경 — 202는 apps/api 포트(가짜 포트 시험), 실제 collab 묶음 종류는 새 작업 T-P6-303(R05 다음 · 102 앞), 그 전엔 변경 필요한 경우 503 area_doc_pending | 계약 빈틈 · 설계와 다른 순서(위임 모드) | 아니오 | 조정자 결정(위임 모드) | 사후 검토 |
 | [D-186](decisions/D-186-area-doc-port-saga.md) | 영역 작업본 포트 호출 순서 — 트랜잭션 안 호출(D-185)은 collab 별도 연결 잠금 · 미커밋 행 때문에 불가 → 커밋 뒤 호출 + 실패 시 보상 tx(409 area_doc_failed · 되돌림 감사), 303 범위에 area-life.service 포트 호출부 추가 | 사후 검토 |
+| [D-187](decisions/D-187-p6-201-job-runs-queue-id.md) | 201 수정 2에 0050 마이그레이션(ops.job_runs.queue_job_id 추가 전용) 허용 — 큐 작업 id로 소진 확정(T-09), packages 동시 작업 없음 | 사후 검토 |
 
 ## 이어서 할 일 (2026-12-02 세션 정리)
 > 새 세션은 이 절부터 읽는다. 기준 커밋은 git log 맨 위.

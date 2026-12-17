@@ -59,3 +59,39 @@ F-1421의 422 본문은 실행 시 `detail`을 반환하지만, OpenAPI 응답�
 - 09(버전 판정)는 설치 매니페스트가 없으면 unk — 매니페스트 생성은 701 몫.
 - 후속: TP6201-10 → F-1829, 11 → F-1830, 12 → F-1831, 13 → F-1832, 14 → F-1833(합산 커버리지는 수정 1 보고에서 다시 요구). infra 할 일 → F-1834(701).
 - 작업자 자진 보고(heredoc 임시 시험 파일 · 조회 스크립트를 만들었다 지움, 커밋 없음) — 기록만.
+
+## 재리뷰 1 (gpt-6.2-sol · medium, 575e00c5..d219b7c5)
+
+치명 0 · 높음 5 · 중간 2 · 낮음 0
+
+T-P6-201 재리뷰 1에서 `575e00c5..d219b7c5`를 검토했습니다. **TP6201-01·03·04·06·09는 미해결**입니다.
+
+**[TP6201-RR1-01] 높음 · TP6201-01**  
+`X-Audit-Export-Anchor`는 ID 상한과 시각의 형식만 검증합니다. 발급된 값을 다른 `period`, `kind`, `q`, `act`, `target`에 붙이면 새 조건으로 조각을 계산하고, 형식에 맞게 바꾼 값도 수락합니다. 422 응답의 헤더와 조각 사이에 추가된 행을 제외하는 시험은 있지만, 위조와 필터 불일치는 검증하지 않습니다. F-1421과 수정 지시서 §1에 맞춰 서버가 발급한 기준점에 정규화한 필터와 조회 범위를 결합하고, 변경되거나 일치하지 않는 기준점은 `400 VALIDATION_FORMAT`으로 거절하세요. [audit-log.service.ts:45](/C:/Users/ysh/orca/workspaces/DBModeler/t-p3-102/apps/api/src/audit/audit-log.service.ts:45) · [audit-log.service.ts:292](/C:/Users/ysh/orca/workspaces/DBModeler/t-p3-102/apps/api/src/audit/audit-log.service.ts:292)
+
+**[TP6201-RR1-02] 높음 · TP6201-03**  
+`reconcileJobRuns`는 큐 작업 ID를 기록하지 않고, 같은 큐에서 해당 시도 시작 이후에 완료된 실패가 하나라도 있으면 재시도 소진으로 셉니다. 별개 작업의 실패가 재시도 가능한 `killed` 시도에 연결되고, `readJobs`도 같은 조건으로 장애 알림 입력을 만들 수 있습니다. 설계 §8.10 T-09와 수정 지시서 §3에 맞춰 큐 작업 ID와 시도 번호를 기록하고 해당 작업의 상태로만 확정하세요. 같은 큐의 별개 실패가 판정에 영향을 주지 않는 시험도 필요합니다. [job-runs.ts:120](/C:/Users/ysh/orca/workspaces/DBModeler/t-p3-102/apps/worker/src/ops/job-runs.ts:120) · [measure.ts:240](/C:/Users/ysh/orca/workspaces/DBModeler/t-p3-102/apps/worker/src/ops/measure.ts:240)
+
+**[TP6201-RR1-03] 높음 · TP6201-04**  
+2초 마감은 `OpsService.status()` 진입 때 시작하므로 그 전에 실행되는 가드의 세션 DB 조회는 마감 밖입니다. 서비스 내부에서도 `SET LOCAL statement_timeout`을 트랜잭션 시작 때 한 번 설정해 후속 문장이 처음 남은 시간을 다시 사용할 수 있습니다. 이 경우 HTTP는 503으로 끝나도 DB 질의는 계속될 수 있습니다. 설계 §8.5와 수정 지시서 §4에 맞춰 요청 진입부터 같은 마감을 전달하고, 질의별로 남은 시간을 적용하거나 마감 시 진행 중인 질의를 취소하세요. 시험은 차단 잠금을 해제하기 전에 질의가 취소됐는지 확인해야 합니다. [guards.ts:54](/C:/Users/ysh/orca/workspaces/DBModeler/t-p3-102/apps/api/src/auth/guards.ts:54) · [ops.service.ts:93](/C:/Users/ysh/orca/workspaces/DBModeler/t-p3-102/apps/api/src/ops/ops.service.ts:93) · [p6-201-ops.test.ts:172](/C:/Users/ysh/orca/workspaces/DBModeler/t-p3-102/apps/api/test/integration/p6-201-ops.test.ts:172)
+
+**[TP6201-RR1-04] 높음 · TP6201-06**  
+전용 처리 슬롯 1과 전용 풀의 `statement_timeout`은 연결됐습니다. 파일의 256 KiB 제한은 읽기 전 `stat()`에만 적용됩니다. 검사 뒤 파일이 커지면 `readFile()`은 커진 내용을 계속 읽습니다. 현재 시험은 읽기 전에 이미 큰 파일을 거르는 동작을 고정합니다. 수정 지시서 §6에 맞춰 읽는 동안에도 바이트 상한을 적용하고, 파일이 커져도 초과분을 읽지 않는 시험을 추가하세요. [measure.ts:30](/C:/Users/ysh/orca/workspaces/DBModeler/t-p3-102/apps/worker/src/ops/measure.ts:30) · [measure.test.ts:115](/C:/Users/ysh/orca/workspaces/DBModeler/t-p3-102/apps/worker/test/ops/measure.test.ts:115)
+
+**[TP6201-RR1-05] 높음 · TP6201-09**  
+매니페스트에 기대 서비스가 여러 개 있어도, 실제 버전이 없는 서비스는 건너뜁니다. 한 서비스만 일치하고 스키마 조건을 만족하면 나머지 서비스를 확인하지 못한 상태에서도 `same: true`가 됩니다. 현재 시험은 매니페스트 없음, 서비스별 기대 버전, 관측된 불일치, 스키마 범위를 확인합니다. 설계 §8.5와 수정 지시서 §9에 맞춰 필요한 서비스 관측값이 모두 있을 때만 정상을 확정하고, 확인된 불일치가 없으면서 관측값이 빠졌으면 `unk`로 두세요. [measure.ts:109](/C:/Users/ysh/orca/workspaces/DBModeler/t-p3-102/apps/worker/src/ops/measure.ts:109) · [measure.test.ts:88](/C:/Users/ysh/orca/workspaces/DBModeler/t-p3-102/apps/worker/test/ops/measure.test.ts:88)
+
+**[TP6201-RR1-06] 중간 · TP6201-02**  
+새 측정값은 허용 코드의 고정 문구로 변환됩니다. 통합 시험은 `ops.checks`와 `ops.alerts`까지 확인합니다. 수정 지시서 §2가 요구한 상태 API 응답, 전달된 알림, ACK 감사에도 같은 원문 부재 단언을 추가하세요. [ops.test.ts:263](/C:/Users/ysh/orca/workspaces/DBModeler/t-p3-102/apps/worker/test/integration/ops.test.ts:263)
+
+**[TP6201-RR1-07] 중간 · TP6201-08**  
+잠금 → 게이트 → `If-Match` 순서와 가드의 `403 detail.reason`은 수정됐습니다. 시험은 없는·해결된·확인된 알림의 상태 코드 우선순위를 고정합니다. 역할을 회수한 세션의 403은 가드에서 끝나도 통과하므로 서비스 재검사 분기를 독립적으로 검증하지 못합니다. 가드 통과 뒤 재검사에서 권한이 거부되는 경우를 별도로 확인하세요. [ops.service.ts:165](/C:/Users/ysh/orca/workspaces/DBModeler/t-p3-102/apps/api/src/ops/ops.service.ts:165) · [p6-201-ops.test.ts:141](/C:/Users/ysh/orca/workspaces/DBModeler/t-p3-102/apps/api/test/integration/p6-201-ops.test.ts:141)
+
+TP6201-05는 출처별 신선도와 오래된 WAL의 복구점 숨김을, TP6201-07은 수신자 부재 후 인계와 advisory lock을 확인했습니다. 103 연동의 `ops.alert` 토픽·처리기·업무 키, sweeper `staleMs`, 발송 성공 시 `to_addr` 갱신도 확인했습니다.
+
+`git diff --check 575e00c5 d219b7c5`는 통과했습니다. 시험은 정적으로 검토했으며 이 세션에서 재실행하지 않았습니다. 작업자가 보고한 08·09·06 일부의 RED 증거 누락은 그대로입니다.
+
+### 조정자 판정(2026-12-18)
+- TP6201-02 · 05 · 07 · 08 · 103 켜기 해결. RR1-01 ~ 05(01 · 03 · 04 · 06 · 09 미해결분, 높음 5) → 수정 2(T-P6-201-fix2.md, opus-5-5 medium). RR1-02는 큐 작업 id 칸이 필요해 0050 마이그레이션을 이 작업에 허용(D-187).
+- 후속: RR1-06 → F-1840, RR1-07 → F-1841.
+- 작업자 자진 보고(08 · 09 · 06 일부 RED 증거 없음) — 기록. 수정 2에서는 RED 먼저를 다시 강조.
