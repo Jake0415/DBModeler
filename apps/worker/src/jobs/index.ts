@@ -20,6 +20,7 @@ import { createMailSendJob } from '../notify/mail-send.js';
 import { createBreakGlassHandler } from '../notify/break-glass.js';
 import { EXPIRY_JOBS } from '@neodb/domain';
 import { createExpiryJobs } from './expiry.js';
+import { createAreaPurgeJob } from './area-purge.js';
 import { createOutboxDispatchJob, OUTBOX_DISPATCH, type OutboxHandlers } from './outbox.js';
 import { createDictBatchDbs, createDictBatchJob, enqueueDictBatch } from './dict-batch.js';
 import { createDictHoldHandler } from './dict-batch-holds.js';
@@ -116,6 +117,8 @@ const mailDb = (): Db => (mailDbInst ??= createDb(dbUrl(), WORKER_POOLS.mail).db
 const mail = createMailHandlers({ getDb: notifyDb });
 const mailSend = createMailSendJob({ getDb: mailDb, log: mailLog });
 const expiryJobs = createExpiryJobs({ getDb: mailDb, log: mailLog });
+/** T-P6-202 — 업무 영역 자동 영구 삭제(30일 보관 만료 · 매일 00:20 KST). 만료 작업과 같은 풀 */
+const areaPurge = createAreaPurgeJob({ getDb: mailDb, log: mailLog });
 
 /** 제품 outbox 처리기 — 토픽마다 하나(처리기가 없는 토픽은 전달 완료로만 끝나므로 빠뜨리지 않는다 — 시험이 토픽 목록과 같은지 본다) */
 export const productionOutboxHandlers: OutboxHandlers = {
@@ -152,6 +155,7 @@ export const productionJobs: readonly JobDefinition<never>[] = [
   commonWatch as JobDefinition<never>,
   mailSend as JobDefinition<never>,
   ...(expiryJobs as JobDefinition<never>[]),
+  areaPurge as JobDefinition<never>,
   dbcatRead as JobDefinition<never>,
   dbcatPurge as JobDefinition<never>,
 ];

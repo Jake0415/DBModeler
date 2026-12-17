@@ -86,13 +86,13 @@ export function canReachAdminRequest(ctx: RulesCtx, me: Actor | undefined, r: Pi
 }
 
 /**
- * 사유 없이 거절한 역할 변경 요청의 저장용 reject_why — DB 제약 admin_requests_reject_ck(거절이면 1자 이상) 때문에만 둔다(완화 F-1599).
- * 밖으로 내보내지 않는다(TP5002-07): 응답 · 목록 · 상세의 rejectWhy는 빈 글(계약 RoleChangeRejectBody — publicRejectWhy), 감사 why · 알림에도 넣지 않는다.
+ * 예전(0047 전 — F-1599 제약 완화 전)에 사유 없이 거절한 역할 변경 요청의 저장용 reject_why. 지금은 저장하지 않고 null로 둔다(T-P6-202) —
+ * 남아 있는 옛 행만 읽을 때 빈 글로 바꾼다(TP5002-07: 응답 · 목록 · 상세의 rejectWhy는 빈 글, 감사 why · 알림에도 넣지 않는다).
  */
 export const ROLE_CHANGE_REJECT_NO_WHY = '(사유 없음)';
-/** 응답에 싣는 거절 사유 — 역할 변경 요청의 저장용 라벨은 빈 글로 */
-export const publicRejectWhy = (r: Pick<AdminRequestRow, 'kind' | 'rejectWhy'>): string | null =>
-  r.kind === 'role_change' && r.rejectWhy === ROLE_CHANGE_REJECT_NO_WHY ? '' : r.rejectWhy;
+/** 응답에 싣는 거절 사유 — 역할 변경 요청을 사유 없이 거절했으면(null · 옛 저장용 라벨) 빈 글(계약 RoleChangeRejectBody) */
+export const publicRejectWhy = (r: Pick<AdminRequestRow, 'kind' | 'rejectWhy'> & { status?: AdminRequestRow['status'] }): string | null =>
+  r.kind === 'role_change' && (r.rejectWhy === ROLE_CHANGE_REJECT_NO_WHY || (r.rejectWhy === null && r.status === 'no')) ? '' : r.rejectWhy;
 
 export function toAdminRequestDto(r: AdminRequestRow, names: ReadonlyMap<string, string>, ctx: RulesCtx, me: Actor | undefined, now = Date.now()): AdminRequestDto {
   const status = shownStatus(r, now);

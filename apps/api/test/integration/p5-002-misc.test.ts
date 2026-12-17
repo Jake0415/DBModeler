@@ -68,7 +68,8 @@ describe('[T-P5-002] 통합: 관리 요청 · 운영 목표 · 감사 필터 · 
       const [rc] = await pg.db.select().from(AR).where(eq(AR.no, 'AR-801'));
       const r = await call('adm1', 'POST', `/admin-requests/${rc!.id}/reject`, { body: {}, headers: { 'if-match': String(rc!.rev) } });
       expect(r.status, JSON.stringify(r.body)).toBe(200);
-      expect((await pg.db.select().from(AR).where(eq(AR.no, 'AR-801')))[0]).toMatchObject({ status: 'no', decidedBy: 'adm1', rejectWhy: '(사유 없음)' }); // DB 제약 admin_requests_reject_ck 때문의 저장용 라벨(완화 F-1599)
+      // [F-1599] 0047이 역할 변경 거절의 빈 사유를 허용한다 — 저장용 라벨 없이 null로 저장(T-P6-202)
+      expect((await pg.db.select().from(AR).where(eq(AR.no, 'AR-801')))[0]).toMatchObject({ status: 'no', decidedBy: 'adm1', rejectWhy: null });
       // [TP5002-07] 저장용 라벨은 밖으로 내보내지 않는다 — 응답 · 상세 · 목록의 rejectWhy는 빈 글(계약 RoleChangeRejectBody)
       expect(r.body.request).toMatchObject({ no: 'AR-801', status: 'no', rejectWhy: '' });
       // 목록 · 상세도 같은 변환(toAdminRequestDto → publicRejectWhy) — 실제 사유는 그대로, 다른 종류의 같은 글도 그대로

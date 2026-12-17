@@ -479,6 +479,13 @@ export class ModelVersionsService {
         await tx.execute(sql`select pg_advisory_xact_lock(hashtextextended(${'appr:doc-id'}, 0))`);
         const { ctx, policy } = await loadRulesCtx(tx);
         if (!canUser(ctx, me, 'model.submit', { area: p.area.id })) throw fail('FORBIDDEN_STALE_PERMISSION');
+        // 영역 상태 다시 읽기(TP6202-02) — 업무 영역 정리(area-life: 영역 행 → 버전 행 FOR UPDATE → 이력 다시 모음)와 버전 행에서 직렬화된다.
+        // 정리가 먼저 커밋했으면(사용 중지 · 삭제 보관) 신청하지 않는다 — ‘삭제 보관 + 결재 중’이 함께 커밋되지 않게.
+        // 세션 · 권한 재검사 뒤에 본다(TP6202-RR1-02) — 영역 중지와 세션 회수가 함께 커밋됐으면 기존 계약대로 401 SESSION_REVOKED가 앞선다.
+        // 버전 행 잠금(FOR UPDATE)은 이 트랜잭션 끝까지 쥐고 있으므로 직렬화는 그대로다
+        const [ar] = await tx.select({ off: AREA.off, deletedAt: AREA.deletedAt }).from(AREA).where(eq(AREA.id, p.area.id));
+        if (!ar || ar.deletedAt) throw fail('NOT_FOUND');
+        if (ar.off) throw fail('CONFLICT_STATE', { action: '확정 신청' }, { detail: { reason: 'area_off' } });
         // 결재선 스냅샷 · 공백(사전 신청과 같은 규칙 — 업무 담당자가 할당돼 있으면 biz 단계)
         const line = lineFor(ctx, 'model', p.area.id);
         const gaps = lineGaps(ctx, { type: 'model', req: me.id, line, cc: p.input.cc, area: p.area.id, sysAt: { code: p.area.systemCode } });

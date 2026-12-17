@@ -23,7 +23,7 @@ describe('outbox.dispatch 정의', () => {
   });
 
   it('[ARCH-13.5] 제품 등록표에 outbox.dispatch가 있다(topic 처리기는 intake.read · dict.applied · appr.notify — 나머지는 전달 표시만)', () => {
-    expect(productionJobs.map((j) => j.name)).toEqual(['outbox.dispatch', 'intake.read_model_def', 'outputs.table_def', 'judge.scan', 'judge.build', 'intake.dict_batch', 'dict.rediag', 'notify.purge', 'rules.impact', 'intake.common_read', 'intake.common_apply', 'intake.common_watch', 'notify.mail_send', 'iam.users_expire', 'org.admin_requests_expire', 'iam.delegations_end', 'iam.expiry_notice', 'intake.dbcat_preview', 'dbcat.preview_purge']);
+    expect(productionJobs.map((j) => j.name)).toEqual(['outbox.dispatch', 'intake.read_model_def', 'outputs.table_def', 'judge.scan', 'judge.build', 'intake.dict_batch', 'dict.rediag', 'notify.purge', 'rules.impact', 'intake.common_read', 'intake.common_apply', 'intake.common_watch', 'notify.mail_send', 'iam.users_expire', 'org.admin_requests_expire', 'iam.delegations_end', 'iam.expiry_notice', 'catalog.areas_purge', 'intake.dbcat_preview', 'dbcat.preview_purge']);
     expect(productionRegistry().get('outbox.dispatch')).toBeDefined();
   });
 });

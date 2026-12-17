@@ -70,6 +70,7 @@ describe('OpenAPI 문서 — 모양 · 이름', () => {
       'GET /api/v1/approvals/{id} approvalsGet',
       'GET /api/v1/areas/{areaId} areasGet',
       'GET /api/v1/areas/{areaId}/cc-candidates modelVersionsListCcCandidates',
+      'GET /api/v1/areas/{areaId}/cleanup areasCleanupPreview',
       'GET /api/v1/areas/{areaId}/compliance outputsGetCompliance',
       'GET /api/v1/areas/{areaId}/dbcat/summary dbcatGetAreaSummary',
       'GET /api/v1/areas/{areaId}/ddl outputsGetDdl',
@@ -78,6 +79,7 @@ describe('OpenAPI 문서 — 모양 · 이름', () => {
       'GET /api/v1/areas/{areaId}/exports exportsList',
       'GET /api/v1/areas/{areaId}/model-imports modelImportsListByArea',
       'GET /api/v1/areas/{areaId}/modeler-candidates areasListModelerCandidates',
+      'GET /api/v1/areas/{areaId}/move-preview areasMovePreview',
       'GET /api/v1/areas/{areaId}/ref-candidates modelRefsListCandidates',
       'GET /api/v1/areas/{areaId}/term-draft termDraftGet',
       'GET /api/v1/areas/{areaId}/versions modelVersionsList',
@@ -184,6 +186,8 @@ describe('OpenAPI 문서 — 모양 · 이름', () => {
       'GET /api/v1/systems catalogListSystems',
       'GET /api/v1/systems/{code} catalogGetSystem',
       'GET /api/v1/systems/{code}/areas areasList',
+      'GET /api/v1/systems/{code}/areas/archive areasArchive',
+      'GET /api/v1/systems/{code}/areas/bulk-plan areasBulkPlan',
       'GET /api/v1/systems/{code}/dbcat/outputs dbcatListOutputs',
       'GET /api/v1/systems/{code}/dbcat/sources dbcatListSources',
       'GET /api/v1/systems/{code}/dbcat/summary dbcatGetSystemSummary',
@@ -214,9 +218,16 @@ describe('OpenAPI 문서 — 모양 · 이름', () => {
       'POST /api/v1/approvals/{id}/reject-items approvalsRejectItems',
       'POST /api/v1/approvals/{id}/undo approvalsUndo',
       'POST /api/v1/approvals/{id}/withdraw approvalsWithdraw',
+      'POST /api/v1/areas/{areaId}/cleanup areasCleanup',
+      'POST /api/v1/areas/{areaId}/cleanup-requests areasCleanupRequest',
+      'POST /api/v1/areas/{areaId}/clone areasClone',
       'POST /api/v1/areas/{areaId}/ddl/download outputsDownloadDdl',
       'POST /api/v1/areas/{areaId}/entities/{entityId}/move modelEntitiesMove',
       'POST /api/v1/areas/{areaId}/exports exportsCreate',
+      'POST /api/v1/areas/{areaId}/move areasMove',
+      'POST /api/v1/areas/{areaId}/purge areasPurge',
+      'POST /api/v1/areas/{areaId}/restore areasRestore',
+      'POST /api/v1/areas/{areaId}/revive areasRevive',
       'POST /api/v1/areas/{areaId}/versions/{ver}/checkpoints/{cpId}/restore modelCheckpointRestore',
       'POST /api/v1/areas/{areaId}/versions/{ver}/next modelVersionsStartNext',
       'POST /api/v1/areas/{areaId}/versions/{ver}/phys-basis modelVersionsReflectPhys',
@@ -284,6 +295,8 @@ describe('OpenAPI 문서 — 모양 · 이름', () => {
       'POST /api/v1/systems catalogCreateSystem',
       'POST /api/v1/systems/purge-expired systemLifePurgeExpired',
       'POST /api/v1/systems/{code}/areas areasCreate',
+      'POST /api/v1/systems/{code}/areas/bulk areasBulkRun',
+      'POST /api/v1/systems/{code}/areas/purge-expired areasPurgeExpired',
       'POST /api/v1/systems/{code}/dbcat/sources dbcatCreateSource',
       'POST /api/v1/systems/{code}/delete systemLifeRemove',
       'POST /api/v1/systems/{code}/model-imports modelImportsUpload',
@@ -417,7 +430,7 @@ describe('OpenAPI 문서 — 모양 · 이름', () => {
 describe('x-perm 대조 — 가드 메타데이터 ↔ 내보낸 문서(F-113)', () => {
   it('커밋된 apps/api/openapi/openapi.json의 모든 operation x-perm = 가드 메타데이터(값 다름 0 · 문서에 없음 0 · 라우트 없음 0 · 표시 빠짐 0)', () => {
     const file = JSON.parse(readFileSync(OPENAPI_FILE, 'utf8')) as Doc;
-    expect(routes.filter((r) => !r.excluded).length).toBe(272); // T-P5-407 시스템 컬럼 되돌리기 1 · T-P5-214 2 가져오기 후보 1 · T-P5-301 사전 시점 비교 2 · T-P5-404 W2 6(라이브러리 3 · 시스템 컬럼 3) · T-P5-209 dbcat C3 7 · T-P5-102 DDL 올리기 1 · 옮기기 계획 · 옮기기 · 참조 후보 3 · T-P5-204 dbcat C2 9개 · T-P5-002 iam-users 5 · home 1 · T-P5-203 dbcat C1 14개 · T-P4-203b 마이페이지 프로필 · 보안 6개 · T-P4-105b 시스템 정리 11개 · T-P4-102 org 17개 · T-P4-002b dict-readiness 1개 · T-P4-302 인증 7개 · T-P4-303 메일 설정 3개 · T-P4-202 iam-me 5개 · org 4개 · 감사 내보내기 1개 더함
+    expect(routes.filter((r) => !r.excluded).length).toBe(285); // T-P6-202 업무 영역 정리 13 · T-P5-407 시스템 컬럼 되돌리기 1 · T-P5-214 2 가져오기 후보 1 · T-P5-301 사전 시점 비교 2 · T-P5-404 W2 6(라이브러리 3 · 시스템 컬럼 3) · T-P5-209 dbcat C3 7 · T-P5-102 DDL 올리기 1 · 옮기기 계획 · 옮기기 · 참조 후보 3 · T-P5-204 dbcat C2 9개 · T-P5-002 iam-users 5 · home 1 · T-P5-203 dbcat C1 14개 · T-P4-203b 마이페이지 프로필 · 보안 6개 · T-P4-105b 시스템 정리 11개 · T-P4-102 org 17개 · T-P4-002b dict-readiness 1개 · T-P4-302 인증 7개 · T-P4-303 메일 설정 3개 · T-P4-202 iam-me 5개 · org 4개 · 감사 내보내기 1개 더함
     expect(comparePerms(routes, file)).toEqual([]);
   });
 
@@ -512,6 +525,20 @@ describe('x-perm 대조 — 가드 메타데이터 ↔ 내보낸 문서(F-113)',
       'GET /api/v1/areas/{areaId}': 'model.view',
       'PATCH /api/v1/areas/{areaId}': 'area.info',
       'GET /api/v1/areas/{areaId}/modeler-candidates': 'area.info',
+      // T-P6-202 — 업무 영역 정리(조각 area-life, T-P6-101): 정리 · 옮기기 · 복제 · 모두 처리 = area.manage(Admin), 보관함 · 자동 영구 삭제 = model.view, 정리 요청 = model.edit
+      'GET /api/v1/systems/{code}/areas/archive': 'model.view',
+      'POST /api/v1/systems/{code}/areas/purge-expired': 'model.view',
+      'GET /api/v1/areas/{areaId}/cleanup': 'area.manage',
+      'POST /api/v1/areas/{areaId}/cleanup': 'area.manage',
+      'POST /api/v1/areas/{areaId}/restore': 'area.manage',
+      'POST /api/v1/areas/{areaId}/revive': 'area.manage',
+      'POST /api/v1/areas/{areaId}/purge': 'area.manage',
+      'GET /api/v1/areas/{areaId}/move-preview': 'area.manage',
+      'POST /api/v1/areas/{areaId}/move': 'area.manage',
+      'POST /api/v1/areas/{areaId}/clone': 'area.manage',
+      'GET /api/v1/systems/{code}/areas/bulk-plan': 'area.manage',
+      'POST /api/v1/systems/{code}/areas/bulk': 'area.manage',
+      'POST /api/v1/areas/{areaId}/cleanup-requests': 'model.edit',
       'GET /api/v1/systems/{code}/type-map': 'model.view',
       'PUT /api/v1/systems/{code}/type-map': 'type.map',
       'GET /api/v1/types': 'dict.view',
@@ -805,7 +832,7 @@ describe('내보내기 · 계약 검사', () => {
     const dir = mkdtempSync(join(tmpdir(), 'neodb-openapi-'));
     try {
       const file = join(dir, 'sub', 'openapi.json');
-      expect(await writeOpenApiDocument(file)).toBe(272); // T-P5-407 시스템 컬럼 되돌리기 1 · T-P5-214 2 가져오기 후보 1 · T-P5-301 사전 시점 비교 2 · T-P5-404 W2 6(라이브러리 3 · 시스템 컬럼 3) · T-P5-209 dbcat C3 7 · T-P5-102 DDL 올리기 1 · 옮기기 계획 · 옮기기 · 참조 후보 3 · T-P5-204 dbcat C2 9개 · T-P5-002 iam-users 5 · home 1 · T-P5-203 dbcat C1 14개 · T-P4-203b 마이페이지 프로필 · 보안 6개 · T-P4-105b 시스템 정리 11개 · T-P4-102 org 17개 · T-P4-002b dict-readiness 1개 · T-P4-302 인증 7개 · T-P4-303 메일 설정 3개 · T-P4-202 iam-me 5개 · org 4개 · 감사 내보내기 1개 더함
+      expect(await writeOpenApiDocument(file)).toBe(285); // T-P6-202 업무 영역 정리 13 · T-P5-407 시스템 컬럼 되돌리기 1 · T-P5-214 2 가져오기 후보 1 · T-P5-301 사전 시점 비교 2 · T-P5-404 W2 6(라이브러리 3 · 시스템 컬럼 3) · T-P5-209 dbcat C3 7 · T-P5-102 DDL 올리기 1 · 옮기기 계획 · 옮기기 · 참조 후보 3 · T-P5-204 dbcat C2 9개 · T-P5-002 iam-users 5 · home 1 · T-P5-203 dbcat C1 14개 · T-P4-203b 마이페이지 프로필 · 보안 6개 · T-P4-105b 시스템 정리 11개 · T-P4-102 org 17개 · T-P4-002b dict-readiness 1개 · T-P4-302 인증 7개 · T-P4-303 메일 설정 3개 · T-P4-202 iam-me 5개 · org 4개 · 감사 내보내기 1개 더함
       expect(readFileSync(file, 'utf8')).toBe(serializeDocument(built));
     } finally {
       rmSync(dir, { recursive: true, force: true });

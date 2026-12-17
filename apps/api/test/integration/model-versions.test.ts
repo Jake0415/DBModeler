@@ -4,7 +4,7 @@ import { createServer, type Server, type ServerResponse } from 'node:http';
 import { mkdtempSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { and, eq, sql } from 'drizzle-orm';
+import { and, desc, eq, sql } from 'drizzle-orm';
 import type { PoolClient } from 'pg';
 import * as Y from 'yjs';
 import { appendTypeLog, readRulePolicy, readTypeRuleVer, saveRulePolicy, schema } from '@neodb/db';
@@ -613,6 +613,61 @@ describe('통합: 확정 신청 · 모델 버전(T-P2-602)', () => {
       ck.tmod = (await api.login('tmod', PW)).cookie!;
       expect([await snapCount(ePay), await docCount(ePay)]).toEqual([0, 0]);
       expect(unfreezes(ePay).slice(before)).toEqual(['commit_failed']);
+    }, 60_000);
+
+    it('[TP6202-02] 업무 영역 정리가 먼저 커밋됨(사용 중지 · 삭제 보관) → 커밋 트랜잭션이 버전 행을 잠근 뒤 영역 상태를 다시 읽어 409 area_off(삭제 보관은 미리 검사 403) — 사본 · 문서 0, 고정 풀림', async () => {
+      const AR = schema.areas;
+      const before = unfreezes(ePay).length;
+      try {
+        // 정리(area-life: 영역 행 → 버전 행 잠금 → 이력 다시 모음 → 사용 중지)가 미리 검사(⑤) 뒤 · 커밋(⑥) 전에 끝난 상태
+        await pg.owner.db.update(AR).set({ off: true, offAt: new Date(), offBy: 'tadm', offWhy: '정리' }).where(eq(AR.id, ePay));
+        const r = await submit('tmod', ePay, 1, await body(ePay));
+        expect(r.status, r.raw).toBe(409);
+        expect(r.body).toMatchObject({ code: 'CONFLICT_STATE', detail: { reason: 'area_off' } });
+        expect([await snapCount(ePay), await docCount(ePay)]).toEqual([0, 0]);
+        expect((await verRow(ePay)).state).toBe('edit');
+        await pg.owner.db.update(AR).set({ deletedAt: new Date(), deletedBy: 'tadm', purgeAt: new Date(Date.now() + 86_400_000) }).where(eq(AR.id, ePay));
+        // 삭제 보관 영역은 미리 검사(범위 판정 — 지운 영역은 담당 범위에 없음)에서 이미 403으로 막힌다(커밋까지 가지 않음)
+        const g = await submit('tmod', ePay, 1, await body(ePay));
+        expect([g.status, g.body.code], g.raw).toEqual([403, 'FORBIDDEN_SCOPE']);
+        expect([await snapCount(ePay), await docCount(ePay)]).toEqual([0, 0]);
+      } finally {
+        await pg.owner.db.update(AR).set({ off: false, offAt: null, offBy: null, offWhy: null, deletedAt: null, deletedBy: null, purgeAt: null }).where(eq(AR.id, ePay));
+      }
+      expect(unfreezes(ePay).slice(before)).toContain('commit_failed');
+    }, 60_000);
+
+    it('[TP6202-RR1-02] 응답 순서 — 미리 검사 통과 뒤(커밋 트랜잭션 시작) 영역 중지 + 세션 회수가 함께 커밋 → 기존 401 SESSION_REVOKED(실패 감사도 SESSION_REVOKED) · 영역 중지만 → 409 area_off', async () => {
+      const AR = schema.areas;
+      const failAudit = async () => (await pg.db.select({ why: AE.why }).from(AE).where(eq(AE.act, '확정 신청 실패 — 고정 해제')).orderBy(desc(AE.id)).limit(1))[0]?.why ?? '';
+      /** 커밋 트랜잭션의 첫 잠금(시스템 행 FOR SHARE) 직전 — 미리 검사(⑤) · 고정은 끝났다 — 에 다른 연결로 바꾸고 커밋한다 */
+      const race = async (revoke: boolean) => {
+        const before = unfreezes(ePay).length;
+        const b = await body(ePay);
+        const hook = api.interleave('before', /"systems".*for share/i, async () => {
+          await pg.owner.pool.query("update catalog.areas set off = true, off_at = now(), off_by = 'tadm', off_why = '정리' where id = $1", [ePay]);
+          if (revoke) await pg.owner.pool.query("update iam.users set sess_rev = sess_rev + 1 where id = 'tmod'");
+        });
+        try {
+          const r = await submit('tmod', ePay, 1, b);
+          expect(hook.fired, '커밋 트랜잭션까지 갔다').toBe(true);
+          expect(unfreezes(ePay).slice(before)).toEqual(['commit_failed']);
+          return r;
+        } finally {
+          hook.off();
+          await pg.owner.db.update(AR).set({ off: false, offAt: null, offBy: null, offWhy: null }).where(eq(AR.id, ePay));
+        }
+      };
+      const both = await race(true);
+      ck.tmod = (await api.login('tmod', PW)).cookie!;
+      expect([both.status, both.body.code], both.raw).toEqual([401, 'SESSION_REVOKED']);
+      expect(await failAudit()).toContain('(SESSION_REVOKED)');
+      expect([await snapCount(ePay), await docCount(ePay)]).toEqual([0, 0]);
+      const off = await race(false);
+      expect([off.status, off.body.code, (off.body.detail as { reason?: string } | undefined)?.reason], off.raw).toEqual([409, 'CONFLICT_STATE', 'area_off']);
+      expect(await failAudit()).toContain('(CONFLICT_STATE)');
+      expect([await snapCount(ePay), await docCount(ePay)]).toEqual([0, 0]);
+      expect((await verRow(ePay)).state).toBe('edit');
     }, 60_000);
 
     it('[ARCH-13.1] 권한 · 범위 — 범위 밖 모델러 403 SCOPE · 조회만 403 · 참조자 후보 밖 400 · 결재 공백 409', async () => {
