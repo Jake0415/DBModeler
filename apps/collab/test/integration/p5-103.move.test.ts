@@ -15,6 +15,9 @@ import {
 import { moveFollowKind, moveInKind, moveRevertKind } from '../../src/batch/kinds/move.js';
 import { BatchError, type BatchKindHandler } from '../../src/batch/types.js';
 import { startCollab, type CollabServer } from '../../src/server.js';
+import { pendingMovesSql, pgMoveLocks } from '../../src/batch/move-recover.js';
+import { PgDialect } from 'drizzle-orm/pg-core';
+import { createDb } from '@neodb/db';
 import { TestClient, waitFor } from './client.js';
 import { startWorld, type World } from './setup.js';
 import { rememberActor, startApi, type TestApi } from '../../../api/test/integration/api.js';
@@ -704,5 +707,73 @@ describe('통합: 엔터티 영역 이동 · 참조 가져오기 · 자동 배�
     expect(await lastSeq(src)).toBe(before + 1);
     const pos = () => (b.doc.getMap('views').get(ALL_VIEW) as Y.Map<unknown> | undefined)?.get('pos') as Y.Map<{ x: number }> | undefined;
     await waitFor(() => pos()?.get('e-ord')?.x === 300 && pos()?.get('e-cust')?.x === 0, 10_000, '다른 접속자 반영');
+  });
+
+  // T-P6-301 수정 1 — 같은 DB를 쓰는 두 인스턴스(A = srv가 이동 실행 · B = 원본을 빼기 전부터 연 인스턴스)
+  it('[ERD-06] TP6301-01 · 03 빼기 커밋 전에 원본을 연 다른 인스턴스(B)도 DB 대조로 막기를 걸어 편집을 거절하고, 나이 기준을 넘긴 B의 복구는 A가 실행 중(이동 키 잠금)인 이동을 되돌리지 않는다', async () => {
+    const { src, tgt } = await pair();
+    const srvB = await startCollab(w.cfg({ COLLAB_RPC_PORT: '0', COLLAB_RPC_HOST: '127.0.0.1', COLLAB_RPC_SECRET_FILE: secretFile, COLLAB_BATCH_TIMEOUT_MS: '8000', COLLAB_MOVE_HOLD_MS: '600000' }), () => undefined, { kinds: [latchedIn, flakyRevert] });
+    const bc = await TestClient.open({ url: srvB.url, name: docName(src, 1), cookie: w.tok.mod });
+    clients.push(bc);
+    let release!: () => void;
+    latch = new Promise<void>((res) => { release = res; });
+    const body = await moveBody(src, tgt);
+    const pending = post(body);
+    try {
+      expect(isLive(entitiesMap(bc.doc).get('e-cust'))).toBe(true); // B 메모리에는 빼기가 없다
+      const t0 = Date.now();
+      while ((await count('model.change_batches', `area_id = $1 and request_key like 'move:%:out'`, [src])) !== 1) {
+        if (Date.now() - t0 > 10_000) throw new Error('A 빼기 커밋을 10초 안에 보지 못함');
+        await new Promise((res) => setTimeout(res, 50));
+      }
+      await srvB.moveRecovery.syncHolds();
+      await waitFor(() => bc.of('moving').some((m) => m.on && m.entity === 'e-cust'), 10_000, 'B 막기 알림');
+      await waitFor(() => !isLive(entitiesMap(bc.doc).get('e-cust')), 10_000, 'B 문서가 DB와 맞춰짐');
+      bc.doc.transact(() => { entitiesMap(bc.doc).get('e-cust')!.delete('del'); });
+      await waitFor(() => bc.of('reject').length > 0, 10_000, 'B 편집 거절');
+      expect(bc.of('reject')[0]).toMatchObject({ reason: 'moving' });
+      // 나이 기준(0)을 넘긴 복구 — A가 이동 키 잠금을 쥐고 있어 되돌리지 않는다(막기만)
+      expect(await srvB.moveRecovery.sweep(0)).toMatchObject({ recovered: 0 });
+      expect(await srvB.moveRecovery.onOpen(src, 1)).toMatchObject({ recovered: 0 });
+      expect(await count('model.change_batches', `area_id = $1 and request_key like 'move:%:revert'`, [src])).toBe(0);
+    } finally {
+      latch = null;
+      release();
+    }
+    const r = await pending;
+    expect(r.status, JSON.stringify(r.body)).toBe(200);
+    expect(await count('model.change_batches', `area_id = $1 and request_key like 'move:%:revert'`, [src])).toBe(0);
+    // 넣기 커밋 뒤 B의 DB 대조가 막기를 푼다
+    await srvB.moveRecovery.syncHolds();
+    await waitFor(() => bc.of('moving').some((m) => !m.on && m.entity === 'e-cust'), 10_000, 'B 막기 풂');
+    // 이동이 끝나 잠금이 풀렸으므로 B도 같은 키 잠금을 잡을 수 있다(재요청은 정상 재응답)
+    const again = await fetch(`${srv.rpcUrl}${movePath(COLLAB_RPC_PREFIX)}`, { method: 'POST', headers: { 'content-type': 'application/json', 'x-neodb-rpc-secret': SECRET }, body: JSON.stringify(body) });
+    expect(again.status).toBe(200);
+    bc.destroy();
+    await srvB.shutdown();
+  });
+
+  it('[ERD-06] TP6301-03 pgMoveLocks(실제 Postgres) — 한 연결이 쥔 이동 키 잠금은 다른 연결이 못 잡고(null) · 기다리다 풀리면 잡는다 · TP6301-02 쪽 넘김 조회가 실행된다', async () => {
+    const p1 = createDb(w.appUrl, 2).pool, p2 = createDb(w.appUrl, 2).pool;
+    try {
+      const l1 = pgMoveLocks(p1, 10), l2 = pgMoveLocks(p2, 10);
+      const r1 = await l1.acquire('it-key', 0);
+      expect(r1).not.toBeNull();
+      expect(await l2.acquire('it-key', 0)).toBeNull();
+      const other = await l2.acquire('other-key', 0);
+      expect(other).not.toBeNull();
+      await other!();
+      const waiting = l2.acquire('it-key', 5_000);
+      await new Promise((res) => setTimeout(res, 50));
+      await r1!();
+      const r2 = await waiting;
+      expect(r2).not.toBeNull();
+      await r2!();
+      const q = new PgDialect().sqlToQuery(pendingMovesSql({ docs: [{ areaId: w.areas.hr, ver: 1 }], moveKeys: ['k'], afterId: '00000000-0000-4000-8000-000000000000' }));
+      expect(await w.sql(q.sql, q.params)).toEqual([]);
+    } finally {
+      await p1.end();
+      await p2.end();
+    }
   });
 });

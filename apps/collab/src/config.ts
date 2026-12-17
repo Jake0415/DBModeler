@@ -78,6 +78,9 @@ export const PG_TIMEOUT_MAX_MS = 2_147_483_647;
 
 type Env = Record<string, string | undefined>;
 
+/** COLLAB_MOVE_RECOVER_AGE_MS 최소값(ms) */
+export const MOVE_RECOVER_AGE_MIN_MS = 1_000;
+
 function num(env: Env, key: string, def: number, min: number, max = Number.MAX_SAFE_INTEGER): number {
   const raw = env[key];
   if (raw === undefined || raw.trim() === '') return def;
@@ -145,7 +148,8 @@ export function loadConfig(env: Env = process.env): CollabConfig {
     maxBatchBytes: num(env, 'COLLAB_MAX_BATCH_BYTES', BATCH_MAX_BYTES_DEFAULT, 1),
     moveHoldMs: num(env, 'COLLAB_MOVE_HOLD_MS', MOVE_HOLD_MS_DEFAULT, 1, PG_TIMEOUT_MAX_MS),
     moveRecoverMs: num(env, 'COLLAB_MOVE_RECOVER_MS', 60_000, 1, PG_TIMEOUT_MAX_MS),
-    moveRecoverAgeMs: num(env, 'COLLAB_MOVE_RECOVER_AGE_MS', Math.min(batchTimeoutMs * 6, PG_TIMEOUT_MAX_MS), 0, PG_TIMEOUT_MAX_MS),
+    // (TP6301-03) 0 같은 무의미한 값은 거부 — 최소 1초(실행 중 판정은 이동 키 DB 잠금이 하고, 나이는 덜 찬 것을 막기만 하는 보조 기준)
+    moveRecoverAgeMs: num(env, 'COLLAB_MOVE_RECOVER_AGE_MS', Math.max(MOVE_RECOVER_AGE_MIN_MS, Math.min(batchTimeoutMs * 6, PG_TIMEOUT_MAX_MS)), MOVE_RECOVER_AGE_MIN_MS, PG_TIMEOUT_MAX_MS),
     checkNewRefs: ['1', 'true', 'on'].includes((env.COLLAB_CHECK_NEW_REFS ?? '').trim().toLowerCase()),
     freezeMemoryTtlMs: num(env, 'COLLAB_FREEZE_MEMORY_TTL_MS', modelFreezeTtlSec(env.MODEL_FREEZE_TTL_SEC) * 1000, 1, PG_TIMEOUT_MAX_MS),
     freezeSweepMs: num(env, 'COLLAB_FREEZE_SWEEP_MS', MODEL_FREEZE_SWEEP_SEC * 1000, 1, PG_TIMEOUT_MAX_MS),

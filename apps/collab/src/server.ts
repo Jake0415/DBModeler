@@ -28,7 +28,7 @@ import { stopBatches } from './batch/shutdown.js';
 import { defaultBatchKinds } from './batch/kinds/index.js';
 import { notifyMoveHold } from './batch/run.js';
 import { moveRoute } from './batch/move-run.js';
-import { MoveRecovery } from './batch/move-recover.js';
+import { MoveRecovery, pgMoveLocks } from './batch/move-recover.js';
 import { MoveHolds } from './move-hold.js';
 import type { BatchKindHandler } from './batch/types.js';
 import { readSecrets, startRpc, type RpcServer } from './rpc/server.js';
@@ -86,6 +86,8 @@ export async function startCollab(cfg: CollabConfig, log: (msg: string) => void 
   // F-495: 연결 시작 매개변수로 싣는다 — 연결마다 SET을 보내고 실패를 삼키면 그 연결이 기한 없이 쓰였다. 이제 값이 틀리면 연결이 실패해 풀이 버린다
   const { db, pool } = createDb(dbUrlWithTimeout(cfg.databaseUrl, cfg.dbStatementTimeoutMs), 8);
   const store = new Store(db, pool);
+  // (TP6301-03 · F-1616) 이동 키 DB 잠금 전용 풀 — 이동 하나가 끝날 때까지 연결 하나를 쥐므로 묶음 트랜잭션 풀과 나눈다(동시 이동이 묶음 연결을 다 차지하지 않게)
+  const lockPool = createDb(dbUrlWithTimeout(cfg.databaseUrl, cfg.dbStatementTimeoutMs), 8).pool;
   const ctls = new Map<string, DocCtl>();
   /** 회수 알림으로 다시 읽은 사용자 상태(메시지마다 재검사에 쓴다) */
   const users = new Map<string, UserState>();
@@ -729,7 +731,7 @@ export async function startCollab(cfg: CollabConfig, log: (msg: string) => void 
   // ── 내부 RPC(T-P2-403b 묶음 적용 · 602c freeze가 같은 서버에 경로를 더한다) ──
   const kinds = defaultBatchKinds();
   for (const k of opts.kinds ?? []) kinds.set(k.kind, k);
-  const recovery = new MoveRecovery({ ...edits, kinds, moveHolds });
+  const recovery = new MoveRecovery({ ...edits, kinds, moveHolds }, { locks: pgMoveLocks(lockPool) });
   moveRecovery = recovery;
   // 비밀 파일이 없으면 RPC를 띄우지 않는다(infra 98 · 211 — 운영 설정 누락을 숨기지 않음: /healthz rpc false + 로그). 편집 연결은 그대로
   if (readSecrets(cfg.rpcSecretFile).length === 0) {
@@ -777,6 +779,7 @@ export async function startCollab(cfg: CollabConfig, log: (msg: string) => void 
     await revocation.stop().catch(() => undefined);
     await stateListener.stop().catch(() => undefined);
     await within(pool.end(), Math.max(left(), 500));
+    await within(lockPool.end(), Math.max(left(), 500));
     return { unsaved, ms: Date.now() - t0 };
   }
 

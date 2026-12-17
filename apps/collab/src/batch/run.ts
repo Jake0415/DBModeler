@@ -56,7 +56,7 @@ export interface MoveRecoveryPort {
   /** 복구 실패 — 원본 막기를 기한 없이 붙든다 */
   keep(moveKey: string): void;
   /** (F-1616) 다른 인스턴스가 처리 중일 수 있는 미완료 이동 — 되돌리지 않고 열린 원본 문서에 막기만 건다 */
-  hold?(p: PendingMove): void;
+  hold?(p: PendingMove): unknown;
   rememberFailure(moveKey: string, outBatchId: string, actor: BatchRequest['actor'], failure: RpcReply): Promise<void>;
 }
 

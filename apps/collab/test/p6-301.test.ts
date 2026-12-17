@@ -89,7 +89,7 @@ describe('[F-1609 · F-1617] 이동 막기를 DB 미완료 기록과 주기 대�
     const s = setup({ rows: [pend({ aged: false })] });
     const r = await s.rec.syncHolds();
     expect(r).toEqual({ held: 1, released: 0 });
-    expect(s.queries).toContainEqual({ docs: [{ areaId: SRC, ver: 1 }] });
+    expect(s.queries).toContainEqual({ docs: [{ areaId: SRC, ver: 1 }], afterId: null });
     expect(s.holds.blocked(docName(SRC, 1), ['e-cust'])).toBe(KEY);
     expect(s.holds.blocked(docName(SRC, 1), ['a-no'])).toBe(KEY);
     expect(s.holds.expire()).toEqual([]); // 기한 없이
@@ -107,7 +107,7 @@ describe('[F-1609 · F-1617] 이동 막기를 DB 미완료 기록과 주기 대�
     expect(s.holds.has(KEY)).toBe(true);
     s.setRows([]);
     expect(await s.rec.syncHolds()).toEqual({ held: 0, released: 1 });
-    expect(s.queries).toContainEqual({ moveKeys: [KEY] });
+    expect(s.queries).toContainEqual({ moveKeys: [KEY], afterId: null });
     expect(s.holds.has(KEY)).toBe(false);
     expect(s.holds.blocked(docName(SRC, 1), ['e-cust'])).toBeNull();
     const sent = (s.ctls.get(docName(SRC, 1)) as { sent: unknown[] }).sent;

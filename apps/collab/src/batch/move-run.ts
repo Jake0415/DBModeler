@@ -48,7 +48,14 @@ export async function runMove(deps: BatchDeps, body: unknown, requestId: string 
   const key = moveKeyFor(m.requestKey);
   const fp = moveFingerprint(m);
   const rec = deps.moveRecovery;
-  const end = await rec?.begin(key);
+  let end: (() => void) | undefined;
+  try {
+    end = await rec?.begin(key);
+  } catch (e) {
+    // (TP6301-03) 같은 이동 키를 다른 인스턴스가 처리 중(이동 키 DB 잠금을 묶음 기한 안에 못 잡음) · 잠금 조회 실패 — 아무것도 하지 않고 다시 시도
+    deps.log(`[collab] 이동 ${key} — ${(e as Error).message}`);
+    return { status: BATCH_HTTP.unavailable, body: { code: 'unavailable', message: '같은 이동이 아직 진행 중입니다 — 잠시 뒤 다시 시도', step: 'out', reverted: false } };
+  }
   try {
     return await moveSteps(deps, m, key, fp, requestId, run);
   } finally {
@@ -71,7 +78,7 @@ async function moveSteps(deps: BatchDeps, m: MoveRequest, key: string, fp: strin
       // (F-1616) 처음 실패가 남지 않았고 빼기 뒤 나이(COLLAB_MOVE_RECOVER_AGE_MS — DB 시계)가 덜 찼으면 다른 인스턴스가 아직 넣기 · 되돌리기를 하는 중일 수 있다.
       // 여기서 되돌리면 그 이동을 취소하게 되므로 막기만 걸고 503(다시 시도) — 나이가 차면 이 재요청 · 주기 처리가 이어서 복구한다.
       if (!p.revertBatchId && !p.failure && p.aged === false) {
-        rec.hold?.(p);
+        await rec.hold?.(p);
         return { status: BATCH_HTTP.unavailable, body: { code: 'unavailable', message: '이전 이동이 아직 진행 중일 수 있습니다 — 잠시 뒤 다시 시도', step: 'in', reverted: false } };
       }
       const verdict = await rec.judge(m.from.areaId, m.actor).catch(() => 'unavailable' as const);
