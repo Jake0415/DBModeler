@@ -20,3 +20,16 @@
 
 `git diff --check`를 통과했고, 변경된 Vitest 4개 파일에서 136개 시험이 통과했습니다. 전체 Vitest와 E2E는 실행하지 않았습니다. 작업자 보고의 s18 ⑨ DDL 검사 B 차단은 이번 리뷰에서 재검증하지 않았습니다.
 - 조정자 판정: 높음 3 → 수정 1(opus-5-5 medium). 중간 04 · 05 → F-1774 · F-1775. s18 ⑨(엑셀 물리 타입 VARCHAR2) → F-1773 · R05.
+
+## 재리뷰 1 (gpt-6.2-sol · medium, 16a776fd...0efa964a) — 막는 지적 남음
+
+치명 0 · 높음 3 · 중간 0 · 낮음 0
+
+- **[TP6R06-RR1-01] 높음 · [importOnce.ts:49](C:/Users/ysh/orca/workspaces/DBModeler/t-p3-103/apps/web/src/pages/standardize/importOnce.ts:49)** · Web Locks가 없는 환경에서 두 탭이 모두 요약을 놓칠 수 있습니다. A가 저장소 표지를 남기면 B는 즉시 표시를 포기합니다. A가 60ms 대기 중 화면을 떠나면 화면 갱신은 취소되지만 요약은 소비됩니다. 표시하려는 화면이 여전히 유효할 때만 소비하고, 선점이 취소되면 대기 중인 탭이 다시 시도할 수 있게 하세요.
+- **[TP6R06-RR1-02] 높음 · [importOnce.ts:43](C:/Users/ysh/orca/workspaces/DBModeler/t-p3-103/apps/web/src/pages/standardize/importOnce.ts:43)** · Web Locks와 저장소를 모두 사용할 수 없으면 두 탭 모두 표시 권한을 얻습니다. 저장소를 비활성화한 상태에서 같은 ID로 동시에 호출해 두 요청 모두 `true`를 반환하는 것을 확인했습니다. 공유 상태에 소비를 기록할 수 있을 때만 표시 권한을 부여하도록 하고, 저장소 접근과 기록이 실패하는 경우를 시험에 포함하세요.
+- **[TP6R06-RR1-03] 높음 · [usePhysSync.ts:122](C:/Users/ysh/orca/workspaces/DBModeler/t-p3-103/apps/web/src/pages/model/phys/usePhysSync.ts:122)** · 초기 물리 기준 HTTP 요청이 응답도 오류도 반환하지 않으면 `finally`가 실행되지 않아 모델 편집이 계속 막힙니다. 성공·실패 응답을 받은 경우에는 보류가 풀립니다. 초기 요청에 취소 가능한 기한을 두고, 기한을 넘긴 요청의 늦은 처리가 보류 해제 후 편집을 기준에 섞지 않도록 완료 처리를 확인하세요.
+
+`16a776fd...0efa964a` 재리뷰에서 TP6R06-01의 일반 방문 제외, 열람 가능 조건, 응답의 영역·버전 매칭을 확인했습니다. `model-collab-page`는 준비만 바뀌었고 기존 단언은 그대로입니다. 요약 단언 3개도 기대값과 비교 방식이 유지됐습니다.
+
+`git diff --check`는 통과했습니다. 변경된 Vitest 4개 파일의 첫 실행은 140건 통과·1건 실패였고, 실패한 SSE 시험이 포함된 파일은 단독 재실행에서 22건 모두 통과했습니다. 전체 Vitest와 E2E는 실행하지 않았습니다.
+- 조정자 판정: RR1-01 · 02 · 03 모두 이번 수정이 만든 회귀(높음) → **수정 2**(opus-5-5 medium). 탭 간 표시 권한은 더 단순한 설계 허용(from=import 표지를 소비한 탭만 표시 등).
