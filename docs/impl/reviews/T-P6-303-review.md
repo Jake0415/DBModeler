@@ -67,3 +67,35 @@ TP6303-01의 사용자 편집 보존, 04의 요청 지문 비교, 06의 `lib` �
 나머지 기존 시험 변경은 검증을 유지합니다. 세션 회수 지점 `3→5`는 추가된 tx2 재검사 두 번을 반영해 같은 후처리 지점을 겨냥합니다. 참조 비교는 키 순서와 무관하게 `area`, `id`, `ver`와 키 개수를 확인합니다. `model-imports`의 가짜 포트에 `hold`와 `revert`를 추가한 뒤에도 취소 409, 복제 201, 잠금 순서 단언이 유지됩니다.
 
 - 조정자 판정: 01 · 04 · 06 · 07 해결(07 단독 응답), 03은 직렬화 됐으나 연결 풀 회귀. 막는 실패 높음 5 — RR1-01 · 02(TP6303-02 잔존) · 04(05 부분) · 05(08 부분) · 03(수정 1 회귀) → 수정 2(opus-5-5 medium). RR1-06(단언 약화 — 지시 위반이라 수정 2에 포함) · RR1-07 → F-1816.
+
+## 재리뷰 2 (gpt-6.2-sol · medium, d44bf92f..66ef7409)
+
+치명 0 · 높음 3 · 중간 1 · 낮음 0
+
+T-P6-303 재리뷰 2 · `d44bf92f..66ef7409`
+
+**[TP6303-RR2-01] 높음 · [area-life.service.ts:499](/C:/Users/ysh/orca/workspaces/DBModeler/t-p3-107/apps/api/src/area-life/area-life.service.ts:499)**
+
+- 문제 — 선행 커밋 뒤 재요청이 401·403을 받고, `area_revert`가 후속 편집 때문에 `changed_after`로 거절되면 API는 보상 감사와 오류 응답을 남기지만 작업본 막기를 해제하지 않습니다. 복구나 재시도가 갱신한 막기가 최대 15분간 남아 편집을 차단합니다.
+- 근거 · 고칠 방향 — D-186 §5와 수정 지시서 §1. 결과가 확정된 되돌림 경로에서 같은 키의 `hold(false)`를 호출하고, `changed_after`에서도 401·403과 막기 해제를 함께 검증해야 합니다.
+
+**[TP6303-RR2-02] 높음 · [area-doc-lock.ts:20](/C:/Users/ysh/orca/workspaces/DBModeler/t-p3-107/apps/api/src/area-life/area-doc-lock.ts:20)**
+
+- 문제 — 전용 풀로 분리하면서 기존 `dbPoolOptions`의 질의 시간 제한과 TCP keepalive 지연 설정이 빠졌습니다. 응답이 멎은 질의나 다른 API 인스턴스가 쥔 키를 기다리는 요청이 네 연결을 점유하면, 무관한 키와 `wait=false` 복구까지 풀 획득에서 기한 없이 대기할 수 있습니다.
+- 근거 · 고칠 방향 — 수정 지시서 §3과 기존 DB 풀 설정. 공통 연결 설정을 적용하고 풀 획득·잠금 대기에 상한을 둬야 합니다. 현재 통합 시험은 서로 다른 키 12개의 정상 완료를 확인하므로, 동일 키 대기자가 풀을 채운 경우에도 다른 키와 복구가 진행하거나 제한 시간 내 반환하는지 확인해야 합니다. [DB 풀 설정](/C:/Users/ysh/orca/workspaces/DBModeler/t-p3-107/packages/db/src/index.ts:174)
+
+**[TP6303-RR2-03] 높음 · [area-life.service.ts:430](/C:/Users/ysh/orca/workspaces/DBModeler/t-p3-107/apps/api/src/area-life/area-life.service.ts:430)**
+
+- 문제 — 복구가 대기 목록을 읽은 뒤 다른 실행이 같은 키의 tx2를 완료해도, 복구는 키 잠금 아래에서 `done`을 확인한 다음 `job.off`를 다시 실행합니다. 그 사이 관리자가 원본을 복구했다면, 오래된 대기 항목이 원본을 다시 사용 중지하고 rev와 감사를 추가합니다.
+- 근거 · 고칠 방향 — 수정 지시서 §5와 1차 지적 RR1-03의 최종 상태 재확인 규칙. 원본 중지는 `done`을 기록하는 tx2에서 한 번만 실행하고, 완료 분기에서는 단건 복제의 멱등 응답 기록만 허용해야 합니다. [완료 분기](/C:/Users/ysh/orca/workspaces/DBModeler/t-p3-107/apps/api/src/area-life/area-life.service.ts:468)
+
+**[TP6303-RR2-04] 중간 · 후속 · [area-doc-303.test.ts:87](/C:/Users/ysh/orca/workspaces/DBModeler/t-p3-107/apps/collab/test/integration/area-doc-303.test.ts:87)**
+
+- 문제 — `area_revert` 전에 `moving on:false`를 확인하도록 순서는 복원됐습니다. 단언이 `on` 값만 비교해 해제 이벤트가 원래 막기와 같은 `moveKey`인지 확인하지 않습니다.
+- 근거 · 고칠 방향 — 수정 지시서 §6. 같은 `moveKey`의 `on:true`와 `on:false`를 `area_revert` 호출 전에 단언해야 합니다.
+
+RR1-02의 되돌림 표시 우선 처리와 RR1-04의 같은 키 재시도 전 막기 갱신은 코드와 단언에서 확인했습니다. RR1-01·03·05는 기본 수정이 반영됐으며 위 회귀가 남아 있습니다. RR1-06은 검증 시점이 복원됐고 키 단언이 남아 있습니다.
+
+`git diff --check d44bf92f 66ef7409`는 통과했습니다. 이번 리뷰에서 테스트를 재실행하지 않았습니다. 작업자 보고상 전체 통합 테스트와 잠금 파일의 개별 커버리지 측정은 미실행입니다.
+
+- 조정자 판정: RR1-02 · 04 해결, 01 · 03 · 05는 기본 수정 반영. 막는 실패 높음 3 — 모두 이번 수정이 만든 회귀(RR2-01 되돌림 거절 경로의 막기 해제 누락 · RR2-02 잠금 전용 풀의 시간 제한 · keepalive 누락 · RR2-03 완료 분기에서 job.off 재실행) → 수정 3(Codex gpt-6.3-astra · high, D-153). RR2-04(moveKey 단언) → F-1817.
