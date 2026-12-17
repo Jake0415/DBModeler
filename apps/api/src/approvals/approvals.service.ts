@@ -634,6 +634,11 @@ export class ApprovalsService {
         //    신청번호 잠금은 여기서(F-381). 이 잠금을 쥔 쪽은 뒤에 쓰기만 남아 앞 단계 잠금(예약 버킷 · 후보 · 분류 그룹 · 사전 행)을 기다리지 않는다 —
         //    같은 버킷 · 같은 행은 ①에서 이미 줄을 섰고, 모델 확정 신청(시스템 → 버전 → 신청번호)도 신청번호 뒤에는 실행자 행 FOR SHARE · 쓰기뿐이라 교착이 없다
         await this.lockText(tx, 'appr:doc-id');
+        // ⑦-0 번호 잠금 뒤 실행자 재검사(T-P6-206 · MD-43) — 잠금을 기다리는 동안 역할 · 세션이 회수됐으면 403 · 401(롤백 — 번호 · 감사 없음).
+        //      ②와 같은 판정 경로: 실행자 권한 묶음 + 후보 전환(cand.decide) + 업무 영역(model.view). 쓰기는 ② 판정 그대로
+        const now = await this.recheckActor(tx, actor, origin, [o.common ? 'dict.common' : 'dict.request']);
+        assertCandLinksAllowed(now.ctx, now.me, links);
+        if (input.area) await this.assertRequestArea(tx, now.ctx, now.me, input.area);
         const id = await this.nextDocId(tx);
         // 신청 시점 검수 기준 판(BH-approvals-081 · D-073 · F-693, 0022) — 신청 검사(loadCheckEnv)가 쓴 검사 정책 판과 같은 값
         await tx.insert(D).values({ id, type: 'dict', step: 'da', line, systemCode: null, policyVer: policy.ver, checkVer: checkPolicy.ver, req: me.id, cc: input.cc, key: docKey, area: input.area, title: input.title, why: input.why, ...(o.batch ? { batchId: o.batch.id, batchPart: o.batch.part } : {}), ...(o.common ? { commonBatchId: o.common.batchId } : {}) });
