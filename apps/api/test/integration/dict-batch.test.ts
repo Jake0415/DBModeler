@@ -1873,6 +1873,11 @@ describe('통합: 사전 엑셀 일괄 API(T-P3-103)', () => {
         expect(((await req('GET', `/dict-batches/${id}`, { who: 'tout' })).body.batch as J).counts).toMatchObject({ err: 2, new: 2, chg: 0, missing: 0 });
         const f = await fix(id, [{ n: 5, choice: 'unuse', unuseWhy: '안 씀' }, { n: 1, values: { v: '09' } }]);
         expect(f.body, f.raw).toMatchObject({ skipped: [{ n: 5, why: '없는 행' }], counts: { err: 2, chg: 0, missing: 0 } });
+        // [F-1210] 이력 목록의 batch.counts도 같은 ‘보이는 분류’ — 못 보는 코드의 chg · missing 행을 세지 않는다(저장된 counts는 그 행까지 센다)
+        const stored = (await pg.db.select({ counts: BT.counts }).from(BT).where(eq(BT.id, id)))[0]!.counts as J;
+        expect(stored).toMatchObject({ chg: 1, err: 0 });
+        const mine = (await req('GET', '/dict-batches?who=me', { who: 'tout' })).body.items as J[];
+        expect(mine.find((x) => x.id === id)!.counts).toMatchObject({ err: 2, new: 2, chg: 0, missing: 0 });
         // 다시 볼 수 있으면 저장된 분류 그대로
         await grant();
         expect(await ns('?st=chg')).toEqual([1, [[1, 'chg']]]);
