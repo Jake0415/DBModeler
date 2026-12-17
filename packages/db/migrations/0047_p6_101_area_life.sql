@@ -40,9 +40,9 @@ CREATE FUNCTION intake.system_code_lock(VARIADIC codes text[]) RETURNS void LANG
 DECLARE c text;
 BEGIN
   -- TP6101-RR1-01: 묶음 쓰기와 시스템 코드 등록 · 변경 · 영구 삭제가 코드마다 같은 트랜잭션 잠금을 잡는다(코드 순서대로 — 교착 없음).
-  -- 잠금을 얻은 뒤의 검사 문장은 READ COMMITTED에서 새 스냅숏이라 먼저 커밋된 쪽을 본다. REPEATABLE READ는 스냅숏이 잠금 전이라 거절한다(앱 쓰기는 READ COMMITTED).
-  IF current_setting('transaction_isolation') = 'repeatable read' THEN
-    RAISE EXCEPTION '시스템 코드 · 가져오기 묶음 쓰기는 READ COMMITTED(또는 SERIALIZABLE)에서만 합니다'
+  -- TP6101-RR2-01: 잠금 뒤 새 스냅숏으로 검사하도록 READ COMMITTED만 허용한다. REPEATABLE READ · SERIALIZABLE은 잠금 전 스냅숏을 유지한다.
+  IF current_setting('transaction_isolation') <> 'read committed' THEN
+    RAISE EXCEPTION '시스템 코드 · 가져오기 묶음 쓰기는 READ COMMITTED에서만 합니다'
       USING ERRCODE = 'object_not_in_prerequisite_state';
   END IF;
   FOR c IN SELECT DISTINCT x FROM unnest(codes) x WHERE x IS NOT NULL ORDER BY x LOOP
