@@ -603,9 +603,40 @@ export class AreaLifeService {
   }
 
   /**
+   * D-186 ④ 같은 키 재시도 — 앞 시도가 tx1(복제 행 · 작업본 대기 표시) 커밋 뒤 tx2 전에 멈췄으면(멱등 키는 처리 중으로 남았다가 staleMs 뒤 다시 차지된다)
+   * 새로 복제하지 않고(그러면 제 복제본과 이름이 겹쳐 409) 그 일을 이어서 끝낸다: 대기 중이면 같은 requestKey로 작업본 복사 → tx2(반영 감사 + 끝남 기록),
+   * 복구(recoverAreaDocs)가 이미 반영했으면 끝남 기록만. 되돌린(reverted) 키 · 복제본이 없어진 키 · 표시가 없는 키는 null(처음부터 한다).
+   */
+  private async resumeClone(
+    actor: Actor, origin: WriteOrigin, rawId: string, k: string, done?: (tx: DbTx, r: AreaCloneResult) => Promise<void>,
+  ): Promise<AreaCloneResult | null> {
+    const id = areaIdOrNull(rawId);
+    if (!id) return null;
+    const requestKey = `area_clone:${id}:${k}`;
+    type Mark = { doc: PendingMark | null; fin: { act: string; after: Partial<AreaDocCounts> } | null };
+    const res = await this.db.execute<Mark>(sql`select e.after->'doc' as doc,
+        (select jsonb_build_object('act', d.act, 'after', d.after) from audit.events d
+          where d.act in (${DOC_DONE_ACT}, ${DOC_UNDO_ACT}) and d.after->'doc'->>'key' = ${requestKey} and d.at >= e.at order by d.at desc limit 1) as fin
+      from audit.events e where e.act = ${AREA_LIFE_AUDIT.clone} and e.after->'doc'->>'key' = ${requestKey} order by e.at desc limit 1`);
+    const m = ((res as unknown as { rows?: Mark[] }).rows ?? (res as unknown as Mark[]))[0];
+    const job = m?.doc?.job;
+    if (!m || !job || job.kind !== 'clone' || m.fin?.act === DOC_UNDO_ACT) return null;
+    if (!(await areaRow(this.db, job.cloneId))) return null;
+    // 이어서 끝내기 전 실행자 재검사(세션 회수 · 권한 회수 — 새로 복제할 때와 같은 판정)
+    await this.catalog.write(actor, origin, 'area.manage', async () => ({ system: null, locked: null }), async () => null);
+    const t = await this.system(this.db, job.sysCode);
+    const base = { areaId: job.areaId, cloneId: job.cloneId, name: job.name, target: job.sysCode, message: areaLifeDone('clone', { name: job.name, system: t?.name ?? job.sysCode }) };
+    if (!m.fin) return this.finishClone(actor, origin, { ...base, converted: 0, relinked: 0, dropped: 0, job }, done);
+    const c = m.fin.after;
+    const out: AreaCloneResult = { ...base, converted: Number(c.converted ?? 0), relinked: Number(c.relinked ?? 0), dropped: Number(c.dropped ?? 0) };
+    if (done) await this.db.transaction(async (tx) => done(tx, out));
+    return out;
+  }
+
+  /**
    * 복제 한 건. done = 멱등 키 끝남 기록(TP6202-06 — 컨트롤러가 completeIdempotencyInTx를 넘긴다). D-186: 복제 행 · 감사(작업본 대기) 커밋 → 작업본 복사 →
    * 반영 감사 · 성공 응답을 한 커밋(tx2)에 남긴다 — 같은 키 재시도는 첫 201 · cloneId를 재생한다. 작업본 복사가 실패하면 복제 행을 지우고(보상) 409 area_doc_failed
-   * (끝남 기록 없음 — 같은 키로 다시 시도할 수 있다). 커밋 뒤 · 복사 전 중단은 recoverAreaDocs가 이어서 처리한다.
+   * (끝남 기록 없음 — 같은 키로 다시 시도할 수 있다). 커밋 뒤 · 복사 전 중단은 같은 키 재시도(resumeClone)나 recoverAreaDocs가 이어서 처리한다.
    */
   async clone(
     actor: Actor, rawId: string, ifMatch: string | undefined, key: string | undefined, body: unknown, origin: WriteOrigin,
@@ -617,6 +648,8 @@ export class AreaLifeService {
     this.manageGate(actor, '업무 영역 복제');
     if (!this.port) throw docPending();
     const k = createHash('sha256').update(`${actor.id}:${key}`).digest('hex').slice(0, 32);
+    const resumed = await this.resumeClone(actor, origin, rawId, k, done);
+    if (resumed) return resumed;
     await this.recoverQuietly();
     const held: DocHold[] = [];
     let out;

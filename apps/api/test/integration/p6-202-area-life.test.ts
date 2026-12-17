@@ -723,5 +723,72 @@ describe('통합: 업무 영역 정리 · 30일 보관 만료 영구 삭제(T-P6
       expect(await row(b)).toMatchObject({ systemCode: 'LIVE', rev: bRev + 2 });
       expect((await audits(b)).find((x) => x.act === DOC_UNDO_ACT)!.actorId).toBeNull(); // 복구 = 시스템 감사
     });
+
+    describe('[D-186 ④] 복제 tx1 커밋 뒤 tx2 전 중단 → 같은 키 재시도는 이름 겹침 409가 아니라 그 일을 이어서 끝낸다', () => {
+      /** 복제 성공 뒤 반영 감사 · 끝남 기록을 지워 ‘tx1만 커밋 · 키 차지 만료’ 상태를 만든다 */
+      const crashed = async (label: string) => {
+        const c = await newArea(`${label}원`);
+        await setState(c, 'confirmed');
+        fakePort();
+        const key = `resume-${randomUUID()}`;
+        const send = async () => req('POST', `/areas/${c}/clone`, { who: 'tadm', ifMatch: await rev(c), key, body: { target: 'DST', name: `${label}본` } });
+        const first = await send();
+        expect(first.status, JSON.stringify(first.body)).toBe(201);
+        const nid = first.body.cloneId as string;
+        await pg.owner.db.delete(AE).where(and(like(AE.target, `%${nid}%`), eq(AE.act, DOC_DONE_ACT)));
+        await pg.owner.pool.query('delete from api.idempotency_keys where key = $1', [key]);
+        calls.clone = [];
+        return { c, nid, key, send };
+      };
+      const idemState = async (key: string) => (await pg.owner.pool.query<{ state: string }>('select state from api.idempotency_keys where key = $1', [key])).rows[0]?.state;
+
+      it('대기 중 — 같은 requestKey로 작업본 복사 · 반영 감사 · 끝남 기록 → 첫 cloneId 201, 복제본 하나', async () => {
+        const { c, nid, key, send } = await crashed('이어복제');
+        const again = await send();
+        expect(again.status, JSON.stringify(again.body)).toBe(201);
+        expect(again.body).toMatchObject({ cloneId: nid, areaId: c, name: '이어복제본', target: 'DST' });
+        expect(calls.clone).toHaveLength(1);
+        expect(calls.clone[0]!.requestKey.startsWith(`area_clone:${c}:`)).toBe(true);
+        expect(calls.clone[0]!.to.areaId).toBe(nid);
+        expect((await pg.db.select().from(AREA).where(eq(AREA.copiedFrom, c))).length).toBe(1);
+        expect((await audits(nid)).filter((x) => x.act === DOC_DONE_ACT)).toHaveLength(1);
+        expect((await audits(nid)).filter((x) => x.act === AREA_LIFE_AUDIT.clone)).toHaveLength(1);
+        expect(await idemState(key)).toBe('done');
+        // 다시 한 번 = 끝남 기록 재생(포트 안 부름)
+        calls.clone = [];
+        const third = await send();
+        expect([third.status, third.body.cloneId]).toEqual([201, nid]);
+        expect(calls.clone).toEqual([]);
+      });
+
+      it('복구(recoverAreaDocs)가 먼저 반영했으면 — 포트를 다시 부르지 않고 끝남 기록만 · 같은 cloneId · 반영 수 그대로', async () => {
+        const s = api.app.get(AreaLifeService, { strict: false });
+        const { c, nid, send } = await crashed('복구뒤복제');
+        expect(await s.recoverAreaDocs(0)).toBeGreaterThanOrEqual(1);
+        expect(calls.clone.map((x) => x.to.areaId)).toEqual([nid]);
+        calls.clone = [];
+        const again = await send();
+        expect(again.status, JSON.stringify(again.body)).toBe(201);
+        expect(again.body).toMatchObject({ cloneId: nid, areaId: c });
+        expect(calls.clone).toEqual([]);
+        expect((await pg.db.select().from(AREA).where(eq(AREA.copiedFrom, c))).length).toBe(1);
+      });
+
+      it('되돌린(보상한) 키는 이어 하지 않는다 — 새로 복제(새 cloneId) · 다른 키 같은 이름은 그대로 409 name_taken_clone', async () => {
+        const c = await newArea('되돌림뒤복제원');
+        await setState(c, 'confirmed');
+        fakePort({ cloneDoc: true });
+        const key = `resume-${randomUUID()}`;
+        const send = async (k = key) => req('POST', `/areas/${c}/clone`, { who: 'tadm', ifMatch: await rev(c), key: k, body: { target: 'DST', name: '되돌림뒤복제본' } });
+        expect(err(await send())).toEqual([409, 'CONFLICT_STATE', 'area_doc_failed']);
+        const gone = calls.clone[0]!.to.areaId;
+        fakePort();
+        const ok = await send();
+        expect(ok.status, JSON.stringify(ok.body)).toBe(201);
+        expect(ok.body.cloneId).not.toBe(gone);
+        expect(await idemState(key)).toBe('done');
+        expect(err(await send(`resume-${randomUUID()}`))).toEqual([409, 'CONFLICT_DUPLICATE', 'name_taken_clone']);
+      });
+    });
   });
 });
