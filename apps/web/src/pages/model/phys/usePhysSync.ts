@@ -24,12 +24,20 @@ export interface PhysSync {
   /** 이 화면이 부른 반영의 저장 순번(앞 저장 바로 다음일 때만) — 없으면 0 */
   seq: number;
   apply(): void;
+  /** 처음 기준을 잡는 중이라 쓰기를 보류해야 하나(부르는 순간 값 — TP6R06-03) */
+  holding(): boolean;
+  /** 처음 기준 요청의 기한이 지났을 때만 다시 불러올 수 있다 */
+  retryStart: (() => void) | null;
 }
+/** 처음 기준을 잡는 동안 편집하려 할 때 */
+export const SYNC_HOLD = '물리 기준을 잡는 중입니다 — 잠시 뒤 다시 하세요';
 export const SYNC_CANT = '지금은 이 영역을 편집할 수 없습니다';
 export const SYNC_WAIT = '서버에 저장되지 않은 편집이 있습니다 — 저장이 확인된 뒤 반영하세요';
 const NONE: readonly SyncDiffItem[] = [];
 /** 물리 편집이 이어질 때 기다리는 시간 */
 const TAKE_MS = 600;
+/** 처음 기준 요청의 기한 — 넘으면 요청만 취소하고 편집 보류는 유지한다(D-183). 시험에서 줄일 수 있게 객체로 둔다 */
+export const physStart = { ms: 10_000 };
 
 export interface PhysSyncInput {
   api: ApiClient;
@@ -83,32 +91,57 @@ export function usePhysSync(p: PhysSyncInput): PhysSync {
   /** 내가 확인한 저장 순번 — 저장 ACK · 내 반영 응답 가운데 큰 것 */
   const known = () => Math.max(live.current.p.state.ackSeq ?? 0, seqNow.current);
   const busy = useRef(false);
-  /** 반영 호출 하나 — 화면이 닫혔거나 계정이 바뀌었으면 결과를 쓰지 않는다 */
-  const run = async (expect: string | null, undoTo?: string | null) => {
+  /**
+   * 반영 호출 하나 — 화면이 닫혔거나 계정이 바뀌었으면 결과를 쓰지 않는다.
+   * limit(ms)을 주면 그 기한에 요청을 취소하고 null — 기한 뒤에 온 응답은 버린다(순번 · 기준에 섞지 않음 · TP6R06-RR1-03)
+   */
+  const run = async (expect: string | null, undoTo?: string | null, limit?: number) => {
     if (busy.current) return null;
     busy.current = true;
     const ep = identityEpochNow();
     const { p: x } = live.current;
+    const ac = limit ? new AbortController() : null;
+    let timer: ReturnType<typeof setTimeout> | undefined;
     try {
-      const r = await reflectPhys(x.api, x.areaId, x.ver, expect, undoTo).catch(() => ({ ok: false as const, text: null }));
-      if (identityEpochNow() !== ep || x.closed()) return null;
+      const call = reflectPhys(x.api, x.areaId, x.ver, expect, undoTo, ac?.signal).catch(() => ({ ok: false as const, text: null }));
+      const late = ac && new Promise<null>((done) => (timer = setTimeout(() => (ac.abort(), done(null)), limit)));
+      const r = late ? await Promise.race([call, late]) : await call;
+      if (!r || identityEpochNow() !== ep || x.closed()) return null;
       const mine = adoptSeq(r, known());
       if (mine !== null) setSeq((seqNow.current = mine));
       return r;
     } finally {
+      clearTimeout(timer);
       busy.current = false;
     }
   };
 
-  // 처음 기준(목업 2764) — 이 화면에서 한 번. 실패해도 알리지 않는다(다음에 열 때 다시)
+  // 처음 기준(목업 2764) — 자동 요청은 이 화면에서 한 번
   const started = useRef(false);
+  /**
+   * 처음 기준을 잡는 중 — 그동안 편집(쓰기)을 막는다(TP6R06-03 · 목업 2924 · 02-flows §5.6.1). 서버는 RPC를 실행하는 순간의 저장본으로 기준을 만들므로,
+   * 응답 전에 한 논리 편집이 먼저 저장되면 그 변경이 기준에 섞여 대기로 잡히지 않는다 — 기준이 확정될 때까지 쓰기를 보류해 연 때 저장본이 기준이 되게 한다.
+   */
+  const starting = useRef(false);
+  const [timedOut, setTimedOut] = useState(false);
+  const startBasis = async () => {
+    const { p: x } = live.current;
+    if (busy.current || x.closed() || !x.on || !x.editable) return;
+    starting.current = true;
+    setTimedOut(false);
+    const result = await run(null, undefined, physStart.ms);
+    // 기한을 넘긴 첫 요청은 서버가 아직 처리 중일 수 있어 재시도는 성공해야만 보류를 푼다(TP6R06-RR2-03 · TP6R06-RR3-01).
+    if (result && (!timedOut || result.ok)) starting.current = false;
+    else if (!x.closed()) setTimedOut(true);
+  };
   // 판정은 문서를 받은 직후 한 번뿐 — 빈 영역에 그리는 도중 첫 저장을 기준으로 삼으면 그 뒤에 그린 것이 곧바로 ‘대기’가 된다
   const opened = p.on && p.editable && online && !waiting;
   useEffect(() => {
     if (!opened || started.current) return;
     started.current = true;
     const { p: x, hash: h } = live.current;
-    if (canStartBasis({ editable: x.editable, work: x.work, hash: h, ents: x.items.entities.filter((e) => !e.ref).length, online: true, waiting: false })) void run(null);
+    if (!canStartBasis({ editable: x.editable, work: x.work, hash: h, ents: x.items.entities.filter((e) => !e.ref).length, online: true, waiting: false })) return;
+    void startBasis();
   }, [opened]);
 
   // 물리 · 통합에서 한 내 편집 — 기준도 함께(목업 686)
@@ -162,5 +195,6 @@ export function usePhysSync(p: PhysSyncInput): PhysSync {
     l.p.toast(`논리 변경 ${n}건을 물리에 반영했습니다 — 물리 보기 · DDL이 지금 논리 모델과 같습니다`, 'success', [{ label: '실행 취소', fn: () => void undo() }]);
     l.p.onApplied?.();
   };
-  return { base, list, why: p.editable ? null : SYNC_CANT, taking: take.take, seq, apply: () => void apply() };
+  const retryStart = timedOut && p.on && p.editable ? () => void startBasis() : null;
+  return { base, list, why: p.editable ? null : SYNC_CANT, taking: take.take, seq, apply: () => void apply(), holding: () => starting.current, retryStart };
 }

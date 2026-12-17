@@ -823,6 +823,10 @@ describe('통합: 엑셀 정의서 가져오기 BE(T-P2-302)', () => {
     // DDL 리버스 점검 로더(같은 함수)
     const mark = await loadStdMark(pg.db as never, names, 'ERP');
     expect(names.map(mark)).toEqual(['unreg', 'ok', 'comb']);
+    // F-1732 — 계획 응답 미리 보기(stdEst)도 같은 대상 시스템 사전으로: ERP에서 HR 전용 용어 · 단어는 섞이지 않는다(빙과 = 미등록 단어)
+    const tmodActor = { id: 'tmod' } as never;
+    expect(await loadStdEst(pg.db as never, tmodActor, draft, plan, 'ERP')).toMatchObject({ cols: 3, term: 1, comb: 1, unreg: 1, unregWords: ['빙과'] });
+    expect(await loadStdEst(pg.db as never, tmodActor, draft, plan, 'HR')).toMatchObject({ cols: 3, term: 2, comb: 1, unreg: 0, unregWords: [] });
   });
   it('[BH-import-excel-056][F-740] 다른 영역 참조 — 부모가 확정본에 있어야 참조로 가져온다(목업 import-excel 371 ~ 372 Z-06): 작업본에만 있으면 asReference를 저장해도 take false · 확정되면 다시 계획해 take(만들 관계 +1) · 빼면 해제', async () => {
     const par = await createArea('G19 부모 영역');

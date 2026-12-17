@@ -225,9 +225,9 @@ describe('통합: 완전히 지우기 · 물리에 반영(T-P3-013)', () => {
     expect(fz.body).toMatchObject({ ok: true });
     await no({}, 'frozen');
     await rpc('/internal/v1/unfreeze', { areaId, ver: 1, key: 'fz-1', reason: 'cancelled' });
-    await w.sql('update catalog.areas set off = true where id = $1', [areaId]);
+    await w.sql('update catalog.areas set off = true, off_at = now() where id = $1', [areaId]);
     await no({}, 'not_edit');
-    await w.sql('update catalog.areas set off = false where id = $1', [areaId]);
+    await w.sql('update catalog.areas set off = false, off_at = null, off_by = null where id = $1', [areaId]);
     const snap = await insertSnapshot(w.pg.owner.pool, { areaId, ver: 1, by: 'mod', checkVer: defaultCheckPolicy().ver });
     await w.sql(`update model.model_versions set state = 'confirmed', snapshot_id = $2 where area_id = $1`, [areaId, snap.id]);
     await no({}, 'not_edit');

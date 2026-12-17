@@ -30,6 +30,9 @@ describe('[D-161] 이동 RPC 결과 분류', () => {
     [200, '{"entityId":"E","in":{},"out":{}}', { kind: 'unknown', why: 'malformed' }],
     [503, '{"code":"unavailable"}', { kind: 'unknown', why: 'unavailable' }],
     [503, '{"code":"audit_failed"}', { kind: 'unknown', why: 'unavailable' }],
+    // F-1754 — 대상 실패 뒤 원본을 되돌린 503(reverted true)은 결과 불명이 아니다: 아무것도 남지 않았다 — 새 키로 다시
+    [503, '{"code":"unavailable","step":"in","reverted":true}', { kind: 'unknown', why: 'reverted' }],
+    [503, '{"code":"unavailable","step":"out","reverted":false}', { kind: 'unknown', why: 'unavailable' }],
     [500, '{"code":"audit_failed"}', { kind: 'failed', status: 500, failure: { code: 'audit_failed' } }],
     [423, '{"code":"locked"}', { kind: 'failed', status: 423, failure: { code: 'locked' } }],
   ] as const)('[ERD-06] collab %s %s 응답 분류', async (status, body, expected) => {

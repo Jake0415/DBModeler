@@ -57,7 +57,7 @@ export interface HeldReply {
   /** 다시 읽기 질의가 지나갔고, 그 뒤 서버가 보낸 것을 붙잡고 있는가 */
   readonly holding: boolean;
   /**
-   * 붙잡아 둔 응답에 그 열 값들로 된 행(DataRow)이 있는가 — 예: hasRow('kim', '3').
+   * 붙잡아 둔 응답에 앞 열들이 그 값들인 행(DataRow)이 있는가 — 예: hasRow('kim', '3').
    * 질의가 지나간 것(holding)만으로는 서버가 그 값을 읽었다고 할 수 없다 — 행이 응답으로 온 것을 봐야 ‘스냅샷은 그 값이었다’가 된다
    */
   hasRow(...cols: string[]): boolean;
@@ -153,7 +153,8 @@ export class PgProxy {
       hasRow: (...cols) => messages().some((m) => {
         if (m.type !== DATA_ROW) return false;
         const row = rowValues(m.body);
-        return row.length === cols.length && row.every((v, i) => v === cols[i]);
+        // 앞 열들(id · rev)이 같은 행 — 뒤에 회수 이유를 정하는 상태 열(status · until — F-1242)이 더 온다
+        return row.length >= cols.length && cols.every((v, i) => row[i] === v);
       }),
       hasNotification: (channel, want) => messages().some((m) => {
         if (m.type !== NOTIFICATION) return false;

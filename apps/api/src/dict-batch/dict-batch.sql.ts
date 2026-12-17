@@ -199,6 +199,15 @@ export function rowDupOf(r: Pick<RowRow, 'st' | 'rule' | 'itemId' | 'why' | 'pro
 }
 
 /** 분류별 행 수(묶음 counts — 결과 화면 · 이력 · 문서가 같은 값) */
+/** 보정 기록(fixed) 내부 표시 — 파일의 항목 ID · 버전(F-1211). '@'로 시작해 dictFixedCells(변경점 · 행 응답)에 나오지 않는다. 보정본 숨김 열이 쓴다 */
+export const FILE_ID = '@fileId', FILE_VER = '@fileVer';
+/** 보정본 숨김 열의 항목 ID · 버전 — 판정이 바꾼 적이 있으면 그 전 파일 값, 아니면 행 값 */
+export function fileItemOf(r: { itemId: string | null; itemVer: number | null; fixed: unknown }): { id: string | null; ver: number | null } {
+  const f = (r.fixed ?? {}) as Record<string, string>;
+  if (!(FILE_ID in f)) return { id: r.itemId, ver: r.itemVer };
+  return { id: f[FILE_ID] || null, ver: f[FILE_VER] ? Number(f[FILE_VER]) : null };
+}
+
 export async function countRows(q: Q, batchId: string, h: HiddenRows | null = null): Promise<DictBatchCounts> {
   // h = 보는 사람에게 가릴 행(dict-batch-visible) — 주면 보이는 분류로 센다. 저장하는 집계는 주지 않는다. 1 = 첫 열(보이는 분류)로 묶는다
   const rs = await q.select({ st: shownSt(h), n: sql<number>`count(*)::int` }).from(RW).where(and(eq(RW.batchId, batchId), IN_SCOPE, shownOnly(h))).groupBy(sql`1`);

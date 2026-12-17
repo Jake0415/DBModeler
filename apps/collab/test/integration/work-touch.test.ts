@@ -109,7 +109,7 @@ describe('첫 저장 = 작업 중(T-P2-G6F39)', () => {
 
   it('[BH-model-528] 보관(사용 중지)된 영역의 저장 → 기록하지 않는다(canSetWork — 목업 workSet과 같이)', async () => {
     const area = await w.newArea('HR', '보관저장');
-    await w.sql(`update catalog.areas set off = true where id = $1`, [area]);
+    await w.sql(`update catalog.areas set off = true, off_at = now() where id = $1`, [area]);
     await app.store.saveBatch(area, 1, [row(1)]);
     expect((await workOf(area)).work_st).toBeNull();
   });

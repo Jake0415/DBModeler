@@ -33,3 +33,30 @@
 
 `git diff --check`는 통과했습니다. 변경된 Vitest 4개 파일의 첫 실행은 140건 통과·1건 실패였고, 실패한 SSE 시험이 포함된 파일은 단독 재실행에서 22건 모두 통과했습니다. 전체 Vitest와 E2E는 실행하지 않았습니다.
 - 조정자 판정: RR1-01 · 02 · 03 모두 이번 수정이 만든 회귀(높음) → **수정 2**(opus-5-5 medium). 탭 간 표시 권한은 더 단순한 설계 허용(from=import 표지를 소비한 탭만 표시 등).
+
+## 재리뷰 2 (gpt-6.2-sol · medium, 0efa964a...8417499f) — 막는 지적 남음
+
+치명 0 · 높음 3 · 중간 0 · 낮음 0
+
+- **[TP6R06-RR2-01] 높음 · [importOnce.ts:33](/C:/Users/ysh/orca/workspaces/DBModeler/t-p3-103/apps/web/src/pages/standardize/importOnce.ts:33)** · 같은 가져오기 링크를 연 두 탭이 모두 요약을 표시할 수 있습니다. 두 탭이 각각 미소비 상태를 읽은 뒤 같은 ID를 기록하면, 두 탭의 재조회가 모두 성공합니다. 이번 수정에서 Web Locks가 제거되면서 잠금을 지원하는 환경에서도 이 경로가 열렸습니다. 탭 간에 한 곳만 표시 권한을 얻도록 확인과 소비를 직렬화하고, 두 실행 문맥이 동시에 진입하는 시험을 추가하세요. [목업 F-017](/C:/Users/ysh/orca/workspaces/DBModeler/t-p3-103/docs/ux/mockups/standardize.html:113) · [HTML Standard §12.1](https://html.spec.whatwg.org/multipage/webstorage.html#introduction-15)
+- **[TP6R06-RR2-02] 높음 · [importOnce.ts:35](/C:/Users/ysh/orca/workspaces/DBModeler/t-p3-103/apps/web/src/pages/standardize/importOnce.ts:35)** · 쓰기가 성공하고 직후 재조회가 실패하면 첫 탭은 중립 문구를 표시하고, 다음 탭은 남아 있는 소비 기록 때문에 역시 중립 문구를 표시합니다. 읽기에 실패한 상태에서도 쓰기를 시도해 기존 소비 목록까지 덮을 수 있습니다. 읽기 실패 시 기록을 변경하지 않고, 소비가 확정된 경우에는 그 결과로 표시 권한을 결정하세요. 쓰기 성공 직후 확인 읽기만 실패한 뒤 같은 링크를 다시 여는 경우를 시험하세요. [수정 2 지시서](/D:/project/DBModeler/docs/impl/specs/T-P6-R06-fix2.md)
+- **[TP6R06-RR2-03] 높음 · [usePhysSync.ts:105](/C:/Users/ysh/orca/workspaces/DBModeler/t-p3-103/apps/web/src/pages/model/phys/usePhysSync.ts:105)** · 10초에 편집 보류가 풀리고 늦은 HTTP 응답은 클라이언트에서 버립니다. 그러나 서버에서 이미 받은 요청은 계속 실행할 수 있습니다. 보류 해제 뒤 논리 편집이 먼저 저장되고 초기 요청이 뒤늦게 기준을 만들면, 서버는 그 편집까지 물리 기준에 포함하고 공동 편집 문서에 반영합니다. 초기 요청이 화면을 열었을 때의 저장 순번을 기준으로 처리되도록 서버에서 검증하거나, 같은 기한을 서버 쓰기에도 적용하세요. 시험에서는 응답 지연뿐 아니라 보류 해제 뒤 편집이 저장되고 서버의 기준 생성이 실행되는 순서도 확인하세요. [API의 RPC 호출](/C:/Users/ysh/orca/workspaces/DBModeler/t-p3-103/apps/api/src/model-versions/model-edit.service.ts:118) · [서버 스냅샷 생성](/C:/Users/ysh/orca/workspaces/DBModeler/t-p3-103/apps/collab/src/edit/reflect.ts:18) · [모델 목업](/C:/Users/ysh/orca/workspaces/DBModeler/t-p3-103/docs/ux/mockups/model.html:2924)
+
+`useLayoutEffect`로 옮긴 뒤에는 커밋 전에 폐기된 렌더가 요약을 소비하지 않습니다. 저장소가 없거나 쓰기가 거부된 경우의 중립 문구는 목업 123줄과 일치합니다.
+
+`0efa964a...8417499f`의 `git diff --check`를 통과했습니다. 변경된 Vitest 3개 파일은 스레드 모드에서 121건 통과, 실패·건너뜀 0건이었습니다. 기본 워커는 환경 권한 오류(`EPERM`)로 시작하지 못했습니다. 전체 Vitest와 E2E는 실행하지 않았습니다.
+- 조정자 판정: RR2-01 · 02 · 03 모두 이번 수정 회귀(높음) → **수정 3**(Codex gpt-6.3-astra high). 방향을 D-183으로 좁힘(Web Locks 직렬화 · 없는 환경 최선 노력 · 기한 뒤 보류 유지 + 다시 불러오기). 수정 3 뒤 원인 점검.
+
+## 수정 3 뒤 원인 점검(조정자, 2026-12-17 17:12)
+- 사양 · 계약 · 크기 충돌 아님. 원인은 **목업에 없는 탭 간 ‘정확히 한 번’ 보장을 회차마다 다른 방식으로 시도**(표지 → 잠금 제거 → 잠금 복귀)해 매번 새 경계 사례가 생김. D-183으로 범위를 고정(Web Locks 직렬화 · 없는 환경 최선 노력 · 기한 뒤 보류 유지) — 수정 3(Codex Astra high, 75ca3b29 · bd9fd267)은 그 범위대로. 계속 진행(재리뷰 3 Astra).
+- 작업자 보고: RPC 전송 실패(네트워크) 때는 서버 기준 생성 여부가 불확실(model-edit.service.ts 161 ~ 170, 서버 변경 없음) — 재리뷰에서 판정.
+
+## 재리뷰 3 (2026-12-17 17:30, gpt-6.3-astra high) — 높음 1(수정 3 회귀)
+- 치명 0 · 높음 1 · 중간 0 · 낮음 0. RR2-01 · RR2-02 해결, RR2-03 부분 해결.
+- [TP6R06-RR3-01] 높음 — usePhysSync.ts:134 기한 초과 뒤 [다시 불러오기]가 실패해도(`{ ok: false }`가 `if (result)` 통과) 보류가 풀림. 503 전송 실패는 서버 처리 결과가 불확실 → 늦은 기준에 편집이 섞일 수 있음. 이번 수정이 만든 회귀 → 막는 실패.
+- 검증: 바뀐 vitest 3파일 125 통과 · 1 실패(SSE — 단독 재실행 23/23 통과, 불안정).
+- 판정: 수정 4(Codex Astra high, task_9a5358181eb9) — 재시도 실패 시 보류 유지 · 성공 때만 해제. 지시서 specs/T-P6-R06-fix4.md.
+
+## 재리뷰 4 (2026-12-17 17:45, gpt-6.3-astra high) — 통과
+- 치명 0 · 높음 0 · 중간 0 · 낮음 0. TP6R06-RR3-01 해결(기한 뒤 재시도 500 · 503 · 전송 오류 · 재기한 초과면 보류 유지 · 성공 때만 해제). 바뀐 vitest 24 통과.
+- 판정: 병합.

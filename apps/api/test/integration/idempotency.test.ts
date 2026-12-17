@@ -190,6 +190,21 @@ describe('통합: 공용 멱등 키(T-P2-011)', () => {
     expect(q.body).toMatchObject({ code: 'CONFLICT_DUPLICATE', detail: { reason: 'idempotency_key_reused' } });
   });
 
+  it('[F-353] 계약 밖 쿼리 — 같은 쿼리를 순서만 바꾼 재시도는 첫 응답 재생(같은 시스템 하나) · 계약 밖 쿼리 값만 다르거나 더해지면 409(지문에 넣는다)', async () => {
+    const key = newKey();
+    const first = await post('/systems?b=2&a=1', { who: 'tadm', body: sysBody('IDQ2'), key });
+    expect(first.status).toBe(201);
+    const again = await post('/systems?a=1&b=2', { who: 'tadm', body: sysBody('IDQ2'), key });
+    expect([again.status, again.body]).toEqual([201, first.body]);
+    expect(await systemsNamed('IDQ2')).toHaveLength(1);
+    for (const u of ['/systems?a=1&b=3', '/systems?a=1&b=2&c=0', '/systems']) {
+      const r = await post(u, { who: 'tadm', body: sysBody('IDQ2'), key });
+      expect(r.status, u).toBe(409);
+      expect(r.body).toMatchObject({ code: 'CONFLICT_DUPLICATE', detail: { reason: 'idempotency_key_reused' } });
+    }
+    expect(await systemsNamed('IDQ2')).toHaveLength(1);
+  });
+
   it('[F-324] 만료 뒤에는 같은 키를 새 요청으로 쓸 수 있다(다른 본문도 만듦)', async () => {
     const key = newKey();
     expect((await post('/systems', { who: 'tadm', body: sysBody('IDG'), key })).status).toBe(201);

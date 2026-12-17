@@ -2,7 +2,7 @@ import { Injectable } from '@nestjs/common';
 import { and, desc, eq, inArray, isNull, lt, or, sql, type SQL } from 'drizzle-orm';
 import { readTypeRuleVer, schema, type DbTx } from '@neodb/db';
 import {
-  TYPE_AB_RE, TYPE_LIMITS, TYPE_SCOPE_COMMON, checkTypeCreateBody, checkTypeImpactBody, checkTypeMoveBody, checkTypeStatusBody, checkTypeUpdateBody, parseTypeLogQuery,
+  DEFAULT_LOGICAL_TYPES, TYPE_AB_RE, TYPE_LIMITS, TYPE_SCOPE_COMMON, checkTypeCreateBody, checkTypeImpactBody, checkTypeMoveBody, checkTypeStatusBody, checkTypeUpdateBody, parseTypeLogQuery,
   type Actor, type Dbms, type LogicalType, type TypeCreateBody, type TypeLogAct, type TypeMap, type TypeRule,
 } from '@neodb/domain';
 import {
@@ -37,6 +37,12 @@ type W = Scene & { tx: DbTx };
 const logDto = (r: typeof L.$inferSelect): TypeLogDto => ({ id: r.id, ver: r.ver, act: r.act, abs: r.abs, target: r.target, why: r.why, at: r.at.toISOString(), by: { id: r.who, name: r.whoName } });
 const fitsLive = (t: LogicalType, s: { code: string; dbms: Dbms }) => typeFits({ ...t, status: '사용' }, s.code, s.dbms);
 const physOf = (p: Partial<Record<Dbms, string>>): Record<string, string> | null => (Object.keys(p).length ? { ...p } : null);
+/** 목록 순서(F-1191) — 목업 datatypes.html(app.js TYPES0 · 새 타입은 뒤에 붙음): 기본 타입(DEFAULT_LOGICAL_TYPES 순 C · V · N · D · T · L · B · XML), 그 뒤 만든 차례 · 축약명 */
+const DEFAULT_ORDER = new Map(DEFAULT_LOGICAL_TYPES.map((t, i) => [t.ab, i] as const));
+export function listOrder<T extends { ab: string; createdAt: Date }>(rows: readonly T[]): T[] {
+  const rank = (t: T) => DEFAULT_ORDER.get(t.ab) ?? DEFAULT_ORDER.size;
+  return [...rows].sort((a, b) => rank(a) - rank(b) || a.createdAt.getTime() - b.createdAt.getTime() || (a.ab < b.ab ? -1 : a.ab > b.ab ? 1 : 0));
+}
 
 /**
  * 데이터 타입(T-P3-402) — 계약 조각 datatypes.openapi.json, 결정 D-110. 결재 없이 바로 반영한다.
@@ -56,7 +62,7 @@ export class TypesService {
   async list(actor: Actor): Promise<{ ver: number; partial: boolean; items: DataTypeDto[] }> {
     return this.read(actor, async (s) => {
       const book = await loadUsage(s.tx, s);
-      const items = s.rows.filter((t) => typeVisible(s.ctx, s.me, t)).map((t) => typeDto(s, t, book));
+      const items = listOrder(s.rows.filter((t) => typeVisible(s.ctx, s.me, t))).map((t) => typeDto(s, t, book));
       return { ver: await readTypeRuleVer(s.tx), partial: s.rows.length > 0 && book.of(s.rows[0]!.ab).partial, items };
     });
   }
@@ -321,7 +327,8 @@ export class TypesService {
         // 변경 기록의 글에는 이름도 수도 싣지 않는다 — 남의 시스템 전용 도메인이 섞일 수 있다(R-28). 전부는 감사에 남는다
         await record(s.tx, s.me, origin, {
           act: 'rename', abs: [ab, to], system: systemOf(row), target: typeTargetText(row, to), why, detail: { renames: moved.map((m) => ({ id: m.id, from: m.from, to: m.to, system: m.system })) },
-          auditTarget: `도메인 ${moved.length}개`, after: { renames: moved.map((m) => `${m.from} → ${m.to}`).join(' · ').slice(0, 2000) },
+          // 감사 대상 = 바뀐 도메인 이름(목업 datatypes.html 355 ‘a → b, …’ — F-1191). 감사는 Admin · 감사 화면만 보고 전부 남긴다(변경 기록 글과 다름)
+          auditTarget: moved.map((m) => `${m.from} → ${m.to}`).join(', ').slice(0, 1000), after: { renames: moved.map((m) => `${m.from} → ${m.to}`).join(' · ').slice(0, 2000) },
         });
       }
       const type = (await this.saved(s, to, ver, [], null)).type;

@@ -363,6 +363,16 @@ test('[S-18][BH-import-excel-040][BH-import-excel-073][BH-model-472][BH-standard
   await sx(flowband(p), '③ 모델 화면 진행 띠 보임(BH-model-472 — 02-flows 431줄 ‘모델 · 표준 맞추기 · 용어 자동분석 위에 같은 진행 띠’ · 가져오기 직후 연 같은 화면)').toBeVisible({ timeout: 1_000 });
   // 다음 표준 맞추기 건수 확인은 투영이 fresh인 뒤에
   await expect.poll(headNow, { timeout: 120_000, intervals: [1_000, 2_000, 3_000], message: '③ 가져온 영역 판정 투영 준비' }).toBe('fresh');
+  // 물리 기준본(pm) — 편집할 수 있는 사람이 기준 없는 작업 버전을 열면 지금 저장본을 기준으로 삼는다(목업 model.html 2764 · 02-flows §5.6.1).
+  // ④ 이후의 논리 편집이 ⑧ ‘물리 반영 대기’로 잡히려면 그 앞에 기준이 있어야 한다(TP6R03-01)
+  const basisNow = async () => {
+    const r = await api('tmodin').get(`/api/v1/areas/${areaId}/versions/1/phys-basis`);
+    if (r.status() !== 200) return `HTTP ${r.status()}`;
+    const b = (await r.json()) as { basis: { n: number } | null; model: { entities: unknown[] } | null };
+    return b.basis && b.model ? `기준 ${b.basis.n} · 엔터티 ${b.model.entities.length}` : '기준 없음';
+  };
+  await expect.poll(basisNow, { timeout: 60_000, intervals: [1_000, 2_000, 3_000], message: '③ 가져온 모델의 물리 기준본 준비' }).toMatch(/^기준 \d+ · 엔터티 2$/);
+  note(`③ 물리 기준본 = ${await basisNow()}`);
   await shot('tmodin', '03-model');
   // 표준 맞추기 화면 띠: ① 끝(✓) · 엔터티 2 · 속성 7
   await openStd(p);
@@ -770,6 +780,7 @@ test('[S-18][BH-ddl-032][BH-model-473] ⑨ 승인본 DDL — tmodin: 기본 기�
   note(`⑨ DDL 기준 = ${basis} · 배지 = ${((await p.locator('#vbadge').textContent().catch(() => '')) ?? '').trim()} · 띠 = ${((await p.locator('#src-banner').textContent().catch(() => '')) ?? '').replace(/\s+/g, ' ').slice(0, 200)}`);
   await sx(basis, '⑨ 기본 기준 = 최신 확정본 v1(BH-ddl-032)').toContain('v1');
   await sx(basis, '⑨ 기본 기준 = 확정본').toContain('확정');
+  note(`⑨ 검사 B 띠 = ${((await p.locator('#gb-text').textContent().catch(() => '')) ?? '').trim()} · 본문 = ${((await p.locator('#gb-body').textContent().catch(() => '')) ?? '').replace(/\s+/g, ' ').trim().slice(0, 400)}`);
   await expect(p.locator('#dl')).not.toHaveAttribute('aria-disabled', 'true', { timeout: 30_000 });
   const [dl] = await Promise.all([p.waitForEvent('download', { timeout: 60_000 }), p.locator('#dl').click()]);
   const path = resolve(SHOT_DIR, dl.suggestedFilename() || 's18.sql');

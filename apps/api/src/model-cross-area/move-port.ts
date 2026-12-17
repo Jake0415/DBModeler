@@ -25,7 +25,8 @@ export interface EntityMoveReplyFromCollab {
 export type EntityMoveOutcome =
   | { kind: 'ok'; reply: EntityMoveReplyFromCollab }
   | { kind: 'failed'; status: number; failure: BatchFailure | null }
-  | { kind: 'unknown'; why: 'timeout' | 'network' | 'unavailable' | 'malformed' };
+  /** reverted = collab이 대상 실패 뒤 원본을 되돌렸다(503 reverted true — F-1754): 결과는 ‘반영 없음’, 새 키로 다시 */
+  | { kind: 'unknown'; why: 'timeout' | 'network' | 'unavailable' | 'malformed' | 'reverted' };
 
 export interface ModelMovePort {
   move(req: EntityMoveRequestToCollab): Promise<EntityMoveOutcome>;

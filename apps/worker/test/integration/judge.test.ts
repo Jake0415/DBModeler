@@ -477,7 +477,7 @@ describe('[ARCH-13.3] 판정 투영 worker', () => {
     const mine = jr.find((r) => r.e === 'e1' && r.ai === 'x1')!;
     expect(jr.find((r) => r.e === 'e2' && r.ai === 'x1')!.code).not.toBe(mine.code); // 두 행 판정이 다르다(덮어쓰면 드러난다)
     expect(got[0]).toMatchObject({ item_id: 'x1', ent_id: 'e1', name: '예금잔액', st: mine.st, code: mine.code, sig: judgeInputSigs(m).byEnt.e1!.x1 });
-    await owner.pool.query('update catalog.areas set deleted_at = now() where id = $1', [a]);
+    await owner.pool.query("update catalog.areas set deleted_at = now(), purge_at = now() + interval '30 days', off = true, off_at = now() where id = $1", [a]);
   });
 
   it('[F-572] 작업본 문서의 표준 표시(model-doc setAttrStd · setEntityStd) → toDdlExtra로 판정 — 예외 X-EX · 연결 신청 T-WAIT · 표시 없음은 이름 판정 · api 확정 신청 판정과 같다', async () => {
@@ -789,7 +789,7 @@ describe('[ARCH-13.3] 판정 투영 worker', () => {
     expect([h2.state, h2.rules_ver]).toEqual(['fresh', JUDGE_RULES_VER + 1]);
     // 다른 사례에 섞이지 않게 — 이 시험이 올린 판을 되돌린다
     await owner.pool.query('update model.judge_heads set rules_ver = $1 where rules_ver > $1', [JUDGE_RULES_VER]);
-    await owner.pool.query('update catalog.areas set deleted_at = now() where id = $1', [a]);
+    await owner.pool.query("update catalog.areas set deleted_at = now(), purge_at = now() + interval '30 days', off = true, off_at = now() where id = $1", [a]);
   });
 
   it('[ARCH-13.3] 규칙 판이 낮은 머리 → 훑기 full → rules_ver 오름(TP2502-02 ② — 규칙 판 2를 주입)', async () => {
@@ -802,7 +802,7 @@ describe('[ARCH-13.3] 판정 투영 worker', () => {
     const h = (await head(a))!;
     expect([h.rules_ver, h.state]).toEqual([JUDGE_RULES_VER + 1, 'fresh']);
     // 다른 사례에 섞이지 않게 이 영역을 삭제 보관(대상에서 빠짐)
-    await owner.pool.query('update catalog.areas set deleted_at = now() where id = $1', [a]);
+    await owner.pool.query("update catalog.areas set deleted_at = now(), purge_at = now() + interval '30 days', off = true, off_at = now() where id = $1", [a]);
   });
 
   it('[TP2602s-05][ARCH-13.3] JUDGE_RULES_VER = 2(문서 표시 확인 규칙) — 이전 판(1) fresh 투영을 기본 훑기가 새 판정으로 다시 짓는다', async () => {
@@ -825,7 +825,7 @@ describe('[ARCH-13.3] 판정 투영 worker', () => {
     expect([r.v1!.code, r.v2!.code]).not.toContain('OK');
     expect([r.v1!.code, r.v2!.code]).not.toContain('X-EX');
     expect([r.v1!.st, r.v2!.st]).toEqual(['unreg', 'unreg']);
-    await owner.pool.query('update catalog.areas set deleted_at = now() where id = $1', [a]);
+    await owner.pool.query("update catalog.areas set deleted_at = now(), purge_at = now() + interval '30 days', off = true, off_at = now() where id = $1", [a]);
   });
 
   it('[F-636][ARCH-13.3] 판 2 → 3 — 판 2 투영(W-UNREG cand null)을 기본 훑기가 전체 재구축해 attr_idx.cand = 분해에서 못 찾은 단어', async () => {
@@ -844,7 +844,7 @@ describe('[ARCH-13.3] 판정 투영 worker', () => {
     expect((await head(a))!.rules_ver).toBe(JUDGE_RULES_VER);
     // ‘판셋모를말’ — 사전 단어 ‘판셋’ 뒤 분해하지 못한 부분이 미등록 단어
     expect(await cand()).toEqual({ code: 'W-UNREG', cand: '모를말' });
-    await owner.pool.query('update catalog.areas set deleted_at = now() where id = $1', [a]);
+    await owner.pool.query("update catalog.areas set deleted_at = now(), purge_at = now() + interval '30 days', off = true, off_at = now() where id = $1", [a]);
   });
 
   it('[MD-42][ARCH-13.3] 후보 대기열 단어(T-P3-202a) — 대기 후보는 W-CAND, 닫힌 후보는 W-UNREG · 후보 변화만으로는 다시 판정하지 않는다(D-109 2)', async () => {
@@ -862,7 +862,7 @@ describe('[ARCH-13.3] 판정 투영 worker', () => {
     await owner.pool.query("update dict.candidates set closed = 'rejected', closed_why = 'x', closed_by = 'lee', closed_at = now() where name = '대기말'");
     await scan();
     expect(await codes()).toEqual(want);
-    await owner.pool.query('update catalog.areas set deleted_at = now() where id = $1', [a]);
+    await owner.pool.query("update catalog.areas set deleted_at = now(), purge_at = now() + interval '30 days', off = true, off_at = now() where id = $1", [a]);
   });
 
   it('[BH-model-372][ARCH-13.3] 판정 입력 지문 sig(T-P2-G6F26) — 다시 판정한 행에 판정과 같은 원본(작업본 스냅샷 → modelOfSnapshot)의 지문 · 표시를 바꾸면 그 행만 바뀜 · 판 4(sig 없음) 투영은 전체 재구축', async () => {
@@ -893,7 +893,7 @@ describe('[ARCH-13.3] 판정 투영 worker', () => {
     expect(await scan().then((s) => s.of(a))).toMatchObject({ asked: 'full', out: { mode: 'full', headMoved: true } });
     expect((await sigs()).a).toEqual(want().byEnt.e1);
     expect(JUDGE_RULES_VER).toBe(7);
-    await owner.pool.query('update catalog.areas set deleted_at = now() where id = $1', [a]);
+    await owner.pool.query("update catalog.areas set deleted_at = now(), purge_at = now() + interval '30 days', off = true, off_at = now() where id = $1", [a]);
   });
 
   it('[ARCH-13.3] 깨우기 채널 이름은 503b(apps/api)와 같은 문자열', () => {

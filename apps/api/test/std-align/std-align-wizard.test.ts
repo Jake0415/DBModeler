@@ -25,7 +25,9 @@ describe('[MD-56] source wizard', () => {
     for (const k of Object.keys(was)) {
       const less = { ...was };
       delete less[k];
-      expect(err(() => parseApply({ source: 'wizard', basis, picks: [{ ...pick, was: less }] })), k).toMatchObject({ code: 'VALIDATION_REQUIRED_INPUT', field: 'picks[0].was' });
+      // F-750 — 빠진 비교 칸은 wasGap으로 돌려준다(서비스가 기존 결과를 찾은 뒤 던짐)
+      expect(parseApply({ source: 'wizard', basis, picks: [{ ...pick, was }] }).wasGap).toBeNull();
+      expect(err(() => { throw parseApply({ source: 'wizard', basis, picks: [{ ...pick, was: less }] }).wasGap; }), k).toMatchObject({ code: 'VALIDATION_REQUIRED_INPUT', field: 'picks[0].was' });
     }
   });
   it('name_only도 모델 변경으로 센다', () => expect(modelChangesOf([change])).toHaveLength(1));

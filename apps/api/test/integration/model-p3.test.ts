@@ -191,7 +191,7 @@ describe('통합: 모델 계약 보강(T-P3-014a)', () => {
       expect((await purge(null, a)).status).toBe(401);
       for (const who of ['tview', 'tda', 'tadm']) expect(err(await purge(who, a)).slice(0, 2), who).toEqual([403, 'FORBIDDEN']);
       const gone = await mkArea('지워진영역');
-      await sql('update catalog.areas set deleted_at = now() where id = $1', [gone]);
+      await sql("update catalog.areas set deleted_at = now(), purge_at = now() + interval '30 days', off = true, off_at = now() where id = $1", [gone]);
       const out = plain(await purge('tother', a));
       expect([out.status, out.body.code]).toEqual([403, 'FORBIDDEN_SCOPE']);
       for (const x of [gone, randomUUID()]) expect(plain(await purge('tother', x))).toEqual(out);
@@ -240,7 +240,7 @@ describe('통합: 모델 계약 보강(T-P3-014a)', () => {
       expect((await purge('tmod', a, { ver: 9 })).status).toBe(404);
       const off = await mkArea('보관할영역');
       await sql("insert into model.change_batches (id, area_id, ver, kind, by, seq_from, seq_to, request_key) values ($1, $2, 1, 'purge', 'tmod', 1, 1, $3)", [randomUUID(), off, trashPurgeRequestKey(off, 1, 'tmod', 'key-off')]);
-      await sql('update catalog.areas set off = true where id = $1', [off]);
+      await sql('update catalog.areas set off = true, off_at = now() where id = $1', [off]);
       answer = okReply;
       expect(err(await purge('tmod', off))).toEqual([409, 'CONFLICT_STATE', { reason: 'archived', state: 'edit' }]);
       expect(calls).toHaveLength(0);
@@ -347,7 +347,7 @@ describe('통합: 모델 계약 보강(T-P3-014a)', () => {
       const a = await mkArea('열람영역');
       await toReview(a, 1, { entities: [], relations: [] }, 'REQ-2026-0501');
       const gone = await mkArea('열람지움');
-      await sql('update catalog.areas set deleted_at = now() where id = $1', [gone]);
+      await sql("update catalog.areas set deleted_at = now(), purge_at = now() + interval '30 days', off = true, off_at = now() where id = $1", [gone]);
       for (const what of ['phys-basis', 'dict-links', 'people'] as const) {
         const out = plain(await get('tother', a, what));
         expect([out.status, out.body.code], what).toEqual([403, 'FORBIDDEN_SCOPE']);

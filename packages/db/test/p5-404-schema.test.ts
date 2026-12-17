@@ -19,6 +19,6 @@ describe('0046 공통 엔터티 변경 알림 토픽', () => {
     expect(SQL).not.toMatch(/\b(DROP\s+TABLE|DROP\s+COLUMN|DELETE\s+FROM|TRUNCATE)\b/i);
     expect(SQL).toMatch(/^-- 되돌리기/m);
     const journal = JSON.parse(readFileSync(fileURLToPath(new URL('../migrations/meta/_journal.json', import.meta.url)), 'utf8')) as { entries: Array<{ idx: number; tag: string }> };
-    expect(journal.entries.at(-1)).toMatchObject({ idx: 46, tag: '0046_p5_404_lib_changed' });
+    expect(journal.entries.find((e) => e.idx === 46)).toMatchObject({ idx: 46, tag: '0046_p5_404_lib_changed' }); // 다음 번호는 0047(T-P6-101)
   });
 });

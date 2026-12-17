@@ -89,7 +89,8 @@ export class EventsHub implements OnModuleInit, OnModuleDestroy {
 
   onModuleInit() {
     this.unsubscribe = this.revs.subscribe((e) => {
-      for (const c of this.of(e.userId)) if (e.gone || c.rev < e.rev) this.bye(c, 'SESSION_REVOKED');
+      // 이유는 회수 알림을 확인한 DB 읽기가 정한 것(F-1242 — 기한 지남 회수면 SESSION_EXPIRED). 삭제 · 모름은 회수
+      for (const c of this.of(e.userId)) if (e.gone || c.rev < e.rev) this.bye(c, e.gone ? 'SESSION_REVOKED' : e.why ?? 'SESSION_REVOKED');
     });
     this.running = this.listen();
   }

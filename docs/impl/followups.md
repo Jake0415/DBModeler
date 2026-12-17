@@ -1782,3 +1782,18 @@
 | F-1781 | [T-P6-204 리뷰 1 · TP6204-03] apps/worker/src/dbcat/read-preview.ts:39 — DB 카탈로그 미리보기가 희소 행을 마지막 열까지 채워 보관(XFD 행당 16,384칸) — 필요한 열만 보관, 미리보기 메모리 회귀 시험 | 중간 | P6 후속(worker) | 열림 |
 | F-1782 | [T-P6-204 리뷰 1 · TP6204-04] apps/api/test/integration/approvals-locks.test.ts:178 — F-1249 1,010→3문장 시험이 lockPlan 실제 순서(종류 · ID)를 재현 안 함, 실제 순서면 1,001문장 가능 — lockPlan 순서로 시험 · 구간별 문장 수 측정 | 중간 | P6 후속(F-1249와 함께) | 열림 |
 | F-1783 | [T-P6-204 리뷰 1 · TP6204-05] approvals-locks.test.ts:201 — 시험 실패 시 트랜잭션 대기 남음 — finally에서 해제 | 낮음 | P6 후속 | 열림 |
+| F-1784 | [T-P6-205 리뷰 1 · TP6205-03] apps/api/src/common/sess-rev.listener.ts:389 — 기한 만료 회수 뒤 수신 측 확인 전에 기한이 연장되면 rev 이유가 SESSION_REVOKED로 바뀜 — 회수 트랜잭션이 확정한 이유를 rev에 연결 | 중간 | P6 후속(BE) | 열림 |
+| F-1785 | [T-P6-205 리뷰 1 · TP6205-04] F-1747 크기 초과 — 인쇄 화면(apps/web erdPrint.ts:144)에 초과 전용 문구 없음 · 실제 라우트 초과 응답 + 같은 토큰 409 consumed 흐름 시험 없음 | 중간 | P6 후속(FE+BE) | 열림 |
+| F-1786 | [T-P6-205 리뷰 1 · TP6205-05] F-1411 장기 메일 지연이 worker health 상세에 없음(mail-send.ts:305) — health 연결 · 시간 기준 경고 · 발송 후 해소 시험 | 중간 | 201(SC-OPS 점검)과 함께 | 열림 |
+| F-1787 | [T-P6-205 리뷰 1 · TP6205-06] F-1743 잠금 시험에 실제 사전 신청 경로 동시 실행 없음(model-versions.test.ts:588) | 중간 | P6 후속(BE 시험) | 열림 |
+| F-1788 | [T-P6-205 리뷰 1 · TP6205-07] F-1210 신청 · 다시 검증 응답의 batch.counts 집계 가림 시험 없음(dict-batch.test.ts:1900) | 중간 | P6 후속(BE 시험) | 열림 |
+| F-1789 | [T-P6-205 리뷰 1 · TP6205-08] F-1675 교착 시험이 대기 API 백엔드 PID를 특정하지 않음(p5-209-dbcat-c3.test.ts:162) | 낮음 | P6 후속 | 열림 |
+| F-1790 | [T-P6-205 재리뷰 1 · TP6205-RR1-01] 권한 회수 보정본 시험 자료에 버전 열이 없어 itemVer가 처음부터 null — 버전을 내보내도 통과(dict-batch.test.ts:1932). 버전 있는 자료로 회수 전 ID · 버전 표시 · 회수 뒤 둘 다 빈 칸 단언 | 중간 | P6 후속 | 열림 |
+| F-1791 | [T-P6-702 리뷰 1 · TP6702-06] release-bundle-proc killTree — 비Windows에서 그룹 리더(bash)가 먼저 끝나고 자손이 파이프를 열어 두면 자손 정리를 건너뜀(scripts/test/release-bundle-proc.ts:20). 리더 종료와 그룹 종료 구분 · 시험 | 중간 | P6 G6 | 열림 |
+| F-1792 | [T-P6-702 리뷰 1 · TP6702-07] F-1760 nginx 렌더 입력 HEAD 405 직후 같은 일회 토큰 GET 성공을 실제 요청으로 확인하지 않음(정적 검사만, prod-edge.test.ts:140) | 중간 | P6 G6(실스택) | 열림 |
+| F-1793 | [T-P6-602 리뷰 1 · TP6602-03] std-align-api 모든 쪽 읽기 중 투영이 바뀌면 행 누락 · 중복 가능 — 쪽마다 head.basis · builtAt 비교, 바뀌면 처음부터(e2e/fixtures/std-align-api.ts:25) | 중간 | P6 후속 | 열림 |
+| F-1794 | [T-P6-602 리뷰 1 · TP6602-04] F-1691 화면 403 시험이 주소 · .st-pane 부재만 확인 — ‘403 · 권한 없음’ · ‘설정은 Admin 역할이 필요합니다’ 표시 단언(p5-406-model-w2.spec.ts:845) | 중간 | P6 후속 | 열림 |
+| F-1795 | [T-P6-602 리뷰 1 · TP6602-05] F-907 토스트 정규식 시작 앵커 제거로 #toasts 전체 포함만 확인 — 토스트 한 건 전체 문구 비교(system-p3cov.spec.ts:884, 지금 fixme) | 중간 | P6 후속 | 열림 |
+| F-1796 | [T-P6-602 리뷰 1 · TP6602-06] F-632 e2e tsconfig를 루트 typecheck · lint가 부르지 않음 — 관문 연결 전까지 F-632 부분 완료 | 낮음 | P6 후속 | 열림 |
+| F-1797 | [T-P6-602 리뷰 1 · TP6602-07] s29-dbcat-c3.spec.ts:11 F-1693 설명 두 줄이 서로 다름(영역 중지 상태 없음 ↔ areas.off 있음) — ‘스키마에는 있고 공개 API로 설정 불가’로 합치기 | 낮음 | P6 후속 | 열림 |
+| F-1798 | [T-P6-602 리뷰 1 · TP6602-08] F-1198 사유 없는 산출물 시험 단독 실행 시 exports 폴더 없으면 실패 — 준비 필요 여부 확인 · 근거 기록(outputs-p3.spec.ts:473) | 낮음 | P6 후속 | 열림 |

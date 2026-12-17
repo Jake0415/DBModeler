@@ -32,7 +32,7 @@ import {
 import { verifyBatch } from './dict-batch-verify.js';
 import { hiddenRows, isHiddenRow, isIdHidden, shownOnly, shownRows, shownSt, visibleCodeIdsByName, type HiddenRows } from './dict-batch-visible.js';
 import {
-  BT, HD, IN_SCOPE, RW, allRows, assertRev, assertStatus, auditBatch, batchDto, batchFor, countRows, freshMe, freshWriter, loadDocs, rowDupOf, rowValues, rowsByN, toBatchDto, toRowDto,
+  BT, FILE_ID, FILE_VER, HD, IN_SCOPE, RW, allRows, assertRev, assertStatus, auditBatch, batchDto, batchFor, countRows, freshMe, freshWriter, loadDocs, rowDupOf, rowValues, rowsByN, toBatchDto, toRowDto,
   valueCols, type BatchRow, type DictBatchDto, type DictBatchRowDto, type RowRow, type WriteOrigin,
 } from './dict-batch.sql.js';
 
@@ -129,6 +129,16 @@ const partialOf = (hidden: number): { partial?: true } => (hidden ? { partial: t
  * 판정 기준은 저장된 판정의 코드 ID(신청 당시 고른 코드 — 규칙 A, 재리뷰 3 신규 02)다. 이름으로 다시 찾지 않으므로 고른 공개 코드가 미사용이 돼도 같은 이름의
  * 전용 코드가 있든 없든 여기를 지나 같은 409(사전이 바뀜)가 된다. 계획에서 빠진 가려진 행은 재판정의 바뀐 행에서도 빠진다(judgeAll hid — 신규 03).
  */
+/**
+ * 응답 batch.counts를 이 사람이 보는 분류로(F-1210) — 묶음 보기(get)와 같은 규칙: 못 보는 코드 행은 세지 않는다(hiddenRows · countRows).
+ * 저장된 counts(모든 행)는 그대로 두고 응답만 바꾼다. 가릴 행이 없거나 집계가 없으면 그대로
+ */
+async function shownCounts<T extends Pick<DictBatchDto, 'counts'>>(q: Db | DbTx, rctx: RulesCtx, me: Actor, b: BatchRow, dto: T): Promise<T> {
+  if (!dto.counts) return dto;
+  const h = await hiddenRows(q, rctx, me, b);
+  return h ? { ...dto, counts: await countRows(q, b.id, h) } : dto;
+}
+
 async function plansHiddenCode(q: DbTx, rctx: RulesCtx, me: Actor, b: BatchRow): Promise<boolean> {
   const h = await hiddenRows(q, rctx, me, b);
   if (!h) return false;
@@ -151,7 +161,7 @@ export class DictBatchService {
 
   async list(actor: Actor, raw: Record<string, unknown>): Promise<{ items: Array<DictBatchDto & { stale: ReturnType<typeof dictBatchStale> }>; nextCursor: string | null }> {
     const q = parseListQuery(raw);
-    const { me, names } = await freshMe(this.db, actor, ['dict.view']);
+    const { me, names, rctx } = await freshMe(this.db, actor, ['dict.view']);
     if (q.who === 'all' && !canUser(baseCtx(), me, 'excel.viewall')) {
       throw fail('FORBIDDEN', { roles: 'DA', action: '다른 사람의 엑셀 업로드 보기' }, { detail: { perm: 'excel.viewall' } });
     }
@@ -166,8 +176,10 @@ export class DictBatchService {
     // 지금 기준은 쪽마다 한 번만 읽는다(묶음마다 질의하지 않음)
     const basis = page.some((r) => r.b.status === 'ready') ? await currentBasis(this.db) : null;
     const last = page[page.length - 1];
+    const items: Array<DictBatchDto & { stale: ReturnType<typeof dictBatchStale> }> = [];
+    for (const r of page) items.push({ ...(await shownCounts(this.db, rctx, me, r.b, toBatchDto(r.b, names.get(r.b.by) ?? r.b.by, docs.get(r.b.id) ?? []))), stale: this.staleOf(r.b, basis) });
     return {
-      items: page.map((r) => ({ ...toBatchDto(r.b, names.get(r.b.by) ?? r.b.by, docs.get(r.b.id) ?? []), stale: this.staleOf(r.b, basis) })),
+      items,
       nextCursor: rows.length > q.limit && last ? encodeListCursor(last.us, last.b.id) : null,
     };
   }
@@ -460,8 +472,14 @@ export class DictBatchService {
           const { prev, edit, undoable, name0, keep0 } = w.abbrArgs;
           w.fixed = dictAbbrMarkSet(w.fixed, abbrAfterEdit(prev, { ...edit, rec: dictEditUndoable({ ...undoable, nameChanged: true }), prevName: name0, prevKeep: keep0 }).mark);
         }
+        // F-1211 — 코드값 판정이 항목 ID · 버전을 바꾸면(코드 칸을 다른 코드로) 파일의 값을 보정 기록 내부 표시(@fileId · @fileVer — dictFixedCells가 숨김)에 처음 한 번 남긴다.
+        //   보정본 숨김 열은 이 값(파일 값 그대로 — 07 E4). 행의 항목 ID는 판정 값 그대로(계획 · 가림 규칙 A가 쓴다)
+        const it = items.get(w.row.n);
+        if (it && (it.itemId !== w.row.itemId || it.itemVer !== w.row.itemVer) && !(FILE_ID in w.fixed)) {
+          w.fixed = { ...w.fixed, [FILE_ID]: w.row.itemId ?? '', [FILE_VER]: w.row.itemVer == null ? '' : String(w.row.itemVer) };
+        }
         const next: RowRow = {
-          ...w.row, ...items.get(w.row.n), ...(j ? judgedCols(j) : valueCols(w.values)),
+          ...w.row, ...it, ...(j ? judgedCols(j) : valueCols(w.values)),
           pick: pickOf(w), choice: w.edit.choice !== undefined ? w.edit.choice : w.row.choice,
           unuseWhy: w.edit.unuseWhy !== undefined ? w.edit.unuseWhy : w.row.unuseWhy, fixed: Object.keys(w.fixed).length ? w.fixed : null,
         };
@@ -691,7 +709,7 @@ export class DictBatchService {
         act: '엑셀 일괄 신청', target: `${b.no}(${b.fileName})`, why: input.why,
         after: { docId: detail.id, items: items.length, rows: n, hold: plan.hold.length, ex: plan.ex.length },
       });
-      const batch = await batchDto(tx, nb!);
+      const batch = await shownCounts(tx, rctx, me, nb!, await batchDto(tx, nb!));
       return { batch, docs: batch.docs };
     });
     // 결재 재검사에서 막힐 항목 — 행 오류 저장은 커밋됐다(BH-excel-import-123). 화면은 5단계 오류 필터로 열고 domain dictBatchRecheckToast(detail)
@@ -796,7 +814,7 @@ export class DictBatchService {
         const [nb] = await tx.update(BT).set({ status: 'reading', rowsDone: 0, errorCode: null, errorMsg: null, rev, updatedAt: new Date() }).where(eq(BT.id, b.id)).returning();
         await queueRead(tx, b.id, rev);
         await auditBatch(tx, me, origin, { act: '엑셀 일괄 다시 검증', target: `${b.no}(${b.fileName})`, why: '현재 사전 · 검수 기준으로 다시 판정' });
-        return batchDto(tx, nb!);
+        return shownCounts(tx, rctx, me, nb!, await batchDto(tx, nb!));
       }
       // 보류 행을 새 묶음으로(parentId = 이 묶음) — 같은 기준본, 고친 값 · 고른 값 유지. worker는 parentId가 있으면 파일을 다시 읽지 않고 여기서 복사한 행만 판정한다
       const holds = await tx.select().from(HD).where(and(eq(HD.batchId, b.id), sql`${HD.releasedAt} is null`)).orderBy(HD.n);
@@ -825,7 +843,7 @@ export class DictBatchService {
       await tx.update(BT).set({ holdNext: nid, rev: Number(b.rev) + 1, updatedAt: now }).where(eq(BT.id, b.id));
       await queueRead(tx, nid, 1);
       await auditBatch(tx, me, origin, { act: '엑셀 일괄 보류 행 다시 검증', target: `${b.no} → ${no}`, why: `보류 ${rows.length}행`, after: { parentId: b.id, batchId: nid } });
-      return { ...(await batchDto(tx, nb!)), holdResult };
+      return { ...(await shownCounts(tx, rctx, me, nb!, await batchDto(tx, nb!))), holdResult };
     });
   }
 

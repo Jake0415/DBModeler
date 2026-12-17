@@ -585,6 +585,36 @@ describe('통합: 확정 신청 · 모델 버전(T-P2-602)', () => {
       expect(calls.filter((c) => c.area === ePay).every((c) => c.idleInTx === 0)).toBe(true);
     }, 60_000);
 
+    it('[ARCH-13.4][F-1743] 잠금 순서 — IAM 회수가 실행자 행을 쥔 동안 모델 확정 신청은 신청번호(appr:doc-id)를 쥐지 않고 기다린다(사전 신청이 번호를 바로 받음 · 교착 없음) · 회수 커밋 뒤 401 SESSION_REVOKED · 행 0', async () => {
+      const before = unfreezes(ePay).length;
+      const b = await body(ePay); // 시험 연결을 잡기 전에(소유자 풀이 작다)
+      const iam = await pg.owner.pool.connect();
+      let r: Reply | null = null, got: boolean | null = null;
+      try {
+        // 커밋 트랜잭션의 실행자 재검사(사용자 행 FOR SHARE) 직전에 IAM 회수가 그 행을 잡는다(커밋 전)
+        const hook = api.interleave('before', /from "iam"\."users".*for share/i, async () => {
+          await iam.query('begin');
+          await iam.query("update iam.users set sess_rev = sess_rev + 1 where id = 'tmod'");
+        });
+        const p = submit('tmod', ePay, 1, b);
+        await until(async () => hook.fired && Number((await iam.query<{ n: string }>("select count(*) n from pg_locks where not granted and locktype in ('transactionid', 'tuple')")).rows[0]!.n) > 0, '신청이 실행자 행을 기다림');
+        hook.off();
+        // 사전 신청 경로(⑦ 번호 발급)가 지금 신청번호 잠금을 받을 수 있다 — 모델 확정 신청이 번호를 쥔 채 실행자 행을 기다리지 않는다
+        got = (await iam.query<{ ok: boolean }>("select pg_try_advisory_xact_lock(hashtextextended('appr:doc-id', 0)) ok")).rows[0]!.ok;
+        await iam.query('commit'); // 회수 커밋(신청번호 잠금도 함께 놓는다)
+        r = await p;
+      } finally {
+        await iam.query('rollback').catch(() => undefined);
+        iam.release();
+      }
+      expect(got).toBe(true);
+      expect(r!.status, r!.raw).toBe(401);
+      expect(r!.body).toMatchObject({ code: 'SESSION_REVOKED' });
+      ck.tmod = (await api.login('tmod', PW)).cookie!;
+      expect([await snapCount(ePay), await docCount(ePay)]).toEqual([0, 0]);
+      expect(unfreezes(ePay).slice(before)).toEqual(['commit_failed']);
+    }, 60_000);
+
     it('[ARCH-13.1] 권한 · 범위 — 범위 밖 모델러 403 SCOPE · 조회만 403 · 참조자 후보 밖 400 · 결재 공백 409', async () => {
       expect((await submit('tother', ePay, 1, await body(ePay))).body).toMatchObject({ code: 'FORBIDDEN_SCOPE' });
       expect((await submit('tview', ePay, 1, await body(ePay))).status).toBe(403);

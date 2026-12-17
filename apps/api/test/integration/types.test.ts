@@ -121,6 +121,8 @@ describe('통합: 데이터 타입 API(T-P3-402)', () => {
       expect(r.status, r.raw).toBe(200);
       const b = r.body as unknown as { ver: number; partial: boolean; items: DType[] };
       expect([b.ver, b.partial, b.items.length]).toEqual([1, false, 8]);
+      // [F-1191] 목록 순서 = 목업 datatypes.html(app.js TYPES0) 순서 — 기본 타입은 C · V · N · D · T · L · B · XML, 그 뒤는 만든 차례
+      expect(b.items.map((t) => t.ab)).toEqual(['C', 'V', 'N', 'D', 'T', 'L', 'B', 'XML']);
       expect(b.items.find((t) => t.ab === 'V')).toMatchObject({ kind: 'std', scope: '공통', scopeName: null, status: '사용', movedTo: null, rev: 1, usage: { domains: 1, attrs: 0 } });
       expect((await req('GET', '/types', { who: 'tview' })).body).toMatchObject({ partial: true });
     });
@@ -311,7 +313,7 @@ describe('통합: 데이터 타입 API(T-P3-402)', () => {
       conflict(await stop('WB'), 'in_use');
       await add('WS');
       const del = randomUUID();
-      await q("insert into catalog.areas (id, system_code, name, deleted_at) values ($1, 'HR', '지운 영역', now())", [del]);
+      await q("insert into catalog.areas (id, system_code, name, deleted_at, purge_at, off, off_at) values ($1, 'HR', '지운 영역', now(), now() + interval '30 days', true, now())", [del]);
       await pg.owner.db.insert(schema.snapshots).values({
         areaId: del, ver: 1, hash: 'a'.repeat(64), seq: 0, typeRulesVer: 0, namingTemplateId: 'default', namingTemplateVer: 1, origin: 'submit', checkVer: 3, by: 'tmodh',
         body: { entities: [{ id: 'e', name: 'e', phys: 'E', attrs: [{ id: 'a', name: 'a', phys: 'A', type: 'WS', dom: null }] }], relations: [] },
@@ -355,6 +357,8 @@ describe('통합: 데이터 타입 API(T-P3-402)', () => {
       expect(Number(after.rev)).toBe(Number(m.rev) + 1);
       expect((await q<{ act: string; ver: number; target: string }>('select act, ver, target from types.type_log order by id desc limit 2')).reverse()).toMatchObject([{ act: 'move', ver: v + 1, target: 'JS → JN · JSON 문서' }, { act: 'rename', ver: v + 1 }]);
       expect((await q<{ act: string }>('select act from audit.events order by at desc, id desc limit 2')).map((x) => x.act).sort()).toEqual(['데이터 타입 — 새 축약명으로 옮기기', '사전 — 도메인 이름 변경(축약명 옮김)']);
+      // [F-1191] 이름 바꿈 감사 대상 = 도메인 이름(목업 datatypes.html 355 ‘a → b, …’ — 감사에는 전부)
+      expect((await q<{ target: string }>("select target from audit.events where act = '사전 — 도메인 이름 변경(축약명 옮김)' order by at desc, id desc limit 1"))[0]!.target).toBe('문서JS → 문서JN, 비밀JS → 비밀JN');
       // 새 타입이 옛 축약명을 쓰는 곳까지 이어 센다
       expect((await get('JN')).type.usage).toEqual({ domains: 2, attrs: 3 });
       const logRaw = (await req('GET', '/type-log', { who: 'tdao' })).raw;

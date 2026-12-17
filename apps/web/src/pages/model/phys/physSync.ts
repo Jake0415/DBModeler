@@ -123,8 +123,8 @@ export const adoptSeq = (r: ReflectResult, known: number): number | null => (r.o
 export const BASIS_CHANGED = '그사이 다른 사람이 물리에 반영했습니다 — 최신 상태를 확인한 뒤 다시 하세요';
 
 /** [물리에 반영] · 실행 취소(undoTo — null = 반영 전) */
-export async function reflectPhys(api: ApiClient, areaId: string, ver: number, expectHash: string | null, undoTo?: string | null): Promise<ReflectResult> {
-  const r = await api.call('modelVersionsReflectPhys', { path: { areaId, ver }, body: { expectHash, ...(undoTo !== undefined ? { undoTo } : {}) } });
+export async function reflectPhys(api: ApiClient, areaId: string, ver: number, expectHash: string | null, undoTo?: string | null, signal?: AbortSignal): Promise<ReflectResult> {
+  const r = await api.call('modelVersionsReflectPhys', { path: { areaId, ver }, body: { expectHash, ...(undoTo !== undefined ? { undoTo } : {}) }, ...(signal ? { signal } : {}) });
   if (r.ok) return { ok: true, hash: r.data.basis?.hash ?? null, seq: r.data.seq, same: r.data.same };
   if (actorRefused(r)) return { ok: false, text: null };
   if (r.error.code === 'CONFLICT_STALE_REVISION') return { ok: false, text: BASIS_CHANGED };
@@ -134,10 +134,12 @@ export async function reflectPhys(api: ApiClient, areaId: string, ver: number, e
 /* ---------- 기준 잡기 ---------- */
 /**
  * 처음 기준(목업 2764 ‘사본에 물리 모델이 없으면 지금과 같은 것으로 시작’) — 기준이 없는 작업 버전을 편집할 수 있는 사람이 열면 지금 저장본을 기준으로 삼는다.
- * 이미 작업 중인 버전만: 반영 RPC가 작성 상태를 ‘작업 중’으로 적으므로 작업 완료 · 아직 손대지 않은 버전은 건드리지 않는다.
+ * 작업 완료 버전은 건드리지 않는다(반영 RPC가 작성 상태를 ‘작업 중’으로 적는다). 작성 기록이 없는 버전(가져온 직후 · 첫 저장 전)은 잡는다 —
+ * 목업 2924 ‘물리 모델 없이 연 작업본은 동기화된 상태로 시작’: 그러지 않으면 가져온 뒤 첫 편집이 기준에 섞여 물리 반영 대기로 잡히지 않는다(TP6R03-01).
+ * 이 경우 반영 RPC가 그 버전을 ‘작업 중’으로 적는다(가져오기 = 작업 시작). 내용 없는 새 영역(ents 0)은 그대로 둔다.
  */
 export const canStartBasis = (i: { editable: boolean; work: string | null; hash: string | null; ents: number; online: boolean; waiting: boolean }): boolean =>
-  i.editable && i.work === 'doing' && i.hash === null && i.ents > 0 && i.online && !i.waiting;
+  i.editable && i.work !== 'done' && i.hash === null && i.ents > 0 && i.online && !i.waiting;
 
 /**
  * 물리 · 통합 보기에서 한 내 편집은 물리 편집이다(목업 686 — 기준도 함께 옮김). 기준은 저장본 통째로만 옮길 수 있어(계약)

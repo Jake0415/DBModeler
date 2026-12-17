@@ -136,8 +136,8 @@ describe('통합: 작성 상태(T-P2-G6F12b)', () => {
     aDel = await mkArea('지운영역');
     aRace = await mkArea('동시영역');
     aAudit = await mkArea('감사영역');
-    await pg.owner.db.update(AREA).set({ off: true }).where(eq(AREA.id, aOff));
-    await pg.owner.db.update(AREA).set({ deletedAt: new Date() }).where(eq(AREA.id, aDel));
+    await pg.owner.db.update(AREA).set({ off: true, offAt: new Date() }).where(eq(AREA.id, aOff));
+    await pg.owner.db.update(AREA).set({ deletedAt: new Date(), purgeAt: new Date(Date.now() + 30 * 86_400_000), off: true, offAt: new Date() }).where(eq(AREA.id, aDel));
   });
 
   afterAll(async () => {

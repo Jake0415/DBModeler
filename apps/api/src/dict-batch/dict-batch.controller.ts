@@ -4,7 +4,7 @@ import type { FastifyReply, FastifyRequest } from 'fastify';
 import type { Actor } from '@neodb/domain';
 import { Can, CurrentActor } from '../auth/guards.js';
 import { Errors } from '../common/error-meta.js';
-import { IdempotencyReplay, IdempotencyScope } from '../common/idempotency.interceptor.js';
+import { IdempotencyReplay, IdempotencyScope, completeIdempotencyInTx } from '../common/idempotency.interceptor.js';
 import { CODES_OPS as COPS } from '../dict/codes-contract.js';
 import { DICT_BATCH_OPS as OPS } from './dict-batch-contract.js';
 import { DictBatchFilesService, DictUploadReceiver, dictUploadOf, type FileOut } from './dict-batch-files.js';
@@ -54,7 +54,9 @@ export class DictBatchesController {
   @HttpCode(202)
   @Post('dict-batches')
   upload(@CurrentActor() me: Actor, @Req() req: FastifyRequest, @Res({ passthrough: true }) reply: FastifyReply) {
-    return withEtag(reply, this.files.upload(me, dictUploadOf(req), origin(req)), (r) => r.rev);
+    // 멱등 키 끝남 기록을 묶음과 같은 커밋에(F-1545) — 저장 응답 = 202 · 본문 · ETag(withEtag와 같은 값)
+    const done = (tx: Parameters<typeof completeIdempotencyInTx>[0], d: { rev: number }) => completeIdempotencyInTx(tx, req, { status: 202, body: d, headers: { etag: String(d.rev) } });
+    return withEtag(reply, this.files.upload(me, dictUploadOf(req), origin(req), undefined, done), (r) => r.rev);
   }
 
   @Can('dict.view')

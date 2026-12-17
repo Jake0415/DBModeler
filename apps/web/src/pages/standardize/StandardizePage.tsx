@@ -25,6 +25,7 @@ import { confirmRow, docIdsOf, dropStaleKeys, excludedOf, livePicks, markGone, n
 import { actorRefused } from '../../session/actor';
 import { checkpointPort } from '../model/history/checkpointPort';
 import { UNDO_LABEL, undoStdApply } from './undo';
+import { claimImport, importUsed } from './importOnce';
 import { pinExWhy, pinGate, pinPicks, pinRows, type Pin, type PinInput, type PinNow } from './pin';
 import { ME_QUERY_KEY } from '../../session/sessionIdentity';
 import { CATALOG_KEY, CatalogError, useAreas, useSystems } from '../system/useCatalog';
@@ -241,11 +242,16 @@ function StdScreen({ forced }: { forced: ForcedRO }) {
   // ---- 목록 ----
   /** 다시 읽기 횟수 기준점 — building · stale을 처음 본 때의 dataUpdateCount(F-606: refetchInterval은 한 번 읽을 때 여러 번 불려 부른 횟수로 세면 10회 전에 멈춤) */
   const polls = useRef<number | null>(null);
+  // F-017(목업 118 ~ 123): 가져오기 요약은 한 번만 — 띠를 그리는 방문(from=import)만 요약을 묻는다. 이 화면을 연 때 이미 소비된 imp면 묻지 않는다(새로 고침 = 중립 문구)
+  const impReq = search.from === 'import' && search.imp ? search.imp : '';
+  const impFresh = useRef(new Map<string, boolean>());
+  if (impReq && !impFresh.current.has(impReq)) impFresh.current.set(impReq, importUsed(impReq) === false);
+  const impArg = impReq && impFresh.current.get(impReq) ? impReq : '';
   const listQ = useQuery({
-    queryKey: [...STD_KEY, areaId, ver, search.imp ?? ''],
+    queryKey: [...STD_KEY, areaId, ver, impArg],
     enabled: verKnown && !hidden,
     queryFn: async ({ signal }): Promise<StdAlignList> => {
-      const r = await listStdAll(api, areaId, ver, search.imp ? { importId: search.imp } : {}, signal);
+      const r = await listStdAll(api, areaId, ver, impArg ? { importId: impArg } : {}, signal);
       if (!r.ok) throw new ListError(r.status, r.error);
       return r.data;
     },
@@ -261,6 +267,28 @@ function StdScreen({ forced }: { forced: ForcedRO }) {
   });
   // 열람 판정 대기 · 열람 제한이면 같은 버전의 캐시 행 · 집계 · 칩도 그리지 않는다(목업 145 areaView.hidden · TPG6F06-04)
   const data = verKnown && !hidden ? listQ.data : undefined;
+  // 짝이 맞은 요약이 열람 가능한 띠에 올 때 표시 권한을 확인 · 소비한다(TP6R06-01 · 02 · RR1-01 · RR1-02).
+  // 먼저 소비한 탭만 요약, 늦은 탭 · 소비를 남기지 못한 탭은 중립 문구. 이 화면에 머무는 동안은 그대로(imp마다 한 번 — 다시 그려도 · StrictMode 두 번 실행도 같은 결과)
+  const impWant = impArg && data?.import ? impArg : '';
+  // 소비는 화면에 실제로 붙은 뒤(그려지기 전 layout effect)에만 — 버려지는 렌더가 소비하지 않게
+  const impClaims = useRef(new Map<string, boolean>());
+  const [impWon, setImpWon] = useState<ReadonlyMap<string, boolean>>(new Map());
+  useLayoutEffect(() => {
+    if (!impWant) return;
+    let active = true;
+    const show = (ok: boolean) => {
+      if (!active) return;
+      impClaims.current.set(impWant, ok);
+      setImpWon((m) => (m.get(impWant) === ok ? m : new Map(m).set(impWant, ok)));
+    };
+    const result = impClaims.current.get(impWant) ?? claimImport(impWant, () => active);
+    if (typeof result === 'boolean') show(result);
+    else void result.then(show);
+    return () => { active = false; };
+  }, [impWant]);
+  /** 표시 권한을 확인하기 전 — 띠 글을 그리지 않는다(출처 문구 ↔ 중립 문구가 바뀌어 보이지 않게) */
+  const impWaiting = !!impWant && !impWon.has(impWant);
+  const impShown = impWant && impWon.get(impWant) ? (data?.import ?? null) : null;
   const rows = useMemo(() => data?.items ?? [], [data]);
   const head = data?.head;
   const rowsById = useMemo(() => new Map(rows.map((r) => [r.itemId, r])), [rows]);
@@ -1034,7 +1062,7 @@ function StdScreen({ forced }: { forced: ForcedRO }) {
   const scope = `범위: 영역 전체 · 테이블 ${new Set(rows.map((r) => r.entityId)).size}개 · 속성 ${rows.filter((r) => r.kind === 'attr').length}개`;
   const nVis = rows.filter(visible).length;
   const chipName = CHIPS.find(([k]) => k === chip)?.[1] ?? '';
-  const imp = data?.import ?? null;
+  const imp = impShown;
   const ctxEnt = ctxRows[0];
 
   return (
@@ -1164,7 +1192,7 @@ function StdScreen({ forced }: { forced: ForcedRO }) {
           </div>
         </div>
       )}
-      {search.from === 'import' && (
+      {search.from === 'import' && !impWaiting && (
         <div className="pad u-pb-0" id="from-import">
           <div className="banner info">
             <div className="grow" id="from-import-t">
