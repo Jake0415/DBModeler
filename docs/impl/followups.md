@@ -1746,3 +1746,8 @@
 | F-1745 | [T-P6-203 리뷰 1 · TP6203-04] apps/api/src/std-align/context.ts:173 — F-749 ② sub가 모델 전체 extra를 유지해 judgeDictNames가 관계없는 행 reqDoc까지 읽음. 판정 대상 행의 문서 ID만 | 중간 | P6(205) | 열림 |
 | F-1746 | [T-P6-203 리뷰 1 · TP6203-05] apps/api/src/common/json-gzip.ts:12 — Accept-Encoding gzip;q=0, *;q=1에도 gzip(RFC 9110 §12.5.3). 렌더 입력은 일회 토큰이라 재시도 409. 명시 값 우선 + 회귀 시험 | 중간 | P6(205) | 열림 |
 | F-1747 | [T-P6-203 리뷰 1 · TP6203-06] apps/api/src/common/json-gzip.ts:27 — F-1036 64KiB는 압축 시작점일 뿐 응답 크기 상한 없음. 압축 전 상한 · 초과 처리 결정 + 대형 모델 렌더 경로 검증 | 중간 | P6(205) | 열림 |
+| F-1748 | [T-P6-R02 수정 1 보고] 제품 결함 후보 — apps/web/src/pages/model/toolbar/RelTool.tsx onMenuKey: 관계 메뉴에서 Esc는 메뉴만 닫고 관계 도구 유지(#relbtn aria-pressed=true). 목업 model.html:2161은 Esc에서 setTool('select'). 재현: 모델 화면 [관계] → 메뉴 → Esc | 중간 | P6(402) | 열림 |
+| F-1749 | [T-P6-403 리뷰 1 · TP6403-04] apps/web/src/pages/dict-history/CompareDialog.tsx:127 — 시점을 바꾼 뒤 이전 A · B 요청의 늦은 400이 현재 칸에 aria-invalid. 칸 오류를 요청 당시 선택에 묶기 | 중간 | P6(402) | 열림 |
+| F-1750 | [T-P6-403 리뷰 1 · TP6403-05] CompareDialog.tsx:108 — 비교 조회 실패 시 settled가 비어 '비교하는 중' 안내가 오류와 함께 남음(F-1683) | 중간 | P6(402) | 열림 |
+| F-1751 | [T-P6-403 리뷰 1 · TP6403-06] apps/web/src/pages/model/panel/W2Rows.tsx:195 — 하위 ID 키에 Y.Map이 아닌 값이면 화면은 삭제로 빼고 collab supersOf는 missing — 서버와 같은 조건으로(F-1679) | 중간 | P6(402) | 열림 |
+| F-1752 | [T-P6-403 리뷰 1 · TP6403-07] apps/web/test/dict-history-compare.test.ts:323 — F-1681 칸 오류 시험에 BH-dict-history-026 태그(그 행은 ?cmp= 주소 동기화 · 초점 복귀). F-1681 식별자로 | 낮음 | P6(402) | 열림 |

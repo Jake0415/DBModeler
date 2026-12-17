@@ -26,3 +26,15 @@ Full output: orchestration worker-read --dispatch ctx_259fe594529e
 
 
 - 조정자 판정: 높음 2 → 수정 1. 덧붙임: 제품이 Esc 뒤에도 관계 도구를 유지한다면(목업은 선택 도구로 돌아감) 제품 결함 후보 — 재현해 보고만.
+
+## 재리뷰 1(gpt-6.2-sol medium, c4a81b06...d8334df9) — 통과
+
+치명 0 · 높음 0 · 중간 0 · 낮음 0 — 통과
+
+`c4a81b06...d8334df9` 재리뷰에서 이전 높음 2건이 해결됐습니다.
+
+- `asDrawn`과 공동 편집 직접 쓰기를 제거했습니다. 표준 맞추기 시험은 모델 화면에서 용어를 선택하지 않고 이름을 입력한 뒤 `T-HAVE` 판정을 확인합니다. `MD-51`은 미등록 이름을 먼저 가져오고 사전 승인 후 `T-HAVE`로 바뀌는 것을 확인합니다. [req-g6b16-c.spec.ts](/C:/Users/ysh/orca/workspaces/DBModeler/t-p3-102/e2e/behaviors/req-g6b16-c.spec.ts:118)
+- `LG-R04`는 `#relmenu`에서 `1:N 비식별`을 명시적으로 선택하고 관계 도구가 활성화된 상태에서 부모와 자식을 클릭합니다. 기존 FK·관계선·토스트 단언도 유지했습니다. [req-g6b16-b.spec.ts](/C:/Users/ysh/orca/workspaces/DBModeler/t-p3-102/e2e/behaviors/req-g6b16-b.spec.ts:308)
+
+기존 동작 단언의 약화는 없었고, 두 파일의 추적 태그가 붙은 테스트 선언 37개가 모두 일치했습니다. `git diff --check`는 통과했습니다. E2E 재실행은 생략했으며, 작업자 보고는 b 파일 15건 통과, c 파일 21건 통과와 기존 `R-20` `fixme` 1건 건너뜀입니다.
+- 조정자 판정: 통과 → 병합. Esc 결함 후보는 F-1748(402).
