@@ -273,6 +273,8 @@ describe('[TP6301-03 · F-1616] 실행 중인 이동은 이동 키별 DB 잠금�
             return { rows: [{ ok: false }] };
           },
           release(err?: unknown) { log.push(`${id}:release${err ? ':err' : ''}`); },
+          on() { return this; },
+          removeListener() { return this; },
         };
       },
     };

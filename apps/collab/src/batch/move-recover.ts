@@ -16,6 +16,7 @@ import type { Ctx } from '../doc-ctl.js';
 import type { RpcReply } from '../rpc/server.js';
 import { judgeMoveActorDb } from './kinds/move.js';
 import { rowsOf } from './kinds/shared.js';
+import { BatchError } from './types.js';
 import { notifyMoveHold, runBatch, type BatchDeps, type MoveRecoveryPort, type PendingMove, type RecoverOutcome } from './run.js';
 
 export { freezeVoidSql } from './tx.js';
@@ -74,48 +75,115 @@ export function pendingMovesSql(f: PendingFilter): SQL {
  */
 export interface MoveLocks {
   /** 잡으면 놓는 함수(여러 번 불러도 한 번만), waitMs 안에 못 잡으면 null(0 = 한 번만 시도). DB 오류는 던진다 */
-  acquire(moveKey: string, waitMs: number): Promise<(() => Promise<void>) | null>;
+  acquire(moveKey: string, waitMs: number): Promise<MoveLease | null>;
 }
 
-/** pgMoveLocks가 쓰는 연결 풀(pg Pool의 일부) */
+/** 쥔 이동 키 잠금 — 부르면 놓는다. (TP6301-RR1-01) lost · held로 쓰기 경계에서 아직 쥐었는지 본다(없으면 쥔 것으로 본다 — 시험용 잠금) */
+export interface MoveLease {
+  (): Promise<void>;
+  /** 잠금 연결이 끊겼다(error 이벤트) — 세션 잠금은 DB가 이미 풀었다 */
+  lost?(): boolean;
+  /** 이 트랜잭션에서 본 DB(pg_locks)에 잠금 연결이 아직 이 키를 쥐었는지 */
+  held?(tx: DbTx): Promise<boolean>;
+}
+
+/** pgMoveLocks가 빌리는 연결(pg PoolClient의 일부) */
+export interface LockClient {
+  query(text: string, params: unknown[]): Promise<{ rows: Array<{ ok?: boolean; pid?: number }> }>;
+  release(err?: Error | boolean): void;
+  on(event: 'error', fn: (e: Error) => void): unknown;
+  removeListener(event: 'error', fn: (e: Error) => void): unknown;
+}
+
+/** pgMoveLocks가 쓰는 연결 풀(pg Pool의 일부) — options.max · idleCount · totalCount가 있으면 꽉 찼는지 미리 본다 */
 export interface LockPool {
-  connect(): Promise<{ query(text: string, params: unknown[]): Promise<{ rows: Array<{ ok?: boolean }> }>; release(err?: Error | boolean): void }>;
+  connect(): Promise<LockClient>;
+  options?: { max?: number };
+  idleCount?: number;
+  totalCount?: number;
 }
 
 export const MOVE_LOCK_NS = 'neodb:move:';
 
+/** (TP6301-RR1-02) waitMs 0(복구 즉시 시도)이어도 풀에 빈자리가 있으면 새 연결을 맺는 데 이만큼은 기다린다 */
+export const LOCK_CONNECT_MS = 2_000;
+
 /**
  * pg 세션 advisory lock(hashtextextended(neodb:move:<이동 키>)) — 잡은 연결을 놓을 때까지 쥔다. 프로세스가 죽거나 연결이 끊기면 DB가 푼다(만료 관리 불필요).
  * 이동 묶음과 다른 풀을 쓴다(잠금 연결이 묶음 트랜잭션 연결을 다 차지하지 않도록 — server.ts).
+ * (TP6301-RR1-01) 빌린 동안 pg는 풀의 error 리스너를 떼므로 직접 단다 — 끊기면 잃음 표시 + release(err) 한 번(그 뒤 놓기는 아무것도 안 함).
+ * (TP6301-RR1-02) 연결 획득부터 잠금 조회까지 waitMs 하나의 기한. 0이면 풀이 꽉 찼을 때 줄 서지 않고 바로 null. 기한 뒤 늦게 온 연결은 바로 돌려준다.
  */
-export function pgMoveLocks(pool: LockPool, pollMs = 50): MoveLocks {
+export function pgMoveLocks(pool: LockPool, pollMs = 50, connectMs = LOCK_CONNECT_MS): MoveLocks {
+  const full = (): boolean => {
+    const max = pool.options?.max;
+    return max !== undefined && pool.idleCount === 0 && (pool.totalCount ?? 0) >= max;
+  };
+  const connect = async (until: number): Promise<LockClient | null> => {
+    const got = pool.connect();
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const late = new Promise<null>((res) => { timer = setTimeout(() => res(null), Math.max(0, until - Date.now())); });
+    try {
+      const c = await Promise.race([got, late]);
+      if (!c) void got.then((x) => x.release(), () => undefined); // 기한 뒤 늦게 전달된 연결도 돌려준다
+      return c;
+    } finally {
+      clearTimeout(timer);
+    }
+  };
   return {
     async acquire(moveKey, waitMs) {
       const key = MOVE_LOCK_NS + moveKey;
-      const until = Date.now() + waitMs;
-      const client = await pool.connect();
+      const start = Date.now();
+      const until = start + Math.max(0, waitMs);
+      if (waitMs <= 0 && full()) return null;
+      const client = await connect(waitMs > 0 ? until : start + connectMs);
+      if (!client) return null;
+      let released = false, lost = false;
+      const drop = (err?: Error): void => {
+        if (released) return;
+        released = true;
+        if (err) { client.release(err); return; } // 끊긴 연결은 버린다 — 리스너는 남겨 늦은 오류도 삼킨다
+        client.removeListener('error', onError);
+        client.release();
+      };
+      const onError = (e: Error): void => { lost = true; drop(e); };
+      client.on('error', onError);
+      let pid: number | undefined;
       try {
         for (;;) {
-          const r = await client.query('select pg_try_advisory_lock(hashtextextended($1, 0)) as ok', [key]);
-          if (r.rows[0]?.ok === true) break;
-          if (Date.now() >= until) { client.release(); return null; }
+          const r = await client.query('select pg_try_advisory_lock(hashtextextended($1, 0)) as ok, pg_backend_pid() as pid', [key]);
+          if (lost) throw new Error('이동 잠금 연결이 끊김');
+          if (r.rows[0]?.ok === true) { pid = r.rows[0].pid; break; }
+          if (Date.now() >= until) { drop(); return null; }
           await new Promise((res) => setTimeout(res, pollMs));
         }
       } catch (e) {
-        client.release(e as Error);
+        drop(e as Error);
         throw e;
       }
       let done = false;
-      return async () => {
+      const lease: MoveLease = Object.assign(async () => {
         if (done) return;
         done = true;
+        if (released) return;
         try {
           await client.query('select pg_advisory_unlock(hashtextextended($1, 0)) as ok', [key]);
-          client.release();
+          drop();
         } catch (e) {
-          client.release(e as Error); // 연결을 버리면 세션 잠금도 풀린다
+          drop(e as Error); // 연결을 버리면 세션 잠금도 풀린다
         }
-      };
+      }, {
+        lost: () => lost || released,
+        async held(tx: DbTx): Promise<boolean> {
+          if (lost || released || pid === undefined) return false;
+          const [row] = rowsOf<{ ok: boolean }>(await tx.execute(sql`select exists (select 1 from pg_locks l
+            where l.locktype = 'advisory' and l.granted and l.objsubid = 1 and l.pid = ${pid}
+              and l.classid = ((hashtextextended(${key}, 0) >> 32) & 4294967295)::oid and l.objid = (hashtextextended(${key}, 0) & 4294967295)::oid) as ok`));
+          return row?.ok === true && !lost;
+        },
+      });
+      return lease;
     },
   };
 }
@@ -183,6 +251,8 @@ export class MoveRecovery implements MoveRecoveryPort {
   private readonly lockWaitMs: number;
   private readonly readUpdates: (areaId: string, ver: number, afterSeq: number) => Promise<Array<{ update: Uint8Array; seq: number }>>;
   private readonly busy = new Map<string, Promise<void>>();
+  /** (TP6301-RR1-01) 이 프로세스가 지금 쥔 이동 키 잠금 — 쓰기 경계(guard)가 본다 */
+  private readonly leases = new Map<string, MoveLease>();
   private readonly failures = new Map<string, RpcReply>();
   private readonly inflight = new Map<string, Promise<RecoverOutcome>>();
   private sweeping: Promise<SweepResult> | null = null;
@@ -238,7 +308,7 @@ export class MoveRecovery implements MoveRecoveryPort {
       release();
     };
     // (TP6301-03) 다른 인스턴스가 같은 이동 · 복구를 하는 중이면 끝날 때까지(묶음 기한) 기다린다 — 끝까지 쥐어 다른 인스턴스의 복구가 되돌리지 못하게
-    let lease: (() => Promise<void>) | null = null;
+    let lease: MoveLease | null = null;
     if (this.locks) {
       try {
         lease = await this.locks.acquire(moveKey, this.lockWaitMs);
@@ -247,11 +317,31 @@ export class MoveRecovery implements MoveRecoveryPort {
         throw new MoveBusyError(`이동 잠금 조회 실패 — ${(e as Error).message}`);
       }
       if (!lease) { done(); throw new MoveBusyError('다른 곳에서 같은 이동을 처리 중'); }
+      this.leases.set(moveKey, lease);
     }
     return () => {
-      if (lease) void lease();
+      if (lease) void this.letGo(moveKey, lease);
       done();
     };
+  }
+
+  /** 쥔 잠금을 놓고 목록에서 뺀다 */
+  private letGo(moveKey: string, lease: MoveLease): Promise<void> {
+    if (this.leases.get(moveKey) === lease) this.leases.delete(moveKey);
+    return lease();
+  }
+
+  /**
+   * (TP6301-RR1-01) 쓰기 경계 — 이 프로세스가 쥔 이동 키 잠금을 잃었으면(연결 끊김 · DB에서 사라짐) 그 묶음을 커밋하지 않는다(503 — 다음에 다시).
+   * runBatch가 저장 트랜잭션 본문 끝(커밋 직전)에 같은 트랜잭션으로 부른다. 이 프로세스가 쥔 잠금이 아니면 보지 않는다.
+   */
+  async guard(tx: DbTx, moveKey: string): Promise<void> {
+    const lease = this.leases.get(moveKey);
+    if (!lease) return;
+    if (lease.lost?.() || (lease.held && !(await lease.held(tx)))) {
+      this.deps.log(`[collab] 이동 ${moveKey} — 이동 잠금을 잃음 · 커밋하지 않음`);
+      throw new BatchError('unavailable', {}, '이동 잠금을 잃음 — 잠시 뒤 다시 시도');
+    }
   }
 
   active(moveKey: string): boolean { return this.busy.has(moveKey); }
@@ -429,7 +519,7 @@ export class MoveRecovery implements MoveRecoveryPort {
     let rv: RpcReply = { status: BATCH_HTTP.unavailable, body: { code: 'unavailable' } };
     for (let i = 0; i < REVERT_TRIES; i++) {
       try {
-        rv = await this.run(this.deps, p.areaId, p.ver, req, null);
+        rv = await this.run({ ...this.deps, leaseGuard: (tx) => this.guard(tx, p.moveKey) }, p.areaId, p.ver, req, null);
       } catch (e) {
         rv = { status: BATCH_HTTP.unavailable, body: { code: 'unavailable', message: (e as Error).message } };
       }
@@ -454,7 +544,7 @@ export class MoveRecovery implements MoveRecoveryPort {
       // (F-1616) 나이가 덜 찬 것은 다른 인스턴스가 처리 중일 수 있다 — 막기만(복구는 나이가 찬 뒤 sweep)
       if (p.aged === false) { await this.hold(p); continue; }
       // (TP6301-03) 나이가 찼어도 다른 인스턴스가 그 이동을 실행 중(이동 키 잠금)이면 되돌리지 않고 막기만 — 잠금은 기다리지 않고 한 번만
-      let lease: (() => Promise<void>) | null = null;
+      let lease: MoveLease | null = null;
       if (this.locks) {
         try {
           lease = await this.locks.acquire(p.moveKey, 0);
@@ -466,13 +556,14 @@ export class MoveRecovery implements MoveRecoveryPort {
           continue;
         }
         if (!lease) { await this.hold(p); continue; }
+        this.leases.set(p.moveKey, lease);
       }
       try {
         const r = await this.recover(p);
         if (r === 'recovered') res.recovered++;
         else if (r === 'failed') res.failed++;
       } finally {
-        await lease?.();
+        if (lease) await this.letGo(p.moveKey, lease);
       }
     }
     return res;

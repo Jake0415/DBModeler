@@ -56,8 +56,11 @@ export async function runMove(deps: BatchDeps, body: unknown, requestId: string 
     deps.log(`[collab] 이동 ${key} — ${(e as Error).message}`);
     return { status: BATCH_HTTP.unavailable, body: { code: 'unavailable', message: '같은 이동이 아직 진행 중입니다 — 잠시 뒤 다시 시도', step: 'out', reverted: false } };
   }
+  // (TP6301-RR1-01) 이 이동의 묶음은 커밋 직전에 이동 키 잠금을 아직 쥐었는지 본다 — 잃었으면 커밋하지 않는다
+  const guard = rec?.guard?.bind(rec);
+  const d: BatchDeps = guard ? { ...deps, leaseGuard: (tx) => guard(tx, key) } : deps;
   try {
-    return await moveSteps(deps, m, key, fp, requestId, run);
+    return await moveSteps(d, m, key, fp, requestId, run);
   } finally {
     end?.();
   }

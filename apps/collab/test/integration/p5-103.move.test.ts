@@ -776,4 +776,31 @@ describe('통합: 엔터티 영역 이동 · 참조 가져오기 · 자동 배�
       await p2.end();
     }
   });
+
+  it('[ERD-06] TP6301-RR1-01 쓰기 경계(실제 Postgres) — 쥔 잠금은 다른 연결의 트랜잭션에서 pg_locks로 보이고 · 잠금 연결이 끊기면(서버가 끊음) 잃음 · 프로세스 유지 · 다른 연결이 잡는다', async () => {
+    const lp = createDb(w.appUrl, 2).pool;
+    const { db, pool: tp } = createDb(w.appUrl, 2);
+    try {
+      const locks = pgMoveLocks(lp, 10);
+      const lease = await locks.acquire('rr1-key', 0);
+      expect(lease).not.toBeNull();
+      expect(await db.transaction((tx) => lease!.held!(tx))).toBe(true);
+      const other = await locks.acquire('rr1-other', 0);
+      expect(await db.transaction((tx) => other!.held!(tx))).toBe(true);
+      await other!();
+      expect(await db.transaction((tx) => other!.held!(tx))).toBe(false);
+      // 잠금 연결을 서버 쪽에서 끊는다(이 시험이 만든 연결만)
+      await tp.query(`select pg_terminate_backend(pid) from pg_locks where locktype = 'advisory' and granted and objsubid = 1
+        and classid = ((hashtextextended($1, 0) >> 32) & 4294967295)::oid and objid = (hashtextextended($1, 0) & 4294967295)::oid`, ['neodb:move:rr1-key']);
+      await waitFor(() => lease!.lost!() === true, 5_000);
+      expect(await db.transaction((tx) => lease!.held!(tx))).toBe(false);
+      await lease!(); // 이미 버린 연결 — 다시 돌려주지 않는다(던지지 않음)
+      const again = await locks.acquire('rr1-key', 0);
+      expect(again).not.toBeNull();
+      await again!();
+    } finally {
+      await lp.end();
+      await tp.end();
+    }
+  });
 });
