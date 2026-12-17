@@ -639,6 +639,42 @@ describe('띠', () => {
     await waitFor(() => expect(document.querySelectorAll('#rows tr').length).toBeGreaterThan(0));
     await waitFor(() => expect($('#from-import-t').textContent).toBe('가져오기가 끝나 열었습니다. 가져온 구조를 ‘인사관리’ 영역 v4 기준으로 분석했습니다.'));
   });
+  it('[BH-standardize-006][TP6R06-RR2-01] 잠금을 기다리는 동안 화면을 떠나면 다음 탭이 요약을 보여 준다', async () => {
+    const id = 'waiting-tab';
+    const seed = (x: FakeStd) => { x.imports[id] = { id, src: 'excel', tables: 4, cols: 10, warnings: 0, at: '2026-12-08T09:10:02Z' }; };
+    let grant!: () => void;
+    const gate = new Promise<void>((resolve) => (grant = resolve));
+    const request = (_name: string, _opts: LockOptions, run: () => boolean) => gate.then(run);
+    vi.stubGlobal('navigator', Object.assign(Object.create(navigator), { locks: { request } }));
+    try {
+      await open(`/standardize?area=a1&from=import&imp=${id}`, 'tmodin', seed);
+      cleanup();
+      await act(async () => grant());
+      await open(`/standardize?area=a1&from=import&imp=${id}`, 'tmodin', seed);
+      await waitFor(() => expect($('#from-import-t').textContent).toMatch(/^엑셀 정의서 가져오기가 끝나 열었습니다 — 테이블 4 · 컬럼 10/));
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+  it('[BH-standardize-006][TP6R06-RR2-02] 방문 시 소비 목록 읽기 실패도 중립 문구로 남기고 기록은 바꾸지 않는다', async () => {
+    const id = 'read-error';
+    const key = 'neodb-std-imp-used';
+    const before = localStorage.getItem(key);
+    const get = Storage.prototype.getItem;
+    let denied = true;
+    vi.spyOn(Storage.prototype, 'getItem').mockImplementation(function (this: Storage, k) {
+      if (k === key && denied) {
+        denied = false;
+        throw new Error('denied');
+      }
+      return get.call(this, k);
+    });
+    await open(`/standardize?area=a1&from=import&imp=${id}`, 'tmodin', (x) => {
+      x.imports[id] = { id, src: 'excel', tables: 4, cols: 10, warnings: 0, at: '2026-12-08T09:10:02Z' };
+    });
+    expect($('#from-import-t').textContent).toBe('가져오기가 끝나 열었습니다. 가져온 구조를 ‘인사관리’ 영역 v4 기준으로 분석했습니다.');
+    expect(localStorage.getItem(key)).toBe(before);
+  });
   it('[BH-standardize-006] 소비를 공유 저장소에 남기지 못하는 탭은 요약을 그리지 않는다 — 중립 문구(두 탭이 모두 보이지 않게 · TP6R06-RR1-02)', async () => {
     const id = 'nostore-5a1f';
     const seed = (x: FakeStd) => { x.imports[id] = { id, src: 'excel', tables: 5, cols: 11, warnings: 0, at: '2026-12-08T09:10:02Z' }; };

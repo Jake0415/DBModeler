@@ -1,5 +1,6 @@
 // @vitest-environment jsdom
 // [BH-standardize-006] 가져오기 요약 한 번만(목업 standardize.html 118 ~ 123 · F-017) — 소비 기록
+import { locks } from 'node:worker_threads';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { claimImport, importUsed, markImportUsed } from '../../src/pages/standardize/importOnce';
 
@@ -7,6 +8,7 @@ const KEY = 'neodb-std-imp-used';
 afterEach(() => {
   localStorage.removeItem(KEY);
   vi.restoreAllMocks();
+  vi.unstubAllGlobals();
 });
 
 describe('importOnce', () => {
@@ -50,8 +52,35 @@ describe('importOnce', () => {
     } finally {
       Object.defineProperty(window, 'localStorage', ls);
     }
-    // 쓰기 실패 · 저장소 없음은 아무것도 남기지 않는다(S2는 읽기만 실패 — 쓴 기록이 있어도 확인하지 못해 얻지 않음)
-    expect(importUsed('S1') || importUsed('S3')).toBe(false);
+    expect(importUsed('S1') || importUsed('S2') || importUsed('S3')).toBe(false);
+  });
+  it('[BH-standardize-006][TP6R06-RR2-01] 두 문맥이 같은 잠금을 기다리면 한 곳만 소비한다', async () => {
+    vi.stubGlobal('navigator', { locks });
+    vi.resetModules();
+    const other = await import('../../src/pages/standardize/importOnce');
+    let claims!: Promise<boolean[]>;
+    await locks.request(KEY, () => {
+      claims = Promise.all([claimImport('T2'), other.claimImport('T2')]);
+      expect(localStorage.getItem(KEY)).toBeNull();
+    });
+    expect((await claims).sort()).toEqual([false, true]);
+    expect(JSON.parse(localStorage.getItem(KEY)!)).toEqual(['T2']);
+  });
+  it('[BH-standardize-006][TP6R06-RR2-02] 기록 직후 재확인만 실패하면 기록한 탭만 표시한다', async () => {
+    const set = Storage.prototype.setItem;
+    vi.spyOn(Storage.prototype, 'setItem').mockImplementationOnce(function (this: Storage, key, value) {
+      set.call(this, key, value);
+      vi.spyOn(Storage.prototype, 'getItem').mockImplementationOnce(() => { throw new Error('denied'); });
+    });
+    expect(await claimImport('T3')).toBe(true);
+    expect(await claimImport('T3')).toBe(false);
+    expect(importUsed('T3')).toBe(true);
+  });
+  it('[BH-standardize-006][TP6R06-RR2-02] 첫 읽기가 실패하면 표시하지 않고 이전 소비 목록을 그대로 둔다', async () => {
+    localStorage.setItem(KEY, '["old"]');
+    vi.spyOn(Storage.prototype, 'getItem').mockImplementationOnce(() => { throw new Error('denied'); });
+    expect(await claimImport('T4')).toBe(false);
+    expect(localStorage.getItem(KEY)).toBe('["old"]');
   });
   it('[BH-standardize-006] 저장 실패는 넘어간다', () => {
     vi.spyOn(Storage.prototype, 'setItem').mockImplementation(() => { throw new Error('full'); });

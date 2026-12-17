@@ -240,16 +240,23 @@ describe('처음 기준 — 기준을 잡는 동안 편집 보류(TP6R06-03 · �
     fireEvent.keyDown($('#cv')!, { key: 'Delete' });
     await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeNull());
   });
-  it('기준 요청이 응답 · 오류 없이 멈추면 기한에 취소하고 보류를 푼다 — 늦게 온 응답은 쓰지 않는다(TP6R06-RR1-03)', async () => {
+  it('[TP6R06-RR2-03][TP6R06-RR1-03] 기한에 요청을 취소하되 편집 보류는 유지하고 다시 불러오기 성공 뒤에만 푼다', async () => {
     const was = physStart.ms;
     physStart.ms = 2000;
     restores.push(() => void (physStart.ms = was));
     let release!: () => void;
     const gate = new Promise<void>((f) => (release = f));
+    let retry!: () => void;
+    const next = new Promise<void>((f) => (retry = f));
+    let calls = 0;
     const r = await open({
       work: 'doing',
       path: '/model?area=a1',
-      answer: (s) => (s.path === 'phys-basis' ? (gate.then(() => ({ status: 200, body: { seq: 99, basis: { n: 1, hash: H1, at: '', by: 'tmod' }, same: false } })) as never) : undefined),
+      answer: (s) => {
+        if (s.path !== 'phys-basis') return undefined;
+        if (++calls === 1) return gate.then(() => ({ status: 200, body: { seq: 99, basis: { n: 1, hash: H1, at: '', by: 'tmod' }, same: false } })) as never;
+        return next.then(() => ({ status: 200, body: { seq: 1, basis: { n: 1, hash: H2, at: '', by: 'tmod' }, same: false } })) as never;
+      },
     });
     await waitFor(() => expect(r.of('POST', 'phys-basis')).toHaveLength(1));
     const start = r.of('POST', 'phys-basis')[0]!;
@@ -257,16 +264,28 @@ describe('처음 기준 — 기준을 잡는 동안 편집 보류(TP6R06-03 · �
     fireEvent.click($('#n-e-cust')!);
     fireEvent.keyDown($('#cv')!, { key: 'Delete' });
     await waitFor(() => expect(toasts()).toContain('물리 기준을 잡는 중입니다 — 잠시 뒤 다시 하세요'));
-    // 기한이 지나면 요청을 취소하고 보류를 푼다
+    // 기한이 지나도 편집을 막아 늦게 만든 기준에 섞이지 않게 한다
     await waitFor(() => expect(start.signal?.aborted).toBe(true), { timeout: 6000 });
+    expect(r.of('POST', 'phys-basis')).toHaveLength(1);
+    expect(toasts().filter((t) => t === '물리 기준을 잡는 중입니다 — 잠시 뒤 다시 하세요')).toHaveLength(1);
+    fireEvent.click($('#n-e-cust')!);
+    fireEvent.keyDown($('#cv')!, { key: 'Delete' });
+    expect(screen.queryByRole('dialog')).toBeNull();
+    expect(screen.getByText('물리 기준을 잡지 못했습니다')).toBeTruthy();
+    fireEvent.click(screen.getByRole('button', { name: '다시 불러오기' }));
+    await waitFor(() => expect(r.of('POST', 'phys-basis').map((s) => s.body)).toEqual([{ expectHash: null }, { expectHash: null }]));
+    expect(r.of('POST', 'phys-basis')[1]!.signal?.aborted).toBe(false);
+    // 첫 응답이 뒤늦게 와도 새 요청의 보류를 풀지 않는다
+    await act(async () => release());
+    fireEvent.click($('#n-e-cust')!);
+    fireEvent.keyDown($('#cv')!, { key: 'Delete' });
+    expect(screen.queryByRole('dialog')).toBeNull();
+    await act(async () => retry());
+    expect(screen.queryByText('물리 기준을 잡지 못했습니다')).toBeNull();
     fireEvent.click($('#n-e-cust')!);
     fireEvent.keyDown($('#cv')!, { key: 'Delete' });
     await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeNull());
-    // 늦은 응답이 와도 보류 · 요청이 되살아나지 않는다
-    await act(async () => release());
-    await new Promise((f) => setTimeout(f, 50));
-    expect(r.of('POST', 'phys-basis')).toHaveLength(1);
-    expect(toasts().filter((t) => t === '물리 기준을 잡는 중입니다 — 잠시 뒤 다시 하세요')).toHaveLength(1);
+    expect(r.of('POST', 'phys-basis')).toHaveLength(2);
   });
   it('기준 요청이 실패해도 보류는 풀린다', async () => {
     const r = await open({ work: 'doing', path: '/model?area=a1', answer: (s) => (s.path === 'phys-basis' ? { status: 500, body: { code: 'X', message: 'x' } } : undefined) });
