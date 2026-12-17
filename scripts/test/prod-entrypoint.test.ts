@@ -34,11 +34,11 @@ type Result = { code: number; out: string; err: string };
 const scenes: Scene[] = [];
 
 /** api 진입 스크립트 장면 — 기본: UID 1000 · neodb-secret-db-app(소유 1000 · 0400 · 내용 PW) · NEODB_DB_ROLE=app */
-function apiScene(id: string, o: { content?: string | Buffer | null; mode?: string; owner?: number; uid?: number; role?: string | null; env?: Record<string, string>; args?: string } = {}) {
+function apiScene(id: string, o: { content?: string | Buffer | null; mode?: string; owner?: number; uid?: number; role?: string | null; env?: Record<string, string>; args?: string; extra?: FileSpec[] } = {}) {
   const role = o.role === undefined ? 'app' : o.role;
-  const name = `neodb-secret-db-${role === 'owner' ? 'owner' : 'app'}`;
+  const name = `neodb-secret-db-${role === 'owner' || role === 'worker-install' ? 'owner' : 'app'}`;
   scenes.push({ id, entry: 'api', uid: o.uid ?? 1000, data: 'empty',
-    files: o.content === null ? [] : [{ name, content: o.content ?? PW, mode: o.mode ?? '0400', owner: o.owner ?? 1000 }],
+    files: [...(o.content === null ? [] : [{ name, content: o.content ?? PW, mode: o.mode ?? '0400', owner: o.owner ?? 1000 }]), ...(o.extra ?? [])],
     env: { ...(role ? { NEODB_DB_ROLE: role } : {}), ...o.env }, args: o.args ?? '/w/bin/show-url' });
 }
 /** postgres 진입 스크립트 장면 — 기본: UID 999 · 비밀 5개(소유 999 · 0400) · 빈 데이터 폴더(첫 기동) · `postgres --version` */
@@ -91,6 +91,23 @@ apiScene('a-badhost', { env: { NEODB_DB_HOST: 'db;rm' } });
 apiScene('a-nocmd', { args: '' });
 for (const [key, , content] of plainVariants) apiScene(`a-v-${key}`, { content });
 
+// ── T-P6-701 — 큐 설치 역할 · 앱 비밀(렌더 서명 · 행 서명 · collab RPC) ──
+const ERD_KEY = 'Erd-Render-Secret_0123456789abcdefXYZ'; // 37자
+const ROW_KEY = 'Dict-Row-Sig-Key_42';
+const app = (name: string, content: string | Buffer, mode = '0400', owner = 1000): FileSpec => ({ name: `neodb-secret-${name}`, content, mode, owner });
+const SHOW_KEYS = '/w/bin/show-keys';
+apiScene('k-wi', { role: 'worker-install', content: OWNER_PW });
+apiScene('k-both', { args: SHOW_KEYS, extra: [app('erd-render', `${ERD_KEY}\n`), app('dict-row-sig', ROW_KEY), app('collab-rpc', 'new-rpc-secret\nold-rpc-secret\n')] });
+apiScene('k-none', { args: SHOW_KEYS, env: { ERD_RENDER_SECRET: 'from-env-should-not-pass', DICT_ROW_SIG_KEY: 'from-env' } });
+apiScene('k-short', { args: SHOW_KEYS, extra: [app('erd-render', 'x'.repeat(31))] });
+apiScene('k-erd-600', { args: SHOW_KEYS, extra: [app('erd-render', ERD_KEY, '0600')] });
+apiScene('k-row-owner', { args: SHOW_KEYS, extra: [app('dict-row-sig', ROW_KEY, '0400', 999)] });
+apiScene('k-row-crlf', { args: SHOW_KEYS, extra: [app('dict-row-sig', `${ROW_KEY}\r\n`)] });
+apiScene('k-row-empty', { args: SHOW_KEYS, extra: [app('dict-row-sig', '')] });
+apiScene('k-rpc-600', { args: SHOW_KEYS, extra: [app('collab-rpc', 'rpc-secret', '0600')] });
+apiScene('k-rpc-empty', { args: SHOW_KEYS, extra: [app('collab-rpc', '')] });
+apiScene('k-warn', { args: SHOW_KEYS, env: { NEODB_PERMS_CHECK: 'warn' }, extra: [app('erd-render', ERD_KEY, '0644'), app('collab-rpc', 'rpc', '0644')] });
+
 pgScene('p-first-400');
 pgScene('p-first-600', { mode: '0600' });
 pgScene('p-first-444', { mode: '0444' });
@@ -114,6 +131,7 @@ function driver(): string {
     `echo ${b64(read('infra/docker/api-entrypoint.sh'))} | base64 -d | sed 's/\\r$//' > /w/bin/neodb-api-entrypoint`,
     `echo ${b64(read('infra/docker/postgres/neodb-postgres-entrypoint.sh'))} | base64 -d | sed 's/\\r$//' > /w/bin/neodb-postgres-entrypoint`,
     `printf '%s\\n' '#!/bin/sh' 'printf "%s|%s" "\${DATABASE_URL-unset}" "\${DATABASE_OWNER_URL-unset}"' > /w/bin/show-url`,
+    `printf '%s\\n' '#!/bin/sh' 'printf "%s|%s|%s" "\${DATABASE_URL-unset}" "\${ERD_RENDER_SECRET-unset}" "\${DICT_ROW_SIG_KEY-unset}"' > /w/bin/show-keys`,
     'chmod 755 /w/bin/*', 'echo 18 > /w/data/existing/PG_VERSION', 'chown -R 999:999 /w/data'];
   for (const s of scenes) {
     const dir = `/w/s/${s.id}`;
@@ -247,7 +265,7 @@ describe('[T-P1-18] 비밀 파일 값 풀이 — 만드는 쪽과 읽는 쪽이 
   it('[T-P1-18] prod-secrets가 새로 만드는 파일에는 줄바꿈이 없다', () => {
     const dir = mkdtempSync(join(tmp, 'new-'));
     const made = writeSecrets({ dir, root: ROOT }) as Array<{ file: string }>;
-    expect(made).toHaveLength(9);
+    expect(made).toHaveLength(12);
     for (const m of made) expect(readFileSync(join(dir, m.file), 'utf8')).toMatch(/^[\x21-\x7e]+$/);
   });
 });
@@ -291,9 +309,40 @@ describe('[T-P1-18] postgres 진입 스크립트 — 비밀 파일 권한을 매
   });
 });
 
+describe('[T-P6-701] api 진입 스크립트 — 큐 설치 역할 · 앱 비밀(erd-collab · job-worker도 같은 스크립트)', () => {
+  it('[T-P6-701] NEODB_DB_ROLE=worker-install → 소유 계정 주소 + 앱 계정 이름만 든 DATABASE_URL(비밀번호 없음)', () => {
+    expect(got('k-wi')).toEqual({ code: 0, out: `postgres://neodb_app@neodb-postgres:5432/neodb|${urlOf('neodb_owner', OWNER_PW)}`, err: '' });
+  });
+
+  it('[T-P6-701][F-1038][F-991] 렌더 서명 · 행 서명 비밀 파일 → ERD_RENDER_SECRET · DICT_ROW_SIG_KEY를 이 프로세스에만(끝의 LF 하나 뗌) · collab RPC 두 줄 파일은 통과', () => {
+    expect(got('k-both')).toEqual({ code: 0, out: `${urlOf('neodb_app', PW)}|${ERD_KEY}|${ROW_KEY}`, err: '' });
+  });
+
+  it('[T-P6-701] 비밀 파일이 붙지 않았으면 두 값 모두 없다 — environment로 들어온 값도 지운다(파일로만)', () => {
+    expect(got('k-none')).toEqual({ code: 0, out: `${urlOf('neodb_app', PW)}|unset|unset`, err: '' });
+  });
+
+  it.each([
+    ['k-short', /32자보다 짧습니다/], ['k-erd-600', /비밀 파일 권한이 맞지 않습니다\(지금 모드 600/], ['k-row-owner', /읽을 수 없습니다[^\n]*neodb-secret-dict-row-sig/],
+    ['k-row-crlf', /CR\(CRLF 줄 끝\)/], ['k-row-empty', /비어 있습니다/], ['k-rpc-600', /권한이 맞지 않습니다[^\n]*neodb-secret-collab-rpc/], ['k-rpc-empty', /비어 있습니다[^\n]*neodb-secret-collab-rpc/],
+  ])('[T-P6-701] %s → 종료 78 · 실행하지 않음', (id, msg) => {
+    const r = got(id);
+    expect(r.code).toBe(78);
+    expect(r.out).toBe('');
+    expect(r.err).toMatch(msg);
+  });
+
+  it('[T-P6-701] warn이면 앱 비밀 권한도 경고만 하고 넣는다', () => {
+    const r = got('k-warn');
+    expect(r.code).toBe(0);
+    expect(r.out).toBe(`${urlOf('neodb_app', PW)}|${ERD_KEY}|unset`);
+    expect(r.err.match(/경고 — 비밀 파일 권한이 맞지 않습니다/g)?.length).toBe(2);
+  });
+});
+
 describe('[T-P1-18] 진입 스크립트 출력에 비밀값이 없다', () => {
   it('[T-P1-18] 실패 · 경고 장면의 stdout · stderr에 비밀번호 · 검증값이 어떤 꼴로도 나오지 않는다', () => {
-    const secrets = { PW, OWNER_PW, SCRAM_PW, VERIFIER };
+    const secrets = { PW, OWNER_PW, SCRAM_PW, VERIFIER, ERD_KEY, ROW_KEY };
     for (const s of scenes) {
       const r = got(s.id);
       expect(findSecretLeaks(r.err, secrets), `${s.id} stderr`).toEqual([]);

@@ -12,6 +12,12 @@ apps/*
 apps/api/*
 !apps/api/package.json
 !apps/web/
+!apps/collab/
+apps/collab/*
+!apps/collab/package.json
+!apps/worker/
+apps/worker/*
+!apps/worker/package.json
 !packages/
 packages/*
 !packages/domain/
@@ -20,6 +26,7 @@ packages/*
 packages/db/*
 !packages/db/package.json
 !packages/api-client/
+!packages/model-doc/
 
 # nginx 설정
 !infra/

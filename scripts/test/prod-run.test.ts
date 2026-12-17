@@ -37,10 +37,15 @@ describe('[T-P1-18] writeSecrets — 운영 DB 비밀 파일(F-147: 역할 비�
   it('[T-P1-18] 평문 5개 · 검증값 4개를 만들고, 검증값은 그 평문의 것이며 평문을 담지 않는다', () => {
     const dir = join(fresh('sec'), 'secrets');
     const made = writeSecrets({ dir, root: ROOT }) as Array<{ file: string; action: string }>;
-    expect(made.map((m) => m.file).sort()).toEqual(['neodb-secret-db-app', 'neodb-secret-db-app-scram', 'neodb-secret-db-backup', 'neodb-secret-db-backup-scram',
-      'neodb-secret-db-owner', 'neodb-secret-db-owner-scram', 'neodb-secret-db-ro', 'neodb-secret-db-ro-scram', 'neodb-secret-db-super']);
+    // T-P6-701 — 앱 비밀 3개(collab RPC · 공식 ERD 렌더 서명 · 사전 행 서명)도 같이
+    expect(made.map((m) => m.file).sort()).toEqual(['neodb-secret-collab-rpc', 'neodb-secret-db-app', 'neodb-secret-db-app-scram', 'neodb-secret-db-backup', 'neodb-secret-db-backup-scram',
+      'neodb-secret-db-owner', 'neodb-secret-db-owner-scram', 'neodb-secret-db-ro', 'neodb-secret-db-ro-scram', 'neodb-secret-db-super', 'neodb-secret-dict-row-sig', 'neodb-secret-erd-render']);
     expect(made.every((m) => m.action === '새로 만듦')).toBe(true);
-    expect(readdirSync(dir)).toHaveLength(9);
+    expect(readdirSync(dir)).toHaveLength(12);
+    // 앱 비밀: 보이는 ASCII 43자(32자 이상 — 렌더 서명 최소 길이) · 서로 다른 값
+    const appVals = ['neodb-secret-collab-rpc', 'neodb-secret-erd-render', 'neodb-secret-dict-row-sig'].map((f) => readFileSync(join(dir, f), 'utf8'));
+    for (const v of appVals) expect(v).toMatch(/^[A-Za-z0-9_-]{43}$/);
+    expect(new Set(appVals).size).toBe(3);
     const seen = new Set<string>();
     for (const role of ['owner', 'app', 'ro', 'backup'] as const) {
       const pw = readFileSync(join(dir, DB_SECRETS[role].plain), 'utf8');
@@ -122,8 +127,31 @@ describe('[T-P1-18] writeSecrets — 운영 DB 비밀 파일(F-147: 역할 비�
     for (const dir of [join(outside, 'link'), join(outside, 'link', 'secrets')]) expect(() => writeSecrets({ dir, root: repo }), dir).toThrow(/저장소 밖/);
     expect(readdirSync(join(repo, 'inner'))).toEqual([]);
     // 이름이 ..로 시작해도 저장소 밖이면 쓴다
-    expect(writeSecrets({ dir: join(outside, '..secrets'), root: repo })).toHaveLength(9);
-    expect(readdirSync(join(outside, '..secrets'))).toHaveLength(9);
+    expect(writeSecrets({ dir: join(outside, '..secrets'), root: repo })).toHaveLength(12);
+    expect(readdirSync(join(outside, '..secrets'))).toHaveLength(12);
+  });
+
+  it('[T-P6-701] 앱 비밀 — 있던 값은 그대로(collab RPC 교체 중 두 줄 포함) · 렌더 서명이 32자보다 짧거나 · CRLF · 빈 collab RPC면 멈춘다(값은 싣지 않는다)', () => {
+    const dir = fresh('app');
+    writeFileSync(join(dir, 'neodb-secret-collab-rpc'), 'new-rpc-value\nold-rpc-value\n');
+    writeFileSync(join(dir, 'neodb-secret-erd-render'), `${'e'.repeat(40)}\n`);
+    const made = writeSecrets({ dir, root: ROOT }) as Array<{ file: string; action: string }>;
+    expect(made.filter((m) => /collab-rpc|erd-render/.test(m.file)).map((m) => m.action)).toEqual(['있음 — 그대로', '있음 — 그대로']);
+    expect(made.find((m) => m.file === 'neodb-secret-dict-row-sig')!.action).toBe('새로 만듦');
+    expect(readFileSync(join(dir, 'neodb-secret-collab-rpc'), 'utf8')).toBe('new-rpc-value\nold-rpc-value\n');
+    const bad: Array<[string, string, RegExp]> = [
+      ['neodb-secret-erd-render', 'short-secret-31-chars-xxxxxxxxx', /neodb-secret-erd-render: 32자 이상/],
+      ['neodb-secret-dict-row-sig', 'row-key\r\n', /neodb-secret-dict-row-sig: .*CR/],
+      ['neodb-secret-collab-rpc', '\n', /neodb-secret-collab-rpc: 비어 있습니다/],
+    ];
+    for (const [file, content, msg] of bad) {
+      const d = fresh(`app-bad-${file}`);
+      writeFileSync(join(d, file), content);
+      let err = '';
+      try { writeSecrets({ dir: d, root: ROOT }); } catch (e) { err = (e as Error).message; }
+      expect(err, file).toMatch(msg);
+      if (content.trim()) expect(err).not.toContain(content.trim());
+    }
   });
 
   it('[T-P1-18] --chown은 이미 있던 파일에도 읽는 컨테이너 UID:GID · 0400을 적용하고, 적용된 값을 다시 읽어 확인한다(TP118-11)', () => {
@@ -146,6 +174,8 @@ describe('[T-P1-18] writeSecrets — 운영 DB 비밀 파일(F-147: 역할 비�
       // ro · backup 평문은 지금 읽는 컨테이너가 없다 — 소유는 그대로(루트), 모드만 0400
       'neodb-secret-db-ro': '0:0 400', 'neodb-secret-db-backup': '0:0 400',
       'neodb-secret-db-owner-scram': '999:999 400', 'neodb-secret-db-app-scram': '999:999 400', 'neodb-secret-db-ro-scram': '999:999 400', 'neodb-secret-db-backup-scram': '999:999 400',
+      // T-P6-701 앱 비밀 — 앱 컨테이너(api · erd-collab · job-worker = 1000)가 읽는다
+      'neodb-secret-collab-rpc': '1000:1000 400', 'neodb-secret-erd-render': '1000:1000 400', 'neodb-secret-dict-row-sig': '1000:1000 400',
     });
     // 적용되지 않았으면(파일 시스템이 권한 · 소유를 싣지 않음) 멈춘다 — 맞다고 넘어가지 않는다
     const stuck = { ...fsx, chmodSync: () => {} };
@@ -174,7 +204,7 @@ const labelsFor = (name: string, tag: string, over: Record<string, string | unde
 const imageJson = (ref: string, over: any = {}) => {
   const [name, tag] = ref.split(':') as [string, string];
   return JSON.stringify([{ Id: `sha256:${sha256(ref)}`, RepoDigests: [], Os: 'linux', Architecture: 'amd64', Size: 123_000_000, Created: '2026-12-03T00:00:00Z',
-    Config: { User: ({ 'neodb/api': '1000:1000', 'neodb/web': '101:101' } as Record<string, string>)[name] ?? '999:999', Labels: labelsFor(name, tag, over.labels), Env: ['PATH=/usr/bin'] }, Descriptor: { digest: `sha256:${sha256(ref)}` }, ...over.top }]);
+    Config: { User: ({ 'neodb/api': '1000:1000', 'neodb/web': '101:101', 'neodb/erd-collab': '1000:1000', 'neodb/job-worker': '1000:1000' } as Record<string, string>)[name] ?? '999:999', Labels: labelsFor(name, tag, over.labels), Env: ['PATH=/usr/bin'] }, Descriptor: { digest: `sha256:${sha256(ref)}` }, ...over.top }]);
 };
 
 function buildWorld(over: { build?: (ref: string) => R; inspect?: (ref: string) => R | null; syftPull?: R; syftRun?: 'ok' | 'fail' | 'empty'; grype?: 'ok' | 'fail' | 'nopull'; hasTools?: boolean } = {}) {
@@ -219,7 +249,7 @@ function buildWorld(over: { build?: (ref: string) => R; inspect?: (ref: string) 
 const NOW = new Date('2026-12-03T04:05:06Z');
 
 describe('[T-P1-18] buildImages — 이미지 세 개(T-P1-19 web 포함) · 이미지 목록 JSON · CycloneDX SBOM(I-04)', () => {
-  it('[T-P1-19] linux/amd64로 세 이미지(api · postgres · web)를 빌드하고 태그 · OCI 라벨 인자 · 기반 다이제스트 · SBOM을 목록에 남긴다', () => {
+  it('[T-P1-19][T-P6-701] linux/amd64로 다섯 이미지(api · postgres · web · erd-collab · job-worker)를 빌드하고 태그 · OCI 라벨 인자 · 기반 다이제스트 · SBOM을 목록에 남긴다', () => {
     const w = buildWorld();
     const outDir = fresh('img');
     const logs: string[] = [];
@@ -235,7 +265,9 @@ describe('[T-P1-18] buildImages — 이미지 세 개(T-P1-19 web 포함) · 이
     // 원격 주소의 계정 · 토큰은 라벨 · 목록에 들어가지 않는다
     expect(m.source).toBe('https://example.com/acme/repo');
     expect(JSON.stringify(m)).not.toContain('token');
-    expect(m.images.map((i: any) => i.ref)).toEqual([`neodb/api:${TAG}`, `neodb/postgres:${TAG}`, `neodb/web:${TAG}`]);
+    expect(m.images.map((i: any) => i.ref)).toEqual([`neodb/api:${TAG}`, `neodb/postgres:${TAG}`, `neodb/web:${TAG}`, `neodb/erd-collab:${TAG}`, `neodb/job-worker:${TAG}`]);
+    // erd-collab · job-worker — api와 같은 node 기반 · 비루트 1000
+    for (const i of [3, 4]) expect([m.images[i].base.name, m.images[i].base.digest, m.images[i].user]).toEqual([m.images[0].base.name, m.images[0].base.digest, '1000:1000']);
     // web의 기반 = 실행 단계(nginx) — 빌드 단계(node)가 아니다
     expect(m.images[2].base.name).toBe('nginx:1.30-alpine');
     expect(m.images[2].user).toBe('101:101');
@@ -245,7 +277,7 @@ describe('[T-P1-18] buildImages — 이미지 세 개(T-P1-19 web 포함) · 이
     expect(m.images[0].user).toBe('1000:1000');
     for (const key of OCI_LABELS as string[]) expect(m.images[0].labels[key]).toBeTruthy();
     const builds = w.calls.filter((c) => c[1] === 'build');
-    expect(builds).toHaveLength(3);
+    expect(builds).toHaveLength(5);
     for (const b of builds) {
       const line = b.join(' ');
       expect(line).toContain(`--platform ${PLATFORM}`);
@@ -259,14 +291,14 @@ describe('[T-P1-18] buildImages — 이미지 세 개(T-P1-19 web 포함) · 이
     // 원격으로 올리지 않는다 · SBOM은 네트워크 없는 컨테이너에서
     expect(w.calls.some((c) => c.includes('push') || c.includes('--push'))).toBe(false);
     for (const c of w.calls.filter((c) => c[1] === 'run')) expect(c.join(' ')).toContain('--network none');
-    expect(m.sbom).toHaveLength(3);
+    expect(m.sbom).toHaveLength(5);
     expect(m.sbom[0]).toMatchObject({ image: `neodb/api:${TAG}`, path: `sbom/neodb-api_${TAG}.cdx.json`, format: 'CycloneDX', specVersion: '1.7', components: 3, byType: { npm: 1, deb: 1, file: 1 } });
     expect(m.sbom[0].tool).toEqual({ name: 'syft', version: '1.57.2', image: SYFT_IMAGE });
     expect(m.sbom[0].sha256).toBe(sha256(readFileSync(join(outDir, m.sbom[0].path), 'utf8')));
     expect(readdirSync(outDir).sort()).toEqual(['images.json', 'sbom']); // docker save tar · 실행별 임시 폴더는 지운다
     expect(m.scan).toEqual({ status: 'not-run', reason: '--scan을 주지 않음' });
     expect(logs.some((l) => l.startsWith('빌드 neodb/api'))).toBe(true);
-    expect(IMAGES).toHaveLength(3);
+    expect(IMAGES).toHaveLength(5);
   });
 
   it('[T-P1-18] SBOM 임시 파일은 실행별 임시 폴더에만 둔다 — 출력 폴더에 있던 tmp · 다른 파일은 건드리지 않는다(TP118-02)', () => {
@@ -292,7 +324,7 @@ describe('[T-P1-18] buildImages — 이미지 세 개(T-P1-19 web 포함) · 이
     kept(okDir);
     // docker save가 쓰는 곳 · syft 컨테이너에 붙이는 곳은 실행별 임시 폴더다(출력 폴더의 tmp가 아니다)
     const tars = w.calls.filter((c) => c[1] === 'save').map((c) => c[3]!);
-    expect(tars).toHaveLength(3);
+    expect(tars).toHaveLength(5);
     for (const tar of tars) {
       expect(dirname(tar)).not.toBe(join(okDir, 'tmp'));
       expect(dirname(dirname(tar))).toBe(okDir);
@@ -300,7 +332,7 @@ describe('[T-P1-18] buildImages — 이미지 세 개(T-P1-19 web 포함) · 이
     }
     const mounts = w.calls.filter((c) => c[1] === 'run' && c.includes('scan')).map((c) => c[c.indexOf('-v') + 1]!);
     expect(mounts).toEqual(tars.map((t) => `${dirname(t)}:/work`));
-    expect(r.manifest.sbom.map((s: any) => existsSync(join(okDir, s.path)))).toEqual([true, true, true]);
+    expect(r.manifest.sbom.map((s: any) => existsSync(join(okDir, s.path)))).toEqual([true, true, true, true, true]);
     // 중간에 실패해도(SBOM 생성 실패 · docker save 실패) 임시 폴더만 지우고 사용자 파일은 그대로다
     const failDir = seed('keepfail');
     expect((buildImages({ exec: buildWorld({ syftRun: 'fail' }).exec, root: ROOT, outDir: failDir, now: NOW }) as any).ok).toBe(false);
@@ -316,7 +348,7 @@ describe('[T-P1-18] buildImages — 이미지 세 개(T-P1-19 web 포함) · 이
     const fail = buildImages({ exec: buildWorld({ build: (ref) => (ref.startsWith('neodb/api') ? out('', 1, 'ERROR: failed to solve') : out('')) }).exec, root: ROOT, outDir: fresh('f1'), now: NOW, sbom: false }) as any;
     expect(fail.ok).toBe(false);
     expect(fail.problems.join('\n')).toMatch(/neodb\/api:0\.1\.0-b20261203: 빌드 실패\(1\) — ERROR: failed to solve/);
-    expect(fail.manifest.images.map((i: any) => i.name)).toEqual(['neodb/postgres', 'neodb/web']);
+    expect(fail.manifest.images.map((i: any) => i.name)).toEqual(['neodb/postgres', 'neodb/web', 'neodb/erd-collab', 'neodb/job-worker']);
     const gone = buildImages({ exec: buildWorld({ inspect: () => null }).exec, root: ROOT, outDir: fresh('f2'), now: NOW }) as any;
     expect(gone.problems.join('\n')).toMatch(/빌드 뒤 이미지를 찾지 못했습니다/);
     const bad = buildImages({ exec: buildWorld({ inspect: (ref) => out(imageJson(ref, { labels: { 'org.opencontainers.image.revision': undefined, 'org.opencontainers.image.version': 'latest', 'org.opencontainers.image.vendor': 'x', 'org.opencontainers.image.title': '' },
@@ -349,7 +381,7 @@ describe('[T-P1-18] buildImages — 이미지 세 개(T-P1-19 web 포함) · 이
   it('[T-P1-18] --scan: 고위험 수를 세고, 취약점 DB · 도구를 받지 못하면 ‘미실행’(통과로 세지 않는다)', () => {
     const done = buildImages({ exec: buildWorld({ grype: 'ok' }).exec, root: ROOT, outDir: fresh('g1'), now: NOW, scan: true }) as any;
     expect(done.manifest.scan.status).toBe('done');
-    expect(done.manifest.scan.highOrCritical).toBe(6);
+    expect(done.manifest.scan.highOrCritical).toBe(10); // 이미지 5개 × 2(T-P6-701 — erd-collab · job-worker 포함)
     expect(done.manifest.scan.results[0]).toMatchObject({ image: `neodb/api:${TAG}`, highOrCritical: 2, highOrCriticalFixable: 1, counts: { High: 1, Critical: 1, Low: 1, Unknown: 1 }, db: '2026-12-02T00:00:00Z' });
     const noDb = buildImages({ exec: buildWorld({ grype: 'fail' }).exec, root: ROOT, outDir: fresh('g2'), now: NOW, scan: true }) as any;
     expect(noDb.manifest.scan.status).toBe('not-run');
@@ -395,7 +427,7 @@ describe('[T-P1-18] buildImages — 이미지 세 개(T-P1-19 web 포함) · 이
 
 // ───────────────────────────── 기동 점검(가짜 docker — compose config만 실제) ─────────────────────────────
 
-type World = { exec: Exec; calls: string[][]; lines: () => string[]; project: () => string };
+type World = { exec: Exec; calls: string[][]; lines: () => string[]; project: () => string; collab: { up: boolean } };
 type Over = Array<[RegExp, (args: string[], opts: any) => R]>;
 type Step = { id: string; title: string; ok: boolean; checks: Array<{ name: string; ok: boolean; detail: string }> };
 
@@ -417,15 +449,21 @@ function stackWorld(over: Over = [], { mount = '400 1000\n400 999' }: { mount?: 
   let project = `${PREFIX}-unknown`;
   let webIp = '10.231.150.10';
   let sessionQueries = 0;
+  const collab = { up: true };
   const journal = JSON.parse(readFileSync(join(ROOT, 'packages/db/migrations/meta/_journal.json'), 'utf8')).entries.length;
   const confSha = sha256(readFileSync(join(ROOT, 'infra/postgres/postgresql.conf'), 'utf8').replace(/\r\n/g, '\n'));
   const secret = (f: string) => readFileSync(join(secretsDir, f), 'utf8').trim();
-  const N = () => ({ pg: `${project}-postgres`, migrate: `${project}-db-migrate`, api1: `${project}-api-1`, api2: `${project}-api-2`, web: `${project}-web` });
-  const svcOf = (n: string) => (n === N().pg ? 'postgres' : n === N().migrate ? 'db-migrate' : n === N().web ? 'web' : 'api');
-  const ipOf = (n: string) => ({ [N().api1]: '10.9.0.2', [N().api2]: '10.9.0.3', [N().pg]: '10.9.0.4' })[n] ?? '';
+  // T-P6-701 — 실행 서비스 6개(postgres · api 2 · erd-collab · job-worker · web) + 일회성 2개(db-migrate · worker-install)
+  const N = () => ({ pg: `${project}-postgres`, migrate: `${project}-db-migrate`, api1: `${project}-api-1`, api2: `${project}-api-2`, web: `${project}-web`,
+    collab: `${project}-erd-collab`, install: `${project}-worker-install`, worker: `${project}-job-worker` });
+  const svcOf = (n: string) => ({ [N().pg]: 'postgres', [N().migrate]: 'db-migrate', [N().web]: 'web', [N().collab]: 'erd-collab', [N().install]: 'worker-install', [N().worker]: 'job-worker' })[n] ?? 'api';
+  const ipOf = (n: string) => ({ [N().api1]: '10.9.0.2', [N().api2]: '10.9.0.3', [N().pg]: '10.9.0.4', [N().collab]: '10.9.0.5', [N().worker]: '10.9.0.6' })[n] ?? '';
+  const oneShot = (n: string) => n === N().migrate || n === N().install;
+  /** 그 서비스가 compose 설정에서 받는 비밀 파일 이름(정렬) — ls /run/secrets 흉내 */
+  const secretNames = (svc: string) => (cfg.services[svc].secrets ?? []).map((x: any) => String(x.target ?? x.source).split('/').pop()).sort();
   const fullInspect = (n: string) => {
     const s = cfg.services[svcOf(n)];
-    return JSON.stringify([{ Name: `/${n}`, State: n === N().migrate ? { Status: 'exited', ExitCode: 0 } : { Status: 'running', Health: { Status: 'healthy' } },
+    return JSON.stringify([{ Name: `/${n}`, State: oneShot(n) ? { Status: 'exited', ExitCode: 0 } : { Status: 'running', Health: { Status: 'healthy' } },
       Config: { Env: ['NODE_ENV=production', 'POSTGRES_PASSWORD_FILE=/run/secrets/neodb-secret-db-super', `NEODB_TRUST_PROXY=${webIp}`], User: s.user },
       HostConfig: { ReadonlyRootfs: true, CapDrop: ['ALL'], CapAdd: null, SecurityOpt: ['no-new-privileges:true'], Privileged: false, Init: true, Memory: toBytes(s.mem_limit), MemorySwap: toBytes(s.memswap_limit),
         NanoCpus: Math.round(Number(s.cpus) * 1e9), PidsLimit: Number(s.pids_limit), ShmSize: s.shm_size ? toBytes(s.shm_size) : 67108864, LogConfig: { Type: 'local', Config: { 'max-size': '100m', 'max-file': '10' } },
@@ -438,7 +476,7 @@ function stackWorld(over: Over = [], { mount = '400 1000\n400 999' }: { mount?: 
     if (sql.includes('__drizzle_migrations')) return out(`${journal} neodb_owner\n`);
     if (sql.includes('string_agg(distinct tableowner')) return out('neodb_owner\n');
     if (sql.includes('pg_get_userbyid(datdba)')) return out('neodb_owner\n');
-    if (sql.includes('pg_stat_activity')) return out('10.9.0.2 neodb_app 2\n10.9.0.3 neodb_app 2\n');
+    if (sql.includes('pg_stat_activity')) return out('10.9.0.2 neodb_app 2\n10.9.0.3 neodb_app 2\n10.9.0.5 neodb_app 1\n10.9.0.6 neodb_app 3\n');
     if (sql.includes('rolsuper')) return out('neodb_app=false,neodb_owner=false\n');
     if (sql.includes('pg_authid')) return out(['app', 'backup', 'owner', 'ro'].map((r) => `neodb_${r} ${md5(secret(`neodb-secret-db-${r}-scram`))}`).join('\n'));
     if (sql.includes('pg_hba_file_rules')) return out('local:-:peer host:127.0.0.1:scram-sha-256 host:all:scram-sha-256\n');
@@ -513,7 +551,10 @@ function stackWorld(over: Over = [], { mount = '400 1000\n400 999' }: { mount?: 
     if (args[0] === 'run' && a.includes('--entrypoint stat')) return out(`${mount}\n`);
     if (args[0] === 'compose' && args.includes('up')) return out('', 0, ' Container started');
     if (args[0] === 'compose' && args.includes('down')) return out('', 0, ' Removed');
-    if (args[0] === 'compose' && args.includes('ps')) return out([N().pg, N().api1, N().api2, N().web].map((n) => JSON.stringify({ Name: n, State: 'running', Health: 'healthy', Publishers: n === N().web ? [{ URL: '127.0.0.1', TargetPort: 8443, PublishedPort: 18443, Protocol: 'tcp' }, { URL: '127.0.0.1', TargetPort: 8080, PublishedPort: 18080, Protocol: 'tcp' }] : [{ URL: '', TargetPort: 5432, PublishedPort: 0, Protocol: 'tcp' }] })).join('\n'));
+    // ⑩ collab 중단 경우 — erd-collab을 멈췄다가 다시 띄운다(가짜 nginx가 그 상태로 /collab에 답한다)
+    if (args[0] === 'compose' && args.includes('stop') && args.at(-1) === 'erd-collab') { collab.up = false; return out('', 0, ' Container stopped'); }
+    if (args[0] === 'compose' && args.includes('start') && args.at(-1) === 'erd-collab') { collab.up = true; return out('', 0, ' Container started'); }
+    if (args[0] === 'compose' && args.includes('ps')) return out([N().pg, N().api1, N().api2, N().collab, N().worker, N().web].map((n) => JSON.stringify({ Name: n, State: 'running', Health: 'healthy', Publishers: n === N().web ? [{ URL: '127.0.0.1', TargetPort: 8443, PublishedPort: 18443, Protocol: 'tcp' }, { URL: '127.0.0.1', TargetPort: 8080, PublishedPort: 18080, Protocol: 'tcp' }] : [{ URL: '', TargetPort: 5432, PublishedPort: 0, Protocol: 'tcp' }] })).join('\n'));
     if (args[0] === 'compose' && args.includes('run')) return out(proc('1000'));
     if (args[0] === 'inspect' && a.includes('{{.State.Status}}')) return out('running healthy\n');
     if (args[0] === 'inspect') return out(fullInspect(args[1]!));
@@ -533,13 +574,14 @@ function stackWorld(over: Over = [], { mount = '400 1000\n400 999' }: { mount?: 
       if (script.includes('/proc/$p/environ')) return out('node=1\nowner=0\ninit=0\n');
       if (script.includes('ls /run/secrets')) return args[1] === N().pg
         ? out('neodb-secret-db-app-scram neodb-secret-db-backup-scram neodb-secret-db-owner-scram neodb-secret-db-ro-scram neodb-secret-db-super 400 999 ')
-        : out('neodb-secret-db-app 400 1000\n');
+        : out(`${secretNames(svcOf(args[1]!)).join(' ')} \n400 1000 \n`);
       return out(proc(args[1] === N().pg ? '999' : args[1] === N().web ? '101' : '1000'));
     }
     if (a.startsWith('network inspect')) {
       const n = args[2]!;
       if (n.endsWith('-net-edge')) return out(JSON.stringify([{ Name: n, Internal: false, Containers: { w: { Name: N().web } } }]));
-      const members = n.endsWith('-net-app') ? [N().api1, N().api2, N().web] : [N().api1, N().api2, N().pg];
+      // 끝난 일회성 컨테이너(db-migrate · worker-install)는 네트워크에 붙어 있지 않다
+      const members = n.endsWith('-net-app') ? [N().api1, N().api2, N().collab, N().worker, N().web] : [N().api1, N().api2, N().collab, N().worker, N().pg];
       return out(JSON.stringify([{ Name: n, Internal: true, Containers: Object.fromEntries(members.map((m, i) => [`id${i}`, { Name: m }])) }]));
     }
     if (args[0] === 'run' && a.includes('--name')) return probeRun(args);
@@ -555,7 +597,7 @@ function stackWorld(over: Over = [], { mount = '400 1000\n400 999' }: { mount?: 
     if (args[0] === 'rm') return out('');
     return out('', 1, `가짜 실행기가 모르는 명령: ${a.slice(0, 100)}`);
   };
-  return { exec, calls, lines: () => calls.map((c) => c.join(' ')), project: () => project };
+  return { exec, calls, lines: () => calls.map((c) => c.join(' ')), project: () => project, collab };
 }
 
 /** 컨테이너 안 `nginx -T` 흉내 — 저장소 infra/nginx 파일을 그대로 싣는다 */
@@ -565,11 +607,11 @@ const nginxDump = () => ['nginx: the configuration file /etc/nginx/nginx.conf sy
 
 type Run = { ok: boolean; interrupted?: string | null; results: Step[]; info: any; tmpRoot: string; logs: string[]; failed: string[] };
 /** ⑩의 가짜 도구(정상 nginx) — 시험이 extra로 바꿀 수 있다 */
-const edgeDefaults = () => { const f = edgeFakes(); return { edgeClient: f.edgeClient, browserProbe: f.browserProbe, certMaker: f.certMaker, freePorts: f.freePorts, sleep: f.sleep, clock: f.now }; };
+const edgeDefaults = (w?: World) => { const f = edgeFakes({ collabUp: w ? () => w.collab.up : undefined }); return { edgeClient: f.edgeClient, browserProbe: f.browserProbe, certMaker: f.certMaker, freePorts: f.freePorts, sleep: f.sleep, clock: f.now }; };
 const run = (w: World, extra: Record<string, unknown> = {}): Run => {
   const tmpRoot = fresh('chk');
   const logs: string[] = [];
-  const r = runComposeCheck({ exec: w.exec, root: ROOT, tag: TAG, projectPrefix: PREFIX, tmpRoot, sleep: () => {}, hostProbe: () => ({ 5432: 'ECONNREFUSED', 4310: 'ECONNREFUSED' }), log: (m: string) => logs.push(m), upTimeoutSec: 0, ...edgeDefaults(), ...extra }) as
+  const r = runComposeCheck({ exec: w.exec, root: ROOT, tag: TAG, projectPrefix: PREFIX, tmpRoot, sleep: () => {}, hostProbe: () => ({ 5432: 'ECONNREFUSED', 4310: 'ECONNREFUSED' }), log: (m: string) => logs.push(m), upTimeoutSec: 0, ...edgeDefaults(w), ...extra }) as
     { ok: boolean; results: Step[]; info: any };
   return { ...r, tmpRoot, logs, failed: r.results.flatMap((s) => s.checks.filter((c) => !c.ok).map((c) => `${s.id} ${c.name} :: ${c.detail}`)) };
 };
@@ -617,6 +659,44 @@ describe('[T-P1-18] runComposeCheck — 기동 점검 ① ~ ⑨ 판정과 정리
     expect(LOGIN_REQ_ID).toHaveLength(32);
   });
 
+  it('[T-P6-701] 새 서비스 — 실행 6개(erd-collab · job-worker 포함) healthy · 일회성 2개 성공 종료 · 네트워크 · 비밀 마운트 · collab 연결을 본다(TP6701-02)', () => {
+    const w = stackWorld();
+    const r = run(w);
+    expect(r.failed).toEqual([]);
+    const names = r.results.flatMap((s) => s.checks.map((c) => `${s.id} ${c.name}`)).join('\n');
+    expect(names).toMatch(/기동 api 2개 · web · erd-collab · job-worker running · healthy/);
+    expect(names).toMatch(/② worker-install 종료\(exited\) · 코드 0/);
+    expect(names).toMatch(/③ compose ps: 실행 6개\(postgres 1 · api 2 · erd-collab 1 · job-worker 1 · web 1\) · 모두 healthy/);
+    expect(names).toMatch(/⑥ \S+-net-app: internal · 붙은 컨테이너 = \[api-1, api-2, erd-collab, job-worker, web\]/);
+    expect(names).toMatch(/⑥ \S+-net-data: internal · 붙은 컨테이너 = \[api-1, api-2, erd-collab, job-worker, postgres\]/);
+    expect(names).toMatch(/⑦ api-1: \/run\/secrets = compose 설정\(neodb-secret-collab-rpc, neodb-secret-db-app, neodb-secret-dict-row-sig, neodb-secret-erd-render\)/);
+    expect(names).toMatch(/⑦ erd-collab: \/run\/secrets = compose 설정\(neodb-secret-collab-rpc, neodb-secret-db-app\)/);
+    expect(names).toMatch(/⑦ job-worker: \/run\/secrets = compose 설정\(neodb-secret-db-app, neodb-secret-dict-row-sig, neodb-secret-erd-render\)/);
+    expect(names).toMatch(/⑩ WS \/collab 업그레이드: erd-collab 연결 → 101/);
+    expect(names).toMatch(/⑩ WS \/collab 업그레이드: erd-collab 중단 → 503/);
+    // collab 중단 경우는 이 실행의 프로젝트에서만 멈췄다가 다시 띄운다
+    expect(w.lines().filter((l) => / (stop|start) erd-collab$/.test(l))).toEqual([
+      `docker compose -p ${r.info.project} -f infra/compose.prod.yml stop erd-collab`, `docker compose -p ${r.info.project} -f infra/compose.prod.yml start erd-collab`]);
+    expect(w.collab.up).toBe(true);
+  });
+
+  const newSvcBreaks: Array<[string, Over, RegExp]> = [
+    ['worker-install 실패 종료(1)', [[/^inspect \S+-worker-install$/, () => out(JSON.stringify([{ State: { Status: 'exited', ExitCode: 1 }, HostConfig: { RestartPolicy: { Name: 'no' } } }]))]], /② worker-install 종료\(exited\) · 코드 0 :: exited 1/],
+    ['job-worker unhealthy', [[/^inspect \S+-job-worker --format/, () => out('running unhealthy\n')]], /기동 api 2개 · web · erd-collab · job-worker running · healthy :: .*running unhealthy/],
+    ['compose ps에 erd-collab 없음(실행 5개)', [[/^compose .* ps --format json$/, (args) => out([`${args[2]}-postgres`, `${args[2]}-api-1`, `${args[2]}-api-2`, `${args[2]}-job-worker`, `${args[2]}-web`].map((n) => JSON.stringify({ Name: n, State: 'running', Health: 'healthy', Publishers: n.endsWith('-web') ? [{ URL: '127.0.0.1', TargetPort: 8443, PublishedPort: 18443 }, { URL: '127.0.0.1', TargetPort: 8080, PublishedPort: 18080 }] : [] })).join('\n'))]],
+      /③ compose ps: 실행 6개.* :: /],
+    ['net-app에 job-worker가 붙지 않음', [[/^network inspect \S+-net-app$/, (args) => out(JSON.stringify([{ Name: args[2], Internal: true, Containers: Object.fromEntries(['api-1', 'api-2', 'erd-collab', 'web'].map((m, i) => [`id${i}`, { Name: args[2]!.replace('-net-app', `-${m}`) }])) }]))]],
+      /⑥ \S+-net-app: internal · 붙은 컨테이너 = \[api-1, api-2, erd-collab, job-worker, web\] :: internal=true \[[^\]]*-api-1, [^\]]*-api-2, [^\]]*-erd-collab, [^\]]*-web\]/],
+    ['api 비밀 마운트가 옛 구성(db-app 하나)', [[/^exec \S+-api-1 sh -c ls \/run\/secrets/, () => out('neodb-secret-db-app \n400 1000 \n')]], /⑦ api-1: \/run\/secrets = compose 설정.* :: neodb-secret-db-app/],
+    ['DB에 모르는 주소의 연결', [[/pg_stat_activity where datname/, () => out('10.9.0.2 neodb_app 2\n10.9.0.3 neodb_app 2\n10.9.0.99 neodb_app 1\n')]], /④ pg_stat_activity: 원격 연결은 .* :: .*모르는 주소/],
+    ['job-worker가 neodb_owner로 접속', [[/pg_stat_activity where datname/, () => out('10.9.0.2 neodb_app 2\n10.9.0.3 neodb_app 2\n10.9.0.5 neodb_app 1\n10.9.0.6 neodb_owner 1\n')]], /④ pg_stat_activity: .* :: .*job-worker neodb_owner/],
+  ];
+  it.each(newSvcBreaks)('[T-P6-701] %s → 기동 점검이 실패로 잡는다(TP6701-02)', (_t, over, expected) => {
+    const r = run(stackWorld(over));
+    expect(r.ok).toBe(false);
+    expect(r.failed.join('\n')).toMatch(expected);
+  });
+
   it('[T-P1-18] 프로젝트 이름은 실행마다 다르다 — <접두사>-<시각>-<난수>(TP118-01)', () => {
     const a = run(stackWorld());
     const b = run(stackWorld());
@@ -638,8 +718,8 @@ describe('[T-P1-18] runComposeCheck — 기동 점검 ① ~ ⑨ 판정과 정리
       return w.exec(cmd, args, opts);
     };
     const r = run({ ...w, exec: spy });
-    // DB 비밀 9개 + 시험 TLS 인증서 · 키(T-P1-19)
-    expect(Object.keys(secrets)).toHaveLength(11);
+    // DB 비밀 9개 + 앱 비밀 3개(T-P6-701) + 시험 TLS 인증서 · 키(T-P1-19)
+    expect(Object.keys(secrets)).toHaveLength(14);
     const md = formatCheckReport(r, { when: new Date('2026-12-03T05:00:00Z'), revision: 'abc123', docker: '29.8.2 · Compose 5.5.1' }) as string;
     expect(md).toContain('- 판정: **통과**');
     expect(md).toContain('| ⑥ | 망 분리');
@@ -818,7 +898,7 @@ describe('[T-P1-18] runComposeCheck — 기동 점검 ① ~ ⑨ 판정과 정리
     let slept = 0;
     const r = run(w, { sleep: () => { slept++; }, upTimeoutSec: 0 });
     expect(r.ok).toBe(false);
-    expect(r.failed.join('\n')).toMatch(/기동 up -d 종료 코드 0 :: dependency failed to start[\s\S]*기동 api 2개 · web running · healthy :: 없음 \/ 없음 \/ 없음/);
+    expect(r.failed.join('\n')).toMatch(/기동 up -d 종료 코드 0 :: dependency failed to start[\s\S]*기동 api 2개 · web · erd-collab · job-worker running · healthy :: api-1 없음 \/ api-2 없음 \/ web 없음 \/ erd-collab 없음 \/ job-worker 없음/);
     expect(r.failed.join('\n')).toMatch(/② 단계 실행 :: 예외: docker inspect \S+-db-migrate 실패: No such object/);
     expect(slept).toBeGreaterThanOrEqual(1);
     // up을 불렀으면(일부만 만들어졌더라도) 이 실행의 프로젝트는 내린다

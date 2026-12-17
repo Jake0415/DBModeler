@@ -13,8 +13,9 @@ export const BUNDLE_IMAGES = [
   { name: 'neodb/web', required: true },
   { name: 'neodb/api', required: true },
   { name: 'neodb/postgres', required: true },
-  { name: 'neodb/erd-collab', required: false, after: '공동 편집 앱 작업(apps/collab)' },
-  { name: 'neodb/job-worker', required: false, after: 'job-worker 작업(T-P2-200)', note: '렌더러(Chromium · 한글 글꼴)가 이 이미지에 들어간다(01 §13.7)' },
+  // T-P6-701 — compose가 쓴다(erd-collab · job-worker · worker-install). 렌더러(Chromium · 한글 글꼴 Noto CJK)는 job-worker 이미지 안(01 §13.7 · F-1024)
+  { name: 'neodb/erd-collab', required: true },
+  { name: 'neodb/job-worker', required: true, note: '렌더러(Chromium · 한글 글꼴)가 이 이미지에 들어간다(01 §13.7)' },
   { name: 'neodb/backup', required: false, after: '백업 · 복원 작업(T-P1-15b)' },
 ];
 /** 설치 파일 — [저장소 경로, 묶음 안 경로] */
@@ -333,7 +334,7 @@ export function buildBundle({ exec, root, outDir, imagesList = null, imagesDir =
     digests.push(`${ref} ${d.configDigest} ${d.manifestDigest ?? '-'} ${out} ${info.platform}`);
   }
   const jw = manifest.missingImages.find((m) => m.name === 'neodb/job-worker');
-  manifest.renderer = jw ? { status: '렌더러 작업 뒤', note: 'Chromium · 한글 글꼴은 neodb/job-worker 이미지에 들어간다 — 이미지가 아직 없다(01 §13.7)' } : { status: '포함', image: 'neodb/job-worker' };
+  manifest.renderer = jw ? { status: '렌더러 작업 뒤', note: 'Chromium · 한글 글꼴은 neodb/job-worker 이미지에 들어간다 — 이미지가 아직 없다(01 §13.7)' } : { status: '포함', image: 'neodb/job-worker', note: 'Debian chromium(CHROMIUM_PATH=/usr/bin/chromium) · 한글 글꼴 fonts-noto-cjk — 이미지 안(오프라인 설치에 따로 받을 것 없음, F-1024)' };
   writeFileSync(join(stage, 'images/DIGESTS'), `# <이미지> <설정 다이제스트> <매니페스트 다이제스트> <파일> <플랫폼> — neodb.sh install이 compose 이미지 · tar 태그와 맞춰 보고, 모두 불러온 뒤 image inspect .Id · 플랫폼과 대조한다\n${digests.join('\n')}\n`);
 
   // 2) 설치 파일 · 비밀 도구 · 문서 · 시드 · 마이그레이션 — 글 파일은 LF로

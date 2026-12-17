@@ -50,7 +50,7 @@ function fakeSave(file: string, ref: string) {
 }
 
 /** 가짜 실행기 — present에 있는 이미지만 있다. calls에 부른 명령을 남긴다 */
-function fakeExec({ present = ['neodb/web', 'neodb/api', 'neodb/postgres'], ids = {} as Record<string, string>, dirty = '', saveFails = '' } = {}) {
+function fakeExec({ present = ['neodb/web', 'neodb/api', 'neodb/postgres', 'neodb/erd-collab', 'neodb/job-worker'], ids = {} as Record<string, string>, dirty = '', saveFails = '' } = {}) {
   const calls: string[][] = [];
   const exec = (cmd: string, args: string[]): R => {
     calls.push([cmd, ...args]);
@@ -113,7 +113,8 @@ describe('[T-P1-15a] 묶음 만들기 — 내용 · 해시 · 누락 이미지 �
     const dest = fresh('x');
     untar(r.file, dest);
     const m = JSON.parse(readFileSync(join(dest, TOP, 'release-manifest.json'), 'utf8'));
-    expect(m.images.map((i: any) => i.ref)).toEqual(['web', 'api', 'postgres'].map((n) => `neodb/${n}:${TAG}`));
+    expect(m.images.map((i: any) => i.ref)).toEqual(['web', 'api', 'postgres', 'erd-collab', 'job-worker'].map((n) => `neodb/${n}:${TAG}`));
+    for (const f of [`images/neodb-erd-collab_${TAG}.tar`, `images/neodb-job-worker_${TAG}.tar`]) expect(rel).toContain(f);
     for (const i of m.images) expect(i.configDigest).toBe(`sha256:${sha256(`cfg:${i.ref}`)}`);
     const digests = readFileSync(join(dest, TOP, 'images/DIGESTS'), 'utf8').split('\n').filter((l) => l && !l.startsWith('#'));
     expect(digests).toEqual(m.images.map((i: any) => `${i.ref} ${i.configDigest} ${i.manifestDigest} ${i.file} ${i.platform}`));
@@ -135,19 +136,29 @@ describe('[T-P1-15a] 묶음 만들기 — 내용 · 해시 · 누락 이미지 �
     expect(listed.sort()).toEqual(all.filter((p) => p !== 'SHA256SUMS').sort());
   });
 
-  it('[T-P1-15][I-08] 아직 없는 이미지(erd-collab · job-worker · backup)는 ‘없음 — … 뒤’로 적고 묶음은 만든다 · 렌더러는 ‘렌더러 작업 뒤’', () => {
+  it('[T-P1-15][I-08][T-P6-701] 아직 없는 이미지(backup)는 ‘없음 — … 뒤’로 적고 묶음은 만든다 · erd-collab · job-worker는 필수(F-528) · 렌더러는 job-worker 안 ‘포함’(F-1024)', () => {
     const { r } = make();
     expect(r.ok).toBe(true);
     const missing = r.manifest.missingImages;
-    expect(missing.map((x: any) => x.name)).toEqual(['neodb/erd-collab', 'neodb/job-worker', 'neodb/backup']);
+    expect(missing.map((x: any) => x.name)).toEqual(['neodb/backup']);
     for (const x of missing) expect(x.status).toMatch(/^없음 — .+ 뒤$/);
-    expect(r.manifest.renderer.status).toBe('렌더러 작업 뒤');
+    expect(r.manifest.renderer).toMatchObject({ status: '포함', image: 'neodb/job-worker' });
+    expect(r.manifest.renderer.note).toMatch(/chromium[\s\S]*fonts-noto-cjk/);
     const dest = fresh('x');
     untar(r.file, dest);
     const doc = readFileSync(join(dest, TOP, 'docs/RELEASE.md'), 'utf8');
-    expect(doc).toContain('| `neodb/job-worker` | 없음 — job-worker 작업(T-P2-200) 뒤 |');
-    expect(doc).toContain('렌더러(Chromium · 한글 글꼴): 렌더러 작업 뒤');
-    expect(BUNDLE_IMAGES.filter((i: any) => i.required).map((i: any) => i.name)).toEqual(['neodb/web', 'neodb/api', 'neodb/postgres']);
+    expect(doc).toContain('렌더러(Chromium · 한글 글꼴): 포함');
+    expect(BUNDLE_IMAGES.filter((i: any) => i.required).map((i: any) => i.name)).toEqual(['neodb/web', 'neodb/api', 'neodb/postgres', 'neodb/erd-collab', 'neodb/job-worker']);
+    // compose가 쓰는 이미지 = 필수 이미지(빠지면 설치 때 이미지를 찾지 못한다)
+    const used = [...new Set([...readFileSync(join(ROOT, 'infra/compose.prod.yml'), 'utf8').matchAll(/^\s+image: (neodb\/[a-z-]+):/gm)].map((x) => x[1]))].sort();
+    expect(used).toEqual(BUNDLE_IMAGES.filter((i: any) => i.required).map((i: any) => i.name).sort());
+  });
+
+  it('[T-P6-701][F-528] job-worker가 없으면 묶음 실패(필수)', () => {
+    const a = make({ present: ['neodb/web', 'neodb/api', 'neodb/postgres', 'neodb/erd-collab'] });
+    expect(a.r.ok).toBe(false);
+    expect(a.r.problems.join('\n')).toContain(`neodb/job-worker:${TAG}: 이미지가 없습니다`);
+    expect(readdirSync(a.outDir)).toEqual([]);
   });
 
   it('[T-P1-15][I-08] 필수 이미지가 없거나 save가 실패하거나 목록(images.json)의 이미지 ID와 다르면 실패하고 묶음 · 만들던 폴더를 남기지 않는다', () => {
@@ -468,8 +479,9 @@ case "$1" in
     lookup "$5"; id=$FOUND; [ -n "$id" ] || exit 1; echo "$id \${FAKE_PLATFORM:-linux/amd64}" ;;
   inspect)
     case "$3" in
-      *ExitCode*) echo 0 ;;
-      *Image*) case "$4" in *-postgres) n=postgres ;; *-web) n=web ;; *) n=api ;; esac
+      # FAKE_EXIT="<컨테이너 이름 끝> <코드>" — 그 일회성 컨테이너의 종료 코드(실패 종료 흉내)
+      *ExitCode*) e=\${FAKE_EXIT:-}; case "$4" in *"\${e%% *}") [ -n "$e" ] && echo "\${e#* }" || echo 0 ;; *) echo 0 ;; esac ;;
+      *Image*) case "$4" in *-postgres) n=postgres ;; *-web) n=web ;; *-erd-collab) n=erd-collab ;; *-job-worker|*-worker-install) n=job-worker ;; *) n=api ;; esac
         # FAKE_SWAP="<서비스> <다른 서비스>" — 그 서비스 컨테이너가 다른 서비스의 이미지로 떠 있다(서비스 간 바꿔치기 흉내)
         [ -z "\${FAKE_SWAP:-}" ] || [ "$n" != "\${FAKE_SWAP%% *}" ] || n=\${FAKE_SWAP#* }
         if [ -f "$S/images" ]; then i=; while read -r a b _r; do case "$a" in "neodb/$n:"*) i=$b ;; esac; done < "$S/images"; echo "$i"; fi ;;
@@ -483,7 +495,7 @@ case "$1" in
       config) if [ "\${2:-}" = --images ]; then sed -n 's/^ *image: *//p' "$f" | sed "s/\\\${NEODB_VERSION[^}]*}/$NEODB_VERSION/" | sort -u
         else printf 'services:\\n'; awk '/^[^ ]/ {s=$0} s=="services:" && (/^  [^ ]/ || /^    image: / || /^    deploy:/ || /^      replicas: /)' "$f" | sed "s/\\\${NEODB_VERSION[^}]*}/$NEODB_VERSION/"; fi ;;
       up) : > "$S/up" ;;
-      ps) [ -f "$S/up" ] && printf '%s\\n' "postgres $P-postgres running healthy" "db-migrate $P-db-migrate exited " "api $P-api-1 running healthy" "api $P-api-2 running healthy" "web $P-web running healthy" | sed "\${FAKE_PS_SED:-}" ;;
+      ps) [ -f "$S/up" ] && printf '%s\\n' "postgres $P-postgres running healthy" "db-migrate $P-db-migrate exited " "api $P-api-1 running healthy" "api $P-api-2 running healthy" "erd-collab $P-erd-collab running healthy" "worker-install $P-worker-install exited " "job-worker $P-job-worker running healthy" "web $P-web running healthy" | sed "\${FAKE_PS_SED:-}" ;;
       port) echo "\${FAKE_PORT:-0.0.0.0:443}" ;;
     esac ;;
 esac
@@ -1045,7 +1057,12 @@ describe.concurrent('[T-P1-15a] neodb.sh install 수정 1 — 항목 유형 · �
     expect(stopped.out).not.toContain('설치 완료');
     const ok = await run(['install', ...tlsArgs(), good]);
     expect(ok.code).toBe(0);
-    expect(ok.out).toMatch(/서비스별 컨테이너 수 = compose 설정: postgres 1 · db-migrate 1 · api 2 · web 1/);
+    expect(ok.out).toMatch(/서비스별 컨테이너 수 = compose 설정: postgres 1 · db-migrate 1 · api 2 · erd-collab 1 · worker-install 1 · job-worker 1 · web 1/);
+    // [T-P6-701] TP6701-01 — 일회성 worker-install이 성공 종료(0)면 준비로 보고(위 ok), 실패 종료면 시간 초과를 기다리지 않고 바로 종료 1
+    const failed = await run(['install', ...tlsArgs(), good], { env: { FAKE_EXIT: '-worker-install 1', NEODB_READY_TIMEOUT: '600' } });
+    expect(failed.code).toBe(1);
+    expect(failed.err).toMatch(/worker-install가 실패했습니다\(종료 1\)/);
+    expect(failed.err).not.toMatch(/준비되지 않았습니다/);
   });
 
   it('[I-05][TP115A-09] 묶음 인자가 링크면 링크를 따라간 일반 파일 크기로 계산 — 여유가 모자라면 종료 1 · 일반 파일이 아니면(폴더) 종료 1', async () => {
