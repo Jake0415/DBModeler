@@ -51,3 +51,29 @@
 
 `main...3601da41`을 읽기 전용으로 검토했습니다. KST 기준 예정일 당일은 보관에 포함되고 다음 날 00:00부터 만료되는 동작이 목업의 날짜 비교와 일치합니다. `before_move`는 DB와 전체 종류 목록에 추가됐고 기존 collab 이동은 `before_bulk`를 계속 써서 현 경로의 런타임 충돌은 확인되지 않았습니다. 0047 스냅샷 차이와 `git diff --check`를 확인했으며, API 클라이언트 생성물과 OpenAPI 묶음은 변경 목록에 없었습니다. 전체 통합 시험과 마이그레이션 롤백은 실행하지 않았습니다.
 - 조정자 판정: 01 ~ 07 → 수정 1. 08 중간 · 09 낮음 → F-1757 · F-1758.
+
+## 재리뷰 1 (gpt-6.2-sol · medium, 3601da41...3a1effad) — 막는 지적 남음
+
+치명 1 · 높음 1 · 중간 1 · 낮음 0
+
+**[TP6101-RR1-01] 치명 · [0047_p6_101_area_life.sql:55](/C:/Users/ysh/orca/workspaces/DBModeler/t-p3-107/packages/db/migrations/0047_p6_101_area_life.sql:55)**
+
+- 문제 — TP6101-01 미해결. 같은 코드로 순차 등록하거나 코드를 바꾸면 트리거가 거절하고, 소문자와 공백이 들어간 코드는 `systems_code_ck`가 거절합니다. 동시 쓰기에서는 묶음 존재 검사와 코드 확정이 직렬화되지 않습니다. 검사 시점에 다른 트랜잭션의 묶음이 아직 보이지 않으면 코드가 재사용될 수 있습니다. 가져오기 조회 권한은 `systemCode`로 판정하므로, 이 경우 새 시스템 담당 범위에 옛 묶음이 노출될 수 있습니다.
+- 근거 — T-P6-101 수정 1의 TP6101-01, 백엔드 설계 §13.1·§13.2, [access.ts:77](/C:/Users/ysh/orca/workspaces/DBModeler/t-p3-107/apps/api/src/model-imports/access.ts:77).
+- 고칠 방향 — 묶음 쓰기와 시스템 코드 등록·변경·영구 삭제가 같은 코드의 잠금을 공유하도록 하고, 최종 검사에서 커밋된 상태를 확인합니다. 두 트랜잭션이 겹쳐도 옛 묶음과 새 시스템이 같은 코드를 공유할 수 없는지 DB 시험으로 확인합니다.
+
+**[TP6101-RR1-02] 높음 · [area-life.openapi.json:168](/C:/Users/ysh/orca/workspaces/DBModeler/t-p3-107/packages/api-client/contract/fragments/area-life.openapi.json:168)**
+
+- 문제 — TP6101-05 수정에서 추가한 회귀입니다. 복제 미리보기는 원본 이름이 대상에 이미 있으면 `deny: name_taken_clone`을 반환하도록 명시합니다. GET에는 사용자가 편집한 복제 이름을 전달할 수 없으므로, 계약에 따라 `deny`를 적용하면 사용자가 다른 이름을 입력해도 미리보기 차단을 해제할 수 없습니다.
+- 근거 — 목업은 이름 충돌로 미리보기 버튼을 막는 조건을 이동에만 적용하며, 복제는 제출 시 입력한 이름을 검사합니다. [system.html:210](/C:/Users/ysh/orca/workspaces/DBModeler/t-p3-107/docs/ux/mockups/system.html:210), [system.html:254](/C:/Users/ysh/orca/workspaces/DBModeler/t-p3-107/docs/ux/mockups/system.html:254).
+- 고칠 방향 — 복제 이름 충돌은 제출한 이름으로 실행 단계에서 판정합니다. 기본 이름의 충돌을 미리 알릴 경우 사용자가 이름을 바꿔 제출할 수 있게 표시합니다.
+
+**[TP6101-RR1-03] 중간 · 후속 · [0047_p6_101_area_life.sql:35](/C:/Users/ysh/orca/workspaces/DBModeler/t-p3-107/packages/db/migrations/0047_p6_101_area_life.sql:35)**
+
+- 문제 — 인자 하나를 받는 `btrim`은 일반 스페이스만 제거합니다. 탭이나 줄바꿈만 있는 옛 사유는 정리되지 않고, 같은 값이 새 거절 사유로 들어와도 제약을 통과합니다.
+- 고칠 방향 — 마이그레이션과 스키마 제약에 동일한 공백 판정을 적용합니다. 내용이 있는 기존 사유의 보존과 탭·줄바꿈만 있는 값의 정리를 함께 검증합니다.
+
+TP6101-02의 기존 가져오기 취소 쓰기, TP6101-04의 모델러·Admin 판정과 PERMS 유지, TP6101-06·07의 타입 경고와 이동 계약은 정적 검토에서 추가 지적이 없었습니다. TP6101-03의 `role_change` 한정 NULL 허용과 일반 스페이스 정리도 확인했습니다.
+
+`3601da41...3a1effad`에서 관련 단위 시험 40개가 통과했고 `git diff --check`도 통과했습니다. DB 통합 시험은 실행하지 않았으며 동시성 지적은 정적 검토 결과입니다. 파일은 수정하지 않았습니다.
+- 조정자 판정: RR1-01(치명, 01 미해결 — 동시 쓰기 직렬화) · RR1-02(높음, 이번 수정이 만든 회귀) → **수정 2**(opus-5-5 medium). RR1-03 중간 → F-1766(103).
