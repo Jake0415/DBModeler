@@ -249,8 +249,10 @@ test('[TP5952-RR1-01] 선택 시드 대상 DB 가 잠근 DB 와 다르면 실행
   const l = await take(testDb(), '선택 시드 작업자');
   const f = fakeSeedModule();
   const other = urlForDb(url, testDb());
-  await expect(seedLegacyUnder(l, { url: other, owner: other, args: [LEGACY_RUNNER, f.mod] })).rejects.toThrow(LOCK_MISMATCH);
-  await sleep(500);
+  let spawned = 0;
+  await expect(seedLegacyUnder(l, { url: other, owner: other, args: [LEGACY_RUNNER, f.mod], onSpawn: (pid) => (spawned = pid) })).rejects.toThrow(LOCK_MISMATCH);
+  // 대상 DB 불일치는 실행기 호출 전에 판정된다 — 거부 직후 onSpawn 0회 확인(고정 대기 없음, TP6602-02와 같은 꼴)
+  expect(spawned, '실행기를 띄우지 않았다(onSpawn 0회)').toBe(0);
   expect(existsSync(f.started), '시드를 시작하지 않았다').toBe(false);
 });
 
@@ -264,8 +266,8 @@ test('[F-1726][TP5952-RR2-01] 선택 시드에 owner 를 직접 넘겨도 owner 
   await expect(seedLegacyUnder(l, { url: target, owner: otherOwner, args: [LEGACY_RUNNER, f.mod], onSpawn: (pid) => (spawned = pid) })).rejects.toThrow(
     `DATABASE_OWNER_URL 의 DB(${dbName(otherOwner)})가 시나리오 DB(${db})와 다릅니다`,
   );
-  await sleep(500);
-  expect(spawned, '실행기를 띄우지 않았다').toBe(0);
+  // TP6602-02: owner 불일치는 실행기 호출 전에 판정된다 — 실행기가 떴다면 onSpawn 이 이미 불렸으므로 거부 직후 바로 확인(고정 대기 없음)
+  expect(spawned, '실행기를 띄우지 않았다(onSpawn 0회)').toBe(0);
   expect(existsSync(f.started), '시드를 시작하지 않았다').toBe(false);
 });
 
