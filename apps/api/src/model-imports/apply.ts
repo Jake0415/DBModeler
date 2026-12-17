@@ -5,8 +5,8 @@
  * ㉡ 기존 영역 · 항목 단위 취소: collab만 쓴다 → ModelApplyPort(403b 끝점 어댑터). 403b 전에는 포트가 없어 409 CONFLICT_STATE.
  */
 import * as Y from 'yjs';
-import type { ModelDefDraft, ModelDefPlan, StdMark } from '@neodb/domain';
-import { buildImport, createDoc, type BatchFailure, type BatchReply, type BatchRequest } from '@neodb/model-doc';
+import type { ModelDefDraft, ModelDefPlan } from '@neodb/domain';
+import { buildImport, createDoc, type BatchFailure, type BatchReply, type BatchRequest, type ImportStdMark } from '@neodb/model-doc';
 import type { PlanEntity } from '@neodb/rules';
 
 /** 적용 결과 — 만든 항목 id(가져오기 취소 대상) · 기존 항목에 이은 관계 id · 수 */
@@ -40,8 +40,8 @@ export const MODEL_APPLY_PORT = Symbol('MODEL_APPLY_PORT');
 export function buildNewAreaDoc(o: {
   systemCode: string; areaId: string; ver: number; batchId: string;
   draft: ModelDefDraft; plan: ModelDefPlan; otherEntities: ReadonlyMap<string, PlanEntity>;
-  /** 속성 표준 상태(논리명 → s — std-est loadImportStd, T-P5-G6F6). 없으면 s를 쓰지 않는다 */
-  std?: Readonly<Record<string, StdMark>>;
+  /** 속성 표준 판정(importStdKey(논리명, 물리명) → { s, term? } — std-est loadImportStd, T-P5-G6F6 · D-181 · D-182). 없으면 s · term을 쓰지 않는다 */
+  std?: Readonly<Record<string, ImportStdMark>>;
 }): { before: Uint8Array; update: Uint8Array; built: BuiltImport } {
   const doc = createDoc({ systemCode: o.systemCode, area: o.areaId, ver: o.ver });
   const before = Y.encodeStateAsUpdate(doc);

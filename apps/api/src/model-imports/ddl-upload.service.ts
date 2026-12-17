@@ -80,40 +80,93 @@ export function ddlFingerprintBody(body: unknown): unknown {
   }
 }
 
-/** 표준 판정 — 사용 용어 이름이면 ok, 단어 분해가 모두 아는 사용 단어면 comb, 아니면 unreg(엑셀 stdEst와 같은 규칙) */
-export function stdMarkOf(useTerms: ReadonlySet<string>, ctx: CheckCtxInput): (logical: string) => StdMark {
+/** 이름이 같은 ‘사용’ 용어 하나 — id · 물리명(abbr, 빈 값 = 물리명 없음) · 대상 시스템 전용인지(아니면 기관 공통) */
+export interface StdTermRef { id: string; abbr: string; system: boolean }
+/** 용어 이름 → 같은 이름의 사용 용어들(기관 공통 + 대상 시스템 전용만 — loadStdInput) */
+export type StdTerms = ReadonlyMap<string, readonly StdTermRef[]>;
+/** 가져온 속성 하나의 판정 — s(목업 stdOf) · term(s = ok일 때 연결할 용어 id, D-181) */
+export interface StdPick { s: StdMark; term?: string }
+
+/**
+ * 같은 이름 용어 가운데 컬럼에 연결할 것(D-181 · D-182) — 물리명(대소문자 무시)이 같은 용어 > 물리명이 없는 용어, 같은 순위면 대상 시스템 전용 > 기관 공통, 그다음 id 순.
+ * 컬럼 물리명이 없으면(목업 stdOf `!p`) 모든 같은 이름 용어가 후보. 후보가 없으면 undefined(= 이름만 같음 → comb).
+ * 근거: 목업 import.html 145줄 · import-excel.html 264줄 stdOf — `ph.some(v => !v || v === P)`. 기존 판정(std-align `terms.find` 이름 일치 · rules stdJudge)에는
+ * 같은 이름 용어 사이의 순서 규칙이 없다(정렬 없는 조회 순) — 여기서는 늘 같은 용어를 고르도록 위 순서를 정한다.
+ */
+export function pickStdTerm(cands: readonly StdTermRef[], phys?: string | null): StdTermRef | undefined {
+  const p = (phys ?? '').trim().toUpperCase();
+  const rank = (t: StdTermRef): number => {
+    const a = t.abbr.trim().toUpperCase();
+    if (p && a && a !== p) return -1;
+    return (p && a === p ? 2 : 0) + (t.system ? 1 : 0);
+  };
+  let best: StdTermRef | undefined, bestRank = -1;
+  for (const t of cands) {
+    const r = rank(t);
+    if (r < 0) continue;
+    if (r > bestRank || (r === bestRank && best && t.id < best.id)) { best = t; bestRank = r; }
+  }
+  return best;
+}
+
+/**
+ * 표준 판정(목업 import.html 145줄 stdOf(n, p) — D-182): 같은 이름 사용 용어의 물리명 중 하나가 컬럼 물리명과 같거나(대소문자 무시) 용어에 물리명이 없거나
+ * 컬럼 물리명이 없으면 ok(+ 그 용어 id — pickStdTerm), 이름만 같으면 comb(표준 맞추기 ‘사전에 있음’), 단어 분해가 모두 아는 사용 단어면 comb, 아니면 unreg(엑셀 stdEst와 같은 단어 규칙).
+ * terms가 Set(이름만)이면 물리명 · 용어 id 없이 이름만 본다(계획 미리 보기 stdEst — 목업 drawStd useTerms.has(c.n)와 같은 입력).
+ */
+export function stdPickOf(terms: StdTerms | ReadonlySet<string>, ctx: CheckCtxInput): (logical: string, phys?: string | null) => StdPick {
   // 사전 단어 맵 · 정렬을 이름마다 다시 만들지 않는다(F-1728 — 분해 색인, 결과는 decomposeName과 같다)
   const decompose = decomposeIndex(ctx);
-  return (n) => {
-    if (useTerms.has(n)) return 'ok';
+  return (n, phys) => {
+    if (terms instanceof Set) {
+      if (terms.has(n)) return { s: 'ok' };
+    } else {
+      const cands = (terms as StdTerms).get(n);
+      if (cands?.length) {
+        const t = pickStdTerm(cands, phys);
+        return t ? { s: 'ok', term: t.id } : { s: 'comb' };
+      }
+    }
     const parts = decompose(n).parts;
-    return !parts.some((p) => p.unknown) && parts.every((p) => p.ok) ? 'comb' : 'unreg';
+    return { s: !parts.some((p) => p.unknown) && parts.every((p) => p.ok) ? 'comb' : 'unreg' };
   };
+}
+
+/** 표준 판정 표시만(DDL 리버스 점검 · 시험) — stdPickOf의 s */
+export function stdMarkOf(terms: StdTerms | ReadonlySet<string>, ctx: CheckCtxInput): (logical: string, phys?: string | null) => StdMark {
+  const pick = stdPickOf(terms, ctx);
+  return (n, p) => pick(n, p).s;
 }
 
 /**
  * 표준 판정 준비 — 논리명 가운데 사용 용어인 것 · 단어 분해 입력(사전 단어 + 결재 중 신규 단어). DDL 리버스 점검과 가져온 속성의 표준 상태(std-est loadImportStd)가 함께 쓴다.
  * 사전은 ‘기관 공통 + system 전용’만(TP5G6F6-02 · 사전 목업 dictionary.html 241줄 scopeOk) — 다른 시스템 전용 용어 · 단어 · 신청으로 ok · comb가 되지 않는다
  */
-export async function loadStdMark(db: Db | DbTx, names: readonly string[], system: string): Promise<(logical: string) => StdMark> {
+export async function loadStdPick(db: Db | DbTx, names: readonly string[], system: string): Promise<(logical: string, phys?: string | null) => StdPick> {
   const uniq = [...new Set(names)];
-  if (!uniq.length) return () => 'ok';
-  const { useTerms, ctx } = await loadStdInput(db, uniq, system);
-  return stdMarkOf(useTerms, ctx);
+  if (!uniq.length) return () => ({ s: 'ok' });
+  const { terms, ctx } = await loadStdInput(db, uniq, system);
+  return stdPickOf(terms, ctx);
+}
+export async function loadStdMark(db: Db | DbTx, names: readonly string[], system: string): Promise<(logical: string, phys?: string | null) => StdMark> {
+  const pick = await loadStdPick(db, names, system);
+  return (n, p) => pick(n, p).s;
 }
 
 /**
- * 표준 판정 입력 — 논리명 가운데 ‘사용’ 용어 이름 · 단어 분해 입력(사전 단어 + 결재 중 신규 단어). 사전 범위 = 기관 공통 + system 전용(TP5G6F6-02).
- * 반영 · DDL 리버스 점검(loadStdMark)과 계획 응답 미리 보기(std-est loadStdEst — F-1732)가 같은 입력을 쓴다
+ * 표준 판정 입력 — 논리명 가운데 ‘사용’ 용어(이름 · id · 물리명 · 범위) · 단어 분해 입력(사전 단어 + 결재 중 신규 단어). 사전 범위 = 기관 공통 + system 전용(TP5G6F6-02).
+ * 반영 · DDL 리버스 점검(loadStdMark)과 계획 응답 미리 보기(std-est loadStdEst — F-1732, useTerms = 이름만)가 같은 입력을 쓴다
  */
-export async function loadStdInput(db: Db | DbTx, names: readonly string[], system: string): Promise<{ useTerms: Set<string>; ctx: CheckCtxInput }> {
+export async function loadStdInput(db: Db | DbTx, names: readonly string[], system: string): Promise<{ useTerms: Set<string>; terms: Map<string, StdTermRef[]>; ctx: CheckCtxInput }> {
   const uniq = [...new Set(names)];
   const T = schema.terms;
   // 이름 배열은 매개변수 하나(text[]) — 고유명마다 바인드하면 65,535개 한도를 넘는다(TPG6F19-02)
-  const used = uniq.length ? await db.select({ name: T.name }).from(T)
+  const used = uniq.length ? await db.select({ id: T.id, name: T.name, abbr: T.abbr, scope: T.scope }).from(T)
     .where(and(sql`${T.name} = any(${sql.param(uniq)}::text[])`, eq(T.status, 'active'), or(eq(T.scope, 'common'), eq(T.targetSystem, system)))) : [];
+  const terms = new Map<string, StdTermRef[]>();
+  for (const u of used) terms.set(u.name, [...(terms.get(u.name) ?? []), { id: u.id, abbr: u.abbr ?? '', system: u.scope === 'system' }]);
   const j = judgeDictOf(await readJudgeDictRows(db, { attrs: [], entities: [], docs: [], termIds: [], system }));
-  return { useTerms: new Set(used.map((u) => u.name)), ctx: { dict: j.dict.entries, open: j.dict.open ?? [] } };
+  return { useTerms: new Set(terms.keys()), terms, ctx: { dict: j.dict.entries, open: j.dict.open ?? [] } };
 }
 
 export interface DdlReadDto { dialect: DdlDialect; notes: DdlNote[]; stats: DdlParseStats; reverse: DdlReverseCheck }
@@ -196,7 +249,7 @@ export class DdlUploadService {
         if (res) {
           await tx.insert(D).values({ batchId: id, draftVer: check.draft.ver, draft: { ...check.draft, sheets: [] } as unknown as Record<string, unknown>, plan: res.plan as unknown as Record<string, unknown>, planSeq: ctx.target?.seq ?? 0 });
         }
-        const reverse = ddlReverseCheck(parsed.tables, { typeNames: ctx.typeNames, std: await loadStdMark(tx, parsed.tables.flatMap((x) => x.columns.map(ddlLogical)), code) });
+        const reverse = ddlReverseCheck(parsed.tables, { typeNames: ctx.typeNames, std: await loadStdMark(tx, parsed.tables.flatMap((x) => x.columns.map(ddlLogical)), code) }); // 컬럼 물리명도 함께 본다(D-182)
         await audit(tx, actor, origin, {
           act: '모델 DDL 올리기', target: `${inp.fileName} (${id})`, sysCode: code,
           why: `${t.target === 'new_area' ? `새 업무 영역 ‘${t.areaName}’` : `기존 업무 영역 ${t.areaId} · 추가만`} · ${dialect} · ${inp.bytes}바이트 · 테이블 ${parsed.stats.tables} · 경고 ${parsed.stats.warnings} · 오류 ${parsed.stats.errors} · sha256 ${inp.sha256.slice(0, 12)}`,

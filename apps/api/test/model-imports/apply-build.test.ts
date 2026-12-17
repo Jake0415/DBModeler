@@ -4,7 +4,7 @@ import { readFileSync, writeFileSync, existsSync } from 'node:fs';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import * as Y from 'yjs';
 import type { ModelDefDraft, ModelDefPlan } from '@neodb/domain';
-import { canonicalize, liveItems } from '@neodb/model-doc';
+import { canonicalize, importStdKey, liveItems } from '@neodb/model-doc';
 import type { PlanEntity } from '@neodb/rules';
 import { buildNewAreaDoc } from '../../src/model-imports/apply.js';
 
@@ -70,7 +70,7 @@ describe('새 영역 빌더 — 공용 빌더로 옮긴 뒤 같은 결과(T-P2-4
   it('[BH-import-021] 새 영역에 분류(_M → M) · FK 깊이별 배치(목업 import.html 305 ~ 307줄 — 자기 참조 빼고, 다른 영역 부모 참조 사본은 깊이 0) · 표준 상태(std)', () => {
     let n = 0;
     vi.spyOn(globalThis.crypto, 'randomUUID').mockImplementation(() => `00000000-0000-4000-8000-${String(++n).padStart(12, '0')}` as `${string}-${string}-${string}-${string}-${string}`);
-    const r = buildNewAreaDoc({ systemCode: 'ERP', areaId: '11111111-1111-4111-8111-111111111111', ver: 1, batchId: 'b1', draft, plan, otherEntities: others, std: { 부서코드: 'ok', 사원번호: 'comb' } });
+    const r = buildNewAreaDoc({ systemCode: 'ERP', areaId: '11111111-1111-4111-8111-111111111111', ver: 1, batchId: 'b1', draft, plan, otherEntities: others, std: { [importStdKey('부서코드', 'DEPT_CD')]: { s: 'ok', term: 'T-DEPT-CD' }, [importStdKey('사원번호', 'EMP_NO')]: { s: 'comb' } } });
     const doc = new Y.Doc();
     Y.applyUpdate(doc, r.before);
     Y.applyUpdate(doc, r.update);
@@ -84,5 +84,8 @@ describe('새 영역 빌더 — 공용 빌더로 옮긴 뒤 같은 결과(T-P2-4
     expect(pos('phys', 'EXT_M')).toEqual({ entity: id('EXT_M'), x: 460, y: 60 });
     const s = (phys: string, col: string) => live.entities.find((e) => e.phys === phys)!.attrs.find((a) => a.phys === col)!.s;
     expect([s('DEPT_M', 'DEPT_CD'), s('EMP_M', 'DEPT_CD'), s('EMP_M', 'EMP_NO')]).toEqual(['ok', 'ok', 'comb']);
+    // D-181 — ok는 용어 id를 함께 쓴다(comb는 없음)
+    const term = (phys: string, col: string) => live.entities.find((e) => e.phys === phys)!.attrs.find((a) => a.phys === col)!.term;
+    expect([term('DEPT_M', 'DEPT_CD'), term('EMP_M', 'DEPT_CD'), term('EMP_M', 'EMP_NO')]).toEqual(['T-DEPT-CD', 'T-DEPT-CD', undefined]);
   });
 });

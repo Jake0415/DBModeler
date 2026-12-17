@@ -9,6 +9,33 @@ import { A, E, input, model, type MutModel } from './fixtures/ddl/model.js';
 const one = (attrs: ReturnType<typeof A>[], o: Partial<ReturnType<typeof E>> = {}): MutModel => ({ entities: [E('t1', '표', 'T1', attrs, o)], relations: [] });
 const PHYS_RULE: FieldRule = { lvl: 'block', max: 20, min: null, chars: ['upper', 'digit'], special: ['_'], noLeadDigit: true, noDoubleSep: true, noReserved: true };
 
+describe('[F-1773] 게이트 B — 가져온 물리 타입(VARCHAR2 등)은 이 시스템 매핑의 물리 타입이면 그대로 출력(목업 app.js typeStr · ddl.html 209)', () => {
+  const m = (): DdlModel => ({
+    entities: [E('t1', '고객', 'CUST_M', [
+      A('c1', '고객번호', 'CUST_NO', 'VARCHAR2', 10, { pk: true, nn: true }),
+      A('c2', '금액', 'AMT', 'number', 15, { scale: 2 }),
+      A('c3', '등록일', 'REG_DT', 'DATE', null),
+      A('c4', '모름', 'UNK', 'ZZTYPE', 5),
+    ])],
+    relations: [],
+  });
+  it('[F-1773] Oracle — VARCHAR2(10) · number(15,2) · DATE는 막지 않고 그대로, 매핑에 없는 이름(ZZTYPE)은 지금처럼 매핑 없음 차단', () => {
+    const r = ddl(input('Oracle', { model: m() }));
+    const col = r.gate.block.filter((f) => f.id === 'GB-COL-TYPE').map((f) => f.msg);
+    expect(col).toEqual(['고객.모름: 타입 없음 — 매핑 없음(ZZTYPE)']);
+    const g = gateB(input('Oracle', { model: { ...m(), entities: [{ ...m().entities[0]!, attrs: m().entities[0]!.attrs.slice(0, 3) }] } }));
+    expect(g.block.filter((f) => f.id === 'GB-COL-TYPE')).toEqual([]);
+    const text = ddl(input('Oracle', { model: { ...m(), entities: [{ ...m().entities[0]!, attrs: m().entities[0]!.attrs.slice(0, 3) }] } })).text;
+    expect(text).toMatch(/CUST_NO\s+VARCHAR2\(10\)/);
+    expect(text).toMatch(/AMT\s+number\(15,2\)/);
+    expect(text).toMatch(/REG_DT\s+DATE\b/);
+  });
+  it('[F-1773] 다른 DBMS의 매핑에 없는 물리 이름(PostgreSQL에서 VARCHAR2)은 지금처럼 매핑 없음 차단 · 빈 타입은 타입 없음', () => {
+    const g = gateB(input('PostgreSQL', { model: { entities: [E('t1', '고객', 'CUST_M', [A('c1', '고객번호', 'CUST_NO', 'VARCHAR2', 10, { pk: true }), A('c2', '빈', 'EMPTY', null, null)])], relations: [] } }));
+    expect(g.block.filter((f) => f.id === 'GB-COL-TYPE').map((f) => f.msg)).toEqual(['고객.고객번호: 타입 없음 — 매핑 없음(VARCHAR2)', '고객.빈: 타입 없음']);
+  });
+});
+
 describe('게이트 B — 차단 규칙', () => {
   it('[OUT-R02][BH-ddl-008] 시스템 전체 범위는 차단(조회용) — 테이블 없음 차단은 같이 나오지 않는다', () => {
     const g = gateB(input('Oracle', { opts: { preset: 'create', comments: true, fk: true, scope: 'sys' } }));

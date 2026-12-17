@@ -134,7 +134,7 @@ describe('[F-1728][F-749] 측정 — 단어 5,000 · 고유 논리명 10,000', (
     const est = stdEstOf(names, new Set(), ctx, 0);
     const estMs = performance.now() - t;
     t = performance.now();
-    const marks = importStdOf(names, new Set(), ctx);
+    const marks = importStdOf(names.map((logical, i) => ({ logical, phys: `C${i}` })), new Map(), ctx);
     const markMs = performance.now() - t;
     console.log(`[측정 F-1728] stdEstOf ${estMs.toFixed(0)}ms · importStdOf ${markMs.toFixed(0)}ms (단어 5,000 · 이름 10,000)`);
     expect(est.cols).toBe(10000);

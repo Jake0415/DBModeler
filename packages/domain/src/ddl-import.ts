@@ -166,8 +166,8 @@ export interface DdlReverseCheck {
 export interface DdlReverseContext {
   /** 시스템 타입 매핑의 물리 타입 바탕 이름(@neodb/rules systemTypeNames) — 대문자 */
   typeNames: readonly string[];
-  /** 논리명 → 표준 판정(서버 = 사전 판정, 화면 = 같은 사전 판정) */
-  std: (logical: string) => StdMark;
+  /** 논리명 · 컬럼 물리명 → 표준 판정(서버 = 사전 판정, 화면 = 같은 사전 판정). 물리명도 본다 — 이름만 같고 물리명이 다르면 comb(D-182 · 목업 import.html 145줄 stdOf(n, p)) */
+  std: (logical: string, phys: string) => StdMark;
 }
 
 /** RV-R03 — 파서 결과에서 PK 없음 · 타입 없음 · 매핑 없는 타입 · 표준 미매핑을 목록으로(테이블 순 · 컬럼 순) */
@@ -182,7 +182,7 @@ export function ddlReverseCheck(tables: readonly DdlParsedTable[], ctx: DdlRever
       const logical = ddlLogical(c);
       if (!c.type) items.push({ kind: 'no_type', table: t.name, column: c.name, logical, type: null, std: null, line: c.line });
       else if (!types.has(c.type.toUpperCase())) items.push({ kind: 'type_unmapped', table: t.name, column: c.name, logical, type: c.type, std: null, line: c.line });
-      const st = ctx.std(logical);
+      const st = ctx.std(logical, c.name);
       if (st !== 'ok') {
         items.push({ kind: 'std_unmapped', table: t.name, column: c.name, logical, type: c.type, std: st, line: c.line });
         stdCols += 1;

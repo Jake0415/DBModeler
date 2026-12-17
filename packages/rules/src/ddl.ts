@@ -7,7 +7,33 @@ import { DDL_DIALECTS, onDeleteClause, type DdlDialect } from './ddl-dialects.js
 import { isDbmsReserved, modelRuleProblems } from './dict-check.js';
 import { physName } from './naming.js';
 import { logicalTypeOf } from './datatype.js';
-import { physType, type SystemTypeMap } from './type-map.js';
+import { defaultTypeRules, physType, typeFits, type SystemTypeMap } from './type-map.js';
+
+/** 타입 바탕 이름(괄호 앞 · 대문자) — model-def-check baseType과 같은 정의 */
+const typeBase = (t: string): string => t.replace(/\(.*$/, '').trim().toUpperCase();
+
+/**
+ * 이 시스템(DBMS)의 물리 타입 바탕 이름 — 쓰는 논리 타입마다 시스템 매핑 규칙(없으면 DBMS 기본 규칙)의 물리 타입(physType과 같은 규칙 선택).
+ * F-1773: 가져온 속성은 파일의 물리 타입(VARCHAR2 등)을 그대로 둔다(목업 import-excel.html 542 · import.html 255 attrOf t: c.tn) — 그 이름이 여기 있으면 DDL은 그대로 쓴다.
+ */
+function physTypeNames(types: readonly LogicalType[], dbms: string, systemMap?: SystemTypeMap): Set<string> {
+  const out = new Set<string>();
+  for (const lt of types) {
+    if (systemMap && !typeFits(lt, systemMap.code, dbms)) continue;
+    const saved = systemMap?.rules[lt.ab];
+    for (const r of Array.isArray(saved) ? saved : defaultTypeRules(dbms, lt)) { const b = typeBase(String(r.t ?? '')); if (b) out.add(b); }
+  }
+  return out;
+}
+
+/** 물리 타입 그대로 쓰기(목업 app.js typeStr) — 길이 · 소수는 첫 낱말 뒤에(TIMESTAMP(6) WITH TIME ZONE). 이미 괄호가 있으면 값 그대로 */
+function physTypeText(type: string, len: number | null | undefined, scale: number | null | undefined): string {
+  const t = type.trim();
+  if (t.includes('(') || len == null) return t;
+  const arg = `(${len}${scale != null ? ',' + scale : ''})`;
+  const m = /^(\S+)(\s+(?:WITH|WITHOUT)\b.*)$/i.exec(t);
+  return m ? m[1] + arg + m[2] : t + arg;
+}
 
 /**
  * DDL 변환(T-P2-701) — 설계 §5.5 `rules.ddl(snapshot, dbms, 명명 템플릿, 타입 매핑)`, 목업 ddl.html draw() 202 ~ 299줄.
@@ -256,6 +282,7 @@ export function buildDdl(i: DdlInput): DdlResult {
   const defOf = (a: DdlAttr, x: DdlExtra = M.extra) => a.defaultValue ?? ex(a, x).def;
 
   const typeCache = new Map<string, TypeOut>();
+  let physNames: Set<string> | null = null;
   const typeOf = (a: DdlAttr): TypeOut => {
     const k = JSON.stringify([a.type, a.len, a.scale]);
     const hit = typeCache.get(k);
@@ -264,8 +291,14 @@ export function buildDdl(i: DdlInput): DdlResult {
     if (!a.type) r = { t: null, why: 'none' };
     else {
       const lt = logicalTypeOf(i.types, a.type);
-      const p = lt ? physType(lt, a.len, a.scale, i.dbms, i.typeMap) : null;
-      r = !p || p.type === null ? { t: null, why: 'nomap' } : { t: p.type, why: p.reason === 'NO_LENGTH' ? 'nolen' : '' };
+      if (lt) {
+        const p = physType(lt, a.len, a.scale, i.dbms, i.typeMap);
+        r = p.type === null ? { t: null, why: 'nomap' } : { t: p.type, why: p.reason === 'NO_LENGTH' ? 'nolen' : '' };
+      } else {
+        // F-1773: 논리 타입이 아니면 이 시스템 매핑의 물리 타입일 때만 그대로(가져온 속성 — 목업 typeStr), 그 밖의 이름은 매핑 없음 차단
+        physNames ??= physTypeNames(i.types, i.dbms, i.typeMap);
+        r = physNames.has(typeBase(a.type)) ? { t: physTypeText(a.type, a.len, a.scale), why: '' } : { t: null, why: 'nomap' };
+      }
     }
     typeCache.set(k, r);
     return r;

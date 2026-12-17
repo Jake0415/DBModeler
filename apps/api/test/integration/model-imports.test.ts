@@ -8,7 +8,7 @@ import { and, eq, like, sql } from 'drizzle-orm';
 import * as Y from 'yjs';
 import { schema } from '@neodb/db';
 import { MODEL_DEF_HEADER_SPEC, defaultCheckPolicy, type Role } from '@neodb/domain';
-import { addEntity, createDoc, liveItems, SCHEMA_VER } from '@neodb/model-doc';
+import { addEntity, createDoc, importStdKey, liveItems, SCHEMA_VER } from '@neodb/model-doc';
 // 운영 시드(기본 논리 타입 · DBMS 기본 매핑 · 기본 명명 판) — catalog.test.ts와 같이 파일에서 바로
 import { seedCatalogDefaults } from '../../../../packages/db/src/catalog-seed.js';
 import { runReadModelDef } from '../../../worker/src/intake/read-model-def.js';
@@ -814,15 +814,17 @@ describe('통합: 엑셀 정의서 가져오기 BE(T-P2-302)', () => {
     await pg.owner.db.insert(T).values({ id: 'T-F6A', src: 'org', name: '빙과수량', abbr: 'ICE_QTY', chosung: '', domainId: 'D-F6', scope: 'system', targetSystem: 'HR' } as never).onConflictDoNothing();
     await pg.owner.db.insert(T).values({ id: 'T-F6B', src: 'org', name: '창고수량', abbr: 'WH_QTY', chosung: '', domainId: 'D-F6' } as never).onConflictDoNothing();
     const names = ['빙과수량', '창고수량', '수량창고'];
-    const draft = { tables: [{ phys: 'F6_M', columns: names.map((logical) => ({ logical })) }] } as never;
+    const cols = [['빙과수량', 'ICE_QTY'], ['창고수량', 'WH_QTY'], ['수량창고', 'QTY_WH']] as const;
+    const draft = { tables: [{ phys: 'F6_M', columns: cols.map(([logical, phys]) => ({ logical, phys })) }] } as never;
     const plan = { tables: [{ phys: 'F6_M', action: 'add' }], summary: { blocking: 0 } } as never;
-    // ERP: HR 전용 용어 · 단어는 없는 것 — 빙과수량 = 미등록(빙과 모름) · 공통 용어 창고수량 = ok · 공통 단어로 나뉨 = comb
-    expect(await loadImportStd(pg.db as never, draft, plan, 'ERP')).toEqual({ 빙과수량: 'unreg', 창고수량: 'ok', 수량창고: 'comb' });
+    const k = (n: string, p: string) => importStdKey(n, p);
+    // ERP: HR 전용 용어 · 단어는 없는 것 — 빙과수량 = 미등록(빙과 모름) · 공통 용어 창고수량 = ok(+ 용어 id, D-181) · 공통 단어로 나뉨 = comb
+    expect(await loadImportStd(pg.db as never, draft, plan, 'ERP')).toEqual({ [k('빙과수량', 'ICE_QTY')]: { s: 'unreg' }, [k('창고수량', 'WH_QTY')]: { s: 'ok', term: 'T-F6B' }, [k('수량창고', 'QTY_WH')]: { s: 'comb' } });
     // HR: 그 시스템 전용이므로 ok
-    expect(await loadImportStd(pg.db as never, draft, plan, 'HR')).toEqual({ 빙과수량: 'ok', 창고수량: 'ok', 수량창고: 'comb' });
+    expect(await loadImportStd(pg.db as never, draft, plan, 'HR')).toEqual({ [k('빙과수량', 'ICE_QTY')]: { s: 'ok', term: 'T-F6A' }, [k('창고수량', 'WH_QTY')]: { s: 'ok', term: 'T-F6B' }, [k('수량창고', 'QTY_WH')]: { s: 'comb' } });
     // DDL 리버스 점검 로더(같은 함수)
     const mark = await loadStdMark(pg.db as never, names, 'ERP');
-    expect(names.map(mark)).toEqual(['unreg', 'ok', 'comb']);
+    expect(cols.map(([n, p]) => mark(n, p))).toEqual(['unreg', 'ok', 'comb']);
     // F-1732 — 계획 응답 미리 보기(stdEst)도 같은 대상 시스템 사전으로: ERP에서 HR 전용 용어 · 단어는 섞이지 않는다(빙과 = 미등록 단어)
     const tmodActor = { id: 'tmod' } as never;
     expect(await loadStdEst(pg.db as never, tmodActor, draft, plan, 'ERP')).toMatchObject({ cols: 3, term: 1, comb: 1, unreg: 1, unregWords: ['빙과'] });
@@ -857,6 +859,46 @@ describe('통합: 엑셀 정의서 가져오기 BE(T-P2-302)', () => {
     expect(p1.summary.relations).toBe(p0.summary.relations + 1);
     await choose([], rev + 2);
     expect(relOf(await plan())).toMatchObject({ take: false });
+  });
+
+  it('[D-181][D-182][F-1759] 가져오기 확정 뒤 문서 속성 — 이름 · 물리명이 사전 용어와 같으면 s ok + term = 그 용어 id(같은 이름이 여럿이면 물리명 일치 > 대상 시스템 전용 > 기관 공통), 이름만 같고 물리명이 다르면 comb · term 없음', async () => {
+    const T = schema.terms, DM = schema.domains;
+    await pg.owner.db.insert(DM).values({ id: 'D-R05', src: 'org', name: '번호R05', chosung: '', dataType: 'V', length: 10 } as never).onConflictDoNothing();
+    // 같은 이름 ‘알오오번호’ — 기관 공통(물리명 같음) · ERP 전용(물리명 같음) · HR 전용(다른 시스템 — 범위 밖) · 공통(물리명 다름)
+    await pg.owner.db.insert(T).values([
+      { id: 'T-R05A', src: 'org', name: '알오오번호', abbr: 'R05_NO', chosung: '', domainId: 'D-R05' },
+      { id: 'T-R05B', src: 'org', name: '알오오번호', abbr: 'r05_no', chosung: '', domainId: 'D-R05', scope: 'system', targetSystem: 'ERP' },
+      { id: 'T-R05C', src: 'org', name: '알오오번호', abbr: 'R05_NO', chosung: '', domainId: 'D-R05', scope: 'system', targetSystem: 'HR' },
+      { id: 'T-R05D', src: 'org', name: '알오오번호', abbr: 'R05_NUM', chosung: '', domainId: 'D-R05' },
+      { id: 'T-R05E', src: 'org', name: '알오오일자', abbr: 'R05_YMD', chosung: '', domainId: 'D-R05' },
+      { id: 'T-R05F', src: 'org', name: '알오오비고', abbr: '', chosung: '', domainId: 'D-R05' },
+    ] as never).onConflictDoNothing();
+    const rows = [
+      ['R05_ORD_M', '알오오주문', '', 'R05_NO', '알오오번호', 'VARCHAR2', '10', '', 'Y', 'Y'],
+      ['R05_ORD_M', '알오오주문', '', 'R05_DT', '알오오일자', 'VARCHAR2', '8', '', '', ''],
+      ['R05_ORD_M', '알오오주문', '', 'R05_RMK', '알오오비고', 'VARCHAR2', '100', '', '', ''],
+    ];
+    const { id, rev } = await uploadReady('tmod', { areaName: 'R05 용어 연결 영역' }, rows);
+    const g = await req('GET', `/model-imports/${id}/plan`, { who: 'tmod' });
+    const cm = await req('POST', `/model-imports/${id}/commit`, { who: 'tmod', body: { planSeq: g.body.planSeq }, ifMatch: rev, idem: `r05-${randomUUID()}` });
+    expect(cm.status, JSON.stringify(cm.body)).toBe(200);
+    const d = new Y.Doc();
+    const [cp] = await pg.db.select().from(CP).where(eq(CP.areaId, cm.body.areaId as string));
+    Y.applyUpdate(d, new Uint8Array(cp!.state));
+    for (const u of await pg.db.select().from(YU).where(eq(YU.areaId, cm.body.areaId as string))) Y.applyUpdate(d, new Uint8Array(u.update));
+    const ent = liveItems(d).entities.find((e) => e.phys === 'R05_ORD_M')!;
+    expect(ent.attrs.map((a) => [a.phys, a.s, a.term])).toEqual([
+      ['R05_NO', 'ok', 'T-R05B'], // 물리명 일치(대소문자 무시) 중 ERP 전용이 기관 공통보다 먼저 · HR 전용 · 물리명 다른 공통은 후보 아님
+      ['R05_DT', 'comb', undefined], // 이름만 같음(사전 R05_YMD) → 표준 맞추기 ‘사전에 있음’
+      ['R05_RMK', 'ok', 'T-R05F'], // 용어에 물리명이 없으면 이름만으로 ok
+    ]);
+    // F-1773: 파일의 물리 타입(VARCHAR2)은 그대로 둔다(목업 attrOf t: c.tn) — 같은 파일을 그 영역에 다시 가져오면 ‘파일과 다른 점’이 없다
+    expect(ent.attrs.map((a) => [a.phys, a.type, a.len])).toEqual([['R05_NO', 'VARCHAR2', 10], ['R05_DT', 'VARCHAR2', 8], ['R05_RMK', 'VARCHAR2', 100]]);
+    const again = await uploadReady('tmod', { target: 'existing_area', areaId: cm.body.areaId as string }, rows);
+    const p2 = (await req('GET', `/model-imports/${again.id}/plan`, { who: 'tmod' })).body.plan as { tables: Array<{ phys: string; action: string; fileDiff: { items: string[] } | null }> };
+    const t2 = p2.tables.find((t) => t.phys === 'R05_ORD_M');
+    expect(t2, JSON.stringify(p2.tables)).toBeDefined();
+    expect(t2!.fileDiff?.items ?? [], JSON.stringify(t2)).toEqual([]);
   });
 
   /** 영역 v1 문서 — 속성 타입을 그대로(표준 적용 뒤처럼 논리 타입 축약 'V' 등). confirmed면 사본을 연결해 확정본으로 */

@@ -4,9 +4,13 @@
 import { describe, expect, it } from 'vitest';
 import * as Y from 'yjs';
 import {
-  addEntity, buildImport, createDoc, deleteEntity, entitiesMap, liveItems, setPositions, viewsMap,
-  type ImportInput, type ImportPlanRelation,
+  addEntity, buildImport, createDoc, deleteEntity, entitiesMap, importStdKey, liveItems, setPositions, viewsMap,
+  type DocStdStatus, type ImportInput, type ImportPlanRelation, type ImportStdMark,
 } from '../src/index.js';
+
+/** '논리명|물리명' → s 를 빌더 판정 맵(importStdKey → { s })으로 */
+const stdOf = (m: Record<string, DocStdStatus>): Record<string, ImportStdMark> =>
+  Object.fromEntries(Object.entries(m).map(([k, s]) => { const [n, p] = k.split('|') as [string, string]; return [importStdKey(n, p), { s }]; }));
 
 const META = { systemCode: 'ERP', area: '11111111-1111-4111-8111-111111111111', ver: 1 };
 const B = '22222222-2222-4222-8222-222222222222';
@@ -83,7 +87,7 @@ describe('[BH-import-021] 가져오기 빌더 — 분류(cls)', () => {
 describe('[BH-import-021] 가져오기 빌더 — 표준 상태(s)', () => {
   it('[BH-import-021] 서버 판정 결과(논리명 → 표준 · 조합 가능 · 미등록)를 속성 s에 쓴다 — 목업 253줄 attrOf s: stdOf', () => {
     const doc = createDoc(META);
-    buildImport(doc, input({ std: { 프로젝트ID: 'ok', 프로젝트명: 'comb', 로그문장: 'unreg' } }));
+    buildImport(doc, input({ std: stdOf({ '프로젝트ID|PRJ_ID': 'ok', '프로젝트명|PRJ_NM': 'comb', '로그문장|LOG_TEXT': 'unreg' }) }));
     const s = (phys: string, a: string) => liveItems(doc).entities.find((e) => e.phys === phys)!.attrs.find((x) => x.phys === a)!.s;
     expect([s('PRJ_M', 'PRJ_ID'), s('PRJ_M', 'PRJ_NM'), s('RQRM_D', 'PRJ_ID'), s('TMP_LOG', 'LOG_TEXT')]).toEqual(['ok', 'comb', 'ok', 'unreg']);
     // 판정이 없는 논리명은 칸을 쓰지 않는다(화면 · worker 재판정이 정한다)
@@ -94,15 +98,61 @@ describe('[BH-import-021] 가져오기 빌더 — 표준 상태(s)', () => {
     const doc = createDoc(META);
     addEntity(doc, { id: 'k1', name: '프로젝트기본', phys: 'PRJ_M', attrs: [{ id: 'k1a', name: '프로젝트ID', phys: 'PRJ_ID', pk: true }] });
     deleteEntity(doc, 'k1', { by: 'u1' });
-    buildImport(doc, { ...input({ std: { 프로젝트ID: 'ok', 프로젝트명: 'comb' } }), plan: { tables: [{ phys: 'PRJ_M', action: 'revive', revive: { source: 'deleted', entityId: 'k1' } }], relations: [] } });
+    buildImport(doc, { ...input({ std: stdOf({ '프로젝트ID|PRJ_ID': 'ok', '프로젝트명|PRJ_NM': 'comb' }) }), plan: { tables: [{ phys: 'PRJ_M', action: 'revive', revive: { source: 'deleted', entityId: 'k1' } }], relations: [] } });
     const at = liveItems(doc).entities.find((e) => e.id === 'k1')!.attrs;
     expect(at.map((a) => [a.phys, a.s])).toEqual([['PRJ_ID', 'ok'], ['PRJ_NM', 'comb']]);
   });
 
   it('모르는 표준 상태 값은 던지고 문서는 그대로', () => {
     const doc = createDoc(META);
-    expect(() => buildImport(doc, input({ std: { 프로젝트ID: 'x' as never } }))).toThrow();
+    expect(() => buildImport(doc, input({ std: { [importStdKey('프로젝트ID', 'PRJ_ID')]: { s: 'x' as never } } }))).toThrow();
+    // 용어 id는 ok에만 — comb · unreg에 붙이거나 빈 문자열이면 던진다(D-181)
+    expect(() => buildImport(doc, input({ std: { [importStdKey('프로젝트명', 'PRJ_NM')]: { s: 'comb', term: 't-1' } } }))).toThrow();
+    expect(() => buildImport(doc, input({ std: { [importStdKey('프로젝트ID', 'PRJ_ID')]: { s: 'ok', term: '' } } }))).toThrow();
     expect(liveItems(doc).entities).toEqual([]);
+  });
+
+  it('[D-181][F-1759] 판정 ok에 용어 id가 있으면 속성 term에 연결한다 — comb · unreg는 term을 쓰지 않는다', () => {
+    const doc = createDoc(META);
+    buildImport(doc, input({ std: {
+      [importStdKey('프로젝트ID', 'PRJ_ID')]: { s: 'ok', term: 'term-prj-id' },
+      [importStdKey('프로젝트명', 'PRJ_NM')]: { s: 'comb' },
+      [importStdKey('로그문장', 'LOG_TEXT')]: { s: 'unreg' },
+    } }));
+    const at = (phys: string, a: string) => liveItems(doc).entities.find((e) => e.phys === phys)!.attrs.find((x) => x.phys === a)!;
+    expect([at('PRJ_M', 'PRJ_ID').s, at('PRJ_M', 'PRJ_ID').term]).toEqual(['ok', 'term-prj-id']);
+    expect([at('RQRM_D', 'PRJ_ID').s, at('RQRM_D', 'PRJ_ID').term]).toEqual(['ok', 'term-prj-id']);
+    expect([at('PRJ_M', 'PRJ_NM').s, at('PRJ_M', 'PRJ_NM').term]).toEqual(['comb', undefined]);
+    expect([at('TMP_LOG', 'LOG_TEXT').s, at('TMP_LOG', 'LOG_TEXT').term]).toEqual(['unreg', undefined]);
+  });
+
+  it('[D-182] 판정 키는 논리명 + 물리명(대소문자 무시) — 같은 논리명이라도 물리명이 다르면 따로 판정한다', () => {
+    const doc = createDoc(META);
+    // RQRM_D.PRJ_ID만 소문자 키로 다른 판정 — 두 테이블의 같은 논리명 · 같은 물리명은 같은 판정을 받는다
+    expect(importStdKey('프로젝트ID', 'prj_id')).toBe(importStdKey('프로젝트ID', ' PRJ_ID '));
+    expect(importStdKey('프로젝트ID', 'PRJ_ID')).not.toBe(importStdKey('프로젝트ID', 'PROJECT_ID'));
+    const d = input();
+    const tables = d.draft.tables.map((t) => (t.phys === 'RQRM_D' ? { ...t, columns: [t.columns[0]!, col('PROJECT_ID', '프로젝트ID')] } : t));
+    buildImport(doc, { ...d, draft: { tables }, std: {
+      [importStdKey('프로젝트ID', 'prj_id')]: { s: 'ok', term: 'term-prj-id' },
+      [importStdKey('프로젝트ID', 'PROJECT_ID')]: { s: 'comb' },
+    } });
+    const at = (phys: string, a: string) => liveItems(doc).entities.find((e) => e.phys === phys)!.attrs.find((x) => x.phys === a)!;
+    expect([at('PRJ_M', 'PRJ_ID').s, at('PRJ_M', 'PRJ_ID').term]).toEqual(['ok', 'term-prj-id']);
+    expect([at('RQRM_D', 'PROJECT_ID').s, at('RQRM_D', 'PROJECT_ID').term]).toEqual(['comb', undefined]);
+  });
+
+  it('[D-181] 다시 가져오기(기존 속성 맞춤 — 되살린 엔터티)도 ok면 term을 쓰고, comb · unreg는 있던 term을 건드리지 않는다', () => {
+    const doc = createDoc(META);
+    addEntity(doc, { id: 'k1', name: '프로젝트기본', phys: 'PRJ_M', attrs: [
+      { id: 'k1a', name: '프로젝트ID', phys: 'PRJ_ID', pk: true },
+      { id: 'k1b', name: '프로젝트명', phys: 'PRJ_NM', term: 'old-term' },
+    ] });
+    deleteEntity(doc, 'k1', { by: 'u1' });
+    buildImport(doc, { ...input({ std: { [importStdKey('프로젝트ID', 'PRJ_ID')]: { s: 'ok', term: 'term-prj-id' }, [importStdKey('프로젝트명', 'PRJ_NM')]: { s: 'comb' } } }),
+      plan: { tables: [{ phys: 'PRJ_M', action: 'revive', revive: { source: 'deleted', entityId: 'k1' } }], relations: [] } });
+    const at = liveItems(doc).entities.find((e) => e.id === 'k1')!.attrs;
+    expect(at.map((a) => [a.phys, a.s, a.term])).toEqual([['PRJ_ID', 'ok', 'term-prj-id'], ['PRJ_NM', 'comb', 'old-term']]);
   });
 });
 

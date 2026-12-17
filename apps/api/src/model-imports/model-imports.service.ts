@@ -11,9 +11,9 @@ import { and, asc, desc, eq, gt, inArray, isNull, lte, ne, sql } from 'drizzle-o
 import { appendYdocUpdates, schema, type DbTx } from '@neodb/db';
 import {
   basisChanges, DEFAULT_IMPORT_CHOICES, IMPORT_CHANGE_BATCH_KIND, importCheckpointLabel, importCommitGate, planSignature, viewPlan,
-  type Actor, type ImportBasis, type ImportChoices, type ModelDefDraft, type ModelDefPlan, type ModelDefPlanSummary, type ModelDefPlanView, type StdMark,
+  type Actor, type ImportBasis, type ImportChoices, type ModelDefDraft, type ModelDefPlan, type ModelDefPlanSummary, type ModelDefPlanView,
 } from '@neodb/domain';
-import { SCHEMA_VER, batchRequestKey, liveItems, type BatchRequest, type BatchReviewItem, type ImportDbcatPayload, type ImportExcelPayload, type RestorePayload } from '@neodb/model-doc';
+import { SCHEMA_VER, batchRequestKey, liveItems, type BatchRequest, type BatchReviewItem, type ImportDbcatPayload, type ImportExcelPayload, type ImportStdMark, type RestorePayload } from '@neodb/model-doc';
 import { planFileIssuesOf, replanIssueRows, type IssueRow, type PlanEntity, type SheetMapping } from '@neodb/rules';
 import { InjectDb, type Db } from '../common/db.provider.js';
 import { AppError, fail } from '../common/errors.js';
@@ -355,7 +355,7 @@ export class ModelImportsService {
   }
 
   /** collab 묶음 요청(import_excel) — 계약 @neodb/model-doc batch-protocol. requestKey = 묶음 id + 보낼 때의 rev(재시도 계약) */
-  private importSend(actor: Actor, origin: WriteOrigin, b: BatchRow, d: DraftRow, plan: ModelDefPlan, ctx: PlanContext, base: { ver: number; seq: number }, std: Record<string, StdMark>): ImportSend {
+  private importSend(actor: Actor, origin: WriteOrigin, b: BatchRow, d: DraftRow, plan: ModelDefPlan, ctx: PlanContext, base: { ver: number; seq: number }, std: Record<string, ImportStdMark>): ImportSend {
     const { sheets: _s, ...draft } = d.draft as unknown as StoredDraft;
     // 다른 영역 부모 — 올린 사람이 열람할 수 있는 영역 확정본 가운데 계획이 실제로 잇는 것만(TP2302-04)
     const want = new Set(plan.relations.filter((x) => x.status === 'new' && x.take && x.parentKind === 'other').map((x) => `${x.parentAreaId}/${x.parentEntityId}`));
