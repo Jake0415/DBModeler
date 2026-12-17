@@ -1328,11 +1328,12 @@ window.pageInit = function () {
       if (!r.value) { if (!a.secWhy) { D.close(); toast('도메인 값과 같아 직접 지정하지 않았습니다', 'info'); return; } return back(); }
       snap('보안 직접 지정'); if (!a.secWhy) a.secBase = { sec: a.sec || '', enc: a.enc || '없음', basis: dom.basis }; const t = w2SecText(r.value.kind || dom.kind, r.value.enc || dom.enc);
       a.sec = t.sec; a.enc = t.enc; a.secWhy = r.value.why; a.secSrc = '직접 지정'; if (r.value.basis) a.secBasis = r.value.basis; else delete a.secBasis;
-      pushAudit({ act: '보안 속성 직접 지정', target: `${e.p}.${a.p}`, why: `개인정보 구분 ${KN[r.value.kind || dom.kind]} · 암호화 ${EN[r.value.enc || dom.enc]}${r.value.basis ? ' · 법정 근거 ' + r.value.basis : ''} — ${a.secWhy}` }); D.close(); render(); w2Tab('sec');
+      // F-1703 (T-P6-501, 35-mockup-corrections-p6 §3): 감사 대상 = ‘<영역> › <엔터티> › <속성>(<컬럼>)’ — 기관 전체 감사 화면에서 영역 · 논리명으로 찾는다(다른 행의 ‘이름 (코드)’ 형식과 같음, 제품 sec-audit와 같음)
+      pushAudit({ act: '보안 속성 직접 지정', target: `${LOCK.model.name} › ${e.n} › ${a.n}(${a.p})`, why: `개인정보 구분 ${KN[r.value.kind || dom.kind]} · 암호화 ${EN[r.value.enc || dom.enc]}${r.value.basis ? ' · 법정 근거 ' + r.value.basis : ''} — ${a.secWhy}` }); D.close(); render(); w2Tab('sec');
       toast(`‘${hx(a.n)}’ 보안 속성을 직접 지정했습니다 — 확정 결재에서 DA가 확인합니다`, 'success', undoAction()); };
     // F-1702(T-P5-408 조정자 답): 되돌림 감사 내용 = ‘도메인 값으로 되돌림 (이전: 개인정보 구분 … · 암호화 …[ · 법정 근거 …])’ — 감사 화면에서 되돌리기 전 직접 지정 값을 본다
     const back = () => { if (guard()) return; snap('보안 도메인으로'); const prev = `개인정보 구분 ${KN[w2SecKind(a.sec)]} · 암호화 ${EN[w2EncKind(a.enc)]}${a.secBasis ? ' · 법정 근거 ' + a.secBasis : ''}`; const b0 = a.secBase || { sec: '', enc: '없음' }; a.sec = b0.sec === '없음' ? '' : b0.sec; a.enc = b0.enc; ['secWhy', 'secBase', 'secSrc', 'secBasis'].forEach(k => delete a[k]);
-      pushAudit({ act: '보안 속성 도메인으로 되돌림', target: `${e.p}.${a.p}`, why: `도메인 값으로 되돌림 (이전: ${prev})` }); D.close(); render(); w2Tab('sec'); toast(`‘${hx(a.n)}’ 보안 속성을 도메인 값으로 되돌렸습니다`, 'info', undoAction()); };
+      pushAudit({ act: '보안 속성 도메인으로 되돌림', target: `${LOCK.model.name} › ${e.n} › ${a.n}(${a.p})`, why: `도메인 값으로 되돌림 (이전: ${prev})` }); D.close(); render(); w2Tab('sec'); toast(`‘${hx(a.n)}’ 보안 속성을 도메인 값으로 되돌렸습니다`, 'info', undoAction()); };
     const bk = D.q('#secd-back'); if (bk) bk.onclick = back;
   }
   function openLib(fid) {

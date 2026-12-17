@@ -45,7 +45,9 @@ window.pageInit = function () {
   };
   // F-458 (2026-12-10): 조회 범위 밖(R-11) 403은 역할이 아니라 범위 문제 — ‘… 역할이 필요합니다 · [역할 변경 요청]’ 대신 범위 문구 + [담당 시스템 추가 요청]. ?scope=<시스템 코드>
   const scope = q.get('scope');
-  if (code === '403' && scope) P['403'] = ['403 · 권한 없음', '이 화면을 볼 권한이 없습니다', `<span data-t="what403"></span> 내 조회 범위 밖이라 볼 수 없습니다. 조회 범위: 내 담당 시스템(<span data-t="mine"></span>).`, `<a class="btn primary" id="req-sys">담당 시스템 추가 요청</a><a class="btn" href="home.html">홈으로</a>`];
+  // F-502 (T-P6-501, 35-mockup-corrections-p6 §5): 영역(?area=)으로 연 범위 밖 화면은 시스템을 알려 주지 않는다(존재 숨김 · D-123 ⑤ — 시스템 코드는 사용자가 주소에 넣은 값일 때만) → &scope= 빈 값.
+  //   그때도 범위 문구는 같고, 요청할 시스템을 모르므로 [담당 시스템 추가 요청] 없이 [마이페이지] · [홈으로]
+  if (code === '403' && scope != null) P['403'] = ['403 · 권한 없음', '이 화면을 볼 권한이 없습니다', `<span data-t="what403"></span> 내 조회 범위 밖이라 볼 수 없습니다. 조회 범위: 내 담당 시스템(<span data-t="mine"></span>).`, scope ? `<a class="btn primary" id="req-sys">담당 시스템 추가 요청</a><a class="btn" href="home.html">홈으로</a>` : `<a class="btn primary" href="mypage.html#profile">마이페이지</a><a class="btn" href="home.html">홈으로</a>`];
   const p = P[code] || P['404'];
   document.title = p[0] + ' · NeoDB 목업';
   const box = document.getElementById('err');
