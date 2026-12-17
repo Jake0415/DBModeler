@@ -5,7 +5,7 @@
 역할: 계약. 같은 회차(수정 2)의 보강 — 모델 claude-opus-5-5 · medium. worktree t-p3-107, 브랜치 Jake0415/t-p6-r05(16fc6757 위).
 
 ## 할 일
-- 조정자 결정: **e2e/behaviors/s08-ddl-gate-b.spec.ts(실제 경로 확인)를 쓰기 범위에 추가**. fixRows의 ORD_NO · ORD_SEQ · ORD_DT를 사전 물리명 ORDR_NO · ORDR_SEQ · ORDR_DT에 맞춘다(수정 1의 model-g6b06 · req-g6b16-b와 같은 방식 — 추적 태그 · 단언 · 기대 경고 수는 그대로, 시험이 원래 확인하던 동작 유지).
+- 조정자 결정: **e2e/scenarios/s08-ddl-gate-b.spec.ts를 쓰기 범위에 추가**. fixRows의 ORD_NO · ORD_SEQ · ORD_DT를 사전 물리명 ORDR_NO · ORDR_SEQ · ORDR_DT에 맞춘다(수정 1의 model-g6b06 · req-g6b16-b와 같은 방식 — 추적 태그 · 단언 · 기대 경고 수는 그대로, 시험이 원래 확인하던 동작 유지).
 - s08-ddl-gate-b 전체(9건)를 다시 돌려 통과 · 실패 · 건너뜀 보고. 다른 파일은 손대지 않는다.
 
 ## 제출
