@@ -25,6 +25,7 @@ import { confirmRow, docIdsOf, dropStaleKeys, excludedOf, livePicks, markGone, n
 import { actorRefused } from '../../session/actor';
 import { checkpointPort } from '../model/history/checkpointPort';
 import { UNDO_LABEL, undoStdApply } from './undo';
+import { importUsed, markImportUsed } from './importOnce';
 import { pinExWhy, pinGate, pinPicks, pinRows, type Pin, type PinInput, type PinNow } from './pin';
 import { ME_QUERY_KEY } from '../../session/sessionIdentity';
 import { CATALOG_KEY, CatalogError, useAreas, useSystems } from '../system/useCatalog';
@@ -241,11 +242,15 @@ function StdScreen({ forced }: { forced: ForcedRO }) {
   // ---- 목록 ----
   /** 다시 읽기 횟수 기준점 — building · stale을 처음 본 때의 dataUpdateCount(F-606: refetchInterval은 한 번 읽을 때 여러 번 불려 부른 횟수로 세면 10회 전에 멈춤) */
   const polls = useRef<number | null>(null);
+  // F-017(목업 118 ~ 123): 가져오기 요약은 한 번만 — 이 화면을 연 때 이미 소비된 imp면 요약을 묻지 않는다(새로 고침 = 중립 문구)
+  const impFresh = useRef(new Map<string, boolean>());
+  if (search.imp && !impFresh.current.has(search.imp)) impFresh.current.set(search.imp, !importUsed(search.imp));
+  const impArg = search.imp && impFresh.current.get(search.imp) ? search.imp : '';
   const listQ = useQuery({
-    queryKey: [...STD_KEY, areaId, ver, search.imp ?? ''],
+    queryKey: [...STD_KEY, areaId, ver, impArg],
     enabled: verKnown && !hidden,
     queryFn: async ({ signal }): Promise<StdAlignList> => {
-      const r = await listStdAll(api, areaId, ver, search.imp ? { importId: search.imp } : {}, signal);
+      const r = await listStdAll(api, areaId, ver, impArg ? { importId: impArg } : {}, signal);
       if (!r.ok) throw new ListError(r.status, r.error);
       return r.data;
     },
@@ -259,6 +264,11 @@ function StdScreen({ forced }: { forced: ForcedRO }) {
       return q.state.dataUpdateCount - polls.current >= POLL_MAX ? false : POLL_MS;
     },
   });
+  // 짝이 맞은 요약을 보여 줬으면 소비한다(이 화면에 머무는 동안은 그대로 보이고, 다시 열면 중립 문구)
+  const shownImp = impArg && listQ.data?.import ? impArg : '';
+  useEffect(() => {
+    if (shownImp) markImportUsed(shownImp);
+  }, [shownImp]);
   // 열람 판정 대기 · 열람 제한이면 같은 버전의 캐시 행 · 집계 · 칩도 그리지 않는다(목업 145 areaView.hidden · TPG6F06-04)
   const data = verKnown && !hidden ? listQ.data : undefined;
   const rows = useMemo(() => data?.items ?? [], [data]);

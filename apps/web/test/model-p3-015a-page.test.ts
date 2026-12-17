@@ -71,6 +71,8 @@ function physServer(start: string | null) {
     },
     answer(s: Sent, doc: () => Y.Doc): Answer {
       if (s.path !== 'phys-basis') return undefined;
+      // 문서와 함께 온 처음 기준은 그 문서가 본문(init 전에 읽혀도)
+      if (s.method === 'GET' && cur && !bodies.has(cur) && cur === start) bodies.set(cur, toSnapshot(doc()));
       if (s.method === 'GET') return { status: 200, body: { basis: cur ? { n: 1, hash: cur, at: '', by: 'tmod' } : null, model: cur ? (bodies.get(cur) ?? null) : null } };
       if (fail.next) return fail.next;
       const b = s.body as { undoTo?: string | null };
@@ -92,7 +94,9 @@ const row = (aid: string) => $(`#n-e-cust [data-a="${aid}"]`);
 describe('[물리에 반영](BH-model-500 · 501 · 508 · F-904)', () => {
   async function ready(o: Parameters<typeof open>[0] = {}) {
     const srv = physServer(H1);
-    const r = await open({ ...o, answer: (s, d) => srv.answer(s, d) });
+    // 기준(pm)은 문서와 함께 온다 — 연 순간 기준이 있어 ‘처음 기준’을 잡지 않는다(작성 기록 없음도 처음 기준 대상, TP6R03-01)
+    const seed = { ...sampleSnapshot(), pm: { n: 1, hash: H1, at: '2026-12-01T00:00:00Z', by: 'tmod' } };
+    const r = await open({ ...o, port: { seed, ...o.port }, answer: (s, d) => srv.answer(s, d) });
     srv.init(r.control, r.doc());
     await waitFor(() => expect(r.of('GET', 'phys-basis').length).toBeGreaterThan(0));
     return { ...r, srv };
@@ -187,7 +191,8 @@ describe('[물리에 반영](BH-model-500 · 501 · 508 · F-904)', () => {
   it('[TP315A-01] 기준을 아직 읽지 못했을 때 한 편집은 자동 반영하지 않는다(그 앞의 동료 변경이 함께 반영되지 않게)', async () => {
     let fails = 1;
     const srv = physServer(H1);
-    const r = await open({ path: '/model?area=a1', answer: (s, d) => (s.method === 'GET' && s.path === 'phys-basis' && fails-- > 0 ? { status: 503, body: { code: 'SERVER_UNAVAILABLE', message: 'x' } } : srv.answer(s, d)) });
+    const seed = { ...sampleSnapshot(), pm: { n: 1, hash: H1, at: '2026-12-01T00:00:00Z', by: 'tmod' } };
+    const r = await open({ path: '/model?area=a1', port: { seed }, answer: (s, d) => (s.method === 'GET' && s.path === 'phys-basis' && fails-- > 0 ? { status: 503, body: { code: 'SERVER_UNAVAILABLE', message: 'x' } } : srv.answer(s, d)) });
     await toPhys();
     srv.init(r.control, r.doc());
     act(() => r.control.remote((d) => longer(d)));
@@ -200,8 +205,8 @@ describe('[물리에 반영](BH-model-500 · 501 · 508 · F-904)', () => {
 });
 
 describe('처음 기준(목업 2764)', () => {
-  it('작업 중 버전을 편집자가 열면 한 번 기준을 잡는다 · 작업 완료 · 기록 없음 · 조회 전용은 아님', async () => {
-    for (const [work, who, n] of [['doing', 'tmod', 1], ['done', 'tmod', 0], [null, 'tmod', 0], ['doing', 'tda', 0]] as const) {
+  it('작업 중 · 기록 없음(가져온 직후) 버전을 편집자가 열면 한 번 기준을 잡는다 · 작업 완료 · 조회 전용은 아님(TP6R03-01 · 목업 2924)', async () => {
+    for (const [work, who, n] of [['doing', 'tmod', 1], ['done', 'tmod', 0], [null, 'tmod', 1], ['doing', 'tda', 0]] as const) {
       const r = await open({ work, who, path: '/model?area=a1', answer: (s) => (s.path === 'phys-basis' ? { status: 200, body: { seq: 1, basis: null, same: true } } : undefined) });
       if (n) await waitFor(() => expect(r.of('POST', 'phys-basis').map((x) => x.body)).toEqual([{ expectHash: null }]));
       else {

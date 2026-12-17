@@ -596,6 +596,16 @@ describe('띠', () => {
     await open('/standardize?area=a1&from=import&imp=zz');
     expect($('#from-import-t').textContent).toBe('가져오기가 끝나 열었습니다. 가져온 구조를 ‘인사관리’ 영역 v4 기준으로 분석했습니다.');
   });
+  it('[BH-standardize-006] 가져오기 요약은 한 번만 — 같은 imp로 다시 열면(새로 고침) 중립 문구 · importId를 보내지 않음(목업 118 ~ 123 · F-017)', async () => {
+    const id = 'once-7c1d';
+    const seed = (x: FakeStd) => { x.imports[id] = { id, src: 'excel', tables: 2, cols: 8, warnings: 1, at: '2026-12-08T09:10:02Z' }; };
+    await open(`/standardize?area=a1&from=import&imp=${id}`, 'tmodin', seed);
+    expect($('#from-import-t').textContent).toMatch(/^엑셀 정의서 가져오기가 끝나 열었습니다 — 테이블 2 · 컬럼 8 · 경고 1\(모델 검증에서 처리\)\./);
+    cleanup();
+    const { f } = await open(`/standardize?area=a1&from=import&imp=${id}`, 'tmodin', seed);
+    expect($('#from-import-t').textContent).toBe('가져오기가 끝나 열었습니다. 가져온 구조를 ‘인사관리’ 영역 v4 기준으로 분석했습니다.');
+    expect(new URL(stdSentOf(f, 'list')[0]!.url, 'http://x').searchParams.get('importId')).toBeNull();
+  });
   it('[BH-standardize-057] 승인된 용어(T-DONE) 띠 — [반영]은 그 행만 보내고, 바뀐 대상이 없으면 창 없이 바로 모델로(목업 standardize.html 471 ~ 490 · F-860)', async () => {
     const { f } = await open('/standardize?area=a1', 'tmodin', (f) => f.rows.push(row({ itemId: 'd1', st: 'okapply', code: 'T-DONE', actions: ['apply_term'], proposal: { termId: 'T-9', name: 'd1', phys: 'D1', domainId: null } })));
     expect($('#done-band-t').textContent).toBe('승인된 용어 1건 반영 가능 — 신청한 용어가 결재를 마쳤습니다. 모델에 반영하면 표준이 됩니다.');
