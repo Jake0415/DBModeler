@@ -126,6 +126,16 @@ export const denyOf = (reason: AreaLifeDenyReason, msg?: string): AppError => {
   return denyError({ reason, code: def.code, msg: msg ?? def.msg({}) });
 };
 
+/**
+ * (F-1806 · TP6202-07) 정리 요청 진입 거절의 역할별 사유 — rules areaRequestGate와 같은 순서(Admin → 모델러 아님 → 담당 밖).
+ * model.edit 판정(가드 · 서비스 앞 담당 범위)에 막힌 계정에게만 쓴다. canManage = PERMS area.manage(canUser). 모델러인데 담당 안이면 null(기본 거절)
+ */
+export function requestRoleDeny(canManage: boolean, modeler: boolean, outOfScope: boolean): AppError | null {
+  if (canManage) return denyOf('admin_direct');
+  if (!modeler) return denyOf('not_modeler');
+  return outOfScope ? denyOf('not_scope') : null;
+}
+
 /** 작업본 포트가 없을 때(D-185) — 트랜잭션 전에 막는다 */
 export const AREA_DOC_PENDING_MSG = '작업본 변경 준비 중 — 잠시 뒤 다시 시도하세요';
 export const docPending = (): AppError => new AppError(503, 'SERVER_UNAVAILABLE', AREA_DOC_PENDING_MSG, undefined, { reason: 'area_doc_pending' });
@@ -191,7 +201,11 @@ export function parseTargetQuery(v: unknown, required: boolean): string | null {
   return v;
 }
 
-/** 모두 옮기기 계획 지문 — 대상 · 행(순서 · 행위 · 건너뜀 이유 · 수)이 같으면 같다 */
-export function planHashOf(target: string, rows: readonly unknown[]): string {
-  return createHash('sha256').update(JSON.stringify({ target, rows })).digest('hex');
+/**
+ * 모두 옮기기 계획 지문 — 대상 · 행(순서 · 행위 · 건너뜀 이유 · 수)이 같으면 같다.
+ * revs = 계획 당시 원본 시스템 · 영역 rev(F-1810 · TP6202-RR1-03 — 설명만 바뀐 것도 다른 계획)
+ */
+export interface PlanRevs { system: number; areas: ReadonlyArray<readonly [string, number]> }
+export function planHashOf(target: string, rows: readonly unknown[], revs?: PlanRevs): string {
+  return createHash('sha256').update(JSON.stringify(revs ? { target, rows, revs } : { target, rows })).digest('hex');
 }

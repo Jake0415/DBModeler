@@ -43,7 +43,7 @@ export class AppGuard implements CanActivate {
   async canActivate(ctx: ExecutionContext): Promise<boolean> {
     const req = ctx.switchToHttp().getRequest<FastifyRequest>();
     // 권한 표시는 OpenAPI 내보내기(x-perm)와 같은 읽기 함수로(05 §4-1 2)
-    const { perm, pwChangeAllowed, crossSiteForm, denyDetail, deadlineMs } = readPermMeta(this.reflector, [ctx.getHandler(), ctx.getClass()]);
+    const { perm, pwChangeAllowed, crossSiteForm, denyDetail, denyBy, deadlineMs } = readPermMeta(this.reflector, [ctx.getHandler(), ctx.getClass()]);
     // 출처 검사 제외는 공개 경로의 CrossSiteForm 표시(SAML ACS — IdP 사이트의 폼 POST)뿐이다(readPermMeta가 공개일 때만 true)
     if (req.method !== 'GET' && req.method !== 'HEAD' && !crossSiteForm) {
       const origin = req.headers.origin;
@@ -73,6 +73,9 @@ export class AppGuard implements CanActivate {
     const pids = permIdsOf(perm);
     const actor = req.session.actor;
     if (pids.length && !pids.some((pid) => canUser(baseCtx(), actor, pid))) {
+      // 계약이 역할별 403 사유를 정한 operation(DenyBy — F-1806)은 그 사유로. 허용 · 거부 판정은 위 그대로다
+      const own = denyBy?.(actor);
+      if (own) throw own;
       const p = permOf(pids[0]!);
       const who = [...new Set(pids.flatMap((pid) => permOf(pid).roles).filter((r) => r !== '*'))].map((r) => ROLE_NAME[r as keyof typeof ROLE_NAME]).join(' · ');
       // 문구는 서버 글자 그대로 — domain error.permission.forbidden({roles}만 {action}할 수 있습니다)에 PERMS 명사구가 맞지 않는다(판정 ② · F-177). 배열이면 이름은 첫 id

@@ -1,6 +1,8 @@
 import { SetMetadata } from '@nestjs/common';
 import type { Reflector } from '@nestjs/core';
+import type { Actor } from '@neodb/domain';
 import type { PermId } from '@neodb/rules';
+import type { AppError } from '../common/errors.js';
 import { REQUEST_DEADLINE } from '../common/request-deadline.js';
 
 /**
@@ -40,6 +42,13 @@ export const SessionOnly = () => SetMetadata(SESSION_ONLY, true);
  */
 export const DENY_DETAIL = 'neodb:denyDetail';
 export const DenyDetail = (detail: Readonly<Record<string, string>>) => SetMetadata(DENY_DETAIL, detail);
+export const DENY_BY = 'neodb:denyBy';
+/**
+ * 가드 권한 거부(403)를 역할별 사유로 바꾸는 판정 — 계약이 역할마다 다른 403 detail.reason을 정한 operation만(F-1806 · TP6202-07 — 정리 요청 admin_direct · not_modeler).
+ * 가드가 @Can 권한이 없다고 판정한 **뒤에만** 부른다(허용 · 거부 판정과 x-perm은 그대로 — 거부 본문만 바뀐다). null이면 기본 403.
+ */
+export type DenyResolver = (actor: Actor) => AppError | null;
+export const DenyBy = (fn: DenyResolver) => SetMetadata(DENY_BY, fn);
 
 /** x-perm 값 — 단일 값 또는 권한 id 배열(OR 판정, 05 §1-1) */
 export type PermMark = '@public' | '@session' | PermId | readonly PermId[];
@@ -57,6 +66,8 @@ export interface PermMeta {
   crossSiteForm: boolean;
   /** 권한 거부(가드 403) 본문 detail에 더할 값 — DenyDetail 표시가 있는 권한 operation만(TP6201-08) */
   denyDetail?: Readonly<Record<string, string>>;
+  /** 가드 403의 역할별 사유 판정 — DenyBy 표시가 있는 권한 operation만(F-1806) */
+  denyBy?: DenyResolver;
   /** 요청 마감(ms, 요청 수신부터) — @RequestDeadline 표시가 있는 operation만(TP6201-RR1-03) */
   deadlineMs?: number;
 }
@@ -77,7 +88,8 @@ export function readPermMeta(reflector: Reflector, targets: Target): PermMeta {
   const pid = meta<PermId | readonly PermId[]>(CAN);
   if (pid) {
     const denyDetail = meta<Readonly<Record<string, string>>>(DENY_DETAIL);
-    return { perm: pid, pwChangeAllowed, crossSiteForm: false, ...(denyDetail ? { denyDetail } : {}), ...dl };
+    const denyBy = meta<DenyResolver | undefined>(DENY_BY);
+    return { perm: pid, pwChangeAllowed, crossSiteForm: false, ...(denyDetail ? { denyDetail } : {}), ...(denyBy ? { denyBy } : {}), ...dl };
   }
   if (meta<boolean>(SESSION_ONLY)) return { perm: '@session', pwChangeAllowed, crossSiteForm: false, ...dl };
   return { perm: undefined, pwChangeAllowed, crossSiteForm: false, ...dl };
