@@ -1,7 +1,8 @@
 # NeoDB 설치 절차 (오프라인 묶음 — 망 분리 서버)
 
 > 기준: 인프라 03 §11 · §14 I-05 · I-08 · §17.3. 이 문서는 묶음(`docs/INSTALL.md`)에 함께 들어간다.
-> 이 판의 범위: **신규 설치(`neodb.sh install`)만.** 업그레이드 · 되돌리기 · 백업 · 복원 · 첫 관리자 발급은 다음 작업에서 더한다(지금은 ‘아직 없음’ 종료 2).
+> 이 판의 범위: **신규 설치(`neodb.sh install`)만.** 업그레이드 · 되돌리기 · 백업 · 복원 · 첫 관리자 발급 명령은 다음 작업에서 더한다(지금은 ‘아직 없음’ 종료 2).
+> 새 판 반영(배포 · 업그레이드)은 명령이 생기기 전까지 **배포 절차서 `docs/UPGRADE.md`**(저장소 `infra/release/UPGRADE.md`)의 수동 절차로 한다.
 
 ## 1. 전제 (기관 제공)
 - 리눅스 x86-64(linux/amd64) 서버, Docker Engine 29 이상 · Docker Compose v2(5.x) — 엔진 · Compose 오프라인 패키지는 이 묶음에 없다.
@@ -40,11 +41,13 @@ sudo NEODB_SIGN_PUBKEY=/etc/neodb/release-pub.pem NEODB_REQUIRE_SIGNATURE=1 sh n
   - 위협 모델: install은 **root로 실행**한다(root가 아니면 거부). 경로를 바꿀 수 있는 주체가 root뿐이면, 검사한 뒤 쓰기 전에 경로가 바뀌는 경합은 위협 모델 밖이다(root는 원래 무엇이든 할 수 있다). 그래서 install은 경합 구간을 하나씩 막지 않고, **root가 아닌 사용자가 바꿀 수 있는 경로를 처음부터 받지 않는다**(sshd `StrictModes`와 같은 생각).
   - 거부 조건 — 아래 **경로 인벤토리**의 ‘설치 전에 있을 수 있는 경로’(묶음 원본 · `TMPDIR` · `--pubkey` · `NEODB_HOME` · `releases` · `neodb.env` · `NEODB_SECRETS_DIR` · `--tls-cert` · `--tls-key` — 비어 있어도)마다, 그 경로와 **모든 조상 폴더**(`/`까지)의 칸마다 같은 검사를 한다:
     - root 소유(UID 0)가 아니다.
-    - 그룹 · 기타가 쓸 수 있다. 단 `/tmp`처럼 **sticky 비트가 있는 root 소유 폴더**는 그 아래 항목이 root 소유일 때만 지나간다(sticky 폴더 자신을 설치 홈 · `TMPDIR` 대상으로 줄 수는 없다 — 기본 `TMPDIR=/tmp`는 그 아래 root 소유 작업 폴더를 만들어 쓰므로 통과).
+    - 그룹 · 기타가 쓸 수 있다. 단 `/tmp`처럼 **sticky 비트가 있는 root 소유 폴더**는 그 아래 항목이 root 소유일 때만 지나간다. sticky 폴더 자신은 설치 홈 · 비밀 폴더 · 파일 경로로 줄 수 없다.
+    - **예외 — `TMPDIR`**: install은 `TMPDIR` 바로 아래에 root 소유 0700 작업 폴더를 새로 만들어 쓰고(만든 직후 같은 검사), `TMPDIR` 자신에는 쓰지 않는다. 그래서 `TMPDIR`만은 sticky 비트가 있는 root 소유 폴더(`/tmp` · `/var/tmp` 꼴 — 권한 1777)도 받는다(기본 `TMPDIR=/tmp` 통과). sticky가 아닌데 그룹 · 기타가 쓸 수 있거나 root 소유가 아니면 거부한다.
     - 링크이면 링크 자체가 root 소유여야 하고, **따라간 실제 경로와 그 조상**도 같은 규칙으로 본다. 링크 대상이 비었거나 줄바꿈이 들어 있으면 거부한다(검사한 경로와 실제로 쓰는 경로가 달라지지 않게 — 링크 대상은 끝의 줄바꿈까지 그대로 읽는다).
     - 묶음 원본 · TLS 원본 · `--pubkey` · `neodb.env`는 root 소유 **일반 파일**이어야 한다(그룹 · 기타 쓰기 가능이면 거부). 공개 키는 이 검사를 통과한 경로만 `openssl`에 넘긴다.
   - install이 만드는 폴더(설치 홈 · 비밀 폴더)는 `mkdir -p`를 쓰지 않는다. 검증한 부모 아래에서 **한 칸씩** root가 `umask 077`로 만들고(새 폴더 0700), 칸마다 **바로** 소유 · 권한을 확인한 뒤 다음 칸을 만든다 — 그 사이 다른 사용자가 먼저 만들어 둔 칸이 있으면 그 안에 아무것도 만들지 않고 멈춘다. 작업 폴더 · 게시 임시 폴더도 만든 직후 같은 검사를 한다.
-  - 게시는 같은 파일 시스템 안 이름 바꾸기만 한다 — 이미 있는 `releases`가 설치 홈과 다른 파일 시스템(장치)이면 불러오기 · 게시 전에 거부한다(종료 1).
+  - 게시는 같은 파일 시스템 안 이름 바꾸기만 한다 — 이미 있는 `releases`가 설치 홈과 다른 파일 시스템(장치 — 링크면 따라간 실제 폴더의 장치)이면 불러오기 · 게시 전에 거부한다(종료 1). 장치 번호가 같아도 **다른 마운트(bind mount)**면 이름 바꾸기가 복사 + 지우기로 바뀌므로, 게시 직전에 게시 임시 폴더의 시험 파일을 설치 홈 · `releases`에 **하드 링크**로 걸어 본다(하드 링크는 마운트 경계를 넘지 못한다 — 실패하면 아무것도 게시하지 않고 종료 1, 시험 링크는 남기지 않는다).
+  - **권한(umask)**: install은 시작할 때 `umask 022`로 고정한다 — 호출한 셸의 umask(예: 000)를 따르지 않는다. 게시하는 `releases/<판>` 폴더 · 파일은 0755 · 0644, 비밀 · 임시 폴더는 따로 0700. 게시 직전에 게시할 트리 전부의 실제 소유(게시 임시 폴더와 같은 root) · 권한(그룹 · 기타 쓰기 없음)을 다시 보고 어긋나면 아무것도 게시하지 않고 종료 1.
 
 ### 경로 인벤토리 — install이 읽거나 쓰거나 실행하는 경로 전부(21항목)
 ‘신뢰 경계’ = 위 규칙(같은 함수 `check_trust`). 신뢰된 폴더(root 소유 · 0700 또는 그룹 · 기타 쓰기 불가) 안에서 root가 만든 항목은 그 폴더의 신뢰로 덮는다.
@@ -107,8 +110,13 @@ sudo NEODB_SIGN_PUBKEY=/etc/neodb/release-pub.pem NEODB_REQUIRE_SIGNATURE=1 sh n
 | 129 · 130 · 143 | 신호(HUP · INT · TERM)로 멈춤 — 게시가 끝나기 전이면 이 실행이 만든 것만 되돌렸다(같은 홈에 다시 install 가능) |
 
 ## 6. 아직 없는 것 (이 묶음 판)
-- 이미지 `neodb/erd-collab` · `neodb/job-worker`(렌더러 Chromium · 한글 글꼴 포함) · `neodb/backup` — `docs/RELEASE.md` 목록에 ‘없음 — 해당 작업 뒤’.
-- 첫 관리자 발급(`neodb.sh admin-bootstrap`) · 백업 설정 · 업그레이드 · 되돌리기.
+- 이미지 `neodb/backup` — `docs/RELEASE.md` 목록에 ‘없음 — 해당 작업 뒤’.
+- 첫 관리자 발급(`neodb.sh admin-bootstrap`) · 백업 설정 · 업그레이드 · 되돌리기 명령(업그레이드는 `docs/UPGRADE.md` 수동 절차).
+
+### 설치 직후 점검 — 비상 로그인 허용 접속 경로 (F-1375)
+- 인증 정책의 **비상 로그인 허용 접속 경로**(`breakGlassNets` — IPv4 대역 목록)는 제품 기본값이 **빈 목록 = 제한 없음**이다(어느 주소에서든 지정 관리자의 ID · 비밀번호 비상 로그인을 받는다 — 2단계 인증은 없고 사유 · 감사 · 다른 Admin 경보로 대신한다).
+- 운영 설치의 기본 운영값은 **내부망만**이다: 첫 관리자 로그인 직후 허용 접속 경로에 기관 내부망 대역(예: 관리 PC 대역 `10.20.0.0/16`, 최대 20개)을 넣는다. 이 판의 설정 화면에는 입력 칸이 없으므로 Admin 세션으로 API를 쓴다 — `GET /api/v1/auth/policy`로 지금 정책을 받아 `breakGlassNets`만 바꿔 `PUT /api/v1/auth/policy`로 보낸다(감사에 남는다). 바깥 주소에서 비상 로그인이 403(AUTH_SSO_ONLY)으로 거절되는지 한 번 확인한다.
+- 되돌리기: 목록을 빈 목록으로 다시 보내면 제한 없음으로 돌아간다(설정값 — 감사에 남는다). 업그레이드 때마다 `docs/UPGRADE.md` 점검표에서 다시 본다.
 
 ## 7. 이미 C 로캘로 만든 DB 클러스터 (T-P2-010)
 이 판부터 운영 DB는 `--encoding=UTF8 --lc-collate=C --lc-ctype=C.utf8`로 만든다(`infra/compose.prod.yml` POSTGRES_INITDB_ARGS — 정렬은 C 그대로, 문자 분류만 유니코드). 이전 판(`--locale=C`)으로 이미 만든 클러스터는 initdb 인자가 다시 적용되지 않아 LC_CTYPE가 C로 남고, pg_trgm이 한글 trigram을 뽑지 않아(`SELECT show_trgm('고객번')` = `{}`) 사전 한글 · 초성 검색이 색인을 쓰지 못한다. 확인: `SELECT datcollate, datctype FROM pg_database WHERE datname = 'neodb'` — `C` · `C.utf8`이어야 한다. `datctype = C`이면 아래 ① · ② 중 하나로 고친다.
@@ -118,7 +126,7 @@ sudo NEODB_SIGN_PUBKEY=/etc/neodb/release-pub.pem NEODB_REQUIRE_SIGNATURE=1 sh n
 **compose 명령** — 표준 설치(`infra/neodb.sh`의 `compose()`)와 같은 compose 파일 · 환경 파일 · 변수로만 부른다(`-f` · `--env-file`이 빠지면 다른 설정 · 빈 비밀 폴더로 해석된다). `neodb.sh`에는 아직 `install` 하위 명령만 있어 재사용할 명령이 없으므로 같은 인자를 직접 준다:
    `export COMPOSE_PROJECT_NAME=P NEODB_VERSION=TAG NEODB_SECRETS_DIR=<비밀 폴더 — 기본 H/secrets>` → `DC="docker compose -p P --env-file H/neodb.env -f H/releases/V/install/compose.prod.yml"` (경로에 공백이 없어야 한다). 이하 `$DC …`는 이 명령이다. 먼저 `$DC config --services`가 `postgres` · `db-migrate` · `api` · `web`을 내는지 본다.
 
-**공통 원칙** — 순서를 바꾸지 않는다. ⓐ 쓰기 중단(서비스 정지 · 접속 0 확인)이 덤프보다 먼저(덤프 시작 뒤에 멈추면 그 사이 커밋이 빠진다). ⓑ 복원은 오류에서 멈춘다(`pg_restore --exit-on-error --single-transaction`). ⓒ 복원한 데이터 · 로캘 · 권한 확인이 끝날 때까지 원본(볼륨 또는 DB)은 이름도 바꾸지 않고 지우지도 않는다. ⓓ 정리는 맨 마지막.
+**공통 원칙** — 순서를 바꾸지 않는다. ⓐ 쓰기 중단(서비스 정지 · 접속 0 확인)이 덤프보다 먼저(덤프 시작 뒤에 멈추면 그 사이 커밋이 빠진다). ⓑ 복원은 오류에서 멈춘다(`pg_restore --exit-on-error --single-transaction`). ⓒ 복원한 데이터 · 로캘 · 권한 확인이 끝날 때까지 원본(볼륨 또는 DB)은 이름도 바꾸지 않고 지우지도 않는다. ⓓ 정리는 맨 마지막. ⓔ **확인은 쓰기 서비스를 열기 전에** — 바꿔 끼운 뒤에도 postgres만 띄운 상태에서 확인을 마치고 나서 `$DC up -d`로 연다. 쓰기 서비스를 연 뒤에는 그 사이 커밋이 있으므로 이전 볼륨 · 이전 DB로 그냥 돌아가지 않는다 — 되돌릴 때는 쓰기를 멈추고 그때의 DB를 덤프해 옮긴다(아래 ②-후).
 
 **공통 준비 (① · ② 모두, 덤프 전에)**
 1. 쓰기 중단: postgres 말고 모두 멈춘다 — `$DC stop api web db-migrate`(쓰는 서비스는 `api` · `db-migrate`, 나중 판에 `erd-collab` · `job-worker`가 있으면 함께). 확인: `$DC ps --status running --services` 출력이 `postgres` 한 줄뿐이어야 한다 — 다른 줄이 있으면 멈추고 원인을 본다(덤프로 넘어가지 않는다).
@@ -133,8 +141,8 @@ sudo NEODB_SIGN_PUBKEY=/etc/neodb/release-pub.pem NEODB_REQUIRE_SIGNATURE=1 sh n
 2. postgres를 새 볼륨으로 띄운다: `$DC rm -sf postgres`(컨테이너만 지운다 — 볼륨 `P-pgdata`는 그대로) → `$DCN up -d postgres`(빈 새 볼륨이라 initdb가 새 로캘 · 역할 · `20-database.sql` 권한으로 빈 `neodb`를 만든다 — healthy까지 기다린다). `docker volume ls`에 `P-pgdata`와 `P-pgdata-ctype`이 둘 다 있는지 본다.
 3. 복원: `docker exec -i P-postgres pg_restore -U postgres -d neodb --exit-on-error --single-transaction < neodb-before-ctype.dump` — 실패하면 아래 되돌리기(①).
 4. 아래 **확인**을 새 볼륨의 `neodb`에 대해 한다(행 수 · 로캘 · 한글 trigram · 소유 · DB 권한). 하나라도 다르면 되돌리기(①).
-5. 표준 볼륨 이름으로 옮긴다(4 통과 뒤에만 — 원본을 처음 지우는 단계): `$DCN down`(컨테이너 · 네트워크만 지운다, 볼륨은 그대로) → `docker volume rm P-pgdata`(원본 — 덤프 파일은 그대로 보관) → `$DC create postgres`(빈 `P-pgdata`를 compose가 만든다) → `docker run --rm --user 0 --entrypoint cp -v P-pgdata-ctype:/from:ro -v P-pgdata:/to IMG -a /from/. /to/` → `$DC up -d` → **확인**의 로캘 · 행 수를 `neodb`에 대해 한 번 더(다르면 `$DC down` 뒤 `$DCN up -d` — 확인된 새 볼륨으로 돌아간다).
-6. 정리(5의 다시 확인 · 서비스 정상 뒤에만): `docker volume rm P-pgdata-ctype` · `pgdata-ctype.yml` 삭제.
+5. 표준 볼륨 이름으로 옮긴다(4 통과 뒤에만 — 원본을 처음 지우는 단계): `$DCN down`(컨테이너 · 네트워크만 지운다, 볼륨은 그대로) → `docker volume rm P-pgdata`(원본 — 덤프 파일은 그대로 보관) → `$DC create postgres`(빈 `P-pgdata`를 compose가 만든다) → `docker run --rm --user 0 --entrypoint cp -v P-pgdata-ctype:/from:ro -v P-pgdata:/to IMG -a /from/. /to/` → `$DC up -d postgres`(**postgres만** — 쓰는 서비스는 아직 닫아 둔다, healthy까지) → **확인**의 로캘 · 행 수 · 한글 trigram을 표준 볼륨의 `neodb`에 대해 한 번 더 → 통과하면 그때 `$DC up -d`로 쓰기 서비스를 연다. 다르면 쓰기 서비스를 열지 않은 채 `$DC down` → `$DCN up -d postgres`(확인된 새 볼륨 — 그 사이 커밋 없음)로 다시 확인한 뒤 `$DCN up -d`로 열고 원인을 본다.
+6. 정리(5의 다시 확인 · 서비스 정상 뒤에만): `docker volume rm P-pgdata-ctype` · `pgdata-ctype.yml` 삭제. 5에서 쓰기 서비스를 연 뒤에 문제가 보이면 이전 볼륨으로 돌아가지 않는다(ⓔ — 쓰기를 멈추고 지금 DB를 덤프해 옮긴다).
 - 되돌리기(①, 5 전 — 원본 볼륨이 그대로 있다): `$DCN down` → `$DC up -d`(원본 `P-pgdata`의 원래 C 클러스터로 돌아간다) → 원인을 본 뒤 `docker volume rm P-pgdata-ctype`.
 
 **② 클러스터는 두고 새 DB를 만든다** (원본 DB `neodb`는 바꿔 끼우기 전까지 그대로, 뒤에는 `neodb_old`로 남긴다)
@@ -142,10 +150,10 @@ sudo NEODB_SIGN_PUBKEY=/etc/neodb/release-pub.pem NEODB_REQUIRE_SIGNATURE=1 sh n
 2. DB 수준 권한: 일반 `pg_dump`는 DB 소유자 · DB 권한(GRANT/REVOKE ON DATABASE)을 옮기지 않아 그대로 두면 PUBLIC CONNECT · TEMPORARY가 남는다. 이미지에 든 초기화 파일을 그대로 다시 쓴다 — `docker exec P-postgres psql -U postgres -d neodb_new -f /docker-entrypoint-initdb.d/20-database.sql`(원본 `infra/postgres/initdb/20-database.sql`: 소유 `neodb_owner` · `REVOKE ALL ON DATABASE … FROM PUBLIC` · 업무 역할 `neodb_app` · `neodb_ro` · `neodb_backup`에 `CONNECT`만 · `REVOKE CREATE ON SCHEMA public FROM PUBLIC`).
 3. 복원: `docker exec -i P-postgres pg_restore -U postgres -d neodb_new --exit-on-error --single-transaction < neodb-before-ctype.dump` — 실패하면 되돌리기(②-전).
 4. 아래 **확인**을 `neodb_new`에 대해 한다. 하나라도 다르면 되돌리기(②-전).
-5. 바꿔 끼우기(4 통과 뒤에만, 공통 준비 1 · 2의 서비스 정지 · 접속 0을 다시 확인한 뒤): `$SQL -d postgres -c "ALTER DATABASE neodb RENAME TO neodb_old" -c "ALTER DATABASE neodb_new RENAME TO neodb" -c "ALTER DATABASE neodb_old ALLOW_CONNECTIONS false"`(원본에 실수로 쓰지 않게 잠근다) → `$DC up -d`.
-6. 정리(서비스 정상 확인 뒤에만): `$SQL -d postgres -c "DROP DATABASE neodb_old"`.
+5. 바꿔 끼우기(4 통과 뒤에만, 공통 준비 1 · 2의 서비스 정지 · 접속 0을 다시 확인한 뒤): `$SQL -d postgres -c "ALTER DATABASE neodb RENAME TO neodb_old" -c "ALTER DATABASE neodb_new RENAME TO neodb" -c "ALTER DATABASE neodb_old ALLOW_CONNECTIONS false"`(원본에 실수로 쓰지 않게 잠근다) → 쓰기 서비스는 아직 닫은 채 **확인**의 로캘 · 행 수를 바꿔 끼운 `neodb`에 대해 한 번 더(다르면 쓰기 서비스를 열지 않은 채 되돌리기(②-전과 같은 상태 — 그 사이 커밋 없음): `$SQL -d postgres -c "ALTER DATABASE neodb RENAME TO neodb_new" -c "ALTER DATABASE neodb_old ALLOW_CONNECTIONS true" -c "ALTER DATABASE neodb_old RENAME TO neodb"`) → 통과하면 그때 `$DC up -d`로 쓰기 서비스를 연다.
+6. 정리(서비스 정상 확인 뒤에만, 정기 백업이 새 `neodb`로 한 번 돈 뒤 권장): `$SQL -d postgres -c "DROP DATABASE neodb_old"`.
 - 되돌리기(②-전, 5 전 — 있는 DB: 원본 `neodb` · 후보 `neodb_new`): `$SQL -d postgres -c "DROP DATABASE IF EXISTS neodb_new"` → `$DC up -d`(원본 `neodb`는 손대지 않았다).
-- 되돌리기(②-후, 5 뒤 — 있는 DB: 새 `neodb` · 잠긴 원본 `neodb_old`): `$DC stop api web db-migrate` → 공통 준비 1 · 2로 정지 · 접속 0 확인 → `$SQL -d postgres -c "ALTER DATABASE neodb RENAME TO neodb_bad" -c "ALTER DATABASE neodb_old ALLOW_CONNECTIONS true" -c "ALTER DATABASE neodb_old RENAME TO neodb"` → `$DC up -d` → 원인을 본 뒤 `$SQL -d postgres -c "DROP DATABASE neodb_bad"`.
+- 되돌리기(②-후, 5에서 쓰기 서비스를 연 뒤 — 있는 DB: 새 `neodb`(전환 뒤 새 커밋이 들어 있다) · 잠긴 원본 `neodb_old`(전환 전 상태)): 원본으로 그냥 돌아가면 전환 뒤 커밋을 잃는다 — **지금 DB를 덤프해 이전 로캘 DB로 옮긴다.** 공통 준비 1 · 2로 쓰기 정지 · 접속 0 확인 → 전환 뒤 커밋 보존: `docker exec P-postgres pg_dump -U postgres -d neodb -Fc > neodb-after-switch.dump`(종료 코드 0 · `pg_restore -l`로 목록 확인) · `$SQL -d neodb -At -f - < rowcount.sql > rows-switch.txt` → 이전 로캘로 새 DB: `$SQL -d postgres -c "CREATE DATABASE neodb_back OWNER neodb_owner LC_COLLATE 'C' LC_CTYPE 'C' ENCODING 'UTF8' TEMPLATE template0"` → ② 2의 `20-database.sql`을 `neodb_back`에 → `docker exec -i P-postgres pg_restore -U postgres -d neodb_back --exit-on-error --single-transaction < neodb-after-switch.dump` → `neodb_back`의 행 수 = `rows-switch.txt`(`diff` 출력 없음) · 소유 · DB 권한 확인 → 바꿔 끼우기: `$SQL -d postgres -c "ALTER DATABASE neodb RENAME TO neodb_bad" -c "ALTER DATABASE neodb_back RENAME TO neodb" -c "ALTER DATABASE neodb_bad ALLOW_CONNECTIONS false"` → `$DC up -d`. `neodb_bad` · `neodb_old` · 두 덤프 파일은 **지우지 않는다** — 원인 확인 · 서비스 정상 · 정기 백업 한 번 뒤에 운영 책임자가 정리 여부를 정한다.
 
 **확인** (대상 DB = ①은 새 볼륨 `P-pgdata-ctype`의 `neodb`, ②는 `neodb_new` — 하나라도 다르면 정리하지 말고 되돌린다)
 - 로캘: `SELECT datcollate, datctype FROM pg_database WHERE datname = '<대상>'` = `C` · `C.utf8`.

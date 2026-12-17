@@ -31,7 +31,7 @@ export const INSTALL_FILES = [
 /** 비밀 파일 도구 — neodb.sh install이 neodb/api 이미지의 node로 돌린다(prod-secrets 방식 재사용, 운영 서버에 Node가 없어도 된다) */
 export const TOOL_FILES = ['scripts/prod-secrets.mjs', 'scripts/prod-lib.mjs', 'scripts/prod-run-lib.mjs', 'scripts/prod-edge-lib.mjs'];
 /** 문서(저장소에 쓴 고정 문서) */
-export const DOC_FILES = [['infra/release/INSTALL.md', 'docs/INSTALL.md'], ['infra/release/NOTICE.md', 'docs/NOTICE.md']];
+export const DOC_FILES = [['infra/release/INSTALL.md', 'docs/INSTALL.md'], ['infra/release/UPGRADE.md', 'docs/UPGRADE.md'], ['infra/release/NOTICE.md', 'docs/NOTICE.md']];
 /** 운영 시드 — 시험 계정 시드(seed-test)는 넣지 않는다(역할 지시서: 개발 · 시험 시드와 운영 시드를 섞지 않는다) */
 export const SEED_FILES = [['packages/db/src/scripts/seed.ts', 'db/seed/seed.ts']];
 /** 아직 없는 시드(03 §11.2) */

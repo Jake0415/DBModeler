@@ -14,6 +14,7 @@ import {
 } from '../release-bundle-lib.mjs';
 // @ts-expect-error — .mjs 도구 스크립트(타입 선언 없음)
 import { SECRET_UIDS, parseSnap, sameSnap, secretOwners, snapScript } from '../release-install-check-lib.mjs';
+import { killTree, spawnOpts } from './release-bundle-proc';
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
 type R = { code: number; stdout: string; stderr: string };
@@ -33,7 +34,8 @@ beforeAll(() => { tmp = mkdtempSync(join(tmpdir(), 'neodb-t15a-')); });
 afterAll(() => {
   stopBash();
   if (tmp) rmSync(tmp, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 });
-});
+  // 임시 폴더(묶음 수십 개 · 풀린 트리)를 윈도우에서 지우는 데 기본 훅 제한 10초를 넘을 수 있다(T-P6-702 실행 — 시험 77개 통과 뒤 정리만 시간 초과)
+}, 180_000);
 const fresh = (name: string) => { const d = join(tmp, `${name}-${Math.random().toString(36).slice(2, 8)}`); mkdirSync(d, { recursive: true }); return d; };
 
 /** docker save 꼴의 작은 tar(manifest.json · index.json · 설정 blob) — 다이제스트는 이름에서 만든다 */
@@ -103,7 +105,7 @@ describe('[T-P1-15a] 묶음 만들기 — 내용 · 해시 · 누락 이미지 �
       'install/compose.prod.yml', 'install/neodb.sh', 'install/.env.example', 'install/nginx/nginx.conf', 'install/postgres/postgresql.conf',
       'tools/scripts/prod-secrets.mjs', 'tools/scripts/prod-lib.mjs', 'tools/scripts/prod-run-lib.mjs', 'tools/scripts/prod-edge-lib.mjs',
       'db/migrations/0000_last_oracle.sql', 'db/migrations/meta/_journal.json', 'db/rollback/0001-down.sql', 'db/seed/seed.ts',
-      'docs/INSTALL.md', 'docs/NOTICE.md', 'docs/RELEASE.md', 'release-manifest.json', 'SHA256SUMS', 'SIGNATURE-NONE.txt']) expect(rel).toContain(f);
+      'docs/INSTALL.md', 'docs/UPGRADE.md', 'docs/NOTICE.md', 'docs/RELEASE.md', 'release-manifest.json', 'SHA256SUMS', 'SIGNATURE-NONE.txt']) expect(rel).toContain(f);
     // 시험 계정 시드 · 저장소 비밀(.env)은 넣지 않는다
     expect(rel.some((p) => /seed-test|(^|\/)\.env$/.test(p))).toBe(false);
     // 묶음 옆 전체 해시 파일 · 만들던 폴더는 지운다
@@ -259,6 +261,8 @@ const FAKE_FNS = [
   'stat() {',
   '  local _fm=\'\' _fk _fu _fa',
   '  if [ "$1" = -c ] && [ "$2" = \'%u %a\' ] && [ $# -eq 3 ]; then',
+  // FAKE_STAT_LOG — 신뢰 경계 검사가 본 경로를 한 줄씩 남긴다(F-337 — 같은 실행 안 캐시 확인)
+  '    [ -z "${FAKE_STAT_LOG:-}" ] || printf \'%s\\n\' "$3" >> "$FAKE_STAT_LOG"',
   '    if [ -n "${FAKE_OWN:-}" ]; then',
   '      while IFS=\'|\' read -r _fk _fu _fa; do [ -n "$_fk" ] || continue; case "$3" in *"/$_fk") _fm="$_fu $_fa" ;; esac; done <<< "$FAKE_OWN"',
   '      if [ -n "$_fm" ]; then /usr/bin/stat -c %u "$3" > /dev/null || return 1; echo "$_fm"; return 0; fi',
@@ -270,6 +274,12 @@ const FAKE_FNS = [
   '  fi',
   '  if [ "$1" = -c ] && [ "$2" = \'%d\' ] && [ $# -eq 3 ] && [ -n "${FAKE_DEV:-}" ]; then',
   '    while IFS=\'|\' read -r _fk _fu; do [ -n "$_fk" ] || continue; case "$3" in *"/$_fk") _fm=$_fu ;; esac; done <<< "$FAKE_DEV"',
+  '    if [ -n "$_fm" ]; then echo "$_fm"; return 0; fi',
+  '  fi',
+  // 링크를 따라간 장치(-L -c %d — F-261): FAKE_DEV는 따라간 실제 경로로 맞춘다(링크 자체 이름으로는 맞지 않음)
+  '  if [ "$1" = -L ] && [ "$2" = -c ] && [ "$3" = \'%d\' ] && [ $# -eq 4 ] && [ -n "${FAKE_DEV:-}" ]; then',
+  '    local _fr; _fr=$(readlink -f -- "$4")',
+  '    while IFS=\'|\' read -r _fk _fu; do [ -n "$_fk" ] || continue; case "$_fr" in *"/$_fk") _fm=$_fu ;; esac; done <<< "$FAKE_DEV"',
   '    if [ -n "$_fm" ]; then echo "$_fm"; return 0; fi',
   '  fi',
   '  [ "$BASHPID" = "$$" ] || exec /usr/bin/stat "$@"',
@@ -294,7 +304,7 @@ const TAR_GNU = /GNU tar/.test(spawnSync(BASH, ['-c', 'tar --version'], { encodi
 
 /** neodb.sh 실행 감싸개 — Git Bash 래퍼는 PATH 앞에 /usr/bin을 붙인다: 가짜 docker · curl 등이 가려지지 않게 bash 안에서 PATH 앞에 다시 두고,
  *  가짜 id · stat 함수(FAKE_FNS)를 정의 · export한 뒤 neodb.sh를 bash로 실행한다 */
-const SH_WRAP = ['-c', `export PATH="$NEODB_TEST_BINS:$PATH"; ${FAKE_FNS}exec bash "$@"`, 'bash'];
+const SH_WRAP = ['-c', `export PATH="$NEODB_TEST_BINS:$PATH"; [ -z "\${NEODB_TEST_UMASK:-}" ] || umask "$NEODB_TEST_UMASK"; ${FAKE_FNS}exec bash "$@"`, 'bash'];
 let fixedStatMemo = '';
 /** tmp와 그 조상(posix 경로)의 진짜 권한 — '|<경로>|<권한>|' 이어 붙임(FAKE_FNS의 stat이 쓴다) */
 function fixedStat(): string {
@@ -324,7 +334,7 @@ async function bashRun(args: string[], o: { cwd: string; env: NodeJS.ProcessEnv;
   try {
     o.onStart?.();
     return await new Promise((res, rej) => {
-      const p = spawn(BASH, args, { cwd: o.cwd, env: o.env, stdio: ['ignore', 'pipe', 'pipe'] });
+      const p = spawn(BASH, args, { cwd: o.cwd, env: o.env, stdio: ['ignore', 'pipe', 'pipe'], ...spawnOpts(process.platform) });
       bashKids.add(p);
       let stdout = '';
       let stderr = '';
@@ -342,11 +352,8 @@ async function bashRun(args: string[], o: { cwd: string; env: NodeJS.ProcessEnv;
 function stopBash(): void {
   bashAborted = true;
   for (const w of bashWaiters.splice(0)) w();
-  for (const p of bashKids) {
-    if (p.pid === undefined) continue;
-    if (process.platform === 'win32') spawnSync('taskkill', ['/T', '/F', '/PID', String(p.pid)], { stdio: 'ignore' });
-    else p.kill('SIGKILL');
-  }
+  // 이미 끝난 자식은 건너뛴다(F-336 — PID 재사용) · 비Windows는 프로세스 그룹째(F-335 — 자손까지)
+  for (const p of bashKids) killTree(p, { platform: process.platform });
   bashKids.clear();
 }
 
@@ -507,6 +514,8 @@ const FAKE_CP = '#!/bin/sh\ncase "$*" in *"$FAKE_CP_FAIL"*) echo "cp: 쓰기 실
 /** 신호 흉내(mv · ln · mkdir) — 진짜 명령(PATH 첫 칸 = 이 폴더를 뺀다)을 돌린 뒤, 성공했고 인자에 FAKE_KILL_AFTER가 들어 있으면 부모(neodb.sh)에 SIGTERM.
  *  게시 단계 ‘직후’ 신호가 오는 경우 — 제품 코드에 시험용 분기를 두지 않고 바깥에서 흉내 낸다 */
 const fakeSig = (cmd: string) => `#!/bin/sh\nPATH="\${PATH#*:}"\n${cmd} "$@"\ns=$?\ncase " $* " in *"$FAKE_KILL_AFTER"*) [ $s -ne 0 ] || { [ -z "\${FAKE_BEFORE_KILL:-}" ] || sh -c "$FAKE_BEFORE_KILL"; kill -TERM $PPID; } ;; esac\nexit $s\n`;
+/** 가짜 ln(F-261) — 하드 링크(-s 아님)의 인자에 FAKE_LN_XDEV가 들어 있으면 EXDEV로 실패(같은 장치 번호의 다른 bind mount 경계 흉내), 아니면 진짜 ln */
+const FAKE_LN = '#!/bin/sh\nif [ "$1" != -s ]; then case "$*" in *"$FAKE_LN_XDEV"*) echo "ln: failed to create hard link: Invalid cross-device link" >&2; exit 1 ;; esac; fi\nPATH="${PATH#*:}" exec ln "$@"\n';
 /** 가짜 df — FAKE_DF_AVAIL(KiB)을 여유 공간으로 보인다(df -Pk 꼴) */
 const FAKE_DF = '#!/bin/sh\n[ -z "${FAKE_DF_HOOK:-}" ] || sh -c "$FAKE_DF_HOOK"\nprintf \'Filesystem 1024-blocks Used Available Capacity Mounted on\\nfake 0 0 %s 0%% /\\n\' "$FAKE_DF_AVAIL"\n';
 
@@ -517,7 +526,7 @@ describe.concurrent('[T-P1-15a] neodb.sh install 수정 1 — 항목 유형 · �
   beforeAll(() => {
     good = make().r.file;
     work = fresh('sh2');
-    for (const [d, f, body] of [['bin', 'docker', FAKE_DOCKER], ['bin', 'curl', FAKE_CURL], ['cpbin', 'cp', FAKE_CP], ['dfbin', 'df', FAKE_DF], ['sigbin', 'mv', fakeSig('mv')], ['sigbin', 'ln', fakeSig('ln')], ['sigbin', 'mkdir', fakeSig('mkdir')], ['sigbin', 'mktemp', fakeSig('mktemp')]] as const) {
+    for (const [d, f, body] of [['bin', 'docker', FAKE_DOCKER], ['bin', 'curl', FAKE_CURL], ['cpbin', 'cp', FAKE_CP], ['dfbin', 'df', FAKE_DF], ['sigbin', 'mv', fakeSig('mv')], ['sigbin', 'ln', fakeSig('ln')], ['sigbin', 'mkdir', fakeSig('mkdir')], ['sigbin', 'mktemp', fakeSig('mktemp')], ['lnbin', 'ln', FAKE_LN]] as const) {
       mkdirSync(join(work, d), { recursive: true });
       writeFileSync(join(work, d, f), body, { mode: 0o755 });
     }
@@ -555,7 +564,7 @@ describe.concurrent('[T-P1-15a] neodb.sh install 수정 1 — 항목 유형 · �
   };
   const digestsOf = (base: string) => readFileSync(join(base, 'images/DIGESTS'), 'utf8');
   type Run = { code: number | null; out: string; err: string; docker: string; curl: string; home: string; secrets: string; leftovers: string[]; ms: number };
-  const run = async (args: string[], o: { env?: Record<string, string>; home?: string; secrets?: string; cpFail?: string; dfAvail?: string; sigKill?: string; cwd?: string; onStart?: () => void } = {}): Promise<Run> => {
+  const run = async (args: string[], o: { env?: Record<string, string>; home?: string; secrets?: string; cpFail?: string; dfAvail?: string; sigKill?: string; lnXdev?: string; cwd?: string; onStart?: () => void } = {}): Promise<Run> => {
     const id = Math.random().toString(36).slice(2, 8);
     const home = o.home ?? join(work, `home-${id}`);
     const secrets = o.secrets ?? join(home, 'secrets');
@@ -566,11 +575,11 @@ describe.concurrent('[T-P1-15a] neodb.sh install 수정 1 — 항목 유형 · �
     const log = join(work, `docker-${id}.log`);
     const clog = join(work, `curl-${id}.log`);
     // Git Bash 래퍼(bin/bash.exe)는 PATH 앞에 /ucrt64/bin · /usr/bin을 붙인다 — 가짜 curl · cp가 가려지지 않게 bash 안에서 다시 앞에 둔다
-    const bins = [...(o.sigKill ? [join(work, 'sigbin')] : []), ...(o.cpFail ? [join(work, 'cpbin')] : []), ...(o.dfAvail ? [join(work, 'dfbin')] : []), join(work, 'bin')].map(posixPath).join(':');
+    const bins = [...(o.lnXdev ? [join(work, 'lnbin')] : []), ...(o.sigKill ? [join(work, 'sigbin')] : []),...(o.cpFail ? [join(work, 'cpbin')] : []), ...(o.dfAvail ? [join(work, 'dfbin')] : []), join(work, 'bin')].map(posixPath).join(':');
     const r = await bashRun([...SH_WRAP, fwd(join(ROOT, 'infra/neodb.sh')), ...args.map(posixPath)], {
       encoding: 'utf8', cwd: o.cwd ?? work, onStart: o.onStart,
       env: { ...process.env, FAKE_STAT_FIXED: fixedStat(), FAKE_TAR_GNU: TAR_GNU, NEODB_TEST_BINS: bins, NEODB_HOME: posixPath(home), NEODB_SECRETS_DIR: posixPath(secrets), ...(o.sigKill ? { FAKE_KILL_AFTER: o.sigKill } : {}), TMPDIR: posixPath(tmpd), DOCKER_LOG: fwd(log),
-        CURL_LOG: fwd(clog), FAKE_STATE: fwd(state), NEODB_READY_TIMEOUT: '5', ...(o.cpFail ? { FAKE_CP_FAIL: o.cpFail } : {}), ...(o.dfAvail ? { FAKE_DF_AVAIL: o.dfAvail } : {}), ...o.env },
+        CURL_LOG: fwd(clog), FAKE_STATE: fwd(state), NEODB_READY_TIMEOUT: '5', ...(o.cpFail ? { FAKE_CP_FAIL: o.cpFail } : {}), ...(o.lnXdev ? { FAKE_LN_XDEV: o.lnXdev } : {}), ...(o.dfAvail ? { FAKE_DF_AVAIL: o.dfAvail } : {}), ...o.env },
     });
     const rd = (f: string) => (existsSync(f) ? readFileSync(f, 'utf8') : '');
     return { code: r.status, out: r.stdout, err: r.stderr, docker: rd(log), curl: rd(clog), home, secrets, leftovers: readdirSync(tmpd), ms: r.ms };
@@ -1376,6 +1385,56 @@ describe.concurrent('[T-P1-15a] neodb.sh install 수정 1 — 항목 유형 · �
       expect(r.leftovers, label).toEqual([]);
       expect(existsSync(r.home) ? readdirSync(r.home).filter((x) => x.startsWith('.')) : [], label).toEqual([]);
     }));
+  });
+
+  // ───── T-P6-702 — 설치기 마무리(출시 전 필수): F-260 umask · F-261 마운트 경계 · F-262 한 번 열기 · F-337 신뢰 경계 캐시 ─────
+  it('[T-P6-702][F-260] 호출자 umask가 000이어도 install은 umask 022로 일한다 — 불러오기 등 하위 명령이 보는 umask 0022 · 종료 0', async () => {
+    const f = join(work, `umask-${rid()}.txt`);
+    const r = await run(['install', ...tlsArgs(), good], { env: { NEODB_TEST_UMASK: '000', FAKE_ON_LOAD: `umask > '${fwd(f)}'` } });
+    expect(r.err).toBe('');
+    expect(r.code).toBe(0);
+    expect(readFileSync(f, 'utf8').trim()).toBe('0022');
+  });
+
+  it('[T-P6-702][F-261] 장치 번호가 같아도 releases가 다른 마운트(bind mount)면 — 하드 링크 시험이 실패해 게시 전에 종료 1 · 아무것도 게시하지 않음 · 시험 링크 남기지 않음', async () => {
+    const n = `bm-${rid()}`;
+    const home = join(work, n);
+    mkdirSync(join(home, 'releases'), { recursive: true });
+    const r = await run(['install', ...tlsArgs(), good], { home, lnXdev: `${n}/releases/` });
+    expect(r.code, r.err).toBe(1);
+    expect(r.err).toMatch(/다른 마운트/);
+    expect(r.docker).not.toMatch(/ up -d/);
+    expect(readdirSync(home)).toEqual(['releases']);
+    expect(readdirSync(join(home, 'releases'))).toEqual([]);
+    expect(r.leftovers).toEqual([]);
+  });
+
+  it('[T-P6-702][F-261] 설치 홈이 root 소유 링크면 링크를 따라간 실제 폴더의 장치로 비교 — 링크 자체 장치가 달라도 정상 게시 · 종료 0', async () => {
+    const n = `hl-${rid()}`;
+    const w = join(work, n);
+    mkdirSync(join(w, 'real'), { recursive: true });
+    mkLink(join(w, 'real'), join(w, 'link'));
+    const r = await run(['install', ...tlsArgs(), good], { home: join(w, 'link'), env: { FAKE_DEV: `${n}/link|424242` } });
+    expect(r.err).toBe('');
+    expect(r.code).toBe(0);
+    expect(readdirSync(join(w, 'real', 'releases'))).toEqual([VERSION]);
+  });
+
+  it('[T-P6-702][F-337] 신뢰 경계 — 같은 실행 안에서 통과한 칸은 다시 stat하지 않는다(/는 한 번 · 같은 경로 두 번 없음) · 종료 0', async () => {
+    const f = join(work, `statlog-${rid()}.txt`);
+    const r = await run(['install', ...tlsArgs(), good], { env: { FAKE_STAT_LOG: fwd(f) } });
+    expect(r.err).toBe('');
+    expect(r.code).toBe(0);
+    const lines = readFileSync(f, 'utf8').trim().split('\n');
+    expect(lines.filter((l) => l === '/')).toHaveLength(1);
+    expect(lines.filter((l, i) => lines.indexOf(l) !== i)).toEqual([]);
+  });
+
+  it('[T-P6-702][F-337] 캐시는 통과한 칸만 — 설치가 만든 칸 · 처음 없던 칸은 만든 뒤 다시 보고, 비root 칸은 그대로 거부(종료 1)', async () => {
+    const n = `tc-${rid()}`;
+    mkdirSync(join(work, n));
+    const r = await run(['install', ...tlsArgs(), good], { home: join(work, n, 'h'), env: { FAKE_OWN: `${n}|1000|755` } });
+    trustRejected(r, '비root 조상');
   });
 });
 

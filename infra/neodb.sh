@@ -11,7 +11,7 @@
 #      경로 전부(묶음 · TMPDIR · 공개 키 · 설치 홈 · releases · neodb.env · 비밀 폴더 · TLS 원본 — 비어 있어도)를 한 함수(check_trust)로: 경로와 그 모든 조상(/까지 —
 #      링크면 따라간 실제 경로와 그 조상도, 링크 대상에 줄바꿈이면 거부)이 root 소유 · 그룹 · 기타 쓰기 불가(sticky root 폴더는 그 아래 항목이 root 소유일 때만).
 #      설치가 만드는 폴더(설치 홈 · 비밀 폴더)는 mkdir -p 없이 한 칸씩(umask 077) 만들며 칸마다 바로 같은 검사, 작업 폴더 · 게시 임시 폴더도 만든 직후 같은 검사
-#   1) 묶음 점검: 원본을 fd 하나로 한 번만 연다(읽기 · 쓰기 — FIFO여도 막히지 않음) → 그 fd의 종류(일반 파일) · 크기 · TMPDIR 여유 공간(크기 × 2 + 64MiB) →
+#   1) 묶음 점검: 원본을 fd 하나로 한 번만 연다(시험 열기 없이 — F-262 · 읽기 · 쓰기 — FIFO여도 막히지 않음) → 그 fd의 종류(일반 파일) · 크기 · TMPDIR 여유 공간(크기 × 2 + 64MiB) →
 #      같은 fd에서 잰 크기 + 1바이트까지 작업 폴더(0700)로 복사 → 판정은 복사본으로(크기 = 잰 크기 · 여유 공간 — TP115A-09) · 이 뒤로는 그 사본만 쓴다 →
 #      tar 항목 점검(일반 파일 · 폴더만 · 정규화 경로 · 허용 문자 · 같은 경로 두 번 없음 · 최상위 폴더 하나) → 풀기 →
 #      풀린 결과에 파일 · 폴더 아닌 것 없음 → 서명(있을 때 · 서명 필수면 반드시) → SHA-256 목록 전체 · 목록 밖 파일 없음
@@ -22,7 +22,9 @@
 #      빠짐 · 남음 · 중복이면 불러오기 전에 종료 3
 #   4) docker load 전부 → 모든 참조의 다이제스트 · 플랫폼(linux/amd64)을 다시 확인해 참조별 이미지 ID를 고정(다르면 종료 3, 기동하지 않음)
 #   5) 설치 파일 · 기본 neodb.env: 실행별 임시 폴더($NEODB_HOME/.incoming.* — releases와 같은 부모)에 모두 준비한 뒤 마지막에 게시. 게시는 같은 파일 시스템 안
-#      이름 바꾸기만(설치 홈 · releases · 임시 폴더의 장치가 다르면 게시 전에 종료 1). 임시 폴더를 만든 뒤 장치:inode 기록 전 신호는 기록 뒤로 미룬다(지연 처리).
+#      이름 바꾸기만(설치 홈 · releases · 임시 폴더의 장치(링크는 따라간 실제 폴더 — stat -L)가 다르거나, 같은 장치라도 하드 링크 시험이 실패하는 다른 마운트(bind mount)면
+#      게시 전에 종료 1 — F-261). 게시 직전 게시 트리의 실제 소유 · 권한(그룹 · 기타 쓰기 없음)을 다시 본다(F-260 — install은 처음에 umask 022로 고정).
+#      임시 폴더를 만든 뒤 장치:inode 기록 전 신호는 기록 뒤로 미룬다(지연 처리).
 #      게시는 단계마다 ‘되돌릴 것 기록(장치:inode) → 옮김’ 순서, 게시 완료는 값 하나(PUBLISHED=1)로 판정 — 끝나기 전 실패 · 신호(INT · TERM · HUP)면
 #      기록한 것 중 이 실행이 만든 것(장치:inode 같음)만 되돌린다(원래 있던 것은 그대로, 바뀌어 있으면 지우지 않고 경고). 끝난 뒤 신호면 되돌리지 않는다
 #   6) 비밀 값: 묶음의 prod-secrets 도구를 검증한 neodb/api 이미지 ID(sha256:…)의 node로(망 없이 · --pull never) — 있는 파일은 덮지 않는다.
@@ -61,6 +63,9 @@ TLS_TMP_ID=""
 # 게시 완료는 값 하나(PUBLISHED=1 — 할당 한 번)로만 판정한다: 1이면 cleanup은 아무것도 되돌리지 않고, 0이면 기록대로 되돌린다
 PUBLISHED=0
 UNDO=""
+# 같은 마운트 시험 링크(F-261 — mount_probe): 지금 걸려 있는 시험 링크 경로(줄마다) · 시험 파일의 장치:inode
+PROBES=""
+PROBE_ID=""
 # 플랫폼(03 §17.3 — 리눅스 x86-64만)
 PLATFORM=linux/amd64
 # 묶음 안 경로 한 칸에 허용하는 문자(공백 · 제어 문자 · 줄바꿈 · 역빗금 없음)
@@ -91,6 +96,8 @@ cleanup() {
   if [ "$PUBLISHED" != 1 ] && [ -n "$UNDO" ]; then
     printf '%s\n' "$UNDO" | while read -r _k _id _p; do [ -z "$_p" ] || rm_own "$_k" "$_id" "$_p"; done
   fi
+  # 같은 마운트 시험 링크(F-261) — 시험 파일과 장치:inode가 같은 것만
+  [ -z "$PROBES" ] || printf '%s' "$PROBES" | while IFS= read -r _p; do [ -z "$_p" ] || rm_own tree "$PROBE_ID" "$_p"; done
   [ -z "$INCOMING" ] || rm_own tree "$INCOMING_ID" "$INCOMING"
   [ -z "$TLS_TMP" ] || rm_own tree "$TLS_TMP_ID" "$TLS_TMP"
   [ -z "$STAGE" ] || rm_own tree "$STAGE_ID" "$STAGE"
@@ -182,8 +189,10 @@ verify_bundle() {
   _bundle=$1
   # 원본은 여기서 한 번만 연다(fd 3 — TP115A-09). 읽기 · 쓰기로 열면 FIFO여도 막히지 않는다. 읽기 전용 매체(쓰기로 못 엶)는 아무도 바꿀 수 없으니 읽기로 연다.
   # 종류 · 크기 · 복사 모두 이 fd로 한다 — 경로를 다시 열지 않으므로 연 뒤 경로가 바뀌어도 처음 연 파일만 읽는다(경로는 신뢰 경계를 이미 통과)
-  if (: <>"$_bundle") 2>/dev/null; then exec 3<>"$_bundle"
-  elif [ -f "$_bundle" ]; then exec 3<"$_bundle"
+  # 시험 열기 없이 바로 fd 3으로 연다(F-262 — 연 fd를 검사 · 복사까지 그대로 쓴다). `command exec`는 열기 실패에도 셸을 끝내지 않는다(POSIX — 특수 내장 명령의 종료 성질을 없앰),
+  # 오류 문구만 { } 2>/dev/null로 버린다(묶음 밖 리디렉션은 이 묶음 동안만)
+  if { command exec 3<>"$_bundle"; } 2>/dev/null; then :
+  elif [ -f "$_bundle" ] && { command exec 3<"$_bundle"; } 2>/dev/null; then :
   else die "$EXIT_FAIL" "묶음을 열지 못했습니다: $_bundle — 아무것도 바꾸지 않았습니다"
   fi
   _fd=/dev/fd/3
@@ -313,8 +322,13 @@ trust_inventory() {
 # $3 = file(있어야 하고 일반 파일) | optfile(없어도 되고, 있으면 일반 파일) | dir(없어도 되고, 있으면 폴더) | dirx(있어야 하고 폴더) | make(없는 칸을 만들고 폴더) |
 #      parent(있어야 하는 폴더 — 그 아래에 root 소유 작업 폴더를 만들어 쓴다: TMPDIR. 그래서 마지막 칸이 sticky root 폴더(/tmp)여도 지나간다 — 만든 작업 폴더는 만든 직후 따로 본다)
 trust_fail() { die "$EXIT_FAIL" "신뢰 경계에 맞지 않습니다 — $1($2): $3. root가 아닌 사용자가 바꿀 수 있는 경로는 받지 않습니다(위협 모델 — docs/INSTALL.md §3 ‘신뢰 경계’). $_tw"; }
+# 통과한 칸 캐시(F-337) — 이 실행 안에서 ‘root 소유 · 그룹 · 기타 쓰기 불가’로 통과한 칸(링크 아님)은 다시 stat하지 않는다.
+# TOCTOU 검토: 통과한 칸은 root만 바꿀 수 있고(그 조상도 모두 같은 검사를 먼저 통과 — 위쪽부터 본다), root의 변경은 위협 모델 밖이다(§0-1).
+# 그래서 캐시가 판정을 바꾸지 않는다. 캐시하지 않는 것: 거부 · sticky 폴더 통과(아래 칸에 따라 달라짐) · 링크 칸(매번 따라감) · 없는 칸(만든 뒤 처음 보는 칸은 캐시에 없음)
+TRUST_OK='|'
 # 한 칸(링크 아님) — $1 = 이름 · $2 = 칸 경로 · $3 = 그 아래 남은 칸
 trust_item() {
+  case "$TRUST_OK" in *"|$2|"*) return 0 ;; esac
   _to=$(stat -c '%u %a' "$2" 2>/dev/null) || trust_fail "$1" "$2" '소유 · 권한을 읽지 못했습니다'
   _tu=${_to%% *}
   _tm=${_to#* }
@@ -322,7 +336,7 @@ trust_item() {
   case "$_tm" in ''|*[!0-7]*) trust_fail "$1" "$2" "권한을 읽지 못했습니다($_to)" ;; esac
   [ "$_tu" = 0 ] || trust_fail "$1" "$2" "root 소유가 아닙니다(UID $_tu) — 운영자가 chown root:root '$2' 로 고치거나 root 소유 폴더를 줍니다"
   _tv=$((0$_tm))
-  [ $((_tv & 18)) -ne 0 ] || return 0
+  if [ $((_tv & 18)) -eq 0 ]; then TRUST_OK="$TRUST_OK$2|"; return 0; fi
   if [ -d "$2" ] && [ $((_tv & 512)) -ne 0 ]; then
     case "$3" in *[!/]*) return 0 ;; esac
     trust_fail "$1" "$2" "sticky 폴더(권한 $_tm) 자신은 다른 사용자도 쓸 수 있습니다 — 그 아래 root 소유 폴더를 줍니다"
@@ -425,15 +439,35 @@ check_tls_apart() {
     fi
   done
 }
-# 게시는 같은 파일 시스템 안 이름 바꾸기(mv)만(TP115A-04) — 설치 홈 · releases(있으면) · 게시 임시 폴더(있으면)의 장치(stat -c %d)가 같아야 한다.
+# 게시는 같은 파일 시스템 안 이름 바꾸기(mv)만(TP115A-04) — 설치 홈 · releases(있으면) · 게시 임시 폴더(있으면)의 장치가 같아야 한다.
 # 다르면 mv가 복사 + 지우기가 되어 원자적이지 않다 → 종료 1. $1 = 언제 · 무엇을 바꿨는지
+# 장치는 링크를 따라간 실제 폴더의 것(stat -L — F-261: 허용된 root 소유 링크인 설치 홈이 링크 자체 장치로 잘못 거부되지 않게).
+# 장치 번호만으로는 같은 파일 시스템의 다른 bind mount를 가려내지 못한다(F-261) — 게시 직전(게시 임시 폴더가 있을 때)에는 mount_probe로 다시 본다
 same_fs() {
-  _hd=$(stat -c %d "$NEODB_HOME" 2>/dev/null)
+  _hd=$(stat -L -c %d "$NEODB_HOME" 2>/dev/null)
   for _x in "$NEODB_HOME/releases" ${INCOMING:+"$INCOMING"}; do
     [ -e "$_x" ] || continue
-    _xd=$(stat -c %d "$_x" 2>/dev/null)
+    _xd=$(stat -L -c %d "$_x" 2>/dev/null)
     [ -n "$_hd" ] && [ "$_xd" = "$_hd" ] || die "$EXIT_FAIL" "$_x가 설치 홈과 다른 파일 시스템입니다(장치 ${_xd:-?} · 설치 홈 ${_hd:-?}) — 게시는 같은 파일 시스템 안 이름 바꾸기만 합니다(원자적 게시). releases를 설치 홈과 같은 파일 시스템에 둡니다. $1"
   done
+  [ -z "$INCOMING" ] || mount_probe "$1"
+}
+# 같은 마운트 확인(F-261) — 게시 임시 폴더 안 시험 파일을 게시 자리의 부모(설치 홈 · 있으면 releases)에 하드 링크로 걸어 본다.
+# 하드 링크는 마운트 경계(같은 장치 번호의 bind mount 포함)를 넘지 못한다(EXDEV) — 걸리면 그 사이 이름 바꾸기도 복사로 바뀌지 않는다.
+# 시험 링크는 만든 시험 파일과 장치:inode가 같으므로 cleanup의 rm_own이 ‘이 실행이 만든 것’으로 알아보고 지운다(신호로 끊겨도 남지 않음)
+mount_probe() {
+  _pf="$INCOMING/.mount-probe"
+  [ -f "$_pf" ] || : > "$_pf" || die "$EXIT_FAIL" "같은 마운트 확인용 시험 파일을 만들지 못했습니다 — $1"
+  PROBE_ID=$(ident "$_pf")
+  for _pd in "$NEODB_HOME" "$NEODB_HOME/releases"; do
+    [ -d "$_pd" ] || continue
+    _pl="$_pd/${INCOMING##*/}.probe"
+    PROBES="$PROBES$_pl$NL"
+    ln "$_pf" "$_pl" 2>/dev/null || die "$EXIT_FAIL" "$_pd가 게시 임시 폴더($INCOMING)와 다른 마운트입니다(하드 링크 시험 실패 — 장치 번호가 같은 bind mount 경계 포함) — 게시는 같은 마운트 안 이름 바꾸기만 합니다(원자적 게시). releases를 설치 홈과 같은 마운트에 둡니다. $1"
+    rm -f "$_pl"
+  done
+  rm -f "$_pf"
+  PROBES=""
 }
 preflight() {
   docker version >/dev/null 2>&1 || die "$EXIT_FAIL" 'docker를 쓸 수 없습니다(엔진 · 권한 확인)'
@@ -624,6 +658,12 @@ place_release() {
   check_trust releases "$NEODB_HOME/releases" dir '게시 직전 — 아무것도 게시하지 않았습니다'
   check_trust neodb.env "$NEODB_HOME/neodb.env" optfile '게시 직전 — 아무것도 게시하지 않았습니다'
   same_fs '게시 직전 — 아무것도 게시하지 않았습니다'
+  # 게시 직전 — 게시할 트리의 실제 소유 · 권한(F-260): 모두 게시 임시 폴더와 같은 소유(신뢰 경계로 root 확인)이고 그룹 · 기타 쓰기 불가(링크는 권한 비트가 없어 소유만).
+  # umask 022 고정(cmd_install)과 함께 — 묶음 안 권한 · 호출 환경과 상관없이 비root가 바꿀 수 있는 파일을 게시하지 않는다
+  _own=$(stat -c %u "$INCOMING" 2>/dev/null)
+  case "$_own" in ''|*[!0-9]*) place_fail '게시 임시 폴더 소유를 읽지 못함' ;; esac
+  _loose=$(find "$INCOMING" \( ! -user "$_own" -o \( ! -type l \( -perm -020 -o -perm -002 \) \) \) -print 2>&1 | head -n 3)
+  [ -z "$_loose" ] || place_fail "게시할 파일의 소유 · 권한이 어긋남(그룹 · 기타 쓰기 또는 다른 소유): $(printf '%s' "$_loose" | tr '\n' ' ')"
   for _c in current current-version; do [ ! -e "$NEODB_HOME/$_c" ] && [ ! -L "$NEODB_HOME/$_c" ] || place_fail "$_c가 이미 있음"; done
   if [ ! -d "$NEODB_HOME/releases" ]; then
     [ ! -e "$NEODB_HOME/releases" ] || place_fail 'releases 자리가 폴더가 아님'
@@ -753,6 +793,9 @@ wait_ready() {
 }
 
 cmd_install() {
+  # 만드는 파일 · 폴더 권한은 호출자 umask를 따르지 않는다(F-260 — root가 umask 000으로 돌려도 게시 폴더가 0777이 되지 않게). 새 폴더 0755 · 파일 0644,
+  # 비밀 · 임시 폴더는 그 자리에서 umask 077로 따로 만든다. 게시 직전에 게시 트리의 실제 소유 · 권한을 다시 본다(place_release)
+  umask 022
   PUBKEY="${NEODB_SIGN_PUBKEY:-}"
   REQUIRE_SIG="${NEODB_REQUIRE_SIGNATURE:-0}"
   TLS_CERT="${NEODB_TLS_CERT:-}"

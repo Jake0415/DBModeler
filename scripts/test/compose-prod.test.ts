@@ -723,7 +723,8 @@ describe('[T-P2-010] INSTALL.md §7 로캘 전환 안내', () => {
     expect(s).toContain('pg_terminate_backend');
     // 모든 복원이 오류에서 멈춘다
     const restores = s.match(/pg_restore -U postgres -d \S+[^\n`]*/g) ?? [];
-    expect(restores.length).toBe(2);
+    // ① 새 볼륨 · ② 새 DB · ②-후 이전 로캘 DB(T-P6-702 F-294 — 전환 뒤 덤프 옮기기)
+    expect(restores.length).toBe(3);
     for (const r of restores) expect(r).toMatch(/--exit-on-error --single-transaction/);
     // ② 원본 DB 삭제는 바꿔 끼우기 뒤
     expect(s.indexOf('RENAME TO neodb_old')).toBeLessThan(s.indexOf('DROP DATABASE neodb_old'));
@@ -753,7 +754,9 @@ describe('[T-P2-010] INSTALL.md §7 로캘 전환 안내', () => {
     const post = s.slice(s.indexOf('- 되돌리기(②-후'), s.indexOf('**확인**', s.indexOf('- 되돌리기(②-후')));
     expect(pre).toContain('DROP DATABASE IF EXISTS neodb_new');
     expect(pre).not.toMatch(/RENAME|neodb_old|neodb_bad/);
-    expect(post).toMatch(/RENAME TO neodb_bad[\s\S]*ALLOW_CONNECTIONS true[\s\S]*neodb_old RENAME TO neodb"/);
+    // T-P6-702 F-294 — 전환 뒤 커밋 보존: 지금 DB를 먼저 덤프 → 이전 로캘 새 DB(neodb_back)에 복원 · 확인 → 바꿔 끼우기. 원본(neodb_old)으로 그냥 돌아가지 않고 neodb_bad를 지우지 않는다
+    expect(post).toMatch(/pg_dump -U postgres -d neodb -Fc > neodb-after-switch\.dump[\s\S]*pg_restore -U postgres -d neodb_back --exit-on-error --single-transaction[\s\S]*RENAME TO neodb_bad[\s\S]*neodb_back RENAME TO neodb"/);
+    expect(post).not.toMatch(/neodb_old RENAME TO neodb"|DROP DATABASE/);
     expect(post).not.toContain('neodb_new');
   });
   it('compose 명령은 neodb.sh와 같은 -f · --env-file을 쓰고, 쓰기 중단 성공을 확인한 뒤 덤프(TP2010-R03)', () => {

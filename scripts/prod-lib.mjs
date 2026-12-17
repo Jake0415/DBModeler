@@ -745,8 +745,12 @@ export function checkNginxConf(files) {
       if (find(l.children, 'add_header').length) bad(w, `위치 ${m}이 add_header를 씁니다 — server의 보안 헤더가 물려지지 않습니다`);
       if (!find(l.children, 'proxy_pass').length) continue;
       if (m !== '~ ^/api/v1/exports/[^/]+/render-input$') bad(w, `위치 ${m}이 api로 보냅니다 — 렌더 입력(GET /api/v1/exports/<id>/render-input) 하나만 엽니다`);
-      const le = one(l.children, 'limit_except');
-      if (!le || le.args.join(' ') !== 'GET' || !find(le.children, 'deny').some((d) => d.args[0] === 'all')) bad(w, `위치 ${m}에 limit_except GET { deny all; }이 없습니다`);
+      // 정확히 GET만(F-1760) — limit_except GET은 HEAD도 허용한다(api가 GET 라우트에 HEAD를 자동 등록 → HEAD로 일회 토큰 소모). 위치 첫 줄의 if로 GET 밖을 405
+      const gate = l.children?.[0];
+      if (!(gate?.name === 'if' && gate.args.join(' ') === '($request_method != GET)' && argsOf(gate.children, 'return')?.[0] === '405' && gate.children.length === 1)) {
+        bad(w, `위치 ${m}이 정확히 GET만 받지 않습니다 — 첫 줄에 if ($request_method != GET) { return 405; }(F-1760)`);
+      }
+      if (one(l.children, 'limit_except')) bad(w, `위치 ${m}에 limit_except가 있습니다 — limit_except GET은 HEAD도 허용합니다(F-1760). if ($request_method != GET) { return 405; }만 씁니다`);
       const ph = Object.fromEntries(find(l.children, 'proxy_set_header').map((d) => [d.args[0].toLowerCase(), d.args[1]]));
       if (ph['x-forwarded-for'] !== '$remote_addr' || ph['x-request-id'] !== '$request_id') bad(w, `위치 ${m}이 X-Forwarded-For · X-Request-Id를 덮어쓰지 않습니다`);
     }
