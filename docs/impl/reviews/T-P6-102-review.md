@@ -26,3 +26,21 @@
 **검증 범위.** `git diff --check`, 계약과 생성물의 읽기 전용 대조, 순수 함수 실행을 완료했습니다. 생성 재실행, DB 되돌림, `db-roles`와 `p6-101` 통합 시험은 이번 리뷰에서 실행하지 않았습니다. 작업자 보고에도 두 통합 시험은 미실행으로 기록되어 있습니다.
 
 - 조정자 판정: 막는 실패 높음 4(TP6102-01 앱 역할 쓰기 권한 과다 · 02 신선도 · 측정 시각 누락으로 요약 ok · 03 재시도 중 알림 열림 · 04 WAL 장애 시 복구점) → 수정 1(opus-5-5 medium). TP6102-05(점검 503 코드 · retryAfter 위치 — 설계 §8.3과 앱 오류 형식 중 기준 확정) → F-1819.
+
+## 재리뷰 1 (gpt-6.2-sol · medium, d7cc82d3..8ce73b9b)
+
+치명 0 · 높음 2 · 중간 0 · 낮음 0
+
+**[TP6102-RR1-01] 높음 · TP6102-01 미해결** · [0048_p6_102_ops.sql:108](C:/Users/ysh/orca/workspaces/DBModeler/t-p3-107/packages/db/migrations/0048_p6_102_ops.sql:108)
+
+이전 커밋 `d7cc82d3`의 0048을 적용한 DB에서는 Drizzle이 같은 마이그레이션을 다시 실행하지 않습니다. `db:roles`를 다시 실행해도 두 운영 역할의 권한만 갱신되므로, `neodb_app`에는 기존 ops INSERT·UPDATE·DELETE 권한이 남고 `ops.open_checks_stale`은 생성되지 않습니다. 수정 지시의 앱 권한 축소 조건과 운영 설계 §8.7을 충족하려면 후속 마이그레이션에서 앱 권한을 회수하고 ACK 열 권한과 함수 실행 권한을 부여해야 합니다. [10-roles.sql:148](C:/Users/ysh/orca/workspaces/DBModeler/t-p3-107/infra/postgres/initdb/10-roles.sql:148)
+
+**[TP6102-RR1-02] 높음 · TP6102-03 미해결** · [ops.ts:81](C:/Users/ysh/orca/workspaces/DBModeler/t-p3-107/packages/rules/src/ops.ts:81)
+
+`opsJobAlertInput`은 `killed`일 때 마지막 성공이 없거나 주기의 두 배보다 오래되면 `fail`을 반환합니다. 두 경우 모두 함수 실행으로 확인했습니다. 운영 설계 §8.10 T-09는 재시도 소진과 예약 누락에만 알림을 요구합니다. 재시도 예정인 `killed`를 `retry`와 같이 처리하고, 성공 이력이 없는 경우와 오래된 경우를 회귀 시험에 추가해야 합니다. [운영 설계 T-09](C:/Users/ysh/orca/workspaces/DBModeler/t-p3-107/docs/arch/04-ops-self-check-plan.md:270)
+
+TP6102-02는 카드별 `at`·`fresh`가 계약에 포함되고 요약 칸과 배너에 반영되는 것을 확인했습니다. TP6102-04는 WAL 장애 시 계약이 복구 시각을 거절하고 규칙이 `recoverPoint: null`, `recoverWhy: 'wal-fail'`을 반환하는 것을 확인했습니다.
+
+`git diff --check`는 통과했습니다. PostgreSQL 통합 시험은 재실행하지 않았습니다.
+
+- 조정자 판정: 02 · 04 해결. **RR1-01 기각**(막는 실패 아님) — d7cc82d3의 옛 0048은 main에 병합된 적이 없고 이 worktree DB(t-p3-107)에만 적용됐다. 첫 출시 전이라 설치된 곳도 없다(F-807 기각과 같은 근거). 수정 2에서 worktree DB를 -Reset해 최종 0048을 처음부터 적용하고 통합으로 확인한다. **RR1-02 채택**(TP6102-03 미해결 — 재시도 예정 killed가 fail) → 수정 2(opus-5-5 medium).
