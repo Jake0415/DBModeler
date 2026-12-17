@@ -24,3 +24,24 @@ F-503의 메뉴 초점 이동·복귀, F-504의 검색창 초점, F-517의 미�
 
 `main...d4780a26` 변경분을 정적으로 검토했고 `git diff --check`는 통과했습니다. 단위 시험은 단언을 검토했으며 실행하지 않았습니다. E2E 실행은 조정자 검증에 남아 있습니다.
 - 조정자 판정: TP6403-01 · 02 · 03 → 수정 1(+ 맡은 E2E 실행). 04 · 05 · 06 중간, 07 낮음 → F-1749 ~ F-1752.
+
+## 재리뷰 1 (gpt-6.2-sol · medium, 커밋 db6cb476) — 막는 지적 남음
+
+치명 1 · 높음 1 · 중간 0 · 낮음 0
+
+**[TP6403-RR1-01] 치명 · [UserMenu.tsx:71](/C:/Users/ysh/orca/workspaces/DBModeler/t-p3-105/apps/web/src/shell/UserMenu.tsx:71) · TP6403-01 미해결**
+
+문제는 로그아웃과 유휴 만료가 `QueryClient` 캐시만 비우고 각각의 안내 화면으로 이동한다는 점입니다. `endSession`은 로그인 화면 진입과 로그인 성공 때 호출됩니다. 안내 화면을 띄운 탭에서 로그인 화면을 거치지 않고 다른 탭에서 로그인한 계정의 세션으로 보호 화면에 돌아오면, `applyIdentity`에 비교할 이전 계정이 없어 epoch가 그대로 남습니다. 이전 계정의 `Pins`와 늦은 응답이 다음 계정 화면에 반영될 수 있습니다. [IdleWatch.tsx:84](/C:/Users/ysh/orca/workspaces/DBModeler/t-p3-105/apps/web/src/shell/IdleWatch.tsx:84) · [sessionIdentity.ts:38](/C:/Users/ysh/orca/workspaces/DBModeler/t-p3-105/apps/web/src/session/sessionIdentity.ts:38)
+
+고칠 방향은 세션 종료가 확인된 시점에 캐시와 epoch를 함께 무효화하는 것입니다. 수정 지시서 §「고칠 일」의 시험은 같은 `QueryClient`에서 실제 로그아웃과 로그인 요청을 거쳐야 합니다. 현재 시험은 `/login`으로 직접 이동하고 `/auth/me` 모의 응답의 계정을 바꾸므로 로그아웃 처리와 로그인 성공 분기를 검증하지 못합니다. 만료와 다른 탭에서 세션이 종료되는 경우에도 이전 상태가 남지 않는지 단언하세요. [datatypes-page.test.ts:386](/C:/Users/ysh/orca/workspaces/DBModeler/t-p3-105/apps/web/test/datatypes-page.test.ts:386)
+
+**[TP6403-RR1-02] 높음 · [MapTab.tsx:132](/C:/Users/ysh/orca/workspaces/DBModeler/t-p3-105/apps/web/src/pages/datatypes/MapTab.tsx:132) · TP6403-02 미해결**
+
+서버가 첫 저장을 반영했지만 응답이 유실되면, 복귀 후 조회한 서버 값과 고정 본문이 같아집니다. 복원한 초안의 변경 건수가 0이 되어 저장 버튼이 비활성화되므로, 전송 결과를 확인할 재시도가 막힙니다. 버튼이 활성화되는 경우 `useSend`는 기존 본문과 rev를 재사용합니다. 다만 매핑 PUT은 `If-Match`만 보내므로 새 시험의 멱등 키 비교는 `null` 두 개를 비교하고도 통과합니다. [typeRules.ts:50](/C:/Users/ysh/orca/workspaces/DBModeler/t-p3-105/apps/web/src/pages/datatypes/typeRules.ts:50) · [port.ts:146](/C:/Users/ysh/orca/workspaces/DBModeler/t-p3-105/apps/web/src/pages/datatypes/port.ts:146) · [datatypes-page.test.ts:639](/C:/Users/ysh/orca/workspaces/DBModeler/t-p3-105/apps/web/test/datatypes-page.test.ts:639)
+
+고칠 방향은 변경 건수와 별개로 결과 미확정 요청의 재시도를 허용하는 것입니다. 첫 저장이 반영된 뒤 응답만 유실되는 경우를 시험하고, T-P3-403 완료 기준 3의 멱등 키 요구를 매핑 API 계약과 맞춰 실제 요청 헤더에 값이 있고 재시도 때 동일한지 확인하세요.
+
+**TP6403-03 해결.** 후보 조회는 스냅샷 쿼리 키가 바뀌면 오류 횟수 기준을 다시 잡습니다. 추가 시험은 새 키의 첫 실패가 표시되고 캐시에 남은 이전 실패는 무시되는 두 경우를 확인합니다. [ImportBox.tsx:67](/C:/Users/ysh/orca/workspaces/DBModeler/t-p3-105/apps/web/src/pages/db-catalog/ImportBox.tsx:67) · [db-catalog-visit-error.test.ts:26](/C:/Users/ysh/orca/workspaces/DBModeler/t-p3-105/apps/web/test/db-catalog-visit-error.test.ts:26)
+
+`d4780a26...db6cb476` 차이를 정적으로 검토했고 `git diff --check`를 통과했습니다. 테스트 실행 결과는 작업자 보고를 확인했으며, 이번 재리뷰에서 직접 재실행하지 않았습니다.
+- 조정자 판정: TP6403-01(치명) · 02(높음) 미해결 → **수정 2**(opus-5-5 medium). 03 해결.

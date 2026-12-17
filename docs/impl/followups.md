@@ -1761,3 +1761,4 @@
 | F-1760 | [T-P6-701 리뷰 1 · TP6701-03] infra/nginx/nginx.conf:275 — 인쇄 렌더 입력 limit_except GET이 HEAD도 허용, Fastify는 GET 라우트에 HEAD 자동 등록 → HEAD로 일회 토큰 소모 가능. 정확히 GET만 + HEAD 차단 뒤 같은 토큰 GET 성공 시험 | 중간 | P6(702) | 열림 |
 | F-1761 | [T-P6-R01 리뷰 1 · TP6R01-02] e2e/fixtures/std-align-api.ts:28 — 첫 쪽 속성 상태만으로 ‘모두 ok’ 판단(갱신 필요 판정 · 다음 쪽 okapply 놓침). 최신 판정 대기 · 전체 속성 확인 | 중간 | P6(602) | 열림 |
 | F-1762 | [T-P6-R01 리뷰 1 · TP6R01-03] e2e/fixtures/std-align-api.ts:40 — 적용 API 응답의 applied · review를 보지 않고 요청 행 수를 적용 건수로 반환(미적용 숨김). 누락 시 준비 단계 실패 | 중간 | P6(602) | 열림 |
+| F-1763 | [속도] [T-P6-R03 리뷰 1] e2e std-import-g6b14-a BH-061 · 068 — 전체 실행에서 워커 시작 시간 초과, 개별 재실행 통과(환경 불안정 잠정). 원인(워커 부하) 미확인 — 전체 실행 결과는 실패로 남음 | 높음(관문 실패) | P6 G6 | 열림 |
