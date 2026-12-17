@@ -1741,3 +1741,8 @@
 | F-1740 | [T-P6-601 리뷰 1 · TP6601-03] scripts/allure-vitest-dom-safe.mjs:63 — 일반 JSON.stringify도 호출마다 스택 캡처(10만 번), F-800 시험의 stackCheckCount는 판별 횟수만 세어 비용 회귀를 못 잡음. Allure 직렬화 진입점에 호출 문맥 표시 · 실제 캡처 횟수 검증 | 중간 | P6 | 열림 |
 | F-1741 | [T-P6-601 재리뷰 1 · TP6601-RR1-01] scripts/test/vitest-config-loader.test.ts:39 — 로더 반환 경로를 부모 프로세스에서 resolve()해 상대 경로도 통과할 수 있음. 절대 경로인지 먼저 확인 또는 기대 절대 경로와 직접 비교 | 중간 | P6(602) | 열림 |
 | F-1742 | [T-P6-601 재리뷰 1 · TP6601-RR1-02] scripts/test/vitest-config-loader.test.ts:31 — 추적 ID가 describe 제목에만, 각 it 제목에 [F-1481][TP6601-01] | 낮음 | P6(602) | 열림 |
+| F-1743 | [T-P6-203 리뷰 1 · TP6203-02] apps/api/src/approvals/approvals.service.ts:633 — F-381 뒤 사전 신청이 실행자 행 FOR SHARE를 잡은 채 채번 잠금 대기, 모델 확정 신청은 반대 순서(교착 · IAM 회수 지연 가능). 잠금 순서 통일 + 세 경로 겹침 통합 시험 | 중간 | P6(205) | 열림 |
+| F-1744 | [T-P6-203 리뷰 1 · TP6203-03] apps/api/test/integration/p6-203-read-perf.test.ts:101 — F-357 시험에 처리 가능 문서가 드문 경우 · 같은 시각 문서가 조각 · 쪽 경계에 걸리는 경우 없음(순서 · 중복 · 누락 · 마지막 nextCursor) | 중간 | P6(205) | 열림 |
+| F-1745 | [T-P6-203 리뷰 1 · TP6203-04] apps/api/src/std-align/context.ts:173 — F-749 ② sub가 모델 전체 extra를 유지해 judgeDictNames가 관계없는 행 reqDoc까지 읽음. 판정 대상 행의 문서 ID만 | 중간 | P6(205) | 열림 |
+| F-1746 | [T-P6-203 리뷰 1 · TP6203-05] apps/api/src/common/json-gzip.ts:12 — Accept-Encoding gzip;q=0, *;q=1에도 gzip(RFC 9110 §12.5.3). 렌더 입력은 일회 토큰이라 재시도 409. 명시 값 우선 + 회귀 시험 | 중간 | P6(205) | 열림 |
+| F-1747 | [T-P6-203 리뷰 1 · TP6203-06] apps/api/src/common/json-gzip.ts:27 — F-1036 64KiB는 압축 시작점일 뿐 응답 크기 상한 없음. 압축 전 상한 · 초과 처리 결정 + 대형 모델 렌더 경로 검증 | 중간 | P6(205) | 열림 |
