@@ -21,7 +21,7 @@ const idx = (t: Parameters<typeof getTableConfig>[0]) => getTableConfig(t).index
 
 describe('0048 ops 스키마 계약', () => {
   it('마이그레이션 0048_p6_102_ops가 저널 다음 번호로 있다 · 지우는 문장이 없다', () => {
-    expect(JOURNAL.entries.at(-1)).toMatchObject({ idx: 48, tag: '0048_p6_102_ops' });
+    expect(JOURNAL.entries.find((e) => e.idx === 48)).toMatchObject({ idx: 48, tag: '0048_p6_102_ops' }); // 다음 번호는 0049(T-P6-103)
     expect(SQL).toContain('CREATE SCHEMA "ops"');
     expect(SQL).not.toMatch(/\bDROP\s+(TABLE|SCHEMA|COLUMN)\b|\bDELETE\s+FROM\b|\bTRUNCATE\b/i);
   });
@@ -52,7 +52,8 @@ describe('0048 ops 스키마 계약', () => {
   });
 
   it('[ARCH-13.7] ops.job_runs — 예약 시각 · 시도별 한 줄(부수 효과 1회 — §8.10 T-09)', () => {
-    expect(cols(opsJobRuns)).toEqual(['id', 'job', 'scheduled_for', 'attempt', 'started_at', 'ended_at', 'result', 'processed', 'error']);
+    // queue_job_id는 0050(T-P6-201 · D-187)이 더했다
+    expect(cols(opsJobRuns)).toEqual(['id', 'job', 'scheduled_for', 'attempt', 'started_at', 'ended_at', 'result', 'processed', 'error', 'queue_job_id']);
     expect(idx(opsJobRuns)).toEqual(expect.arrayContaining(['job_runs_once_uq', 'job_runs_job_idx']));
     expect(checks(opsJobRuns)).toEqual(expect.arrayContaining(['job_runs_result_ck', 'job_runs_end_ck', 'job_runs_attempt_ck']));
   });

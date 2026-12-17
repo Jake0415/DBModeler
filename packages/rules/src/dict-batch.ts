@@ -763,7 +763,8 @@ export function classifyDictRows(rows: readonly DictRowInput[], ctx0: DictBatchC
   // 항목 ID별 처음 두 행만(TP3101-05 — 같은 ID가 10만 번 반복돼도 누적 배열을 복사하지 않는다). 첫 행은 둘째 행을, 나머지는 첫 행을 가리킨다
   const byId = new Map<string, { first: DictRowInput; second: DictRowInput | null }>();
   for (const x of rows) {
-    if (!x.itemId) continue;
+    // F-1178: 코드값 행은 X-DUPID가 없다(한 코드의 여러 값 행이 같은 항목 ID를 쓴다 — 겹침은 CV-DUP)
+    if (!x.itemId || x.kind === 'code') continue;
     const t = byId.get(x.itemId);
     if (!t) byId.set(x.itemId, { first: x, second: null });
     else if (!t.second) t.second = x;
@@ -772,7 +773,7 @@ export function classifyDictRows(rows: readonly DictRowInput[], ctx0: DictBatchC
   const codeSeen = new Map<string, { r: number | null; nm: string }>();
   const out: DictRowJudgement[] = [];
   for (const x of rows) {
-    const twins = x.itemId ? byId.get(x.itemId)! : null;
+    const twins = x.itemId ? byId.get(x.itemId) ?? null : null;
     let fileRule = x.fileRule ?? null;
     if (!fileRule && twins?.second) {
       const other = twins.first === x ? twins.second : twins.first;

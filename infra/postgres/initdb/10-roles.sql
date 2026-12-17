@@ -172,6 +172,15 @@ BEGIN
 	GRANT USAGE ON SEQUENCE ops.job_runs_id_seq, ops.service_starts_id_seq TO neodb_ops_worker;
 	EXECUTE format('GRANT CONNECT ON DATABASE %I TO neodb_ops_worker', current_database());
 	-- ops-grants:worker:end
+	-- 운영 알림 outbox 넣기(마이그레이션 0049와 같은 문장 — packages/db/test/p6-103-schema.test.ts). ops 스키마(0048)가 있으면 outbox(0005)도 있다
+	-- ops-grants:worker-outbox:begin
+	REVOKE ALL ON outbox.events FROM neodb_ops_worker;
+	REVOKE ALL ON SEQUENCE outbox.events_id_seq FROM neodb_ops_worker;
+	GRANT USAGE ON SCHEMA outbox TO neodb_ops_worker;
+	GRANT INSERT ON outbox.events TO neodb_ops_worker;
+	GRANT SELECT (id, biz_key) ON outbox.events TO neodb_ops_worker;
+	GRANT USAGE ON SEQUENCE outbox.events_id_seq TO neodb_ops_worker;
+	-- ops-grants:worker-outbox:end
 	RAISE NOTICE 'DB %: ops 역할 권한 맞춤', current_database();
 END
 $ops_grants$;

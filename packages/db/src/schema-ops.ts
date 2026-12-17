@@ -101,10 +101,16 @@ export const opsJobRuns = ops.table(
     result: text('result', { enum: OPS_JOB_RESULTS_DB }).notNull(),
     processed: integer('processed'),
     error: text('error'),
+    /**
+     * 큐(pg-boss) 작업 id — 시도 시작 때 기록(0050 · D-187). 강제 종료 시도의 소진 여부는 이 작업의 큐 상태로만 확정한다(§8.10 T-09 · TP6201-RR1-02).
+     * NULL = 0050 전 기록 · id를 받지 못함 → 큐 대조 없이 시도 번호로만(확인 안 됨).
+     */
+    queueJobId: uuid('queue_job_id'),
   },
   (t) => [
     uniqueIndex('job_runs_once_uq').on(t.job, t.scheduledFor, t.attempt),
     index('job_runs_job_idx').on(t.job, t.startedAt),
+    index('job_runs_queue_job_idx').on(t.queueJobId),
     check('job_runs_job_ck', sql`${t.job} ~ ${keyRe} and char_length(${t.job}) <= 100`),
     check('job_runs_result_ck', sql`${t.result} in ${list(OPS_JOB_RESULTS_DB)}`),
     check('job_runs_end_ck', sql`(${t.result} = 'running') = (${t.endedAt} is null) and (${t.endedAt} is null or ${t.endedAt} >= ${t.startedAt})`),

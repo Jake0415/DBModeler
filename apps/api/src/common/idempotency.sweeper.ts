@@ -1,6 +1,7 @@
 import { Injectable, Logger, type OnApplicationShutdown, type OnModuleInit } from '@nestjs/common';
 import { purgeExpiredIdempotency } from '@neodb/db';
 import { type Db, InjectDb } from './db.provider.js';
+import { idempotencyConfig } from './idempotency.interceptor.js';
 
 /** 만료 멱등 키 훑기 주기 */
 export const IDEMPOTENCY_SWEEP_MS = 10 * 60_000;
@@ -18,6 +19,11 @@ const MAX_ROUNDS = 20;
 export class IdempotencySweeper implements OnModuleInit, OnApplicationShutdown {
   private readonly log = new Logger('IdempotencySweeper');
   private timer: ReturnType<typeof setInterval> | null = null;
+  /**
+   * F-352 · T-P6-103 — 차지 판정(IdempotencyInterceptor · decideClaim)과 같은 staleMs(IDEMPOTENCY_STALE_SEC, 하한 적용)를 정리에 넘긴다:
+   * 만료됐어도 하트비트가 살아 있는 처리 중 행은 남기고(오래 걸리는 업무를 두 번 실행하지 않게), 하트비트가 끊긴 처리 중 행 · 만료된 끝난 행만 지운다.
+   */
+  readonly staleMs: number = idempotencyConfig().staleMs;
 
   constructor(@InjectDb() private readonly db: Db) {}
 
@@ -37,7 +43,7 @@ export class IdempotencySweeper implements OnModuleInit, OnApplicationShutdown {
     let total = 0;
     try {
       for (let i = 0; i < MAX_ROUNDS; i++) {
-        const n = await purgeExpiredIdempotency(this.db, BATCH);
+        const n = await purgeExpiredIdempotency(this.db, BATCH, { staleMs: this.staleMs });
         total += n;
         if (n < BATCH) break;
       }

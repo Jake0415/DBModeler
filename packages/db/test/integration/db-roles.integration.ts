@@ -226,11 +226,15 @@ describe('DB 역할 · 권한 — 초기화 SQL로 역할을 만든 컨테이너
         has_function_privilege('public', p.oid, 'EXECUTE') as pub, has_function_privilege('neodb_ops_writer', p.oid, 'EXECUTE') as writer
       from pg_proc p join pg_namespace n on n.oid = p.pronamespace where n.nspname = 'ops' order by p.proname`);
     expect(fn.rows).toEqual([{ definer: true, owner: 'neodb_owner', config: ['search_path=pg_catalog, pg_temp'], app: true, ro: false, pub: false, writer: false }]);
-    // 운영 역할은 다른 업무 스키마에 들어갈 수 없다
-    const other = await su.pool.query(`select string_agg(nspname, ',' order by nspname) as s from pg_namespace
+    // 운영 역할은 다른 업무 스키마에 들어갈 수 없다 — worker만 outbox(0049 — 알림 통지 넣기, T-P6-103)
+    const other = (role: string) => su.pool.query(`select string_agg(nspname, ',' order by nspname) as s from pg_namespace
       where nspname not like 'pg\\_%' and nspname not in ('information_schema', 'public') and nspname <> 'ops'
-        and (has_schema_privilege('neodb_ops_writer', oid, 'USAGE') or has_schema_privilege('neodb_ops_worker', oid, 'USAGE'))`);
-    expect(other.rows[0].s).toBeNull();
+        and has_schema_privilege($1, oid, 'USAGE')`, [role]);
+    expect((await other('neodb_ops_writer')).rows[0].s).toBeNull();
+    expect((await other('neodb_ops_worker')).rows[0].s).toBe('outbox');
+    const ob = await su.pool.query(`select string_agg(p, ',' order by p) as s from unnest(array['SELECT', 'INSERT', 'UPDATE', 'DELETE', 'TRUNCATE', 'REFERENCES', 'TRIGGER']) p
+      where has_table_privilege('neodb_ops_worker', 'outbox.events', p)`);
+    expect(ob.rows[0].s).toBe('INSERT');
   });
 
   it('[ARCH-13.7] ops — 앱 계정의 일반 쓰기는 거부(점검 · 실행 · 백업 · 시작 기록 · 알림 열기 · 전이 · 정리), 알림 확인 열 갱신과 ‘점검 멈춤’ 열기 함수만 된다', async () => {

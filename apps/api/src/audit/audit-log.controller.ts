@@ -5,8 +5,8 @@ import type { Actor } from '@neodb/domain';
 import { Can, CurrentActor } from '../auth/guards.js';
 import { Errors } from '../common/error-meta.js';
 import { ref } from '../openapi/schemas.js';
-import { AUDIT_LOG_OPS as OPS } from './audit-log-contract.js';
-import { AUDIT_EXPORT_ACT, AUDIT_EXPORT_MAX, AuditLogService } from './audit-log.service.js';
+import { AUDIT_EXPORT_ANCHOR_PARAM, AUDIT_EXPORT_PART_PARAM, AUDIT_LOG_OPS as OPS } from './audit-log-contract.js';
+import { AUDIT_EXPORT_ACT, AUDIT_EXPORT_ANCHOR_HEADER, AUDIT_EXPORT_MAX, AuditLogService, parseAuditExportAnchor, parseAuditExportPart } from './audit-log.service.js';
 import { AUDIT_LIST_KINDS } from './kinds.js';
 import { AUDIT_LIST_LIMIT_DEFAULT, AUDIT_LIST_LIMIT_MAX, AUDIT_PERIODS, AUDIT_Q_MAX, parseAuditListQuery } from './query.js';
 import { IAM_USERS_PARAMS } from '../iam/iam-users-contract.js';
@@ -38,7 +38,9 @@ export class AuditLogController {
 
   // 감사 로그 내보내기(F-195 · T-P4-202 · D-150) — 목록과 같은 쿼리(기간 · 종류 · 검색) · 같은 범위 판정, 커서 없이 맞은 행 전부. 내보내기 감사를 남긴 뒤에만 파일을 준다
   @Can('audit.view')
-  @Errors('VALIDATION_MALFORMED', 'SERVER_AUDIT_FAILED')
+  @Errors('VALIDATION_MALFORMED', 'SERVER_AUDIT_FAILED', 'AUDIT_EXPORT_TOO_MANY', 'VALIDATION_FORMAT')
+  @ApiQuery(AUDIT_EXPORT_PART_PARAM)
+  @ApiQuery(AUDIT_EXPORT_ANCHOR_PARAM)
   @ApiQuery({ name: 'period', required: false, description: '기간 — 목록과 같다', schema: { type: 'string', enum: [...AUDIT_PERIODS], default: '30' } })
   @ApiQuery({ name: 'kind', required: false, description: '종류 — 목록과 같다(비우면 전체)', schema: { type: 'string', enum: [...AUDIT_LIST_KINDS] } })
   @ApiQuery({ name: 'q', required: false, description: `검색어 — 목록과 같다(${AUDIT_Q_MAX}자까지)`, schema: { type: 'string', maxLength: AUDIT_Q_MAX } })
@@ -48,9 +50,14 @@ export class AuditLogController {
   @ApiQuery(AUDIT_TARGET_Q as never)
   @Get('events/export')
   async exportEvents(@CurrentActor() me: Actor, @Query() query: Record<string, unknown>, @Req() req: FastifyRequest, @Res({ passthrough: true }) reply: FastifyReply) {
-    const { cursor: _c, limit: _l, ...rest } = query ?? {};
+    const { cursor: _c, limit: _l, part: rawPart, anchor: rawAnchor, ...rest } = query ?? {};
     const q = parseAuditListQuery(rest);
-    const f = await this.audit.exportCsv(me, q, typeof rest.q === 'string' ? rest.q.trim() : '', req.ip ?? null);
+    const part = parseAuditExportPart(rawPart);
+    const anchor = parseAuditExportAnchor(rawAnchor);
+    // 기준점은 422(나눠 받기 안내)에도 머리로 준다 — 이어지는 조각이 같은 집합을 나누게(TP6201-01)
+    const f = await this.audit.exportCsv(me, q, typeof rest.q === 'string' ? rest.q.trim() : '', req.ip ?? null, part, new Date(), {
+      anchor, onAnchor: (a) => { void reply.header(AUDIT_EXPORT_ANCHOR_HEADER, a); },
+    });
     void reply.header('Content-Type', 'text/csv; charset=utf-8').header('Content-Disposition', f.disposition).header('Cache-Control', 'no-store');
     return f.body;
   }

@@ -1,6 +1,6 @@
 /**
  * 감사 로그 목록 · 내보내기 계약(T-P6-102 · F-1412) — 계약 조각 packages/api-client/contract/fragments/audit-log.openapi.json의
- * components.schemas(AuditListItem · AuditEventPage — ApiError · F-1421 자리 스키마 제외) · operation summary · description을 그대로 옮겼다
+ * components.schemas(AuditListItem · AuditEventPage · AuditExportTooManyDetail — ApiError 제외. F-1421 part 매개변수 · 422는 T-P6-201이 붙였다) · operation summary · description을 그대로 옮겼다
  * (손으로 고치지 않는다 — 조각이 바뀌면 다시 옮긴다). 조각과 같은지는 test/audit/audit-log-contract.test.ts가 대조한다.
  * AuditEventPage의 scope 칸(iam-me 조각 AuditViewScope — x-adds-to)은 schemas.ts가 더한다. 매개변수는 컨트롤러 @ApiQuery(같음은 대조 시험).
  */
@@ -68,6 +68,14 @@ export const AUDIT_LOG_SCHEMAS = {
     required: ['id', 'at', 'actor', 'act', 'target', 'why', 'kind', 'category', 'result', 'for', 'sysCode', 'ip', 'changed', 'kinds', 'doc', 'docCompletes', 'purge', 'sec'],
     type: 'object',
   },
+  // F-1421(T-P6-201) — 422 AUDIT_EXPORT_TOO_MANY의 detail. 조각 계약 자리 그대로(내보내기 operation에 붙였다)
+  AuditExportTooManyDetail: {
+    type: 'object',
+    additionalProperties: false,
+    required: ['total', 'max', 'parts'],
+    description: 'F-1421 계약 자리 — 422 AUDIT_EXPORT_TOO_MANY의 detail(@neodb/domain AuditExportTooManyDetail): 맞은 행 수 · 한 번 상한(AUDIT_EXPORT_MAX) · 나눌 수(auditExportParts). 화면(T-P6-401)은 안내 문구 + [n번째 받기]',
+    properties: { total: { type: 'integer', minimum: 0 }, max: { type: 'integer', minimum: 1 }, parts: { type: 'integer', minimum: 1 } },
+  },
   AuditEventPage: {
     description: '감사 로그 한 쪽. scope(보는 사람의 감사 조회 범위)는 iam-me 조각 AuditViewScope가 x-adds-to로 더한다(T-P4-202 · F-003)',
     properties: {
@@ -86,6 +94,23 @@ export const AUDIT_LOG_SCHEMAS = {
     required: ['items', 'nextCursor', 'counts'],
     type: 'object',
   },
+} as const;
+
+/** F-1421(T-P6-201) — 조각 components.parameters.AuditExportPart 그대로(내보내기 @ApiQuery) */
+export const AUDIT_EXPORT_PART_PARAM = {
+  name: 'part', in: 'query', required: false,
+  description: 'F-1421 계약 자리(T-P6-201이 auditLogExportEvents에 붙인다) — 나눠 받기 몇 번째(1 ~ parts, 최근 순 — 1번째가 가장 최근 10000행, @neodb/domain auditExportPartRange). 없고 맞은 행이 10000을 넘으면 422 AUDIT_EXPORT_TOO_MANY, parts 밖이면 400 VALIDATION_FORMAT(field part). 조각마다 따로 감사(몇 번째 포함)',
+  schema: { type: 'integer', minimum: 1 },
+} as const;
+
+/**
+ * TP6201-01(앱이 더한 자리 — 계약 조각에 옮길 것: followups) — 나눠 받기 기준점. 첫 요청(part 없음 · 1)의 응답 머리 X-Audit-Export-Anchor(422 포함)를
+ * 2번째 이후 조각에 그대로 싣는다: 모든 조각이 같은 집합(id 상한 · 기준 시각의 기간)을 나눈다. RR1-01 — 서버 서명이 붙어 그 필터 · 사람 · 범위에 묶인다.
+ */
+export const AUDIT_EXPORT_ANCHOR_PARAM = {
+  name: 'anchor', in: 'query', required: false,
+  description: '나눠 받기 기준점 `<id 상한>.<기준 시각 ms>.<서버 서명>` — 첫 요청 응답 머리 X-Audit-Export-Anchor(422 포함) 값 그대로, 같은 필터(기간 · 종류 · 검색 · 내용 · 대상)로만. part가 2 이상이면 필수, 꼴이 틀리거나 · 24시간보다 오래되거나 · 다른 필터 · 다른 사람에게서 받았거나 · 값이 바뀌었으면 400 VALIDATION_FORMAT(field anchor)',
+  schema: { type: 'string', pattern: '^(0|[1-9][0-9]{0,18})\\.[1-9][0-9]{0,15}\\.[A-Za-z0-9_-]{43}$' },
 } as const;
 
 export const AUDIT_LOG_OPS = {

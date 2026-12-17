@@ -167,6 +167,29 @@ export const OPS_OWNER_ALSO: Readonly<Partial<Record<OpsCheckKey, OpsAlertLevel>
   'cert.tls': 'warn', 'backup.run': 'fail', 'backup.wal': 'fail', 'disk.data': 'fail',
 });
 
+/**
+ * 알림 통지 outbox(T-P6-103 — 201 요청): worker가 알림 전이 트랜잭션에서 writeOutbox({ topic: OPS_ALERT_OUTBOX_TOPIC, bizKey: opsAlertBizKey(…), payload })
+ * 를 넣고 pg_notify로 깨운다. 토픽 값은 OUTBOX_TOPICS(approval.ts)에도 있다. payload = OpsAlertOutboxPayload.
+ */
+export const OPS_ALERT_OUTBOX_TOPIC = 'ops.alert' as const;
+export interface OpsAlertOutboxPayload {
+  alertId: string;
+  /** 전이 사건 — 소문자 · 붙임표(예: open · raise · resolve · renotify) */
+  event: string;
+  key: OpsCheckKey;
+  level: OpsAlertLevel;
+}
+const OPS_ALERT_EVENT_RE = /^[a-z][a-z-]{0,31}$/;
+const OPS_ALERT_ID_RE = /^[0-9A-Za-z-]{1,64}$/;
+/** 업무 키 `ops:<알림 id>:<사건>:<회차>` — 같은 전이를 다시 넣어도 한 번만(outbox biz_key 고유). 회차 = 1 이상 정수(같은 사건의 재통지 순번) */
+export function opsAlertBizKey(alertId: string | number, event: string, round: number): string {
+  const id = String(alertId);
+  if (!OPS_ALERT_ID_RE.test(id)) throw new Error(`알림 id 꼴이 아님: ${id}`);
+  if (!OPS_ALERT_EVENT_RE.test(event)) throw new Error(`사건 이름 꼴이 아님: ${event}`);
+  if (!Number.isSafeInteger(round) || round < 1) throw new Error(`회차는 1 이상 정수: ${round}`);
+  return `ops:${id}:${event}:${round}`;
+}
+
 // ---- 응답 형식(GET /api/v1/ops/status — 계약 조각 ops.openapi.json OpsStatus와 같다) ----
 
 export interface OpsService {

@@ -371,7 +371,8 @@ export function buildDdl(i: DdlInput): DdlResult {
   const typeCache = new Map<string, TypeOut>();
   let physSpecs: PhysTypeSpecs | null = null;
   const typeOf = (a: DdlAttr): TypeOut => {
-    const k = JSON.stringify([a.type, a.len, a.scale]);
+    // F-425: JSON.stringify는 NaN · ±Infinity를 null로 바꿔 서로 다른 입력이 같은 키가 된다 — 값 꼴을 그대로 남기는 키
+    const k = [a.type, a.len, a.scale].map((v) => (typeof v === 'number' ? `n:${String(v)}` : v == null ? `z:${String(v)}` : `s:${JSON.stringify(v)}`)).join('|');
     const hit = typeCache.get(k);
     if (hit) return hit;
     let r: TypeOut;
@@ -639,7 +640,8 @@ export function buildDdl(i: DdlInput): DdlResult {
         const cmtCh = cm && !bad(a.phys) && (o.name !== a.name || (o.desc || '') !== (a.desc || ''));
         if (D.wholeColumnModify) {
           // TP2701-07: MODIFY COLUMN은 정의 전체를 바꾼다 — 주석 옵션을 껐으면 확정본 주석을 그대로 남긴다, 기본값만 바뀌면 ALTER COLUMN SET/DROP DEFAULT
-          if (typeCh || cmtCh) L(D.modifyWhole(SCH, T, colDef(a, cm ? commentOf(a) : commentOf(o))), e.id);
+          // TP6103-03: 정의 전체를 다시 쓸 때 NULL 허용 여부는 비교본(o) 값 그대로 — NOT NULL · PK 변경은 아래 F-410 확인 주석으로만
+          if (typeCh || cmtCh) L(D.modifyWhole(SCH, T, colDef({ ...a, nn: !!(o.nn || o.pk), pk: false }, cm ? commentOf(a) : commentOf(o))), e.id);
           else if (defCh) L(D.modifyDefault(SCH, T, a.phys, ad || null), e.id);
           continue;
         }
@@ -647,6 +649,22 @@ export function buildDdl(i: DdlInput): DdlResult {
         if (defCh) L(D.modifyDefault(SCH, T, a.phys, ad || null), e.id);
         if (cmtCh) L(D.columnComment(SCH, T, a.phys, commentOf(a)), e.id);
       }
+      // F-410: 목업(ddl.html) ALTER 범위 밖 변경 — 문장은 만들지 않고 확인 주석(운영 DB와 어긋나지 않게 사람이 반영)
+      const ask = (what: string) => L(`-- 확인: ${what}은 ALTER에 넣지 않았습니다 — 운영 DB에 직접 반영하세요`, e.id);
+      const nnName = (v: boolean | undefined) => (v ? 'NOT NULL' : 'NULL 허용');
+      for (const a of e.attrs) {
+        const o = AP.get(a.id)?.o;
+        if (o && !o.pk && !a.pk && !!o.nn !== !!a.nn) ask(`${disp(T)}.${disp(a.phys)} NOT NULL 변경(${nnName(o.nn)} → ${nnName(a.nn)})`);
+      }
+      const pkOf = (xs: readonly DdlAttr[]) => xs.filter((x) => x.pk).map((x) => U(x.phys));
+      const pkOld = pkOf(old), pkNew = pkOf(e.attrs);
+      if (pkOld.join('\u0000') !== pkNew.join('\u0000')) ask(`${disp(T)} 기본 키 변경(${pkOld.join(', ') || '없음'} → ${pkNew.join(', ') || '없음'})`);
+      const ukOf = (x: DdlExtra, attrs: readonly DdlAttr[], id: string) => {
+        const ph = new Map(attrs.map((a) => [a.id, U(a.phys)]));
+        return (x.entities?.[id]?.uks ?? []).map((u) => u.map((k) => ph.get(k) ?? '').filter(Boolean).join(',')).filter(Boolean).sort().join('|');
+      };
+      if (ukOf(B!.extra, old, pr.o.id) !== ukOf(M.extra, e.attrs, e.id)) ask(`${disp(T)} 고유 키(UK) 변경`);
+      if (cm && commentOf(pr.o) !== commentOf(e)) ask(`${disp(T)} 테이블 주석 변경`);
       if (lines.length === n0) L(`-- 변경 없음 — ${bv(H.baseVer)} 확정본과 같습니다`, e.id);
       continue;
     }
@@ -686,6 +704,15 @@ export function buildDdl(i: DdlInput): DdlResult {
     if (cm && !D.inlineComments) {
       L(D.tableComment(SCH, disp(e.phys), commentOf(e)), e.id);
       for (const a of e.attrs) if (!bad(a.phys)) L(D.columnComment(SCH, disp(e.phys), a.phys, commentOf(a)), e.id);
+    }
+  }
+
+  /* F-410: ALTER(비교 확정본 있음)의 새 테이블 FK — 목업은 ALTER에서 FK를 내지 않는다. 확인 주석만 */
+  if (fkOn && alter && B) {
+    for (const c of target) {
+      if (pairs.has(c.id)) continue;
+      const n = M.relations.filter((r) => r.to === c.id && byId.has(r.from) && !M.extra.relations?.[r.id]?.noFk).length;
+      if (n) L(`-- 확인: 새 테이블 ${disp(c.phys)}의 FK ${n}개는 ALTER에 넣지 않았습니다 — CREATE 출력에서 FK 문장을 쓰거나 운영 DB에 직접 반영하세요`, c.id);
     }
   }
 

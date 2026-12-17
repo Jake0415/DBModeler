@@ -30,6 +30,10 @@ import { createDictRediagHandler, createDictRediagJob } from './dict-rediag.js';
 import { createRegistry, type JobDefinition, type JobSender } from './registry.js';
 import { createDbcatReadJob, enqueueDbcatPreview } from '../dbcat/read-preview.js';
 import { createDbcatPurgeJob } from '../dbcat/purge.js';
+import { createOpsDb, createOpsJobs, createOpsMeasureDb, opsDbConfig } from '../ops/ops-jobs.js';
+import { OPS_JOB_SOURCES, createJobRunRecorder, withJobRuns } from '../ops/job-runs.js';
+import { OPS_ALERT_TOPIC, opsAlertTopicReady } from '../ops/alerts.js';
+import { createOpsAlertHandler } from '../ops/notify.js';
 
 const dbUrl = (): string => {
   const url = process.env.DATABASE_URL?.trim();
@@ -120,6 +124,40 @@ const expiryJobs = createExpiryJobs({ getDb: mailDb, log: mailLog });
 /** T-P6-202 — 업무 영역 자동 영구 삭제(30일 보관 만료 · 매일 00:20 KST). 만료 작업과 같은 풀 */
 const areaPurge = createAreaPurgeJob({ getDb: mailDb, log: mailLog });
 
+/**
+ * T-P6-201 SC-OPS — 운영 쓰기 역할(neodb_ops_worker) 연결: OPS_DATABASE_URL(그 역할 로그인) 또는 OPS_DATABASE_ROLE(로그인 계정이 연결 옵션으로 역할 바꿈).
+ * 없으면 점검 · 보존 · 정기 작업 기록은 경고만 남기고 건너뛴다(앱 계정으로 대신 쓰지 않는다). 측정 · 받는 사람 문맥은 앱 계정(만료 작업과 같은 풀).
+ */
+const opsLog = createLogger();
+let opsDbInst: ReturnType<typeof createOpsDb> | null | undefined;
+const opsDb = () => {
+  if (opsDbInst === undefined) {
+    const c = opsDbConfig(process.env);
+    opsDbInst = c ? createOpsDb(c, WORKER_POOLS.ops) : null;
+  }
+  return opsDbInst?.db ?? null;
+};
+const jobRuns = createJobRunRecorder(opsDb);
+/** 기록하는 정기 작업의 재시도 수(OPS_JOBS key → retry.limit) — 재시도 소진(retryExhausted) 계산 */
+const recordedDefs = expiryJobs.filter((j) => OPS_JOB_SOURCES[j.name]);
+const opsRetryLimits = Object.fromEntries(recordedDefs.map((j) => [OPS_JOB_SOURCES[j.name]!, j.retry.limit]));
+/** 큐 사정(큐 이름 · 시간 제한 · 재시도 수) — 강제 종료로 끝 기록이 없는 시도 대조(TP6201-03) */
+const opsJobQueues = Object.fromEntries(recordedDefs.map((j) => [OPS_JOB_SOURCES[j.name]!, { queue: j.name, timeoutSec: j.timeoutSec, retryLimit: j.retry.limit }]));
+/** 점검 전용 앱 계정 풀(TP6201-06 — 만료 · 메일 풀과 나눔, 질의마다 statement_timeout 10초) */
+let opsCheckDbInst: ReturnType<typeof createOpsMeasureDb> | undefined;
+const opsCheckDb = (): Db => (opsCheckDbInst ??= createOpsMeasureDb(dbUrl(), { max: WORKER_POOLS.opsCheck })).db;
+const opsJobs = createOpsJobs({
+  getAppDb: opsCheckDb, getOpsDb: opsDb, getSender, log: opsLog, outboxDispatch: OUTBOX_DISPATCH,
+  hostSummaryPath: process.env.OPS_HOST_SUMMARY?.trim() || '/var/lib/neodb/host-summary.json', tlsUrl: process.env.OPS_TLS_URL?.trim() || null, retryLimits: opsRetryLimits,
+  jobQueues: opsJobQueues,
+  // 설치 묶음 매니페스트(TP6201-09) — 경로 설정이 없으면 버전은 확인 안 됨(파일을 붙이는 것은 infra 701)
+  manifestPath: process.env.OPS_RELEASE_MANIFEST?.trim() || null,
+});
+/** 정기 작업 기록을 씌운 만료 작업(OPS_JOBS 표에 있는 것만 — 사용 기한 만료 · 관리 변경 확인 만료) */
+const recordedExpiryJobs = expiryJobs.map((j) => (OPS_JOB_SOURCES[j.name] ? withJobRuns(j, OPS_JOB_SOURCES[j.name]!, jobRuns, { log: opsLog }) : j));
+/** 운영 알림 전달(outbox ops.alert) — 계약 T-P6-103(0049)이 토픽을 더해 켜졌다(처리기 목록 = 토픽 목록 — outbox 시험이 같은지 본다) */
+const opsAlertHandlers: OutboxHandlers = opsAlertTopicReady() ? ({ [OPS_ALERT_TOPIC]: createOpsAlertHandler({ getDb: notifyDb, log: opsLog }) } as OutboxHandlers) : {};
+
 /** 제품 outbox 처리기 — 토픽마다 하나(처리기가 없는 토픽은 전달 완료로만 끝나므로 빠뜨리지 않는다 — 시험이 토픽 목록과 같은지 본다) */
 export const productionOutboxHandlers: OutboxHandlers = {
     'intake.read': createIntakeOutboxHandler({ getSender, getDb: appDb, job: intakeRead, dict: (id) => enqueueDictBatch(appDb(), getSender(), dictBatch, id), common: (p) => enqueueCommon(getSender(), { read: commonRead, apply: commonApply }, p), dbcat: (id) => enqueueDbcatPreview(appDb(), getSender(), dbcatRead, id) }),
@@ -138,6 +176,7 @@ export const productionOutboxHandlers: OutboxHandlers = {
     'model.lib_changed': notify['model.lib_changed'],
     // T-P4-303 — 관리자 비상 로그인 공지(BH-login-027 · TP4303-04): 그 사람 말고 사용 중인 Admin 전원에게 앱 알림
     'auth.break_glass': createBreakGlassHandler({ getDb: notifyDb }),
+    ...opsAlertHandlers,
 };
 
 export const productionJobs: readonly JobDefinition<never>[] = [
@@ -154,10 +193,11 @@ export const productionJobs: readonly JobDefinition<never>[] = [
   commonApply as JobDefinition<never>,
   commonWatch as JobDefinition<never>,
   mailSend as JobDefinition<never>,
-  ...(expiryJobs as JobDefinition<never>[]),
+  ...(recordedExpiryJobs as JobDefinition<never>[]),
   areaPurge as JobDefinition<never>,
   dbcatRead as JobDefinition<never>,
   dbcatPurge as JobDefinition<never>,
+  ...(opsJobs as JobDefinition<never>[]),
 ];
 
 let wake: OutboxWake | undefined;

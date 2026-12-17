@@ -318,8 +318,8 @@ export async function sendQueuedMails(db: Db, o: SendOpts = {}): Promise<SendRes
           transport ??= (o.transport ?? smtpTransport)({ ...cfg, pass });
           // SMTP 시도 전체에 종료 기한(TP4303-R04) — 넘기면 취소 · 실패로 잡혀 다시 시도 예약, 트랜잭션이 끝나 계정 행 잠금이 풀린다
           await sendWithin(transport, { from: cfg.from, to: chk.to, subject: r.subject, text: `${r.subject}${MAIL_TEXT_TAIL}` }, deadline, o.signal);
-          // 기록의 to_addr는 줄을 넣을 때 값 그대로(0037 열 권한 — 앱 계정은 to_addr를 고칠 수 없다, followups). 실제로는 지금 주소로 보낸다
-          await tx.update(M).set({ status: 'sent', sentAt: at, attempts, lastError: null }).where(eq(M.id, id));
+          // F-1408(0049 열 권한 — 앱 계정이 to_addr를 고칠 수 있다): 기록도 실제로 보낸 지금 주소로
+          await tx.update(M).set({ status: 'sent', sentAt: at, attempts, lastError: null, toAddr: chk.to }).where(eq(M.id, id));
           out.sent++;
         } catch (e) {
           const why = scrub(errText(e), pass);

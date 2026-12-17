@@ -90,7 +90,8 @@ export function createWorker(opts: WorkerOptions): Worker {
   }
 
   async function attach(b: PgBoss, d: JobDefinition) {
-    await b.work<object>(d.name, { localConcurrency: config.concurrency, pollingIntervalSeconds: opts.pollingIntervalSec ?? 2 }, async (jobs) => {
+    // 작업이 정한 동시성(예: ops.check 전용 슬롯 1 — TP6201-06)이 있으면 그것, 없으면 공통 WORKER_CONCURRENCY
+    await b.work<object>(d.name, { localConcurrency: d.concurrency ?? config.concurrency, pollingIntervalSeconds: opts.pollingIntervalSec ?? 2 }, async (jobs) => {
       for (const job of jobs) {
         inflight.add(job.id);
         const startedAt = Date.now();

@@ -86,7 +86,14 @@ describe('차지 판정(이미 행이 있을 때)', () => {
   it('[F-324] 만료됨 → 상태 · 지문과 상관없이 takeover(같은 키 재사용)', () => {
     expect(decideClaim(row({ expiresAt: NOW }), opts)).toBe('takeover');
     expect(decideClaim(row({ expiresAt: at(-1), fingerprint: 'fp-b' }), opts)).toBe('takeover');
-    expect(decideClaim(row({ expiresAt: at(-1), state: 'processing' }), opts)).toBe('takeover');
+    // F-352: 처리 중 행은 하트비트도 끊겨야(설정값 이상) 만료 takeover
+    expect(decideClaim(row({ expiresAt: at(-1), state: 'processing', claimedAt: at(-30_000) }), opts)).toBe('takeover');
+  });
+  it('[F-352] 만료됐어도 하트비트가 살아 있는 처리 중 행은 in_progress — TTL보다 오래 걸리는 업무를 두 번 실행하지 않는다', () => {
+    expect(decideClaim(row({ expiresAt: at(-1), state: 'processing' }), opts)).toBe('in_progress');
+    expect(decideClaim(row({ expiresAt: at(-1), state: 'processing', claimedAt: at(-29_999), fingerprint: 'fp-b' }), opts)).toBe('in_progress');
+    // 끝난 행은 그대로 만료 takeover
+    expect(decideClaim(row({ expiresAt: at(-1), claimedAt: at(0) }), opts)).toBe('takeover');
   });
 });
 

@@ -165,6 +165,8 @@ describe('OpenAPI 문서 — 모양 · 이름', () => {
       'GET /api/v1/model-imports/{id}/plan modelImportsGetPlan',
       'GET /api/v1/notifications notifyList',
       'GET /api/v1/notify-prefs notifyGetPrefs',
+      'GET /api/v1/ops/alerts opsListAlerts',
+      'GET /api/v1/ops/status opsGetStatus',
       'GET /api/v1/org/info orgGetInfo',
       'GET /api/v1/org/mail orgGetMail',
       'GET /api/v1/projects orgListProjects',
@@ -282,6 +284,7 @@ describe('OpenAPI 문서 — 모양 · 이름', () => {
       'POST /api/v1/model-imports/{id}/discard modelImportsDiscard',
       'POST /api/v1/model-imports/{id}/undo modelImportsUndo',
       'POST /api/v1/notifications/read notifyMarkRead',
+      'POST /api/v1/ops/alerts/{alertId}/ack opsAckAlert',
       'POST /api/v1/org/mail/test orgTestMail',
       'POST /api/v1/projects orgCreateProject',
       'POST /api/v1/projects/{id}/close orgCloseProject',
@@ -430,7 +433,7 @@ describe('OpenAPI 문서 — 모양 · 이름', () => {
 describe('x-perm 대조 — 가드 메타데이터 ↔ 내보낸 문서(F-113)', () => {
   it('커밋된 apps/api/openapi/openapi.json의 모든 operation x-perm = 가드 메타데이터(값 다름 0 · 문서에 없음 0 · 라우트 없음 0 · 표시 빠짐 0)', () => {
     const file = JSON.parse(readFileSync(OPENAPI_FILE, 'utf8')) as Doc;
-    expect(routes.filter((r) => !r.excluded).length).toBe(285); // T-P6-202 업무 영역 정리 13 · T-P5-407 시스템 컬럼 되돌리기 1 · T-P5-214 2 가져오기 후보 1 · T-P5-301 사전 시점 비교 2 · T-P5-404 W2 6(라이브러리 3 · 시스템 컬럼 3) · T-P5-209 dbcat C3 7 · T-P5-102 DDL 올리기 1 · 옮기기 계획 · 옮기기 · 참조 후보 3 · T-P5-204 dbcat C2 9개 · T-P5-002 iam-users 5 · home 1 · T-P5-203 dbcat C1 14개 · T-P4-203b 마이페이지 프로필 · 보안 6개 · T-P4-105b 시스템 정리 11개 · T-P4-102 org 17개 · T-P4-002b dict-readiness 1개 · T-P4-302 인증 7개 · T-P4-303 메일 설정 3개 · T-P4-202 iam-me 5개 · org 4개 · 감사 내보내기 1개 더함
+    expect(routes.filter((r) => !r.excluded).length).toBe(288); // T-P6-201 SC-OPS 3 · T-P6-202 업무 영역 정리 13 · T-P5-407 시스템 컬럼 되돌리기 1 · T-P5-214 2 가져오기 후보 1 · T-P5-301 사전 시점 비교 2 · T-P5-404 W2 6(라이브러리 3 · 시스템 컬럼 3) · T-P5-209 dbcat C3 7 · T-P5-102 DDL 올리기 1 · 옮기기 계획 · 옮기기 · 참조 후보 3 · T-P5-204 dbcat C2 9개 · T-P5-002 iam-users 5 · home 1 · T-P5-203 dbcat C1 14개 · T-P4-203b 마이페이지 프로필 · 보안 6개 · T-P4-105b 시스템 정리 11개 · T-P4-102 org 17개 · T-P4-002b dict-readiness 1개 · T-P4-302 인증 7개 · T-P4-303 메일 설정 3개 · T-P4-202 iam-me 5개 · org 4개 · 감사 내보내기 1개 더함
     expect(comparePerms(routes, file)).toEqual([]);
   });
 
@@ -693,6 +696,10 @@ describe('x-perm 대조 — 가드 메타데이터 ↔ 내보낸 문서(F-113)',
       'GET /api/v1/org/mail': 'settings',
       'PUT /api/v1/org/mail': 'settings',
       'POST /api/v1/org/mail/test': 'settings',
+      // T-P6-201 SC-OPS — 시스템 상태 · 운영 알림(settings — Admin)
+      'GET /api/v1/ops/status': 'settings',
+      'GET /api/v1/ops/alerts': 'settings',
+      'POST /api/v1/ops/alerts/{alertId}/ack': 'settings',
       // T-P4-105b — 시스템 정리 · 삭제 보관 · 코드 예약 · 시스템 컬럼(설정 = settings, 컬럼 읽기 · 만료 정리 = model.view)
       'GET /api/v1/system-admin/systems': 'settings',
       'GET /api/v1/system-codes/reserved': 'settings',
@@ -793,10 +800,10 @@ describe('x-perm 대조 — 가드 메타데이터 ↔ 내보낸 문서(F-113)',
     const actor = { id: 'u1', name: '시험', roles: [], systems: [], status: 'active' } as unknown as Actor;
     // 쓰기 요청은 공용 클라이언트처럼 세션 계정의 행위자 헤더를 붙인다(F-721) — 헤더 없는 경우는 아래에서 따로
     const run = async (r: RouteInfo, session: unknown, headers: Record<string, string> = { 'x-neodb-actor': actor.id }) => {
-      // pwDays — 임시 비밀번호가 아닌 변경 전용 세션(기한 지남)의 문구 값(TP4302-06)
-      const guard = new AppGuard(new Reflector(), { resolve: async () => (session ? { session } : { reason: 'SESSION_EXPIRED' }), pwDays: async () => 90 } as never);
+      const guard = new AppGuard(new Reflector(), { resolve: async () => (session ? { session: { ...session, policy: { pwDays: 90 } } } : { reason: 'SESSION_EXPIRED' }) } as never);
       const req = { method: r.method, url: r.path, headers, cookies: { neodb_sid: 't' } };
-      const ctx = { switchToHttp: () => ({ getRequest: () => req }), getHandler: () => r.handler, getClass: () => r.controller } as never;
+      // 응답(reply)은 요청 마감(@RequestDeadline — 상태 API) 경로에서 가드가 수신 경과 시간을 읽는다(TP6201-RR1-03)
+      const ctx = { switchToHttp: () => ({ getRequest: () => req, getResponse: () => ({ elapsedTime: 0 }) }), getHandler: () => r.handler, getClass: () => r.controller } as never;
       try { return await guard.canActivate(ctx); } catch (e) { return (e as HttpException).getStatus(); }
     };
     for (const r of routes.filter((x) => !x.excluded)) {
@@ -832,7 +839,7 @@ describe('내보내기 · 계약 검사', () => {
     const dir = mkdtempSync(join(tmpdir(), 'neodb-openapi-'));
     try {
       const file = join(dir, 'sub', 'openapi.json');
-      expect(await writeOpenApiDocument(file)).toBe(285); // T-P6-202 업무 영역 정리 13 · T-P5-407 시스템 컬럼 되돌리기 1 · T-P5-214 2 가져오기 후보 1 · T-P5-301 사전 시점 비교 2 · T-P5-404 W2 6(라이브러리 3 · 시스템 컬럼 3) · T-P5-209 dbcat C3 7 · T-P5-102 DDL 올리기 1 · 옮기기 계획 · 옮기기 · 참조 후보 3 · T-P5-204 dbcat C2 9개 · T-P5-002 iam-users 5 · home 1 · T-P5-203 dbcat C1 14개 · T-P4-203b 마이페이지 프로필 · 보안 6개 · T-P4-105b 시스템 정리 11개 · T-P4-102 org 17개 · T-P4-002b dict-readiness 1개 · T-P4-302 인증 7개 · T-P4-303 메일 설정 3개 · T-P4-202 iam-me 5개 · org 4개 · 감사 내보내기 1개 더함
+      expect(await writeOpenApiDocument(file)).toBe(288); // T-P6-201 SC-OPS 3 · T-P6-202 업무 영역 정리 13 · T-P5-407 시스템 컬럼 되돌리기 1 · T-P5-214 2 가져오기 후보 1 · T-P5-301 사전 시점 비교 2 · T-P5-404 W2 6(라이브러리 3 · 시스템 컬럼 3) · T-P5-209 dbcat C3 7 · T-P5-102 DDL 올리기 1 · 옮기기 계획 · 옮기기 · 참조 후보 3 · T-P5-204 dbcat C2 9개 · T-P5-002 iam-users 5 · home 1 · T-P5-203 dbcat C1 14개 · T-P4-203b 마이페이지 프로필 · 보안 6개 · T-P4-105b 시스템 정리 11개 · T-P4-102 org 17개 · T-P4-002b dict-readiness 1개 · T-P4-302 인증 7개 · T-P4-303 메일 설정 3개 · T-P4-202 iam-me 5개 · org 4개 · 감사 내보내기 1개 더함
       expect(readFileSync(file, 'utf8')).toBe(serializeDocument(built));
     } finally {
       rmSync(dir, { recursive: true, force: true });
