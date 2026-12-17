@@ -9,6 +9,7 @@ import { AppError, fail } from '../common/errors.js';
 import { docsVisibleTo, loadRulesCtx } from '../approvals/approvals.sql.js';
 import { checkDecomps, loadCheckContext, loadCheckEnv, runChecks, type CheckContext } from './dict-check.ctx.js';
 import { parseChangesQuery, parseCheckRequest } from './dict-check.input.js';
+import { inSnapshot } from './dict-usage.js';
 
 /** 범위 거부 detail.systemCode(D-123 ⑤ · F-1297) — 질의에 넣은 시스템 코드 그대로(있는 · 없는 시스템 같은 모양) */
 const scopeDetail = (system: string): { detail?: { systemCode: string } } => { const detail = scopeDeniedDetail(system); return detail ? { detail } : {}; };
@@ -83,7 +84,8 @@ export class DictCheckService {
     if (!canUser(baseCtx(), actor, 'dict.view')) throw forbidden('FORBIDDEN', 'dict.view', '로그인한 사용자', '표준 사전 변경 내역 조회');
     const q = parseChangesQuery(query);
     const since = dictChangeSince(q.per, new Date());
-    const r = await listDictChanges(this.db, { words: q.words, act: q.act, since, offset: q.offset, limit: q.limit });
+    // 건수(total · base)와 쪽을 같은 스냅샷에서(F-361 · TP2201b-06) — 읽기 전용 REPEATABLE READ 하나. 사이에 반영된 변경이 건수에만 잡혀 쪽과 어긋나지 않게
+    const r = await inSnapshot(this.db, (s) => listDictChanges(s, { words: q.words, act: q.act, since, offset: q.offset, limit: q.limit }));
     // docVisible(F-437 · T-P3-005) — 번호는 사전 변경 내역 공개 범위(번호만 허용), 링크는 그 결재 문서를 볼 수 있을 때만
     const seen = await docsVisibleTo(this.db, actor.id, r.items.map((x) => x.docId));
     const items: Array<Omit<DictChangeRow, 'kind'> & { kind: ApprItemKind; reqName: string | null; byName: string | null; docVisible: boolean }> = r.items.map((x) => ({

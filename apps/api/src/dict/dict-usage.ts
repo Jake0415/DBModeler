@@ -114,7 +114,17 @@ export function inSnapshot<T>(db: Db | DbTx, fn: (q: Db | DbTx) => Promise<T>): 
 
 async function usageRowsIn(q: Db | DbTx, ctx: RulesCtx, actor: Actor, kind: DictKind, keys: readonly string[]): Promise<{ all: DictUsage[]; current: DictUsage[] }> {
   const vers = await visibleVersions(q, ctx, actor);
-  if (!vers.length) return { all: [], current: [] };
+  return (await usageRowsMany(q, vers, [{ kind, keys }]))[0]!;
+}
+
+/**
+ * 여러 항목의 사용처 행을 한 문장으로(F-731 ① · TPG6F16-05) — 볼 수 있는 버전(vers — 부르는 쪽이 같은 스냅샷에서 한 번 고른 것) 안에서 항목마다
+ * loadUsageRows와 같은 행 · 같은 순서. 결과는 입력 순서 그대로. 키는 (항목 번호, 역참조 종류, 키) 목록 하나로 넘긴다
+ */
+export async function usageRowsMany(q: Db | DbTx, vers: readonly VisibleVersion[], items: ReadonlyArray<{ kind: DictKind; keys: readonly string[] }>): Promise<Array<{ all: DictUsage[]; current: DictUsage[] }>> {
+  const out = items.map(() => ({ all: [] as DictUsage[], current: [] as DictUsage[] }));
+  const want = items.flatMap((it, i) => it.keys.map((key) => ({ i, rk: refKind(it.kind), key })));
+  if (!vers.length || !want.length) return out;
   const r = await q.execute(sql`
     with vis as (
       -- 판정한 그 상태 그대로인 버전만(같은 SQL에서 한 번 더 — 스냅샷이 어긋나는 경로가 생겨도 상태가 바뀐 버전의 행은 나오지 않는다)
@@ -122,25 +132,32 @@ async function usageRowsIn(q: Db | DbTx, ctx: RulesCtx, actor: Actor, kind: Dict
       from unnest(${sql.param(vers.map((x) => x.areaId))}::text[], ${sql.param(vers.map((x) => x.ver))}::int[], ${sql.param(vers.map((x) => x.state))}::text[]) as t(a, v, s)
         join model.model_versions mv on mv.area_id = t.a::uuid and mv.ver = t.v and mv.state = t.s
       where ${SRC_OK}
+    ), want as (
+      select * from unnest(${sql.param(want.map((x) => x.i))}::int[], ${sql.param(want.map((x) => x.rk))}::text[], ${sql.param(want.map((x) => x.key))}::text[]) as w(i, ref_kind, ref_key)
     ), hit as (
-      select distinct r.area_id, r.ver, r.item_id
-      from model.judge_refs r join vis on vis.area_id = r.area_id and vis.ver = r.ver
-      where r.ref_kind = ${refKind(kind)} and r.ref_key = any(${sql.param([...keys])}::text[])
+      select distinct w.i, r.area_id, r.ver, r.item_id
+      from want w join model.judge_refs r on r.ref_kind = w.ref_kind and r.ref_key = w.ref_key
+        join vis on vis.area_id = r.area_id and vis.ver = r.ver
     )
-    select 'attr' as kind, a.area_id, a.ver, a.ent_id, e.name as ent_name, a.item_id, a.name, a.phys
+    select h.i, 'attr' as kind, a.area_id, a.ver, a.ent_id, e.name as ent_name, a.item_id, a.name, a.phys
     from hit h join model.attr_idx a on a.area_id = h.area_id and a.ver = h.ver and a.item_id = h.item_id
       left join model.entity_idx e on e.area_id = a.area_id and e.ver = a.ver and e.item_id = a.ent_id
     union all
-    select 'entity', e.area_id, e.ver, e.item_id, e.name, e.item_id, e.name, e.phys
+    select h.i, 'entity', e.area_id, e.ver, e.item_id, e.name, e.item_id, e.name, e.phys
     from hit h join model.entity_idx e on e.area_id = h.area_id and e.ver = h.ver and e.item_id = h.item_id`);
   const byVer = new Map(vers.map((v) => [`${v.areaId}:${v.ver}`, v]));
   const newest = new Map<string, number>();
   for (const v of vers) newest.set(v.areaId, Math.max(newest.get(v.areaId) ?? 0, v.ver));
-  const all = (r as unknown as { rows: Row[] }).rows.flatMap((x): DictUsage[] => {
+  for (const x of (r as unknown as { rows: Array<Row & { i: number }> }).rows) {
     const v = byVer.get(`${x.area_id}:${Number(x.ver)}`);
-    return v ? [{ kind: x.kind, systemCode: v.systemCode, areaId: x.area_id, areaName: v.areaName, ver: v.ver, state: v.state, entityId: x.ent_id, entityName: x.ent_name ?? '', itemId: x.item_id, name: x.name, phys: x.phys, docId: v.docId }] : [];
-  }).sort((a, b) => cmp(a.systemCode, b.systemCode) || cmp(a.areaName, b.areaName) || cmp(a.areaId, b.areaId) || b.ver - a.ver || cmp(a.entityName, b.entityName) || cmp(a.name, b.name) || cmp(a.itemId, b.itemId));
-  return { all, current: all.filter((x) => newest.get(x.areaId) === x.ver) };
+    const o = out[Number(x.i)];
+    if (v && o) o.all.push({ kind: x.kind, systemCode: v.systemCode, areaId: x.area_id, areaName: v.areaName, ver: v.ver, state: v.state, entityId: x.ent_id, entityName: x.ent_name ?? '', itemId: x.item_id, name: x.name, phys: x.phys, docId: v.docId });
+  }
+  for (const o of out) {
+    o.all.sort((a, b) => cmp(a.systemCode, b.systemCode) || cmp(a.areaName, b.areaName) || cmp(a.areaId, b.areaId) || b.ver - a.ver || cmp(a.entityName, b.entityName) || cmp(a.name, b.name) || cmp(a.itemId, b.itemId));
+    o.current = o.all.filter((x) => newest.get(x.areaId) === x.ver);
+  }
+  return out;
 }
 const cmp = (a: string, b: string) => (a < b ? -1 : a > b ? 1 : 0);
 

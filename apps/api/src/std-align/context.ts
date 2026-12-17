@@ -164,6 +164,23 @@ export async function basisNow(db: Q, srcSeq: number | null): Promise<JudgeBasis
 export const judgeInput = (db: Q, model: ModelCheckModel, system?: string): Promise<JudgeDictInput> => loadStdJudgeInput(db, model, system);
 export const ctxOf = (j: JudgeDictInput): CheckCtxInput => ({ dict: j.dict.entries, open: j.dict.open ?? [] });
 
+/**
+ * 신청 연결 문서만(F-749 · 재리뷰 1 R1-03) — 연결 판정(서비스 liveLinks)은 판정 입력 가운데 docs만 쓴다(사전 단어 · 열린 신청은 일부러 비워 넘긴다).
+ * judgeInput은 연결 후보 한 건에도 사전 단어 전부 · 열린 신청 · 후보를 읽었다 — 여기서는 모델이 가리키는 연결 문서(reqDoc)만 읽는다.
+ * 문서 SQL · 모양은 @neodb/db readJudgeDictRows의 docs와 같고, 변환도 같은 judgeDictOf를 거친다.
+ */
+export async function linkedDocsOf(db: Q, model: ModelCheckModel): Promise<JudgeDictInput['docs']> {
+  const ids = judgeDictNames(model).docs;
+  if (!ids.length) return {};
+  const r = await db.execute(sql`
+    select d.id, d.step, coalesce((
+      select json_agg(json_build_object('key', i.key, 'kind', i.kind, 'op', i.op, 'itemId', i.item_id, 'name', i.name, 'abbr', i.abbr, 'after', i.after, 'status', i.status) order by i.seq)
+      from appr.doc_items i where i.doc_id = d.id and i.op = 'add' and i.kind in ('term', 'entity-term')), '[]'::json) as items
+    from appr.documents d where d.id = any(${sql.param(ids)}::text[]) and d.type = 'dict' order by d.id`);
+  type Rows = Parameters<typeof judgeDictOf>[0]['docs'];
+  return judgeDictOf({ words: [], terms: [], entityTerms: [], deleted: [], open: [], docs: r.rows as unknown as Rows }).docs;
+}
+
 /** 문서를 보는 사람 · 모델의 시스템 */
 export interface WaitScope { actor: Actor; system: string }
 

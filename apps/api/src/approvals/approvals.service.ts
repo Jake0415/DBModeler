@@ -152,6 +152,8 @@ export const RESERVED_CLASH_MSG = '다른 신청이 먼저 들어왔습니다 �
 const ARCHIVED_PROBLEM = { f: 'name', msg: '삭제 보관된 항목이라 변경 · 사용 중지 · 삭제를 신청할 수 없음', lvl: 'block' as const };
 /** 의견 남기기 열람 권한 — 목록 · 상세와 같은 묶음(새 권한 id 없음, D-072) */
 const VIEW_PERMS: PermId[] = ['dict.view', 'model.view'];
+/** 대기함 한 번에 읽는 후보 문서 수(F-357) — 쪽 + 1건이 차면 멈춘다. 쪽이 더 크면 쪽 + 1 */
+export const QUEUE_CHUNK = 100;
 /** 결재함 집계를 볼 수 있는 권한(그중 하나 — 컨트롤러 @Can과 같은 묶음) */
 const STATS_PERMS: readonly PermId[] = ['appr.da', 'appr.final', 'settings'];
 /** 최종 승인 차례인데 결재할 수 있는 사람이 0명일 때의 이력 사유(목업 approvals.html 919줄 토스트와 같은 말) */
@@ -560,7 +562,7 @@ export class ApprovalsService {
     const run = async (tx: DbTx): Promise<T> => {
         // ① 업무 잠금 — 예약 키 · 바구니(버킷 번호 순서 — 교착 없음) → 신청번호. 실행자 행을 잡기 전에(고유 색인 대기 중 IAM 회수를 막지 않게 — 404 수정 2)
         await this.lockReservations(tx, keys.map(({ k }) => k), docKey, classNameLocks(input.items));
-        await this.lockText(tx, 'appr:doc-id');
+        // 신청번호 잠금(appr:doc-id)은 ⑦ 번호 발급 직전에 잡는다(F-381) — 검사 데이터 조회 · 최대 1,000항목 판정 동안 다른 바구니 신청이 기다리지 않게
         // ①-1 전환할 후보 행(T-P3-202a) — 사전 행(⑤)보다 먼저 잡는다(후보 처리는 후보 → 문서 · 사전 행 순)
         const links = input.candLinks ?? [];
         await lockLinkedCands(tx, links);
@@ -626,6 +628,9 @@ export class ApprovalsService {
         // 신청 시점 경고(막음 없이 통과한 항목의 경고 — BH-dictionary-197). 문서 항목 after.warnAtSubmit에 남긴다(마이그레이션 없음 — dupReason과 같은 자리)
         const warns = warnsOf(checked);
         // ⑦ 쓰기 — 문서 · 항목 · 예약 · 신청 이력 · 감사 · 알림 outbox(한 트랜잭션)
+        //    신청번호 잠금은 여기서(F-381). 이 잠금을 쥔 쪽은 뒤에 쓰기만 남아 앞 단계 잠금(예약 버킷 · 후보 · 분류 그룹 · 사전 행)을 기다리지 않는다 —
+        //    같은 버킷 · 같은 행은 ①에서 이미 줄을 섰고, 모델 확정 신청(시스템 → 버전 → 신청번호)도 신청번호 뒤에는 실행자 행 FOR SHARE · 쓰기뿐이라 교착이 없다
+        await this.lockText(tx, 'appr:doc-id');
         const id = await this.nextDocId(tx);
         // 신청 시점 검수 기준 판(BH-approvals-081 · D-073 · F-693, 0022) — 신청 검사(loadCheckEnv)가 쓴 검사 정책 판과 같은 값
         await tx.insert(D).values({ id, type: 'dict', step: 'da', line, systemCode: null, policyVer: policy.ver, checkVer: checkPolicy.ver, req: me.id, cc: input.cc, key: docKey, area: input.area, title: input.title, why: input.why, ...(o.batch ? { batchId: o.batch.id, batchPart: o.batch.part } : {}), ...(o.common ? { commonBatchId: o.common.batchId } : {}) });
@@ -747,20 +752,29 @@ export class ApprovalsService {
       return { items: page.map((d) => this.summary(ctx, me, d, hist.get(d.id) ?? [], names, counts.get(d.id) ?? 0, refs.get(d.id), common.get(d.id))), nextCursor: rows.length > q.limit && last ? encodeCursor(last.createdUs, last.id) : null, handledAny };
     }
     // 대기함 = 지금 단계를 내가 처리할 수 있는 문서(canUserAct — 위임 · 자기 승인 정책 포함, R-06). SQL로 열람 · 결재 중을 거른 뒤 판정 → 쪽 나눔
-    const rows = (await this.db.select(DOC_COLS).from(D).where(and(...where)).orderBy(...LIST_ORDER)) as DocRow[];
-    const hist = await loadHist(this.db, rows.map((r) => r.id));
-    const mine = rows.filter((d) => canUserAct(ctx, me, toApprovalDoc(d, hist.get(d.id) ?? []), d.step));
-    let from = 0;
-    if (q.cursor) {
-      // (시각 마이크로초, 번호) 키셋 — createdUs와 커서 시각은 같은 고정 폭 UTC ISO라 문자열 비교 = 시각 비교
-      const c = q.cursor;
-      from = mine.findIndex((d) => d.createdUs < c.at || (d.createdUs === c.at && d.id < c.id));
-      if (from < 0) from = mine.length;
+    //   F-357: 후보 문서 · 이력을 전부 읽지 않는다 — 목록 순서(LIST_ORDER) 그대로 커서 뒤부터 조각(QUEUE_CHUNK)씩 읽어 판정하고, 쪽 + 1건이 차면 멈춘다.
+    //   커서는 SQL 키셋(afterCursor — all · mine · cc와 같은 조건)이라 예전 ‘전부 읽고 커서 자리 찾기’와 같은 쪽 · 같은 다음 커서다
+    const mine: DocRow[] = [];
+    const hist = new Map<string, HistRow[]>();
+    let after = q.cursor ?? null;
+    const chunk = Math.max(QUEUE_CHUNK, q.limit + 1);
+    for (;;) {
+      const rows = (await this.db.select(DOC_COLS).from(D).where(and(...where, ...(after ? [afterCursor(after)] : []))).orderBy(...LIST_ORDER).limit(chunk)) as DocRow[];
+      const h = await loadHist(this.db, rows.map((r) => r.id));
+      for (const d of rows) {
+        if (!canUserAct(ctx, me, toApprovalDoc(d, h.get(d.id) ?? []), d.step)) continue;
+        mine.push(d);
+        hist.set(d.id, h.get(d.id) ?? []);
+        if (mine.length > q.limit) break;
+      }
+      const last = rows[rows.length - 1];
+      if (mine.length > q.limit || rows.length < chunk || !last) break;
+      after = { at: last.createdUs, id: last.id };
     }
-    const page = mine.slice(from, from + q.limit);
+    const page = mine.slice(0, q.limit);
     const last = page[page.length - 1];
     const [counts, refs, common] = await Promise.all([docCounts(this.db, page.map((r) => r.id)), loadBatchRefs(this.db, me, page), loadCommonRefs(this.db, page)]);
-    return { items: page.map((d) => this.summary(ctx, me, d, hist.get(d.id) ?? [], names, counts.get(d.id) ?? 0, refs.get(d.id), common.get(d.id))), nextCursor: from + q.limit < mine.length && last ? encodeCursor(last.createdUs, last.id) : null, handledAny };
+    return { items: page.map((d) => this.summary(ctx, me, d, hist.get(d.id) ?? [], names, counts.get(d.id) ?? 0, refs.get(d.id), common.get(d.id))), nextCursor: mine.length > q.limit && last ? encodeCursor(last.createdUs, last.id) : null, handledAny };
   }
 
   /** 목록 WHERE — 모든 탭이 열람 범위(docVisibility → SQL) 안에서. 볼 수 없는 문서는 빠지고 건수에도 안 센다(목업 BOX 188줄) */
