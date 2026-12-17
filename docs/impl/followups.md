@@ -1777,3 +1777,8 @@
 | F-1776 | [속도] [G4 15:42 · 501 병합 뒤] apps/web/test/excel-import-review.test.ts [BH-excel-import-055][BH-excel-import-093] — 전체 vitest에서 1회 실패, 단독 재실행 57/57 통과(불안정). F-1772와 같이 전체 실행 부하에서만 생김 | 낮음 | 602 또는 G6에서 재확인 | 열림 |
 | F-1777 | [T-P6-101 재리뷰 2 · TP6101-RR2-02] packages/db/migrations/0047_p6_101_area_life.sql:48 — 코드별 잠금 정렬이 트리거 호출 한 번에만 적용, 여러 행 · 문장 경로에서 기존 systems_name_code 전역 잠금과 획득 순서가 뒤집혀 교착 가능 — 잠금 획득 순서 통일 | 중간 | 103(마이그레이션 위생) | 열림 |
 | F-1778 | [T-P6-101 재리뷰 2 · TP6101-RR2-03] packages/db/test/integration/p6-101-area-life.integration.ts:165 — 동시성 시험이 후발 문장의 잠금 대기를 확인하지 않음(300ms 의존) — pg_locks/pg_stat_activity로 대기 관찰 뒤 선행 커밋 | 중간 | 103 | 닫힘(101 수정 3에서 함께 처리 — 18a6de35) |
+| F-1779 | [T-P6-204 리뷰 1 · TP6204-01] apps/worker/src/runtime.ts:99 — 종료 유예 만료를 실행 제한 만료로 잘못 셀 수 있음(20ms 허용 오차 · DB 지연) — pg-boss 기록 종료 원인으로 구별, 두 기한 근접 시험 | 중간 | P6 후속(worker) | 열림 |
+| F-1780 | [T-P6-204 리뷰 1 · TP6204-02] apps/worker/src/install.ts:168 — pg-boss getSchedules() 기본 1,000행 한도로 뒤쪽 오래된 예약이 삭제 대상에서 빠짐 — (name, key) 커서로 전체 순회 | 중간 | P6 후속(worker) | 열림 |
+| F-1781 | [T-P6-204 리뷰 1 · TP6204-03] apps/worker/src/dbcat/read-preview.ts:39 — DB 카탈로그 미리보기가 희소 행을 마지막 열까지 채워 보관(XFD 행당 16,384칸) — 필요한 열만 보관, 미리보기 메모리 회귀 시험 | 중간 | P6 후속(worker) | 열림 |
+| F-1782 | [T-P6-204 리뷰 1 · TP6204-04] apps/api/test/integration/approvals-locks.test.ts:178 — F-1249 1,010→3문장 시험이 lockPlan 실제 순서(종류 · ID)를 재현 안 함, 실제 순서면 1,001문장 가능 — lockPlan 순서로 시험 · 구간별 문장 수 측정 | 중간 | P6 후속(F-1249와 함께) | 열림 |
+| F-1783 | [T-P6-204 리뷰 1 · TP6204-05] approvals-locks.test.ts:201 — 시험 실패 시 트랜잭션 대기 남음 — finally에서 해제 | 낮음 | P6 후속 | 열림 |
