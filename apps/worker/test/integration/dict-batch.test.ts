@@ -237,6 +237,21 @@ describe('사전 일괄 검증 — 다른 종류 · 파일 오류', () => {
 });
 
 /** db 대리 — SQL 문장에 needle이 든 질의 직전에 한 번 hook(트랜잭션 안 질의 포함). 사이에 끼어드는 반영 · 실패를 흉내 낸다 */
+/** 그 문장(needle)을 실행할 때마다 seen()을 부르는 db(트랜잭션 안 포함) — 실제로 실행된 횟수를 센다(F-1183) */
+function counted(db: Db, needle: string, seen: () => void): Db {
+  const dialect = (db as unknown as { dialect: { sqlToQuery(s: unknown): { sql: string } } }).dialect;
+  const text = (x: unknown) => { try { return dialect.sqlToQuery(x).sql; } catch { return ''; } };
+  const wrap = <T extends object>(t: T): T => new Proxy(t, {
+    get(o, p) {
+      const v = Reflect.get(o, p, o) as unknown;
+      if (p === 'execute') return async (x: unknown) => { const r = await (v as (y: unknown) => Promise<unknown>).call(o, x); if (text(x).includes(needle)) seen(); return r; };
+      if (p === 'transaction') return (fn: (tx: object) => unknown, cfg?: unknown) => (v as (f: unknown, c?: unknown) => unknown).call(o, (tx: object) => fn(wrap(tx)), cfg);
+      return typeof v === 'function' ? (v as (...a: unknown[]) => unknown).bind(o) : v;
+    },
+  });
+  return wrap(db);
+}
+
 function hooked(db: Db, needle: string, hook: () => Promise<void>): Db {
   let fired = false;
   const dialect = (db as unknown as { dialect: { sqlToQuery(s: unknown): { sql: string } } }).dialect;
@@ -749,6 +764,30 @@ describe('T-P3-117 코드값 항목 ID · 검증 중 취소', () => {
     expect(seen).toEqual([0]);
     expect(await rows(id)).toEqual([]);
     expect(await batch(id)).toMatchObject({ status: 'discarded', rev: '2' });
+  });
+
+  it('[T-P3-117][F-1183] 판정 중 취소 — 이미 넣은 행(INSERT가 실제로 실행됨)도 커밋되지 않고 되돌려지며, 그 뒤 묶음은 더 넣지 않는다', async () => {
+    const id = await newBatch(await words(), { kind: 'word' });
+    let inserts = 0;
+    const db0 = hooked(app.db, 'insert into intake.dict_batch_rows', cancel(id));
+    const db = counted(db0, 'insert into intake.dict_batch_rows', () => { inserts++; });
+    expect(await runDictBatch(deps({ db, chunkRows: 1, progressEvery: { ms: 0, pct: 0 } }), id)).toBe('skipped');
+    // 첫 묶음 INSERT는 실행됐다(취소는 그 직전에 커밋) — 그다음 확인에서 멈춰 4행 중 나머지 묶음은 넣지 않았다
+    expect(inserts).toBe(1);
+    // 넣은 행은 같은 판정 트랜잭션과 함께 되돌려졌다
+    expect(await rows(id)).toEqual([]);
+    expect(await batch(id)).toMatchObject({ status: 'discarded' });
+  });
+
+  it('[T-P3-117][F-1183] 파일을 읽는 중 취소 — 취소를 본 뒤 남은 행(500행 중)을 읽지 않는다', async () => {
+    const many = Array.from({ length: 500 }, (_, i) => [`단어${i}`, `W${i}`, `Word${i}`]);
+    const id = await newBatch(await writeBook(t.file(), { 단어: [['단어명', '영문약어명', '영문명'], ...many] }), { kind: 'word' });
+    let calls = 0, clock = 0;
+    const db = hooked(app.db, 'set header_map =', cancel(id));
+    // now()는 읽은 행마다 확인 간격(1초)을 볼 때 불린다 — 시계를 2초씩 밀어 행마다 확인하게: 취소 뒤 끝까지 읽으면 행 수만큼 불린다
+    expect(await runDictBatch(deps({ db, now: () => { calls++; return (clock += 2000); } }), id)).toBe('skipped');
+    expect(calls).toBeLessThan(10);
+    expect(await rows(id)).toEqual([]);
   });
 
   it('[T-P3-117][BH-excel-import-038] 파일을 읽는 중 취소 — 판정을 시작하지 않는다(읽는 동안에도 1초마다 확인)', async () => {
