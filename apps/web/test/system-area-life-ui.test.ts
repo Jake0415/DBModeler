@@ -51,7 +51,7 @@ interface Hooks {
   preview?: (target: string | null) => Ans | Promise<Ans>;
   move?: () => Ans;
   clone?: () => Ans;
-  bulkRun?: () => Ans;
+  bulkRun?: () => Ans | Promise<Ans>;
 }
 function setup(h: Hooks, path = '/system?system=ERP&area=a1&act=move') {
   const f = fakeCatalog(meOf('tadm'), [ERP, RQMS, NOMO], [A1]);
@@ -63,7 +63,7 @@ function setup(h: Hooks, path = '/system?system=ERP&area=a1&act=move') {
       const t = u.searchParams.get('target');
       return h.preview ? h.preview(t) : { status: 200, body: preview(t ?? 'NOMO') };
     }
-    const pick = (k: keyof Hooks, fn?: () => Ans) => {
+    const pick = (k: keyof Hooks, fn?: () => Ans | Promise<Ans>) => {
       f.sent.push({ url, method: m, body: init.body ? JSON.parse(String(init.body)) : undefined, headers: new Headers(init.headers) });
       return fn ? fn() : { status: 500, body: { code: 'SERVER_ERROR', message: k } };
     };
@@ -177,6 +177,41 @@ describe('(TP6402-04) 503 area_doc_pending — 실행 전 막힘과 결과 확�
     expect(plans()).toBe(n);
     fireEvent.click(go());
     expect(posts(f, '/api/v1/systems/ERP/areas/bulk')).toBe(1);
+  });
+  // (TP6402-RR1-02) 요청 중 · 결과 불명 — 대상 · 실행 옵션 잠금, 제출한 계획 · 확인 단계를 창을 닫을 때까지 유지
+  const sel = () => document.getElementById('bk-sys') as HTMLSelectElement;
+  const offBox = () => document.getElementById('bk-off') as HTMLInputElement;
+  it('[모두 처리] 결과 불명 뒤 대상을 바꾸려 해도 — 대상 · 옵션 잠금 · 계획 조회 수 · 확인 단계 · 안내 그대로', async () => {
+    const { go, plans } = await openBulk({ bulkRun: () => pending(UNSETTLED_MSG) });
+    fireEvent.click(go());
+    expect(await toastText(docUnsettledText('bulk'))).toBeTruthy();
+    const n = plans();
+    expect(sel().disabled, '대상 잠금').toBe(true);
+    expect(offBox().disabled, '원본 사용 중지 옵션 잠금').toBe(true);
+    fireEvent.change(sel(), { target: { value: 'RQMS' } });
+    await new Promise((r) => setTimeout(r, 30));
+    expect(plans(), '새 계획 조회 없음').toBe(n);
+    expect(go().textContent, '확인 단계 유지').toBe('1개 처리 확인');
+    expect(screen.getByRole('alert').textContent).toContain(docUnsettledText('bulk'));
+    expect(document.getElementById('bk-warn')!.textContent, '제출한 계획의 경고 유지').not.toBe('');
+  });
+  it('[모두 처리] 요청 중 대상을 바꾸려 해도 — 계획 조회 수 · 확인 단계 그대로, 결과 불명 안내는 제출한 계획에', async () => {
+    let release: (a: Ans) => void = () => undefined;
+    const { f, go, plans } = await openBulk({ bulkRun: () => new Promise<Ans>((r) => (release = r)) });
+    fireEvent.click(go());
+    await waitFor(() => expect(posts(f, '/api/v1/systems/ERP/areas/bulk')).toBe(1));
+    const n = plans();
+    expect(sel().disabled, '요청 중 대상 잠금').toBe(true);
+    expect(offBox().disabled, '요청 중 옵션 잠금').toBe(true);
+    fireEvent.change(sel(), { target: { value: 'RQMS' } });
+    await new Promise((r) => setTimeout(r, 30));
+    expect(plans(), '요청 중 새 계획 조회 없음').toBe(n);
+    expect(go().textContent).toBe('1개 처리 확인');
+    release(pending(UNSETTLED_MSG));
+    expect(await toastText(docUnsettledText('bulk'))).toBeTruthy();
+    expect(sel().value, '제출한 대상 그대로').toBe('NOMO');
+    expect(plans()).toBe(n);
+    expect(go().textContent).toBe('1개 처리 확인');
   });
 });
 

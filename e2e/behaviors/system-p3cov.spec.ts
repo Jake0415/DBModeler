@@ -129,7 +129,7 @@ test.describe('옮길 시스템 없음', () => {
     const p = await as(browser, baseURL, 'tadm');
     await home(p, LONE.code);
     const d = await openMove(p, area);
-    await expect(d.getByLabel('대상 시스템').locator('option')).toHaveText(['옮길 수 있는 시스템이 없습니다']);
+    await expect(d.getByLabel('대상 시스템', { exact: true }).locator('option')).toHaveText(['옮길 수 있는 시스템이 없습니다']);
     await expect(d.getByRole('link', { name: '설정 › 시스템' })).toHaveAttribute('href', /\/settings#sys$/);
     await expect(d.getByRole('button', { name: '옮기기', exact: true })).toBeDisabled();
     await expect(d.getByRole('button', { name: '취소', exact: true })).toBeFocused();
@@ -255,7 +255,7 @@ test.describe('다른 시스템으로 옮기기 · 복제 창', () => {
     const p = await as(browser, baseURL, 'tadm');
     await home(p, ERP.code);
     const d = await openMove(p, A.plain);
-    const sel = d.getByLabel('대상 시스템');
+    const sel = d.getByLabel('대상 시스템', { exact: true });
     const opts = (await sel.locator('option').allTextContents()).map((t) => t.trim());
     expect(opts.some((t) => t.startsWith(`${ERP.name} · `)), '지금 시스템 빠짐').toBe(false);
     expect(opts.some((t) => t.startsWith(`${RQ.name} · `)), RQ.name).toBe(true);
@@ -269,7 +269,7 @@ test.describe('다른 시스템으로 옮기기 · 복제 창', () => {
     const p = await as(browser, baseURL, 'tadm');
     await home(p, ERP.code);
     const d = await openMove(p, A.typed);
-    const sel = d.getByLabel('대상 시스템');
+    const sel = d.getByLabel('대상 시스템', { exact: true });
     await pickTarget(sel, NOMO.name);
     await expect(d).toContainText('컬럼 타입은 그대로입니다(같은 DBMS)');
     await expect(d).toContainText(`${NOMO.name}을(를) 맡은 모델러가 없습니다`);
@@ -286,7 +286,7 @@ test.describe('다른 시스템으로 옮기기 · 복제 창', () => {
     const p = await as(browser, baseURL, 'tadm');
     await home(p, ERP.code);
     const d = await openMove(p, A.dup);
-    await pickTarget(d.getByLabel('대상 시스템'), RQ.name);
+    await pickTarget(d.getByLabel('대상 시스템', { exact: true }), RQ.name);
     await expect(d).toContainText(`${RQ.name}에 같은 이름의 업무 영역이 있어 옮길 수 없습니다 — 먼저 [영역 정보 수정]으로 이름을 바꾸세요`);
     await expect(d.getByRole('button', { name: '옮기기', exact: true })).toBeDisabled();
     await d.getByRole('button', { name: '취소', exact: true }).click();
@@ -307,7 +307,7 @@ test.describe('다른 시스템으로 옮기기 · 복제 창', () => {
     const p = await as(browser, baseURL, 'tadm');
     await home(p, ERP.code);
     const d = await openMove(p, A.fail);
-    await pickTarget(d.getByLabel('대상 시스템'), RQ.name);
+    await pickTarget(d.getByLabel('대상 시스템', { exact: true }), RQ.name);
     await expect(d.getByRole('button', { name: '옮기기', exact: true })).toBeEnabled();
     await mkArea(await admin(baseURL!), RQ.code, { name: N.fail });
     await d.getByRole('button', { name: '옮기기', exact: true }).click();
@@ -320,7 +320,7 @@ test.describe('다른 시스템으로 옮기기 · 복제 창', () => {
     const p = await as(browser, baseURL, 'tadm');
     await home(p, ERP.code);
     const d = await openMove(p, A.conf);
-    await pickTarget(d.getByLabel('대상 시스템'), RQ.name);
+    await pickTarget(d.getByLabel('대상 시스템', { exact: true }), RQ.name);
     const nm = d.getByLabel('복제본 이름');
     await nm.fill(N.dup);
     await d.getByRole('button', { name: '복제', exact: true }).click();
@@ -334,7 +334,7 @@ test.describe('다른 시스템으로 옮기기 · 복제 창', () => {
     const p = await as(browser, baseURL, 'tadm');
     await home(p, ERP.code);
     const d = await openMove(p, A.conf2);
-    await pickTarget(d.getByLabel('대상 시스템'), RQ.name);
+    await pickTarget(d.getByLabel('대상 시스템', { exact: true }), RQ.name);
     const copyName = `복제실패본${S}`;
     await d.getByLabel('복제본 이름').fill(copyName);
     await mkArea(await admin(baseURL!), RQ.code, { name: copyName });
@@ -348,7 +348,7 @@ test.describe('다른 시스템으로 옮기기 · 복제 창', () => {
     const p = await as(browser, baseURL, 'tadm');
     await home(p, ERP.code);
     const d = await openMove(p, A.conf);
-    await pickTarget(d.getByLabel('대상 시스템'), RQ.name);
+    await pickTarget(d.getByLabel('대상 시스템', { exact: true }), RQ.name);
     const copyName = `복제본${S}`;
     await d.getByLabel('복제본 이름').fill(copyName);
     await d.getByRole('button', { name: '복제', exact: true }).click();
@@ -370,7 +370,7 @@ test.describe('다른 시스템으로 옮기기 · 복제 창', () => {
     const p = await as(browser, baseURL, 'tadm');
     await home(p, ERP.code);
     const d = await openMove(p, A.typed);
-    await pickTarget(d.getByLabel('대상 시스템'), RQ.name);
+    await pickTarget(d.getByLabel('대상 시스템', { exact: true }), RQ.name);
     await d.getByRole('button', { name: '옮기기', exact: true }).click();
     await expect(toasts(p)).toContainText(new RegExp(`‘${N.typed}’을\\(를\\) ${RQ.name}\\(으\\)로 옮겼습니다 · 컬럼 타입 [1-9]\\d*개 변환 · 감사 로그에 기록`));
     await expect(row(p, A.typed)).toHaveCount(0);
@@ -730,7 +730,9 @@ test.describe('삭제(30일 보관) 만료 — 자동 영구 삭제', () => {
 test.describe('사용 중인 영역 모두 옮기기 · 복제', () => {
   let collab: CollabHandle | null = null;
   const A = { plain: '', conf: '', skip: '' };
-  const N = { plain: `일괄옮김${S}`, conf: `일괄확정${S}`, skip: `일괄검토${S}` };
+  // (TP6402-RR1-01) 처리 순서 고정 — 계획은 이름순으로 훑으며 참조되는 영역을 먼저 둔다(rules areaBulkOrder). 서로 참조하면 먼저 훑은 쪽이 뒤로 가므로
+  // 확정(1)을 먼저 훑게 해 ‘옮김 → 복제’ 순서로 처리한다 — 옮길 때는 아직 복제본이 없어 회차 끝 후처리(relinkRun)가 옮긴 영역의 참조를 복제본으로 다시 잇는다
+  const N = { plain: `일괄2옮김${S}`, conf: `일괄1확정${S}`, skip: `일괄검토${S}` };
   const E = { plainOwn: `e-bo-${S}`, plainRef: `e-bor-${S}`, confOwn: `e-bp-${S}`, confRef: `e-bpr-${S}` };
   const pk = (id: string, name: string, phys: string): AttrInput => ({ id, name, phys, type: 'V', len: 10, scale: null, pk: true, nn: true, dom: null, desc: `${name}을 나타내는 값입니다` });
   const own = (id: string, name: string, phys: string): EntityInput => ({ id, name, phys, desc: `${name}을 관리한다`, attrs: [pk(`${id}-a`, `${name}번호`, `${phys}_NO`)] });
@@ -789,6 +791,18 @@ test.describe('사용 중인 영역 모두 옮기기 · 복제', () => {
     const setUserScope = async (id: string, systems: string[]) => {
       const r = await a.patch(`/api/v1/users/${id}`, { headers: { 'idempotency-key': randomUUID() }, data: { systems } });
       expect(r.status(), `${id} 담당 ${systems.join(',')} — ${await r.text()}`).toBe(200);
+      // 결재 역할의 담당 넓히기는 저장 200이어도 바로 적용되지 않는다 — 다른 기관 담당자가 관리 변경 확인 요청을 확인해야 적용(T-P4-102 · dictionary-p3cov-b finalDict)
+      const ar = ((await r.json()) as { adminRequest?: { id: string } | null }).adminRequest;
+      if (ar) {
+        const own = await apiAs(baseURL!, id === 'town' ? 'town2' : 'town');
+        try {
+          const c = await own.post(`/api/v1/admin-requests/${ar.id}/confirm`, { headers: { 'If-Match': '1' } });
+          expect(c.status(), `${id} 담당 넓히기 확인 — ${await c.text()}`).toBe(200);
+        } finally {
+          await own.dispose();
+        }
+      }
+      expect(await scopeOf(id), `${id} 담당 적용`).toEqual(expect.arrayContaining(systems));
     };
     const approvers = ['tda', 'town'];
     const before = new Map<string, string[]>();
@@ -802,8 +816,10 @@ test.describe('사용 중인 영역 모두 옮기기 · 복제', () => {
       const mod = await apiAs(baseURL!, 'tmodin');
       // (TP6402-01) 서로 참조하는 두 영역 — 일괄옮김(작업 중 · 옮김) ↔ 일괄확정(확정 · 복제). 참조 엔터티는 collab 쓰기(EntityRef)로 만든다(DB 직접 쓰기 없음).
       // 확정 전에 써야 확정본(스냅숏)에도 참조가 들어간다
-      await seedDoc(mod, A.plain, [own(E.plainOwn, '일괄주문', 'BLK_ORD'), { id: E.plainRef, name: '일괄상품참조', phys: 'BLK_PRD_RF', ref: { area: A.conf, id: E.confOwn, ver: 1 }, attrs: [pk('a-pr', '상품번호', 'PRD_NO')] }]);
-      await seedDoc(mod, A.conf, [own(E.confOwn, '일괄상품', 'BLK_PRD'), { id: E.confRef, name: '일괄주문참조', phys: 'BLK_ORD_RF', ref: { area: A.plain, id: E.plainOwn, ver: 1 }, attrs: [pk('a-cr', '주문번호', 'ORD_NO')] }]);
+      // 자기 엔터티의 속성은 시드 공통표준 용어에 연결(부서번호 T-C04594 — approvals-g6b11-b STD) — 확정 신청의 표준 검사(attrStd)에 막히지 않게
+      const std = (id: string): AttrInput => ({ id, name: '부서번호', phys: 'DEPT_NO', type: 'VARCHAR2', len: 10, scale: null, pk: true, nn: true, term: 'T-C04594', dom: '번호V10', s: 'ok', desc: '부서번호 설명' });
+      await seedDoc(mod, A.plain, [{ ...own(E.plainOwn, '일괄주문', 'BLK_ORD'), attrs: [std(`${E.plainOwn}-a`)] }, { id: E.plainRef, name: '일괄상품참조', phys: 'BLK_PRD_RF', ref: { area: A.conf, id: E.confOwn, ver: 1 }, attrs: [pk('a-pr', '상품번호', 'PRD_NO')] }]);
+      await seedDoc(mod, A.conf, [{ ...own(E.confOwn, '일괄상품', 'BLK_PRD'), attrs: [std(`${E.confOwn}-a`)] }, { id: E.confRef, name: '일괄주문참조', phys: 'BLK_ORD_RF', ref: { area: A.plain, id: E.plainOwn, ver: 1 }, attrs: [pk('a-cr', '주문번호', 'ORD_NO')] }]);
       await confirmArea(baseURL!, mod, A.conf, `P3 일괄 확정 ${S}`);
       await submitArea(mod, A.skip, `P3 일괄 검토 ${S}`);
       await mod.dispose();
@@ -812,6 +828,11 @@ test.describe('사용 중인 영역 모두 옮기기 · 복제', () => {
       for (const id of approvers) {
         const cur = before.get(id)!;
         if (!cur.includes('전체')) await setUserScope(id, cur);
+      }
+      // 담당을 줄이면 그 계정의 세션이 모두 끊긴다 — 앞 묶음이 열어 둔 공용 페이지(as)를 버려 다음 묶음이 새로 로그인하게
+      for (const id of ['tmodin', ...approvers]) {
+        await pages.get(id)?.context().close().catch(() => undefined);
+        pages.delete(id);
       }
     }
     p = await openAs(browser, baseURL, 'tadm');
@@ -838,7 +859,7 @@ test.describe('사용 중인 영역 모두 옮기기 · 복제', () => {
     await bulkBtn(p).click();
     const d = bulkDlg(p);
     await expect(d).toBeVisible();
-    const sel = d.getByLabel('대상 시스템');
+    const sel = d.getByLabel('대상 시스템', { exact: true });
     await expect(sel).toBeFocused();
     await expect(sel.locator('option:checked')).toHaveText(new RegExp(`^${BSK.name} · `));
     await expect(d.getByRole('columnheader')).toHaveText(['순서', '업무 영역', '처리', '타입 변환', '참조']);
@@ -886,12 +907,12 @@ test.describe('사용 중인 영역 모두 옮기기 · 복제', () => {
     await home(p, BLK.code);
     await bulkBtn(p).click();
     const d = bulkDlg(p);
-    await pickTarget(d.getByLabel('대상 시스템'), RQ.name);
+    await pickTarget(d.getByLabel('대상 시스템', { exact: true }), RQ.name);
     await d.getByRole('button', { name: '모두 처리', exact: true }).click();
     await expect(d.getByRole('button', { name: '2개 처리 확인', exact: true })).toBeVisible();
     await expect(d).toContainText(`한 번 더 누르면 2개 영역을 ${RQ.name}(으)로 처리합니다 — 복제한 1개는 확정 결재를 다시 받습니다.`);
     expect((await areaIn(baseURL!, BLK.code, A.plain))?.systemCode, '첫 클릭은 실행 안 함').toBe(BLK.code);
-    await pickTarget(d.getByLabel('대상 시스템'), NOMO.name);
+    await pickTarget(d.getByLabel('대상 시스템', { exact: true }), NOMO.name);
     await expect(d.getByRole('button', { name: '모두 처리', exact: true }), '058 확인 단계 풀림').toBeVisible();
     await expect(d).not.toContainText('한 번 더 누르면');
     await expect(d.getByRole('row').filter({ hasText: N.plain }), '058 다시 계산').toContainText('옮기기');
@@ -900,14 +921,14 @@ test.describe('사용 중인 영역 모두 옮기기 · 복제', () => {
   test('[BH-system-062][BH-system-063][BH-system-064] 두 번째 클릭 — 영역별 처리 · 결과 목록(열기) · 남은 영역 없음 안내 · [닫기] → 새로고침', async ({ baseURL }) => {
     // F-906: 앞 시험이 연 창에 기대지 않는다 — 열린 창이 있으면 닫고 시스템 홈에서 다시 연다(단독 실행 가능)
     if (await bulkDlg(p).isVisible()) {
-      await p.keyboard.press('Escape');
+      await bulkDlg(p).getByRole('button', { name: '취소', exact: true }).click();
       await expect(bulkDlg(p)).toBeHidden();
     }
     await home(p, BLK.code);
     await bulkBtn(p).click();
     const d = bulkDlg(p);
     await expect(d).toBeVisible();
-    await pickTarget(d.getByLabel('대상 시스템'), RQ.name);
+    await pickTarget(d.getByLabel('대상 시스템', { exact: true }), RQ.name);
     await d.getByRole('button', { name: '모두 처리', exact: true }).click();
     await d.getByRole('button', { name: '2개 처리 확인', exact: true }).click();
     await expect(d.getByRole('heading', { name: /^처리 결과 — 완료 2 · 실패 0 · 건너뜀 0$/ })).toBeVisible();
@@ -921,14 +942,18 @@ test.describe('사용 중인 영역 모두 옮기기 · 복제', () => {
     const a = await admin(baseURL!);
     expect((await refsOf(a, A.plain))[E.plainRef], '옮긴 영역 → 복제본으로 다시 이음').toBe(clone!.id);
     expect((await refsOf(a, clone!.id))[E.confRef], '복제본 → 옮긴 영역(새 영역끼리)').toBe(A.plain);
-    // 감사 기록 — 모두 옮기기 요약(완료 2 · 다시 이은 참조 수) · 영역별 옮기기 · 복제 · 작업본 반영
+    // 감사 기록 — 단계마다 그 단계가 실제로 기록하는 값(area-life.service bulkRun · finishDoc · relinkRun)
     const ev = await auditRows(p, BLK.name);
     const sum = ev.find((e) => e.act === '시스템 전체 업무 영역 옮기기' && e.target === `${BLK.name} → ${RQ.name}`);
     expect(sum, '감사 — 시스템 전체 업무 영역 옮기기').toBeTruthy();
-    expect(sum!.why).toContain('완료 2 · 실패 0 · 건너뜀 0');
-    expect(sum!.why, '감사 — 참조 다시 이음').toMatch(/참조 [1-9]\d*개 다시 이음/);
-    const done = await auditRows(p, '작업본 반영');
-    expect(done.some((e) => e.act === '업무 영역 작업본 반영' && /참조 [1-9]\d*개 다시 이음/.test(e.why)), '감사 — 작업본 반영(다시 이음)').toBe(true);
+    // 처리 순서(옮김 → 복제) · 옮길 때는 다시 잇지 않음(복제할 영역 참조는 회차 끝으로)
+    expect(sum!.why).toMatch(new RegExp(`^완료 2 · 실패 0 · 건너뜀 0 · 참조 1개 다시 이음 / ${N.plain} — 옮김(?: · 타입 \\d+)? / ${N.conf} — 복제(?: · 타입 \\d+)? · 원본 사용 중지$`));
+    // 영역별 작업본 반영 — 옮김 · 복제 단계 자체는 다시 이은 참조 0(복제본의 참조는 같은 회차에 옮긴 영역 id 그대로)
+    const done = (await auditRows(p, '작업본 반영')).filter((e) => e.act === '업무 영역 작업본 반영');
+    const doneOf = (target: string) => done.find((e) => e.target === target);
+    expect(doneOf(`${N.conf} (${clone!.id})`)?.why, '감사 — 복제 작업본 반영').toMatch(/^복제 작업본 반영 · 컬럼 타입 \d+개 변환 · 참조 0개 다시 이음$/);
+    // 옮기기 작업본 반영은 작업본을 고칠 때만 생긴다 — BLK(Oracle) → RQ는 타입 변환이 있어 생긴다
+    expect(doneOf(`${N.plain} (${A.plain})`)?.why, '감사 — 옮기기 작업본 반영').toMatch(/^옮기기 작업본 반영 · 컬럼 타입 [1-9]\d*개 변환 · 참조 0개 다시 이음$/);
     // 063 — 남은 영역 없음
     await expect(d).toContainText(`${BLK.name}에 남은 업무 영역이 없습니다.`);
     await expect(d.getByRole('link', { name: /^설정 › 시스템 › \[시스템 정보\]/ })).toHaveAttribute('href', /\/settings#sys$/);

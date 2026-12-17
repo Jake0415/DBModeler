@@ -938,9 +938,15 @@ export function BulkDialog({ system, firstAreaId, onClose }: { system: System; f
   const [target, setTarget] = useState<string | null>(null);
   const list = tq.data ? targetsInOrder(tq.data) : [];
   const t = target ?? tq.data?.[0]?.code ?? null;
+  const [busy, setBusy] = useState(false);
+  /** 결과 불명 안내(TP6402-04) — 있으면 실행 잠금 · 닫을 때 목록을 다시 읽는다 */
+  const [unsettled, setUnsettled] = useState('');
+  /** 제출한 계획(TP6402-RR1-02) — 요청 중 · 결과 불명이면 대상 · 옵션을 잠그고 이 계획 · 확인 단계를 창을 닫을 때까지 보인다 */
+  const [sent, setSent] = useState<AreaBulkPlan | null>(null);
+  const locked = busy || !!unsettled;
   const pq = useQuery({
     queryKey: [...areasKey(system.code), 'bulk-plan', t ?? ''],
-    enabled: !!t,
+    enabled: !!t && !locked,
     retry: false,
     staleTime: 0,
     queryFn: async ({ signal }): Promise<AreaBulkPlan> => {
@@ -952,10 +958,7 @@ export function BulkDialog({ system, firstAreaId, onClose }: { system: System; f
   const [armed, setArmed] = useState(false);
   const [offOrig, setOffOrig] = useState(true);
   const [owners, setOwners] = useState(true);
-  const [busy, setBusy] = useState(false);
   const [res, setRes] = useState<AreaBulkResult | null>(null);
-  /** 결과 불명 안내(TP6402-04) — 있으면 실행 잠금 · 닫을 때 목록을 다시 읽는다 */
-  const [unsettled, setUnsettled] = useState('');
   const [resTo, setResTo] = useState<{ code: string; name: string } | null>(null);
   const headRef = useRef<HTMLHeadingElement>(null);
   useEffect(() => {
@@ -968,7 +971,7 @@ export function BulkDialog({ system, firstAreaId, onClose }: { system: System; f
     }
   }, [tq.isError, toast, onClose]);
   if (!tq.data) return null;
-  const plan = pq.data && pq.data.target === t ? pq.data : null;
+  const plan = sent ?? (pq.data && pq.data.target === t ? pq.data : null);
   const tName = list.find((x) => x.code === t)?.name ?? '';
   const runnable = !!plan && plan.rows.some((r) => r.action !== 'skip');
   const warn = plan ? bulkWarn(plan.rows, tName) : null;
@@ -983,6 +986,7 @@ export function BulkDialog({ system, firstAreaId, onClose }: { system: System; f
       setArmed(true);
       return;
     }
+    setSent(plan);
     const r = await api.call('areasBulkRun', {
       path: { code: system.code },
       body: { target: t, planHash: plan.planHash, owners: owners && plan.owners.length > 0, offOriginals: offOrig },
@@ -997,6 +1001,7 @@ export function BulkDialog({ system, firstAreaId, onClose }: { system: System; f
       return;
     }
     const f = fail(r, 'bulk');
+    if (!f || f.kind !== 'unsettled') setSent(null);
     if (!f) return;
     if (f.kind === 'unsettled') {
       // (TP6402-04) 결과 불명 — 일부가 처리됐을 수 있다: 확인 단계를 풀지 않고 계획도 다시 읽지 않으며 실행을 잠근다(닫으면 목록을 다시 읽음)
@@ -1045,7 +1050,9 @@ export function BulkDialog({ system, firstAreaId, onClose }: { system: System; f
               className="input"
               id="bk-sys"
               value={t ?? ''}
+              disabled={locked}
               onChange={(e) => {
+                if (locked) return;
                 setTarget(e.target.value);
                 setArmed(false);
               }}
@@ -1094,12 +1101,12 @@ export function BulkDialog({ system, firstAreaId, onClose }: { system: System; f
             </tbody>
           </table>
           <label className="flex u-mt-8">
-            <input type="checkbox" id="bk-off" checked={offOrig} onChange={(e) => setOffOrig(e.target.checked)} /> 복제한 원본 영역은 사용 중지합니다(사유: 대상 시스템으로 복제함)
+            <input type="checkbox" id="bk-off" checked={offOrig} disabled={locked} onChange={(e) => !locked && setOffOrig(e.target.checked)} /> 복제한 원본 영역은 사용 중지합니다(사유: 대상 시스템으로 복제함)
           </label>
           {plan && plan.owners.length > 0 && (
             <div id="bk-own" className="u-mt-8">
               <label className="flex">
-                <input type="checkbox" id="bk-own-on" checked={owners} onChange={(e) => setOwners(e.target.checked)} /> {bulkOwnersText(plan.owners.map((o) => o.name))}
+                <input type="checkbox" id="bk-own-on" checked={owners} disabled={locked} onChange={(e) => !locked && setOwners(e.target.checked)} /> {bulkOwnersText(plan.owners.map((o) => o.name))}
               </label>
               <div className="caption muted">끄면 이분들은 새 시스템의 모델을 편집 · 결재할 수 없습니다. 나중에 설정 › 사용자 · 역할에서 바꿀 수 있습니다.</div>
             </div>
