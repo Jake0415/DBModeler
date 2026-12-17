@@ -13,7 +13,7 @@ import { useTypeMap } from '../system/useCatalog';
 import { KindTag } from './bits';
 import { logicalOf, mapOf, typesPort, type DataType } from './port';
 import { useSend, type Pins } from './send';
-import { addRule, changedAbs, choose, dbmsText, editRule, mapBody, newDraft, rebase, setRules, type MapDraft } from './typeRules';
+import { addRule, changedAbs, choose, dbmsText, editRule, mapBody, newDraft, rebase, sentDraft, setRules, type MapDraft } from './typeRules';
 
 export const LEAVE = { title: '저장하지 않은 매핑', body: '이 시스템에 저장하지 않은 매핑 변경이 있습니다. 버리면 되돌릴 수 없습니다.', ok: '버리고 이동' };
 const num = (n: number | null) => (n == null || Number.isNaN(n) ? '' : String(n));
@@ -55,12 +55,17 @@ export function MapTab({ sys, systems, types, onPick, draft, setDraft, pins }: P
   // 서버 값이 오면 초안을 연다. 고치던 것이 있으면 그 칸만 남기고 나머지는 새 값으로(저장 중 · 결과를 모르는 동안은 그대로)
   const m = q.data;
   useEffect(() => {
-    if (!m || m.systemCode !== code || w.locked) return;
+    if (!m || m.systemCode !== code) return;
+    if (w.locked) {
+      // 화면을 떠났다 오면 초안이 없다 — 고정한 본문으로 다시 세워 [저장]이 같은 본문을 다시 보내게(TP6403-02)
+      if (!d && w.sent) setDraft(sentDraft(mapOf(m), (w.sent.body as { rules: TypeMap }).rules));
+      return;
+    }
     if (!d) setDraft(newDraft(mapOf(m)));
     else if (JSON.stringify(m.rules) !== JSON.stringify(d.saved) || m.rev !== d.rev) {
       if (m.rev >= d.rev) setDraft(rebase(d, mapOf(m)));
     }
-  }, [m, code, d, w.locked, setDraft]);
+  }, [m, code, d, w.locked, w.sent, setDraft]);
   useEffect(() => {
     if (!focus) return;
     document.getElementById(focus)?.focus();

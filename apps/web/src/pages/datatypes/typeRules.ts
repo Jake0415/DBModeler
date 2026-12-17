@@ -46,6 +46,12 @@ export interface MapDraft {
 const same = (a: unknown, b: unknown): boolean => JSON.stringify(a ?? []) === JSON.stringify(b ?? []);
 const copy = (m: TypeMap): TypeMap => Object.fromEntries(Object.entries(m).map(([k, v]) => [k, v.map((r) => ({ ...r }))]));
 export const newDraft = (m: { code: string; rev: number; rules: TypeMap }): MapDraft => ({ code: m.code, rev: m.rev, saved: copy(m.rules), work: copy(m.rules), both: [] });
+/** 결과를 모르는 채 고정한 매핑 본문(rules = 바꾼 칸만)으로 다시 세운 초안 — 화면을 떠났다 와도 같은 본문으로 다시 보낸다(TP6403-02) */
+export const sentDraft = (m: { code: string; rev: number; rules: TypeMap }, rules: TypeMap): MapDraft => {
+  const d = newDraft(m);
+  for (const [ab, rs] of Object.entries(rules)) d.work[ab] = rs.map((r) => ({ ...r }));
+  return d;
+};
 export const changedAbs = (d: MapDraft): string[] => [...new Set([...Object.keys(d.saved), ...Object.keys(d.work)])].filter((ab) => !same(d.saved[ab], d.work[ab]));
 /** 서버 값이 바뀌었을 때 — 내가 고친 칸만 남기고 나머지는 새 값으로(안 고친 칸까지 옛 값으로 덮어쓰지 않게) */
 export function rebase(d: MapDraft, m: { code: string; rev: number; rules: TypeMap }): MapDraft {

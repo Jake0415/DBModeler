@@ -43,6 +43,16 @@ export function applyIdentity(qc: QueryClient, next: Me): boolean {
 }
 
 /**
+ * 세션 끝 · 새 로그인 — 캐시를 모두 비우고 epoch를 올린다(TP6403-01). 비운 뒤에는 applyIdentity가 비교할 직전 나가 없어
+ * epoch가 그대로 남으므로, 여기서 올려 앞 세션의 계정별 보관물(데이터 타입 Pins · 멱등 키)과 늦은 응답을 함께 버린다.
+ */
+export function endSession(qc: QueryClient): void {
+  qc.clear();
+  epoch += 1;
+  subs.forEach((f) => f());
+}
+
+/**
  * 계정 정체 전환 한 곳 — 나 밖 캐시를 되돌리고 epoch를 올린다(계정별 간직본 · 멱등 키가 버려진다).
  * 나 캐시 유무와 상관없이 정체가 바뀐 것을 이미 안 호출부(applyIdentity · 행위자 거절 다시 확인)가 부른다(TP3003-R1-01).
  */

@@ -382,6 +382,31 @@ describe('타입 등록 · 수정', () => {
     expect(toasts()).not.toContain('등록');
     expect($<HTMLInputElement>('#t-n')?.value ?? '').toBe('');
   });
+  it('TP6403-01 — 같은 브라우저에서 로그아웃 뒤 다른 계정으로 들어오면 앞 계정의 보내는 중 상태 · 늦은 응답이 남지 않는다', async () => {
+    const s = fakeTypes('tda');
+    const { go } = renderApp('/datatypes?add=1', s.responder);
+    await waitFor(() => expect($('#mo-type')).toBeTruthy());
+    fillAdd();
+    click('#t-go');
+    await waitFor(() => expect(text('#t-go')).toBe('확인하고 저장'));
+    let answer!: (x: { status: number; body: unknown }) => void;
+    s.queue['POST /api/v1/types'] = [new Promise((r) => (answer = r))];
+    click('#t-go');
+    await waitFor(() => expect(s.of('POST', '/api/v1/types')).toHaveLength(1));
+    await go('/');
+    await waitFor(() => expect($('#mo-type')).toBeNull());
+    // 로그아웃 = 로그인 화면으로(캐시를 비운다) — 그 뒤 다른 계정(tda2, 같은 역할)으로 들어온다
+    await go('/login');
+    s.cat.me = meOf('tda2');
+    await go('/datatypes');
+    await ready();
+    click('#b-add');
+    expect([$<HTMLInputElement>('#t-n')!.value, $<HTMLButtonElement>('#t-go')!.disabled, $<HTMLInputElement>('#t-n')!.closest('fieldset')!.disabled]).toEqual(['', false, false]);
+    const z = dt({ ab: 'ZZ', name: '새 타입' });
+    await act(async () => answer({ status: 201, body: { type: z, ver: 5, noMap: [], remapped: [], request: null } }));
+    expect(toasts()).not.toContain('등록');
+    expect([$('#mo-type'), $<HTMLInputElement>('#t-n')!.value]).toEqual([expect.anything(), '']);
+  });
 });
 
 describe('옮기기 · 올리기 · 사용 중지', () => {
@@ -592,6 +617,26 @@ describe('시스템별 매핑', () => {
     await waitFor(() => expect(toasts()).toContain('통합ERP 매핑 1건을 저장했습니다'));
     const [a, b] = s.of('PUT', '/api/v1/systems/ERP/type-map');
     expect(b!.body).toEqual(a!.body);
+  });
+  it('TP6403-02 — 결과를 모르는 저장 뒤 다른 화면에 갔다 와도 고정한 본문으로 다시 보낼 수 있다(F-1185)', async () => {
+    const s = fakeTypes('tda');
+    const { go } = renderApp('/datatypes#map', s.responder);
+    await waitFor(() => expect($<HTMLInputElement>('#tm-D-0-t')?.value).toBeTruthy());
+    set('tm-D-0-t', 'DATE2');
+    s.queue['PUT /api/v1/systems/ERP/type-map'] = [{ status: 503, body: { code: 'SERVER_INTERNAL', message: 'x' } }];
+    click('#tm-save');
+    await waitFor(() => expect(toasts()).toContain('결과를 확인하지 못했습니다'));
+    await go('/');
+    const leave = screen.queryByText('버리고 이동');
+    if (leave) fireEvent.click(leave);
+    await waitFor(() => expect($('#tm-rows')).toBeNull());
+    await go('/datatypes#map');
+    await waitFor(() => expect($<HTMLInputElement>('#tm-D-0-t')?.value).toBe('DATE2'));
+    expect([$<HTMLInputElement>('#tm-D-0-t')!.disabled, $<HTMLButtonElement>('#tm-save')!.disabled, text('#tm-save')]).toEqual([true, false, '저장 (1)']);
+    click('#tm-save');
+    await waitFor(() => expect(toasts()).toContain('통합ERP 매핑 1건을 저장했습니다'));
+    const [a, b] = s.of('PUT', '/api/v1/systems/ERP/type-map');
+    expect([b!.body, b!.headers.get('idempotency-key')]).toEqual([a!.body, a!.headers.get('idempotency-key')]);
   });
 });
 
