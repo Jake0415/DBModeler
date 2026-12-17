@@ -3,6 +3,7 @@ import fs from 'node:fs';
 import http from 'node:http';
 import os from 'node:os';
 import path from 'node:path';
+import { gunzipSync } from 'node:zlib';
 import type { AddressInfo } from 'node:net';
 import ExcelJS from 'exceljs';
 import { and, eq } from 'drizzle-orm';
@@ -145,6 +146,9 @@ describe('통합: 산출물 나머지 · 렌더 입력 · 공식 ERD(T-P3-502)',
     await version(A.p, 1, 'confirmed', M_PII);
     A.r = await area('주문');
     await version(A.r, 1, 'confirmed', M_REL);
+    // 대형 모델(F-1747) — 엔터티 600 · 속성 20: 직렬화 64KiB를 넘는 렌더 입력
+    A.big = await area('대형');
+    await version(A.big, 1, 'confirmed', body(Array.from({ length: 600 }, (_, e) => ent(`g${e}`, `TB_BIG_${e}`, Array.from({ length: 20 }, (_, a) => attr(`g${e}a${a}`, `COL_${a}`, a === 0 ? { pk: true } : {}))))));
     // 시험용 인쇄 화면 + 같은 출처의 /api → 앱(inject). 세션 쿠키 없이 부른다
     srv = http.createServer((rq, rs) => {
       void (async () => {
@@ -391,6 +395,38 @@ describe('통합: 산출물 나머지 · 렌더 입력 · 공식 ERD(T-P3-502)',
     const f = await req('GET', `/exports/${c.body.id as string}/file`, { who: 'tmod' });
     expect(f.raw.toString('utf8')).toContain('CUST표 CUST');
   }, 120_000);
+
+  it('[R-14][F-1746][F-1747] 대형 모델 렌더 입력 — gzip을 받으면 압축(풀면 같은 모델) · gzip;q=0, *은 압축 안 함 · 같은 토큰 재시도 409 consumed', async () => {
+    const c = await create('tmod', A.big!, { kind: 'erd', format: 'svg' });
+    expect(c.status, JSON.stringify(c.body)).toBe(202);
+    const id = c.body.id as string;
+    const sign = (cl: { exportId: string; nonce: string; exp: number }) => formatErdRenderToken(cl, createHmac('sha256', SECRET).update(erdRenderSigningInput(cl)).digest('base64url'));
+    const get = (rt: string, enc: string) => api.app.inject({ method: 'GET', url: `/api/v1/exports/${id}/render-input?rt=${encodeURIComponent(rt)}`, headers: { 'accept-encoding': enc } });
+    const arm = async () => {
+      const nonce = randomUUID().replace(/-/g, '').slice(0, 22);
+      await pg.owner.pool.query("update outputs.exports set status = 'running', render_nonce = $2 where id = $1", [id, nonce]);
+      return sign({ exportId: id, nonce, exp: Math.floor(Date.now() / 1000) + 60 });
+    };
+    try {
+      const rt = await arm();
+      const r = await get(rt, 'gzip, deflate');
+      expect(r.statusCode).toBe(200);
+      expect(r.headers['content-encoding']).toBe('gzip');
+      const json = JSON.parse(gunzipSync(r.rawPayload).toString('utf8')) as { model: { entities: unknown[] } };
+      expect(json.model.entities).toHaveLength(600);
+      expect(r.rawPayload.length).toBeLessThan(JSON.stringify(json).length / 5);
+      // 같은 토큰 재시도 — 이미 소비(409 consumed)
+      const again = await get(rt, 'gzip');
+      expect([again.statusCode, again.json().code, again.json().detail]).toEqual([409, 'CONFLICT_STATE', { reason: 'consumed' }]);
+      // gzip;q=0이 *보다 우선 — 압축하지 않은 같은 JSON
+      const plain = await get(await arm(), 'gzip;q=0, *;q=1');
+      expect(plain.statusCode).toBe(200);
+      expect(plain.headers['content-encoding']).toBeUndefined();
+      expect((plain.json() as { model: { entities: unknown[] } }).model.entities).toHaveLength(600);
+    } finally {
+      await pg.owner.pool.query("update outputs.exports set status = 'failed', render_nonce = null where id = $1", [id]);
+    }
+  });
 
   it('[OUT-R04] ERD 인쇄 화면 오류(렌더 입력 거절 등)면 failed · 파일 없음 · nonce 비움', async () => {
     const c = await create('tmod', A.p, { kind: 'erd' });
