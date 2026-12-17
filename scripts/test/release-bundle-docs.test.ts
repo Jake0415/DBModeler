@@ -220,6 +220,43 @@ describe('[T-P6-702] UPGRADE.md 수정 1 — 남은 작업 · 백업 권한 · �
   });
 });
 
+describe('[T-P6-702] UPGRADE.md 수정 2 — 재시도 시작점 · 경로(TP6702-RR1-01 · 02)', () => {
+  const sec = (n: number) => upgrade().split(`\n## ${n}.`)[1]?.split('\n## ')[0] ?? '';
+  // 하위 셸 `( … )` 안을 지운 나머지 — 거기 남은 `cd`는 뒤 단계의 작업 폴더를 바꾼다
+  const outsideSubshell = (s: string) => {
+    let t = s;
+    for (let prev = ''; prev !== t; ) {
+      prev = t;
+      t = t.replace(/\([^()]*\)/g, '');
+    }
+    return t;
+  };
+  it('[TP6702-RR1-01] job-worker를 멈춘 뒤 남은 작업이 있으면 옛 판을 다시 열고 다음 점검 때 §2 1단계(입구 · 쓰는 서비스 닫기)부터 다시 한다', () => {
+    const after = sec(2).slice(sec(2).indexOf('$DC stop job-worker'));
+    expect(after).toMatch(/§2 1단계부터/);
+    expect(after).not.toMatch(/(^|[^0-9.])2부터 다시/);
+    expect(sec(2)).not.toMatch(/(^|[^§0-9.])1부터 한다/);
+    expect(sec(2).match(/§2 1단계부터/g)?.length).toBe(2);
+  });
+  it('[TP6702-RR1-02] 백업 · 묶음 · 행 수 SQL은 절대 경로 변수 — `cd`는 하위 셸 안에만(뒤 단계 상대 경로가 바뀌지 않는다)', () => {
+    const doc = upgrade();
+    expect(doc).toMatch(/`B=\/var\/backups\/neodb-V2`/);
+    expect(doc).toMatch(/`BUNDLE=\/[^`]+\/neodb-V2\.tar`/);
+    expect(doc).toMatch(/`ROWSQL="\$B\/rowcount\.sql"`/);
+    expect(doc).toMatch(/`NEW=\/[^`]+`/);
+    for (const n of [4, 5, 6, 7]) expect(outsideSubshell(sec(n))).not.toMatch(/(^|[\s`;&|])cd /);
+    expect(sec(4)).toMatch(/pg_dump[^)\n]*> "\$B\/neodb-before-V2\.dump"/);
+    expect(sec(4)).toMatch(/< "\$ROWSQL" > "\$B\/rows-before-V2\.txt"/);
+    expect(sec(5)).toMatch(/tar -xf "\$BUNDLE"/);
+    expect(sec(5)).toMatch(/\(cd "\$NEW" && sha256sum -c SHA256SUMS\)/);
+    expect(sec(5)).not.toMatch(/(^|[^/])images\/<파일>/);
+    expect(sec(7)).toMatch(/< "\$ROWSQL"/);
+    expect(sec(7)).toMatch(/< "\$B\/neodb-before-V2\.dump"/);
+    expect(sec(7)).toMatch(/"\$B\/rows-before-V2\.txt"/);
+    expect(doc).not.toMatch(/< rowcount\.sql/);
+  });
+});
+
 describe('[T-P6-702] 비상 로그인 허용 접속 경로 — 계약대로 저장 · SSO 전용 전 필수(TP6702-05 · D-184)', () => {
   const bg = () => install().split('### 설치 직후 점검 — 비상 로그인')[1]?.split('\n## ')[0] ?? '';
   it('[TP6702-05] 수동 절차 — GET으로 ETag를 받아 If-Match로 PUT(mode · sso · breakGlassNets만) → 다시 GET으로 저장 확인', () => {
