@@ -33,6 +33,9 @@ export function collabMovePortFromEnv(db: Db, env: NodeJS.ProcessEnv = process.e
     if (signal.aborted) return { kind: 'unknown', why: 'timeout' };
     if (res.status !== 200) {
       const failure = parseBatchFailure(body);
+      // F-1754 — collab 503 + reverted true(대상 넣기 실패 뒤 원본을 되돌렸다 — apps/collab batch/move-run.ts)는 결과 불명이 아니라 ‘아무것도 남지 않음’:
+      // 같은 요청 키에는 실패 기록이 남아 같은 키 재시도가 같은 실패를 받으므로 새 Idempotency-Key로 다시 해야 한다 — 그 뜻을 공개 응답까지 넘긴다
+      if (res.status === 503 && (body as { reverted?: unknown } | null)?.reverted === true) return { kind: 'unknown', why: 'reverted' };
       if (res.status === 503 || (res.status >= 500 && failure?.code !== 'audit_failed')) return { kind: 'unknown', why: 'unavailable' };
       return { kind: 'failed', status: res.status, failure };
     }
