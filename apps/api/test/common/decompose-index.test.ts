@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { decomposeName, type CheckCtxInput } from '@neodb/rules';
-import { decomposeCached, decomposeIndex } from '../../src/common/decompose-index.js';
+import { decomposeCached, decomposeIndex, nameKeys } from '../../src/common/decompose-index.js';
+import { stdMarkOf } from '../../src/model-imports/ddl-upload.service.js';
 import { importStdOf, stdEstOf } from '../../src/model-imports/std-est.js';
 
 // T-P6-203 — 분해 색인(F-749 · F-1728 · F-607): 원래 decomposeName과 같은 결과 · 같은 입력을 여러 이름에 쓸 때 사전 맵 · 정렬을 되풀이하지 않는다
@@ -47,6 +48,45 @@ describe('분해 색인 decomposeIndex — 원래 decomposeName(name, ctx, [])�
     expect(decomposeCached('고객', ctx).parts[0]).toMatchObject({ w: '고객', abbr: 'CUST' });
     ctx.dict = [entry(2, '고객', 'CS', 'active')];
     expect(decomposeCached('고객', ctx).parts[0]).toMatchObject({ w: '고객', abbr: 'CS' });
+  });
+});
+
+describe('[F-1728][F-749] 긴 논리명 — 부분 문자열을 사전 단어 길이만큼만 만든다(TP6203-01)', () => {
+  const dict = [entry(1, '고객', 'CUST', 'active'), entry(2, '번호', 'NO', 'active'), entry(4, '주문상품', 'ORDPRD', 'active'), entry(5, '', 'E', 'active')]; // ver = id % 3 > 0(사용 단어)
+  const open = [{ doc: null, item: { key: 'o1', kind: 'word', op: 'add', name: '가', abbr: 'GA' } }] as unknown as CheckCtxInput['open'];
+  const ctx: CheckCtxInput = { dict, open };
+  const long = (n: number) => Array.from({ length: n }, (_, i) => ['고객', '번호', '주문상품', '가', 'x', '명'][i % 6]).join('').slice(0, n);
+
+  it('nameKeys — 등록 길이(0 · 1 · 2 · 4)만: 10,000자 이름에서 4n + 1개 이하(고치기 전 n(n+1)/2 ≈ 5천만)', () => {
+    const name = long(10000);
+    const keys = nameKeys(name, [0, 1, 2, 4]);
+    expect(keys.size).toBeLessThanOrEqual(4 * name.length + 1);
+    expect(keys.has('')).toBe(true);
+    expect(keys.has('주문상품')).toBe(true);
+    expect([...keys].every((k) => [0, 1, 2, 4].includes(k.length))).toBe(true);
+  });
+
+  it('decomposeIndex — 2,000 · 10,000자 이름의 결과가 decomposeName과 같다', () => {
+    for (const n of [2000, 10000]) {
+      const name = long(n);
+      expect(decomposeIndex(ctx)(name)).toEqual(decomposeName(name, ctx, []));
+    }
+  });
+
+  it('DDL 역검사 stdMarkOf — 긴 논리명(COMMENT 전체) 판정이 decomposeName 기준 판정과 같다', () => {
+    const viaRaw = (n: string) => {
+      const parts = decomposeName(n, ctx, []).parts;
+      return !parts.some((p) => p.unknown) && parts.every((p) => p.ok) ? 'comb' : 'unreg';
+    };
+    const mark = stdMarkOf(new Set(['고객번호']), ctx);
+    const comb = '고객번호주문상품'.repeat(1250); // 10,000자 · 모두 아는 단어
+    for (const n of [long(2000), long(10000), comb, '고객번호']) {
+      expect(mark(n), n.slice(0, 20)).toBe(n === '고객번호' ? 'ok' : viaRaw(n));
+    }
+    // 판정이 모두 unreg로 같아 동등성이 헛되지 않게 — 빈 이름 단어 없는 사전에서 긴 조합명은 comb
+    const ctx2: CheckCtxInput = { dict: dict.slice(0, 3), open: [] };
+    expect(stdMarkOf(new Set(), ctx2)(comb)).toBe('comb');
+    expect(mark(long(10000))).toBe('unreg');
   });
 });
 

@@ -19,11 +19,13 @@ export function decomposeIndex(ctx: CheckCtxInput): DecomposeIndex {
   const open = ctx.open ?? [];
   const openAt = new Map<string, number[]>();
   open.forEach((o, i) => { if (o.item.kind === 'word' && (o.item.op ?? 'add') === 'add') push(openAt, o.item.name, i); });
+  // 등록된 단어 길이만 본다 — 이름 길이 n에서 부분 문자열 n(n+1)/2개가 아니라 n × (서로 다른 단어 길이 수) 이하(TP6203-01)
+  const lens = [...new Set([...dictAt.keys(), ...openAt.keys()].map((k) => k.length))];
   const memo = new Map<string, DecomposeResult>();
   return (name: string) => {
     const hit = memo.get(name);
     if (hit) return hit;
-    const subs = substrings(name);
+    const subs = nameKeys(name, lens);
     const pick = <T>(at: Map<string, number[]>, src: readonly T[]): T[] => {
       const idx: number[] = [];
       for (const s of subs) { const l = at.get(s); if (l) idx.push(...l); }
@@ -50,9 +52,15 @@ function push(m: Map<string, number[]>, k: string, i: number): void {
   const l = m.get(k);
   if (l) l.push(i); else m.set(k, [i]);
 }
-/** 서로 다른 부분 문자열(빈 문자열 포함 — 빈 이름 단어도 원래와 같이 넘긴다) */
-function substrings(name: string): Set<string> {
-  const out = new Set<string>(['']);
-  for (let i = 0; i < name.length; i++) for (let j = i + 1; j <= name.length; j++) out.add(name.slice(i, j));
+/**
+ * 이름의 부분 문자열 가운데 길이가 lens에 있는 것만(서로 다른 값). 다른 길이의 부분 문자열은 사전 맵에 없어 고를 단어가 없으므로
+ * 결과는 모든 부분 문자열을 볼 때와 같다. 길이 0(빈 이름 단어)도 원래와 같이 넘긴다. 개수 ≤ n × lens.length + 1(TP6203-01)
+ */
+export function nameKeys(name: string, lens: readonly number[]): Set<string> {
+  const out = new Set<string>();
+  for (const len of lens) {
+    if (len === 0) { out.add(''); continue; }
+    for (let i = 0; i + len <= name.length; i++) out.add(name.slice(i, i + len));
+  }
   return out;
 }
