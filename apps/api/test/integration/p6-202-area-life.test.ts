@@ -6,6 +6,7 @@ import { schema } from '@neodb/db';
 import { AREA_LIFE_AUDIT, defaultCheckPolicy, holdPurgeAt, holdPurgeDate, kstDate, type Role } from '@neodb/domain';
 import { addEntity, createDoc, SCHEMA_VER } from '@neodb/model-doc';
 import { seedCatalogDefaults } from '../../../../packages/db/src/catalog-seed.js';
+import { AREA_DOC_LOCK_POOL_MAX, AreaDocKeyLocks } from '../../src/area-life/area-doc-lock.js';
 import { AREA_DOC_PORT, AreaDocPortError, type AreaCloneRequest, type AreaDocPortRef, type AreaRetypeRequest, type AreaRevertRequest } from '../../src/area-life/area-doc.port.js';
 import { AreaLifeService, DOC_DONE_ACT, DOC_UNDO_ACT } from '../../src/area-life/area-life.service.js';
 import { PW, addUser, appUrl, startApi, type Reply, type TestApi } from './api.js';
@@ -951,7 +952,7 @@ describe('통합: 업무 영역 정리 · 30일 보관 만료 영구 삭제(T-P6
       });
     });
 
-    describe('재리뷰 1 수정(TP6303-RR1-01 ~ 05)', () => {
+    describe('재리뷰 1 · 2 수정', () => {
       const s = () => api.app.get(AreaLifeService, { strict: false });
       const undoAudit = async (id: string) => (await pg.db.select({ why: AE.why, after: AE.after }).from(AE).where(and(like(AE.target, `%${id}%`), eq(AE.act, DOC_UNDO_ACT))).orderBy(AE.id));
       const doneN = async (id: string) => (await pg.db.select({ id: AE.id }).from(AE).where(and(like(AE.target, `%${id}%`), eq(AE.act, DOC_DONE_ACT)))).length;
@@ -979,6 +980,33 @@ describe('통합: 업무 영역 정리 · 30일 보관 만료 영구 삭제(T-P6
         expect(await row(a)).toMatchObject({ systemCode: 'LIVE', rev: before + 2 });
         expect((await undoAudit(a)).map((u) => u.after)).toEqual([expect.objectContaining({ undone: true, doc: { state: 'reverted', key } })]);
         expect(await doneN(a)).toBe(0);
+        expect(calls.hold.map((h) => [h.key, h.on])).toEqual([[key, true], [key, false]]);
+      });
+
+      it.each([
+        ['revoked', 401, 'SESSION_REVOKED'],
+        ['forbidden', 403, 'FORBIDDEN_STALE_PERMISSION'],
+      ] as const)('[TP6303-RR2-01] 앞 커밋 뒤 %s · 되돌림 거절(changed_after) → %s %s 유지 · 같은 키 막기 해제', async (kind, status, code) => {
+        const a = await typed(`뒤편집거절${kind}`);
+        const before = await rev(a);
+        const key = `area_move:${a}:${before}`;
+        fakePort();
+        docs.port = { ...docs.port!,
+          retype: async (q) => {
+            await committed(q.doc.areaId, q.requestKey);
+            throw new AreaDocPortError('collab 403', 'area_doc_failed', 403, kind, kind);
+          },
+          revert: async (q) => {
+            calls.revert.push(q);
+            throw new AreaDocPortError('changed_after', 'area_doc_failed', 409, 'rejected', 'stale');
+          },
+        };
+        const r = await req('POST', `/areas/${a}/move`, { who: 'tadm', ifMatch: before, body: { target: 'DST' } });
+        expect([r.status, r.body.code]).toEqual([status, code]);
+        expect(calls.revert.map((q) => q.of)).toEqual([key]);
+        expect(await row(a)).toMatchObject({ systemCode: 'DST', rev: before + 1 });
+        expect((await undoAudit(a)).map((u) => u.after)).toEqual([expect.objectContaining({ undone: false })]);
+        expect(calls.hold).toEqual([true, false].map((on) => ({ key, on, docs: [{ areaId: a, ver: 1 }] })));
       });
 
       it('[TP6303-RR1-02] 원래 묶음 · 되돌림 묶음이 둘 다 커밋된 뒤(응답 유실) — 결과 불명이어도 완료로 보지 않고 보상 · 409, collab 재응답이 되돌림 표시 거절(stale reverted)로 와도 보상 · 409', async () => {
@@ -1033,6 +1061,39 @@ describe('통합: 업무 영역 정리 · 30일 보관 만료 영구 삭제(T-P6
         for (const j of jobs) expect(await doneN(j.areaId)).toBe(1);
       }, 60_000);
 
+      it('[TP6303-RR2-02] 같은 키 대기자가 잠금 풀을 채워도 다른 키와 복구 · 잠금 대기는 기한 내에 끝난다', async () => {
+        const locks = new AreaDocKeyLocks(appUrl(pg));
+        const key = randomUUID();
+        const owner = await pg.pool.connect();
+        let timer: NodeJS.Timeout | undefined;
+        try {
+          await owner.query('begin');
+          await owner.query('select pg_advisory_xact_lock(hashtextextended($1, 0))', [`area_doc:${key}`]);
+          const run = (k: string, wait: boolean) => locks.run(k, wait, async () => k);
+          expect(await run(key, false)).toBeNull();
+          const waiting = Array.from({ length: AREA_DOC_LOCK_POOL_MAX }, () => run(key, true));
+          const results = Promise.allSettled([...waiting, run(randomUUID(), true), run(randomUUID(), false)]);
+          const limit = new Promise<never>((_, reject) => {
+            timer = setTimeout(() => reject(new Error('잠금 풀 또는 같은 키 잠금 대기 8초 초과')), 8_000);
+          });
+          const settled = await Promise.race([results, limit]);
+          for (const [i, result] of settled.entries()) {
+            if (i >= waiting.length && result.status === 'fulfilled') {
+              expect(result.value).toHaveProperty('v');
+            } else {
+              expect(result).toMatchObject({ status: 'rejected', reason: {
+                status: 503, response: { code: 'SERVER_UNAVAILABLE', detail: { reason: 'area_doc_pending' } },
+              } });
+            }
+          }
+        } finally {
+          clearTimeout(timer);
+          await owner.query('rollback');
+          owner.release();
+          await locks.onApplicationShutdown();
+        }
+      });
+
       it('[TP6303-RR1-04] 대기 복제의 같은 키 재시도 — 잠금 아래 최종 상태 확인 뒤 포트 호출 전에 막기를 다시 건다(collab 재시작 · 기한 만료 대비)', async () => {
         const c = await newArea('재시도막기원');
         await setState(c, 'confirmed');
@@ -1057,7 +1118,7 @@ describe('통합: 업무 영역 정리 · 30일 보관 만료 영구 삭제(T-P6
         expect(order.indexOf(`hold:true:${rk}`)).toBeLessThan(order.indexOf(`clone:${rk}`));
       });
 
-      it('[TP6303-RR1-05] 모두 처리 복제 — tx1 뒤 중단(원본 중지 · 반영 감사 없음)이면 복구가 대기 기록의 중지 의도로 같은 tx2(반영 감사 + 원본 사용 중지 · 감사)', async () => {
+      it('[TP6303-RR1-05][TP6303-RR2-03] 모두 처리 복제 — 중단 뒤 복구가 원본 중지와 반영 감사를 한 번만 기록하고 늦은 복구는 다시 사용한 원본을 유지', async () => {
         await createSystem('BRC', '복구중지원');
         await createSystem('BRCD', '복구중지대상');
         const conf = await newArea('복구중지확정', 'BRC');
@@ -1073,10 +1134,21 @@ describe('통합: 업무 영역 정리 · 30일 보관 만료 영구 삭제(T-P6
         await pg.owner.db.delete(AE).where(and(like(AE.target, `%${nid}%`), eq(AE.act, DOC_DONE_ACT)));
         await pg.owner.db.delete(AE).where(and(like(AE.target, `%${conf})`), eq(AE.act, AREA_LIFE_AUDIT.off)));
         await pg.owner.db.update(AREA).set({ off: false, offAt: null, offBy: null, offWhy: null }).where(eq(AREA.id, conf));
+        // 늦은 복구가 대기 목록을 읽은 직후, 다른 복구가 먼저 tx2를 끝내고 관리자가 원본을 다시 사용한다.
+        const pending = await pg.pool.query("select after->'doc'->'job' as job from audit.events where act = $1 and after->'doc'->'job'->>'cloneId' = $2", [AREA_LIFE_AUDIT.clone, nid]);
+        expect(pending.rows).toHaveLength(1);
         expect(await s().recoverAreaDocs(0)).toBeGreaterThanOrEqual(1);
         expect(await doneN(nid)).toBe(1);
         expect(await row(conf)).toMatchObject({ off: true, offBy: 'tadm' });
         expect((await audits(conf)).filter((x) => x.act === AREA_LIFE_AUDIT.off)).toHaveLength(1);
+        expect((await req('POST', `/areas/${conf}/restore`, { who: 'tadm', ifMatch: await rev(conf) })).status).toBe(200);
+        const restored = await row(conf);
+        const history = await audits(conf);
+        const late = s() as unknown as { finishDoc(actor: null, origin: null, job: unknown, tx2: undefined, mode: 'recover'): Promise<unknown> };
+        await late.finishDoc(null, null, pending.rows[0].job, undefined, 'recover');
+        expect(await row(conf)).toMatchObject({ off: false, rev: restored!.rev });
+        expect(await audits(conf)).toEqual(history);
+        expect(await doneN(nid)).toBe(1);
       });
     });
   });

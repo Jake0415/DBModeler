@@ -40,6 +40,7 @@ import {
 } from './area-doc.port.js';
 /** 작업본 변경 결과 수(포트 응답) */
 type AreaDocCounts = { converted: number; relinked: number; dropped: number };
+type DocResult = AreaDocCounts & { off?: boolean };
 import {
   cloneRefPlan, denyError, denyOf, docPending, moveRefPlan, parseBulkBody, parseCleanupBody, parseCloneBody, parseEmptyBody, parseMoveBody, parsePurgeBody,
   parseRequestBody, parseTargetQuery, planHashOf, typePlan, type DocEnt, type SysTypes,
@@ -424,19 +425,12 @@ export class AreaLifeService {
    * 잠근 뒤 최종 상태(반영 · 되돌림 감사)를 다시 보고, 이미 끝났으면 그 결과만 쓴다(반영 감사를 겹쳐 쓰지 않고, 성공한 일을 되돌리지 않음).
    * mode recover = 복구(recoverAreaDocs — actor · origin null = 시스템 감사): 잠금을 기다리지 않고(잡혀 있으면 DocBusy — 건너뜀) 보내기 전에 막기를 다시 건다(TP6303-05).
    * mode resume = 대기 일의 같은 키 재시도(resumeClone): 잠금을 기다린 뒤 최종 상태를 보고, 포트 호출 전에 막기를 다시 건다(수정 2 TP6303-RR1-04 — collab 재시작 · 기한 만료).
-   * (수정 2 TP6303-RR1-05) tx2가 없으면 대기 기록의 의도(복제 job.off — 원본 사용 중지)로 같은 tx2를 만든다(복구도 정상 요청과 같은 커밋).
+   * 원본 사용 중지(job.off)는 반영 감사와 함께 한 번만 처리한다. 이미 끝난 키에서 다시 남길 수 있는 것은 단건 복제의 멱등 응답뿐이다.
    */
-  private async finishDoc(actor: Actor | null, origin: WriteOrigin | null, job: DocJob, tx2?: (tx: DbTx, c: AreaDocCounts) => Promise<void>, mode: DocMode = 'normal'): Promise<AreaDocCounts> {
-    const step = tx2 ?? this.intentTx2(actor, origin, job);
-    const out = await this.keyLocked(job.key, mode !== 'recover', () => this.finishDocLocked(actor, origin, job, step, mode));
+  private async finishDoc(actor: Actor | null, origin: WriteOrigin | null, job: DocJob, done?: (tx: DbTx, c: AreaDocCounts) => Promise<void>, mode: DocMode = 'normal'): Promise<DocResult> {
+    const out = await this.keyLocked(job.key, mode !== 'recover', () => this.finishDocLocked(actor, origin, job, done, mode));
     if (!out) throw new DocBusy();
     return out.v;
-  }
-
-  /** (TP6303-RR1-05) 대기 기록에 남긴 tx2 의도 — 지금은 모두 처리 복제의 원본 사용 중지 */
-  private intentTx2(actor: Actor | null, origin: WriteOrigin | null, job: DocJob): ((tx: DbTx, c: AreaDocCounts) => Promise<void>) | undefined {
-    if (job.kind !== 'clone' || !job.off) return undefined;
-    return async (tx) => { await this.offOriginal(tx, actor, origin, job); };
   }
 
   /**
@@ -460,12 +454,12 @@ export class AreaLifeService {
    * ④ tx2 실패(Y-02) → 같은 키 되돌림 → 되돌렸으면 보상, 뒤 편집이 있어 collab이 거절하면(changed_after — TP6303-01) DB를 건드리지 않고 실패만 감사,
    *  되돌림 결과 불명이면 대기로 둔다(복구가 같은 키로 다시 보내 재응답 → tx2).
    */
-  private async finishDocLocked(actor: Actor | null, origin: WriteOrigin | null, job: DocJob, tx2: ((tx: DbTx, c: AreaDocCounts) => Promise<void>) | undefined, mode: DocMode): Promise<AreaDocCounts> {
+  private async finishDocLocked(actor: Actor | null, origin: WriteOrigin | null, job: DocJob, done: ((tx: DbTx, c: AreaDocCounts) => Promise<void>) | undefined, mode: DocMode): Promise<DocResult> {
     const fin = await this.docFinal(job.key);
     if (fin) {
       if (fin.act === DOC_UNDO_ACT) throw docFailed(new AreaDocPortError('이미 되돌린 작업본 일입니다'));
       const c = countsOf(fin.after, job);
-      if (tx2) await this.tx2Of(actor, origin, (tx) => tx2(tx, c));
+      if (done) await this.tx2Of(actor, origin, (tx) => done(tx, c));
       return c;
     }
     const port = this.port;
@@ -506,6 +500,7 @@ export class AreaLifeService {
         throw docFailed(e);
       }
       c = st.counts;
+      replayed = !!c; // 커밋이 없으면 아래 revertDoc이 확정된 결과에서 막기를 푼다
       if (!c) {
         const rv = await this.revertDoc(port, job, req);
         if (rv === 'unknown') throw docUnsettled();
@@ -520,10 +515,10 @@ export class AreaLifeService {
           throw docFailed(e);
         }
       }
-      replayed = true;
     }
     if (replayed) await port.hold(job.key, docs, false, req).catch(() => undefined);
     const counts = c;
+    let off: boolean | undefined;
     try {
       await this.tx2Of(actor, origin, async (tx) => {
         await this.audit(tx, actor, origin, {
@@ -531,7 +526,8 @@ export class AreaLifeService {
           why: `${job.kind === 'move' ? '옮기기' : '복제'} 작업본 반영 · 컬럼 타입 ${counts.converted}개 변환 · 참조 ${counts.relinked}개 다시 이음${counts.dropped ? ` · 참조 ${counts.dropped}개 제외` : ''}`,
           before: null, after: { doc: { state: 'done', key: job.key }, ...counts },
         }, job.kind === 'move' ? '옮기' : '복제하');
-        if (tx2) await tx2(tx, counts);
+        if (job.kind === 'clone' && job.off) off = await this.offOriginal(tx, actor, origin, job);
+        if (done) await done(tx, counts);
       });
     } catch (e) {
       // Y-02 — 작업본은 바뀌었는데 DB 단계를 못 남겼다: 같은 키를 되돌리고 보상한다
@@ -541,7 +537,7 @@ export class AreaLifeService {
       else await this.compensate(actor, origin, job, `작업본 반영 뒤 DB 단계 실패(${errText(e)})`, rv === 'reverted');
       throw e;
     }
-    return counts;
+    return off === undefined ? counts : { ...counts, off };
   }
 
   /** 포트 호출(같은 requestKey — collab 재응답 = 첫 결과) */
@@ -558,17 +554,20 @@ export class AreaLifeService {
    * changed = collab이 거절(앞선 묶음 뒤에 저장된 편집 — changed_after 등, 그대로 둠), unknown = 결과 불명
    */
   private async revertDoc(port: AreaDocPort, job: DocJob, req: string): Promise<'reverted' | 'changed' | 'unknown'> {
+    const doc = docOf(job);
+    let result: 'reverted' | 'changed' = 'reverted';
     try {
-      await port.revert({ of: job.key, doc: docOf(job), actor: job.req.actor, audit: job.req.audit }, req);
-      return 'reverted';
+      await port.revert({ of: job.key, doc, actor: job.req.actor, audit: job.req.audit }, req);
     } catch (e) {
-      if (e instanceof AreaDocPortError && e.kind !== 'unknown') {
-        this.log.warn(`작업본 되돌림 거절 ${job.key}: ${errText(e)} — 그대로 둠(수동 확인)`);
-        return 'changed';
+      if (!(e instanceof AreaDocPortError) || e.kind === 'unknown') {
+        this.log.error(`작업본 되돌림 결과 불명 ${job.key}: ${errText(e)}`);
+        return 'unknown';
       }
-      this.log.error(`작업본 되돌림 결과 불명 ${job.key}: ${errText(e)}`);
-      return 'unknown';
+      this.log.warn(`작업본 되돌림 거절 ${job.key}: ${errText(e)} — 그대로 둠(수동 확인)`);
+      result = 'changed';
     }
+    await port.hold(job.key, [doc], false, req).catch((e) => this.log.warn(`작업본 막기 풀기 실패 ${job.key}: ${errText(e)}`));
+    return result;
   }
 
   /**
@@ -770,14 +769,9 @@ export class AreaLifeService {
     actor: Actor, origin: WriteOrigin, out: AreaCloneResult & { job: Extract<DocJob, { kind: 'clone' }> }, done?: (tx: DbTx, r: AreaCloneResult) => Promise<void>, resume = false,
   ): Promise<AreaCloneResult & { off: boolean }> {
     const { job, ...base } = out;
-    let res: AreaCloneResult = base;
-    let off = false;
-    await this.finishDoc(actor, origin, job, async (tx, c) => {
-      res = { ...base, converted: c.converted, relinked: c.relinked, dropped: c.dropped };
-      if (job.off) off = await this.offOriginal(tx, actor, origin, job);
-      if (done) await done(tx, res);
-    }, resume ? 'resume' : 'normal');
-    return { ...res, off };
+    const { off = false, ...counts } = await this.finishDoc(actor, origin, job,
+      done ? (tx, c) => done(tx, { ...base, ...c }) : undefined, resume ? 'resume' : 'normal');
+    return { ...base, ...counts, off };
   }
 
   /**
