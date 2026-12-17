@@ -5,7 +5,10 @@ import { schema } from '@neodb/db';
 import { AUTH_POLICY_DEFAULTS, PW_DAYS_ENV, pwDaysFromEnv, type Actor, type ErrorCode, type Role } from '@neodb/domain';
 import { InjectDb, type Db } from '../common/db.provider.js';
 import { sendEventsSignal } from '../notify/signal.js';
-import { SESS_REV_CHANNEL, SessRevListener, encodeSessRev } from '../common/sess-rev.listener.js';
+import { SESS_REV_CHANNEL, SessRevListener, encodeSessRev, todayStr, userDenied } from '../common/sess-rev.listener.js';
+
+// 사람 단위 무효의 이유 · 오늘 날짜는 회수 수신(이유 판정 — F-1242)과 같은 함수를 쓴다
+export { todayStr, userDenied };
 
 export const SESSION_COOKIE = 'neodb_sid';
 /**
@@ -63,9 +66,6 @@ export type Resolved = { session: SessionInfo } | { reason: SessionDenied };
 export type LoginStart = { token: string } | { refused: 'locked'; lockUntil: Date } | { refused: 'stale' };
 
 const U = schema.users, UR = schema.userRoles, US = schema.userSystems, P = schema.authPolicy;
-/** 사람 단위 무효의 이유 — 중지 = 회수(목업 app.js 77줄 revoked=1), 기한만 지남 = 만료(126줄 expired=1). 유효하면 null */
-export const userDenied = (u: { status: string; until: string | null }, today: string): 'SESSION_REVOKED' | 'SESSION_EXPIRED' | null =>
-  (u.status === 'stopped' ? 'SESSION_REVOKED' : u.until && u.until < today ? 'SESSION_EXPIRED' : null);
 /** 세션의 시각 값 — 절대 만료 · 마지막 사용(ms) */
 export interface PeekState { expiresAt: number; lastSeen: number }
 /** until = 이 프로세스가 마지막으로 읽은 그 계정의 사용 기한 — 빠른 거부가 ‘기한 지남’과 회수를 가르는 데만 쓴다 */
@@ -101,7 +101,6 @@ const toActor = (u: UserRow, roles: Role[], systems: string[]): Actor => ({
 });
 
 /** 기관 기준 오늘 (YYYY-MM-DD) — 서버 시간대 기준. 운영에서 기관 시간대를 설정값으로 */
-export const todayStr = (d = new Date()) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
 
 @Injectable()
 export class SessionService {
@@ -114,7 +113,7 @@ export class SessionService {
 
   constructor(
     @InjectDb() private readonly db: Db,
-    @Inject(SessRevListener) private readonly revs: Pick<SessRevListener, 'isRevoked' | 'observe'>,
+    @Inject(SessRevListener) private readonly revs: Pick<SessRevListener, 'isRevoked' | 'observe'> & Partial<Pick<SessRevListener, 'whyRevoked'>>,
   ) {}
 
   /** 새 세션 — 언제나 새 무작위 토큰(세션 ID 교체). 원문은 쿠키에만, DB에는 SHA-256 */
@@ -172,7 +171,8 @@ export class SessionService {
     const known = this.seen.get(id);
     if (known && this.revs.isRevoked(known.userId, known.rev) && liveAt(known, Date.now())) {
       // 세션 행은 회수 트랜잭션이 이미 지웠다. 기억은 남겨 둔다 — 같은 쿠키가 다시 와도 회수로 답한다(SEEN_MAX · 만료 시각으로 한정)
-      return { reason: known.until && known.until < todayStr() ? 'SESSION_EXPIRED' : 'SESSION_REVOKED' };
+      // 이유는 회수 알림을 확인한 DB 읽기가 정한 것이 먼저(F-1242 — 기한을 과거로 바꾼 직후 다른 인스턴스가 먼저 회수해도 만료로), 모르면 기억한 사용 기한으로
+      return { reason: this.revs.whyRevoked?.(known.userId, known.rev) ?? (known.until && known.until < todayStr() ? 'SESSION_EXPIRED' : 'SESSION_REVOKED') };
     }
     const [row] = await this.db.select({ s: schema.sessions, u: U, roles: ROLES_OF_USER, systems: SYSTEMS_OF_USER, policy: POLICY_OF_SESSION })
       .from(schema.sessions).innerJoin(U, eq(schema.sessions.userId, U.id)).where(eq(schema.sessions.id, id));
