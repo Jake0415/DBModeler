@@ -130,13 +130,50 @@ describe('멱등 키 저장(0006)', () => {
     await owner.db.update(idempotencyKeys).set({ expiresAt: sql`now() - interval '1 second'` }).where(eq(idempotencyKeys.key, 'k-exp'));
     expect((await claimIdempotency(app.db, { ...s, fingerprint: 'f2', ttlMs: TTL, staleMs: STALE })).kind).toBe('new');
 
-    for (let i = 0; i < 5; i++) await claimIdempotency(app.db, { ...scope(`k-old-${i}`), fingerprint: 'f', ttlMs: TTL, staleMs: STALE });
+    // TP6103-01: 기본 정리(staleMs 없음)는 끝난 행만 지운다 — 정리 대상은 끝난 행으로 만든다(처리 중 행은 아래 F-352 시험)
+    for (let i = 0; i < 5; i++) {
+      const o = await claimNew({ ...scope(`k-old-${i}`), fingerprint: 'f', ttlMs: TTL, staleMs: STALE });
+      await completeIdempotency(app.db, { ...scope(`k-old-${i}`), token: o.token, response: { status: 200, body: null, headers: {} } });
+    }
     await owner.db.update(idempotencyKeys).set({ expiresAt: sql`now() - interval '1 minute'` }).where(sql`${idempotencyKeys.key} like 'k-old-%'`);
     const before = (await app.db.select().from(idempotencyKeys)).length;
     expect(await purgeExpiredIdempotency(app.db, 2)).toBe(2);
     expect(await purgeExpiredIdempotency(app.db, 10)).toBe(3);
     expect(await purgeExpiredIdempotency(app.db, 10)).toBe(0);
     expect((await app.db.select().from(idempotencyKeys)).length).toBe(before - 5);
+  });
+
+  it('[F-352] 만료 정리에 staleMs를 주면 하트비트가 살아 있는 처리 중 행은 남기고, 끊긴 처리 중 행 · 끝난 행만 지운다', async () => {
+    const live = scope('k-352-live'), dead = scope('k-352-dead'), done = scope('k-352-done');
+    for (const s of [live, dead, done]) await claimIdempotency(app.db, { ...s, fingerprint: 'f', ttlMs: TTL, staleMs: STALE });
+    const doneTok = (await owner.db.select({ t: idempotencyKeys.claimToken }).from(idempotencyKeys).where(eq(idempotencyKeys.key, done.key)))[0]!.t;
+    await completeIdempotency(app.db, { ...done, token: doneTok, response: { status: 200, body: null, headers: {} } });
+    await owner.db.update(idempotencyKeys).set({ expiresAt: sql`now() - interval '1 minute'` }).where(sql`${idempotencyKeys.key} like 'k-352-%'`);
+    await owner.db.update(idempotencyKeys).set({ claimedAt: sql`now() - interval '10 minutes'` }).where(eq(idempotencyKeys.key, dead.key));
+    expect(await purgeExpiredIdempotency(app.db, 100, { staleMs: STALE })).toBe(2);
+    const left = (await app.db.select({ k: idempotencyKeys.key }).from(idempotencyKeys).where(sql`${idempotencyKeys.key} like 'k-352-%'`)).map((r) => r.k);
+    expect(left).toEqual([live.key]);
+    // 살아 있는 행은 다시 차지되지 않는다(만료됐어도) — 하트비트가 끊긴 뒤에만
+    expect(await claimIdempotency(app.db, { ...live, fingerprint: 'f', ttlMs: TTL, staleMs: STALE })).toEqual({ kind: 'in_progress' });
+  });
+
+  it('[TP6103-01] 기본 정리(staleMs 없음)는 끝난 행만 지운다 — 처리 중 행은 하트비트가 살아 있든 끊겼든 남고, 끊긴 행만 staleMs 정리에서 지워진다', async () => {
+    const live = scope('k-6103-live'), dead = scope('k-6103-dead'), done = scope('k-6103-done');
+    const tok: Record<string, string> = {};
+    for (const s of [live, dead, done]) tok[s.key] = (await claimNew({ ...s, fingerprint: 'f', ttlMs: TTL, staleMs: STALE })).token;
+    await completeIdempotency(app.db, { ...done, token: tok[done.key]!, response: { status: 200, body: null, headers: {} } });
+    await owner.db.update(idempotencyKeys).set({ expiresAt: sql`now() - interval '1 minute'` }).where(sql`${idempotencyKeys.key} like 'k-6103-%'`);
+    await owner.db.update(idempotencyKeys).set({ claimedAt: sql`now() - interval '10 minutes'` }).where(eq(idempotencyKeys.key, dead.key));
+    const keys = async () => (await app.db.select({ k: idempotencyKeys.key }).from(idempotencyKeys).where(sql`${idempotencyKeys.key} like 'k-6103-%'`).orderBy(idempotencyKeys.key)).map((r) => r.k);
+    expect(await purgeExpiredIdempotency(app.db, 100)).toBe(1);
+    expect(await keys()).toEqual([dead.key, live.key]);
+    // 하트비트가 살아 있으면 기본 정리를 다시 해도 남고, 같은 키 재시도는 업무를 다시 실행하지 않는다
+    expect(await touchIdempotency(app.db, { ...live, token: tok[live.key]! })).toBe(true);
+    expect(await purgeExpiredIdempotency(app.db, 100)).toBe(0);
+    expect(await claimIdempotency(app.db, { ...live, fingerprint: 'f', ttlMs: TTL, staleMs: STALE })).toEqual({ kind: 'in_progress' });
+    // staleMs 정리 — 차지 판정과 같은 기준: 하트비트가 끊긴 행만
+    expect(await purgeExpiredIdempotency(app.db, 100, { staleMs: STALE })).toBe(1);
+    expect(await keys()).toEqual([live.key]);
   });
 
   it('[F-324] 표 제약 — 키 1 ~ 128자 · 상태 값 · 끝남은 응답 상태 필수', async () => {

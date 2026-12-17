@@ -33,6 +33,12 @@ export const COLLAB_RPC_PATHS = {
   unfreeze: `${COLLAB_RPC_PREFIX}/unfreeze`,
 } as const;
 export type CollabRpcOp = keyof typeof COLLAB_RPC_PATHS;
+/**
+ * F-499: 묶음 적용 끝점(403b — 영역 · 버전마다). 경로에 값이 들어가 COLLAB_RPC_PATHS(고정 경로 · CollabRpcOp별 시간 제한) 밖에 둔다.
+ * @neodb/model-doc batchPath(COLLAB_RPC_PREFIX, …) · parseBatchPath와 같은 꼴(영역 id 소문자) — 같음은 model-doc 시험이 본다.
+ */
+export const COLLAB_RPC_BATCHES_PATH = `${COLLAB_RPC_PREFIX}/areas/:areaId/versions/:ver/batches` as const;
+export const collabBatchesPath = (areaId: string, ver: number): string => `${COLLAB_RPC_PREFIX}/areas/${areaId.toLowerCase()}/versions/${ver}/batches`;
 
 /** 공유 비밀 헤더 */
 export const COLLAB_RPC_SECRET_HEADER = 'X-NeoDB-Rpc-Secret';

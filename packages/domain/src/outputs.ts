@@ -93,6 +93,16 @@ export const GATE_B_RULES = [
 ] as const satisfies readonly GateBRule[];
 export type GateBRuleId = (typeof GATE_B_RULES)[number]['id'];
 
+/**
+ * F-411 계약 자리 — 타입 길이 줄임 점검(@neodb/rules physType reason CLAMPED · OUT_OF_RANGE). 목업 ddl.html 게이트 B에 없어 내지 않는다:
+ * GATE_B_RULES · 응답 enum(GateBFinding.id) 밖이고 문구 키도 없다. 목업에 생기면 이 행을 GATE_B_RULES로 옮기고 문구를 더한 뒤 ddl.ts typeOf가 진단으로 낸다.
+ * 그때까지 DDL은 줄인 길이(DBMS 상한) · 첫 규칙 타입 그대로 나간다(물리 타입 미리보기와 같다).
+ */
+export const GATE_B_RESERVED_RULES = [
+  { id: 'GB-TYPE-CLAMPED', lvl: 'warn', fix: 'model', keys: [], what: '길이가 DBMS 상한을 넘어 상한으로 줄임(CLAMPED)' },
+  { id: 'GB-TYPE-RANGE', lvl: 'warn', fix: 'model', keys: [], what: '길이가 매핑 규칙 범위 밖 — 첫 규칙 타입으로 냄(OUT_OF_RANGE)' },
+] as const satisfies readonly GateBRule[];
+
 /** 문구 틀 채우기 — 값이 없는 자리표시는 빈 문자열 */
 export function gateBMessage(key: GateBMessageKey, params: Readonly<Record<string, string | number>> = {}): string {
   return GATE_B_MESSAGES[key].replace(/\{([a-z]+)\}/g, (_, k: string) => String(params[k] ?? ''));

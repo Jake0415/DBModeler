@@ -92,6 +92,15 @@ describe('nextWork — 바뀔 때마다 rev + 1(F3-06) · 시작일 · 완료일
     expect(nextWork({ ...done, ver: 2 }, 'doing', { ver: 3, now: T2, by: 'tmod' })).toEqual({ ver: 3, st: 'doing', rev: 1, startAt: T2 });
   });
 
+  it('[F-1145] 시계가 어긋나 지금이 시작일보다 앞서도 완료일 ≥ 시작일(model_versions_work_ck)', () => {
+    const late = { ver: 3, st: 'doing' as const, rev: 1, startAt: '2026-12-10T00:00:05.000Z' };
+    const w = nextWork(late, 'done', { ver: 3, now: '2026-12-10T00:00:01.000Z', by: 'tmod' });
+    expect(w).toEqual({ ver: 3, st: 'done', rev: 2, startAt: '2026-12-10T00:00:05.000Z', doneAt: '2026-12-10T00:00:05.000Z', by: 'tmod' });
+    // 시각 꼴이 달라도(오프셋) 시각으로 비교한다
+    const off = nextWork({ ...late, startAt: '2026-12-10T09:00:05+09:00' }, 'done', { ver: 3, now: '2026-12-10T00:00:06.000Z', by: 'tmod' });
+    expect(off.doneAt).toBe('2026-12-10T00:00:06.000Z');
+  });
+
   it('[BH-model-530] 입력을 바꾸지 않는다(순수)', () => {
     const before = JSON.stringify(done);
     nextWork(done, 'doing', { ver: 3, now: T2, by: 'tmod' });

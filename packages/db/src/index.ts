@@ -210,6 +210,7 @@ export function createDb(url: string = appDbUrl(), max = 10, o: { queryTimeoutMs
 export * from './audit.js';
 export * from './appr.js';
 export * from './idempotency.js';
+export * from './upgrade-checks.js';
 export * from './dict-changes.js';
 export * from './dict-publish.js';
 export * from './model-store.js';
