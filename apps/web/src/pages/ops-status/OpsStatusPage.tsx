@@ -28,6 +28,7 @@ import './ops-status.css';
 /** 권한 없음 403 화면의 need · what(목업 pageInit — error.html?code=403&need=Admin&what=시스템 상태) */
 export const OPS_NEED = 'Admin';
 export const OPS_WHAT = OPS_TEXT.title;
+const OPS_DENIED = { need: OPS_NEED, what: OPS_WHAT };
 
 class StatusError extends Error {
   constructor(
@@ -454,7 +455,8 @@ export function OpsStatusPage() {
 
   const back = safeReturnTo(loc.pathname + loc.search);
   const err = q.error instanceof StatusError ? q.error : null;
-  const redirect = err && (err.status === 401 || err.status === 403) ? authRedirect(err.status, err.error, back) : null;
+  // F-1820 — 서버 판정 403(권한이 그 사이 바뀜)도 경로 가드와 같은 403 화면(need · what)으로
+  const redirect = err && (err.status === 401 || err.status === 403) ? authRedirect(err.status, err.error, back, OPS_DENIED) : null;
   if (redirect) return <Navigate to={redirect.to} replace state={redirect.state} />;
 
   const refresh = async () => {
@@ -468,7 +470,7 @@ export function OpsStatusPage() {
     try {
       const r = await api.request<OpsAlert>('POST', `/api/v1/ops/alerts/${encodeURIComponent(a.id)}/ack`, { ifMatch: a.rev });
       if (!r.ok) {
-        const to = r.status === 401 || r.status === 403 ? authRedirect(r.status, r.error, back) : null;
+        const to = r.status === 401 || r.status === 403 ? authRedirect(r.status, r.error, back, OPS_DENIED) : null;
         if (to) return void nav(to.to, { replace: true, state: to.state });
         toast(r.status >= 500 || r.status === 0 ? failureSentence('확인하지 않았습니다') : failMsg('확인', r.error), 'danger');
         // 409 · 404 — 그 사이 바뀐 알림 상태를 다시 받는다(이미 확인 · 해결됨이면 표가 맞게 바뀜)

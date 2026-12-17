@@ -1,13 +1,19 @@
 // 시스템 상태(SC-OPS, T-P6-401) — 기대 = 목업 docs/ux/mockups/ops-status.html + docs/impl/trace/behaviors/ops-status.json 문장(문구 = @neodb/domain OPS_TEXT).
-// - 로그인 · 메뉴 · 경로 가드(권한)는 실제 API · 실제 세션. 상태 API(GET /api/v1/ops/status) · [확인](POST …/ack)은 T-P6-201(BE)이 아직 없어
-//   계약 조각 ops.openapi.json OpsStatus 꼴의 응답을 page.route로 준다 — 화면 갈래(배너 · 칸 · 카드 · 확인 창)를 본다.
-//   실제 API로 확인할 행(상태 응답 · 확인 기록 · 감사 ‘운영 알림 확인’)은 맨 아래 test.fixme('T-P6-201 대기') — 병합 때 조정자가 풀기 작업을 만든다.
+// - 로그인 · 메뉴 · 경로 가드(권한)는 실제 API · 실제 세션. 화면 갈래(배너 · 칸 · 카드 · 확인 창)는 계약 조각 ops.openapi.json OpsStatus 꼴의 응답을
+//   page.route로 준다(갈래마다 서버 상태를 만들 수 없어서).
+//   실제 API로 확인할 행(상태 응답 · 확인 기록 · 감사 ‘운영 알림 확인’)은 맨 아래 describe ‘실제 API(T-P6-201)’ — worker 점검이 연 알림으로(T-P6-401b).
 // - 만들지 않는 행: 005(목업 상태 칩 — Q-4 목업 전용) · 021 · 033(자동 닫힘 · 앱 알림 — 서버) · 034 ~ 036(점검 페이지 — infra T-P6-701).
+import type { ChildProcess } from 'node:child_process';
+import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import type { Browser, Page, Route } from '@playwright/test';
-import { OPS_CARD_KEYS, OPS_JOBS, OPS_SERVICES, OPS_TEXT, type OpsAlert, type OpsCard, type OpsCardKey, type OpsStatus } from '../../packages/domain/src/ops';
+import { OPS_ALERT_ACK_ACT, OPS_CARD_KEYS, OPS_JOBS, OPS_SERVICES, OPS_TEXT, type OpsAlert, type OpsCard, type OpsCardKey, type OpsStatus } from '../../packages/domain/src/ops';
 import { test } from '../fixtures/account-auth';
+import { startImportWorker, stopImportWorkerAndWait } from '../fixtures/import-worker';
+import { runWorkerJob } from '../fixtures/p4-307-data';
 import { expect, pageAs, toastWith } from '../fixtures/p3cov-data';
-import { resetScenarioBeforeAll } from '../fixtures/scenario-db';
+import { databaseUrl, resetScenarioBeforeAll } from '../fixtures/scenario-db';
 
 test.use({ trace: 'off', screenshot: 'off', video: 'off', viewport: { width: 1920, height: 1080 } });
 test.describe.configure({ mode: 'serial' });
@@ -17,6 +23,8 @@ const base = () => test.info().project.use.baseURL!;
 const T = '2026-11-25T05:35:00Z'; // KST 11-25 14:35
 const GB = 1024 ** 3;
 const TB = 1024 ** 4;
+/** 계약 OpsStatus의 바이트 칸은 정수(F-1822) */
+const bytes = (n: number) => Math.round(n);
 const cards = (o: Partial<Record<OpsCardKey, OpsCard>> = {}) => ({ ...Object.fromEntries(OPS_CARD_KEYS.map((k) => [k, { at: T, fresh: 'fresh' }])), ...o }) as Record<OpsCardKey, OpsCard>;
 function status(o: Partial<OpsStatus> = {}): OpsStatus {
   return {
@@ -24,11 +32,11 @@ function status(o: Partial<OpsStatus> = {}): OpsStatus {
     fresh: 'fresh',
     nextCheckAt: null,
     services: OPS_SERVICES.map((s) => ({ name: s.name, role: s.role, level: 'ok' as const, uptimeSec: (9 * 24 + 4) * 3600, restarts1h: 0, version: '1.0.0-b20261125' })),
-    db: { connUsed: 18, connMax: 200, sizeBytes: 42.6 * GB },
+    db: { connUsed: 18, connMax: 200, sizeBytes: bytes(42.6 * GB) },
     backup: { lastOkAt: '2026-11-24T17:10:00Z', lastOkKind: 'diff', level: 'ok', walLastAt: new Date(Date.now() - 60_000).toISOString(), walLevel: 'ok', recoverPoint: '2026-11-25T05:33:00Z', recoverWhy: 'verified', restoreTestAt: '2026-11-23T18:00:00Z', repoFreeBytes: 1.2 * TB, repoFreePct: 61 },
-    runs: [{ id: 'r1', at: '2026-11-24T17:10:00Z', kind: 'diff', ok: true, durationSec: 14 * 60, sizeBytes: 3.1 * GB }],
+    runs: [{ id: 'r1', at: '2026-11-24T17:10:00Z', kind: 'diff', ok: true, durationSec: 14 * 60, sizeBytes: bytes(3.1 * GB) }],
     disk: [
-      { key: 'data', name: '데이터 (DB · 파일)', usedBytes: 1.84 * TB, totalBytes: 4 * TB, pct: 46 },
+      { key: 'data', name: '데이터 (DB · 파일)', usedBytes: bytes(1.84 * TB), totalBytes: 4 * TB, pct: 46 },
       { key: 'pgwal', name: 'WAL 보관 대기', usedBytes: 12 * GB, totalBytes: 400 * GB, pct: 3 },
       { key: 'log', name: '로그', usedBytes: 42 * GB, totalBytes: 200 * GB, pct: 21 },
     ],
@@ -142,11 +150,11 @@ test.describe('화면(상태 응답은 계약 꼴 — T-P6-201 전)', () => {
     await p.context().close();
   });
 
-  test('[BH-ops-status-007][BH-ops-status-008][BH-ops-status-009][BH-ops-status-022] 배너 — 주의 · 장애 · 오래됨 · 일부 카드 측정 안 됨', async ({ browser }) => {
+  test('[BH-ops-status-007][BH-ops-status-008][BH-ops-status-009][BH-ops-status-022][BH-ops-status-027] 배너 — 주의 · 장애 · 오래됨 · 일부 카드 측정 안 됨(저장 공간 미측정 안내)', async ({ browser }) => {
     let mode = 'warn';
     const { p } = await admin(browser, () =>
       mode === 'warn'
-        ? status({ alerts: [alert(), alert({ id: 'b', key: 'cert.tls' })] })
+        ? status({ alerts: [alert(), alert({ id: '5d2c8e4a-7b1f-4a3e-9c6d-2e8f0a1b3c4d', key: 'cert.tls' })] })
         : mode === 'fail'
           ? status({ alerts: [alert({ level: 'fail' })] })
           : mode === 'stale'
@@ -236,15 +244,96 @@ test.describe('화면(상태 응답은 계약 꼴 — T-P6-201 전)', () => {
   });
 });
 
-test.describe('실제 API(T-P6-201 대기)', () => {
-  test.fixme('[BH-ops-status-001][BH-ops-status-019] T-P6-201 대기 — 실제 상태 API: Admin 200 · 그 밖 403, 열린 알림 [확인] → 확인 기록 · 감사 ‘운영 알림 확인’', async ({ browser }) => {
+/**
+ * 실제 API(T-P6-201) — 열린 알림은 worker 정상 경로로 만든다: 시험이 worker를 띄우고(import-worker) pg-boss 큐에 ops.check 한 건을 보낸다(예약이 하는 일과 같다 — runWorkerJob).
+ * 점검은 호스트 요약 파일(OPS_HOST_SUMMARY — 운영에서는 호스트 예약 실행기가 5분마다 쓴다)의 데이터 저장 공간 74%를 재 ‘주의’ 알림 disk.data를 연다(rules opsAlertStep — 주의는 첫 점검에 열림).
+ * 운영 쓰기 역할(neodb_ops_worker)은 NOLOGIN(0048)이라 worker 통합 시험(apps/worker/test/integration/ops.test.ts)처럼 개발 컨테이너 슈퍼유저로 붙어 연결 옵션 -c role=neodb_ops_worker로
+ * 역할을 바꾼다(OPS_DATABASE_URL + OPS_DATABASE_ROLE — 질의는 그 역할 권한으로만). 비밀번호 = infra/docker-compose.dev.yml 개발 값(NEODB_PG_SUPER_PASSWORD로 바꿀 수 있다). DB에 직접 넣지 않는다.
+ */
+test.describe('실제 API(T-P6-201)', () => {
+  let worker: ChildProcess | null = null;
+  let dir = '';
+  const ENV_KEYS = ['OPS_DATABASE_URL', 'OPS_DATABASE_ROLE', 'OPS_HOST_SUMMARY'] as const;
+  const saved: Partial<Record<(typeof ENV_KEYS)[number], string | undefined>> = {};
+  test.beforeAll(async () => {
+    test.setTimeout(180_000);
+    dir = mkdtempSync(join(tmpdir(), 'neodb-ops-e2e-'));
+    const host = join(dir, 'host-summary.json');
+    writeFileSync(host, JSON.stringify({ at: new Date().toISOString(), disks: { data: { usedBytes: Math.round(0.74 * 4 * TB), totalBytes: 4 * TB } }, ntpSynced: true, services: {} }));
+    const su = new URL(databaseUrl());
+    su.username = 'neodb';
+    su.password = process.env.NEODB_PG_SUPER_PASSWORD ?? 'neodb-dev';
+    for (const k of ENV_KEYS) saved[k] = process.env[k];
+    process.env.OPS_DATABASE_URL = su.toString();
+    process.env.OPS_DATABASE_ROLE = 'neodb_ops_worker';
+    process.env.OPS_HOST_SUMMARY = host;
+    worker = await startImportWorker(120_000);
+  });
+  test.afterAll(async () => {
+    await stopImportWorkerAndWait(worker);
+    for (const k of ENV_KEYS) {
+      if (saved[k] === undefined) delete process.env[k];
+      else process.env[k] = saved[k];
+    }
+    if (dir) rmSync(dir, { recursive: true, force: true });
+  });
+
+  test('[BH-ops-status-001][BH-ops-status-019] 실제 상태 API: Admin 200 · 그 밖 403(화면 거절), 점검이 연 알림 [확인] → 확인 기록(다시 읽어도 확인됨) · 감사 ‘운영 알림 확인’(대상 · 수행자)', async ({ browser }) => {
+    test.setTimeout(180_000);
     const p = await pageAs(browser, base(), 'tadm');
-    expect((await p.request.get('/api/v1/ops/status')).status()).toBe(200);
-    await p.goto('/ops-status');
-    await expect(p.locator('#os-sum .card')).toHaveCount(5);
+    // 001 — 그 밖 역할은 API 403 · 화면은 403 안내(need Admin · what 시스템 상태)
     const da = await pageAs(browser, base(), 'tda');
     expect((await da.request.get('/api/v1/ops/status')).status()).toBe(403);
-    await p.context().close();
+    await da.goto('/ops-status');
+    await expect(da).toHaveURL(/\/error\?code=403&need=Admin&what=/);
+    await expect(da.getByText(OPS_TEXT.title).first()).toBeVisible();
     await da.context().close();
+    // 점검 한 번 → 열린 알림 disk.data(주의)
+    await runWorkerJob('ops.check');
+    type Live = { alerts: OpsAlert[]; disk: OpsStatus['disk'] };
+    let live = null as Live | null;
+    await expect
+      .poll(
+        async () => {
+          const r = await p.request.get('/api/v1/ops/status');
+          expect(r.status()).toBe(200);
+          live = (await r.json()) as Live;
+          return live.alerts.filter((a) => a.key === 'disk.data' && a.state === 'open' && a.ack === null).length;
+        },
+        { timeout: 90_000, intervals: [1000, 2000] },
+      )
+      .toBe(1);
+    const a = live!.alerts.find((x) => x.key === 'disk.data')!;
+    expect(a.level).toBe('warn');
+    expect(a.id).toMatch(/^[0-9a-f-]{36}$/);
+    expect(live!.disk?.find((d) => d.key === 'data')?.pct).toBe(74);
+    // 화면 — 표의 행 · [확인] 창 · 확인
+    await p.goto('/ops-status');
+    const row = p.locator('#os-alerts tbody tr', { hasText: 'disk.data' });
+    await expect(row.locator('td').nth(0)).toHaveText('주의');
+    await expect(row.locator('td').nth(2)).toHaveText(a.what);
+    await row.getByRole('button', { name: '확인' }).click();
+    const dlg = p.getByRole('dialog', { name: '알림 확인' });
+    await expect(dlg).toContainText(`“${a.what}”`);
+    await dlg.getByRole('button', { name: '확인' }).click();
+    await expect(toastWith(p, OPS_TEXT.ackDone)).toBeVisible();
+    await expect(row.locator('.acked')).toHaveText(/^시험 Admin · \d{2}:\d{2} 확인함$/);
+    // 확인 기록 — API · 다시 읽은 화면 모두 확인됨
+    const after = (await (await p.request.get('/api/v1/ops/status')).json()) as Live;
+    const b = after.alerts.find((x) => x.id === a.id)!;
+    expect(b.ack).toMatchObject({ byId: 'tadm', byName: '시험 Admin' });
+    expect(b.rev).toBe(a.rev + 1);
+    await p.reload();
+    await expect(p.locator('#os-alerts tbody tr', { hasText: 'disk.data' }).locator('.acked')).toHaveText(/^시험 Admin · \d{2}:\d{2} 확인함$/);
+    await expect(p.locator('#os-alerts tbody tr', { hasText: 'disk.data' }).getByRole('button', { name: '확인' })).toHaveCount(0);
+    // 감사 — ‘운영 알림 확인’ 행(대상 = 알림 키 · 수행자)
+    const ev = (await (await p.request.get(`/api/v1/audit/events?q=${encodeURIComponent(OPS_ALERT_ACK_ACT)}`)).json()) as { items: Array<{ act: string; target: string; actor: { id: string; name: string } }> };
+    expect(ev.items.filter((x) => x.act === OPS_ALERT_ACK_ACT)).toEqual([expect.objectContaining({ act: OPS_ALERT_ACK_ACT, target: 'disk.data', actor: { id: 'tadm', name: '시험 Admin' } })]);
+    await p.goto(`/audit?q=${encodeURIComponent(OPS_ALERT_ACK_ACT)}`);
+    const arow = p.locator('table.tbl tbody tr', { hasText: OPS_ALERT_ACK_ACT });
+    await expect(arow).toHaveCount(1);
+    await expect(arow).toContainText('disk.data');
+    await expect(arow).toContainText('시험 Admin');
+    await p.context().close();
   });
 });
