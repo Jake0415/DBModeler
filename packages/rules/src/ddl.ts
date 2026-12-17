@@ -11,10 +11,36 @@ import { dbmsKey, defaultTypeRules, physType, typeFits, type SystemTypeMap } fro
 
 /**
  * 물리 타입 한 가지의 인수 모양 — 매핑 규칙 형식(type-map PH_RE: 이름 + (n) · (p,s) · (숫자))에서 온다.
- * none = 인수 없음(DATE · CLOB) · n = 인수 하나(VARCHAR2(n) · TIMESTAMP(n)) · ps = 정밀도와 소수(NUMBER(p,s)). lo · hi = 첫 인수 범위(hi null = 끝없음)
+ * none = 인수 없음(DATE · CLOB) · n = 인수 하나(VARCHAR2(n) · TIMESTAMP(n)) · ps = 정밀도와 소수(NUMBER(p,s)).
+ * lo · hi = 첫 인수 범위(hi null = 끝없음), slo · shi = 소수 범위(null이면 0 ~ p), sLeP = 소수 ≤ 정밀도. 고정 매핑(TIMESTAMP(0))은 lo = hi = 그 값.
  */
-interface PhysTypeSpec { shape: 'none' | 'n' | 'ps'; lo: number; hi: number | null }
+interface PhysTypeSpec { shape: 'none' | 'n' | 'ps'; lo: number; hi: number | null; slo?: number; shi?: number; sLeP?: boolean }
 type PhysTypeSpecs = Map<string, PhysTypeSpec[]>;
+
+/**
+ * DBMS · 타입별 인수 범위(재리뷰 TP6R05-RR1-02) — 기본 매핑 표(DEFAULT_TYPE_RULES)에 있는 인수 받는 타입마다 공식 문서의 범위.
+ * 가변 인수(n · p,s)는 이 표로 검증하고, 표에 없는 이름(시스템 매핑이 더한 타입)은 매핑 규칙의 lo · hi로 검증한다.
+ * - Oracle 19c SQL Language Reference ‘Data Types’: CHAR 1 ~ 2000, VARCHAR2 1 ~ 4000(MAX_STRING_SIZE 표준), NUMBER p 1 ~ 38 · s -84 ~ 127(s > p 허용), TIMESTAMP 소수 초 0 ~ 9.
+ * - Tibero: Oracle 호환 — 기본 매핑과 같이 Oracle 범위를 쓴다(Tibero가 더 넓은 범위는 막힐 수 있으나 잘못된 SQL은 나가지 않는다).
+ * - PostgreSQL 17 ‘Numeric Types’ · ‘Character Types’ · ‘Date/Time Types’: NUMERIC p 1 ~ 1000 · s -1000 ~ 1000, CHAR · VARCHAR 1 ~ 10485760, TIMESTAMP · TIME 0 ~ 6.
+ * - MySQL 8.0 ‘Fixed-Point Types’ · ‘The CHAR and VARCHAR Types’ · ‘Fractional Seconds’: DECIMAL p 1 ~ 65 · s 0 ~ 30 · s ≤ p, CHAR 0 ~ 255, VARCHAR 0 ~ 65535, DATETIME · TIMESTAMP · TIME 0 ~ 6.
+ */
+type ArgRange = { lo: number; hi: number; slo?: number; shi?: number; sLeP?: boolean };
+const ORACLE_ARGS: Readonly<Record<string, ArgRange>> = {
+  CHAR: { lo: 1, hi: 2000 }, VARCHAR2: { lo: 1, hi: 4000 }, NUMBER: { lo: 1, hi: 38, slo: -84, shi: 127 }, TIMESTAMP: { lo: 0, hi: 9 },
+};
+const ARG_RANGES: Readonly<Record<Dbms, Readonly<Record<string, ArgRange>>>> = {
+  Oracle: ORACLE_ARGS,
+  Tibero: ORACLE_ARGS,
+  PostgreSQL: {
+    CHAR: { lo: 1, hi: 10485760 }, VARCHAR: { lo: 1, hi: 10485760 }, NUMERIC: { lo: 1, hi: 1000, slo: -1000, shi: 1000 },
+    TIMESTAMP: { lo: 0, hi: 6 }, TIME: { lo: 0, hi: 6 },
+  },
+  MySQL: {
+    CHAR: { lo: 0, hi: 255 }, VARCHAR: { lo: 0, hi: 65535 }, DECIMAL: { lo: 1, hi: 65, slo: 0, shi: 30, sLeP: true },
+    DATETIME: { lo: 0, hi: 6 }, TIMESTAMP: { lo: 0, hi: 6 }, TIME: { lo: 0, hi: 6 },
+  },
+};
 
 const RULE_TPL_RE = /^([A-Za-z][A-Za-z0-9_ ]*?)\s*(?:\((n|p|p,s|\d+)\))?$/;
 const words = (s: string): string => s.trim().replace(/\s+/g, ' ').toUpperCase();
@@ -25,6 +51,7 @@ const words = (s: string): string => s.trim().replace(/\s+/g, ' ').toUpperCase()
  */
 function physTypeSpecs(types: readonly LogicalType[], dbms: string, systemMap?: SystemTypeMap): PhysTypeSpecs {
   const out: PhysTypeSpecs = new Map();
+  const table = ARG_RANGES[dbmsKey(dbms)];
   for (const lt of types) {
     if (systemMap && !typeFits(lt, systemMap.code, dbms)) continue;
     const saved = systemMap?.rules[lt.ab];
@@ -32,11 +59,13 @@ function physTypeSpecs(types: readonly LogicalType[], dbms: string, systemMap?: 
       const m = RULE_TPL_RE.exec(String(r.t ?? '').trim());
       if (!m) continue;
       const arg = m[2];
-      const spec: PhysTypeSpec = !arg ? { shape: 'none', lo: 0, hi: null }
-        : arg === 'p,s' ? { shape: 'ps', lo: Math.max(1, r.lo ?? 1), hi: r.hi ?? null }
-        : arg === 'n' || arg === 'p' ? { shape: 'n', lo: r.lo ?? 0, hi: r.hi ?? null }
-        : { shape: 'n', lo: 0, hi: Math.max(9, Number(arg)) }; // 고정 정밀도(TIMESTAMP(0)) — 같은 이름의 정밀도 0 ~ 9
       const name = words(m[1]!);
+      const range = table[name]; // 범위 표(공식 문서, 이름은 대문자라 Object 원형 키와 겹치지 않음) — 없으면 매핑 규칙 범위
+      const spec: PhysTypeSpec = !arg ? { shape: 'none', lo: 0, hi: null }
+        : /^\d+$/.test(arg) ? { shape: 'n', lo: Number(arg), hi: Number(arg) } // 고정 매핑(TIMESTAMP(0)) — 그 값만
+        : range ? { shape: arg === 'p,s' ? 'ps' : 'n', ...range }
+        : arg === 'p,s' ? { shape: 'ps', lo: Math.max(1, r.lo ?? 1), hi: r.hi ?? null }
+        : { shape: 'n', lo: r.lo ?? 0, hi: r.hi ?? null };
       out.set(name, [...(out.get(name) ?? []), spec]);
     }
   }
@@ -46,7 +75,7 @@ function physTypeSpecs(types: readonly LogicalType[], dbms: string, systemMap?: 
 /** DBMS별 허용 수식어 — 괄호 안 BYTE · CHAR(Oracle 계열 문자 타입), 뒤 TIME ZONE(TIMESTAMP · TIME), UNSIGNED(MySQL 수 타입) */
 const ORACLE_LIKE = new Set(['Oracle', 'Tibero']);
 const TAIL_RE = / (WITH(?: LOCAL)? TIME ZONE|WITHOUT TIME ZONE|UNSIGNED)$/;
-const BODY_RE = /^([A-Z][A-Z0-9_]*(?: [A-Z][A-Z0-9_]*)*)(?: ?\( ?(\d{1,9})(?: ?, ?(\d{1,9}))?(?: (BYTE|CHAR))? ?\))?$/;
+const BODY_RE = /^([A-Z][A-Z0-9_]*(?: [A-Z][A-Z0-9_]*)*)(?: ?\( ?(\d{1,9})(?: ?, ?(-?\d{1,9}))?(?: (BYTE|CHAR))? ?\))?$/;
 function tailAllowed(tail: string, name: string, dbms: string, spec: PhysTypeSpec): boolean {
   if (tail === 'UNSIGNED') return dbms === 'MySQL' && spec.shape === 'ps';
   if (!/^TIMESTAMP$|^TIME$/.test(name)) return false;
@@ -74,14 +103,19 @@ function physTypeOut(raw: string, len: number | null | undefined, scale: number 
   const p = inParen ? Number(m[2]) : len;
   const s = inParen ? (m[3] != null ? Number(m[3]) : null) : scale;
   const unit = m[4] ?? '';
-  const isInt = (v: number | null | undefined): v is number => typeof v === 'number' && Number.isInteger(v) && v >= 0;
-  const spec = cands.find((c) => {
-    if (c.shape === 'none') return !inParen && !unit;
+  const isInt = (v: number | null | undefined): v is number => typeof v === 'number' && Number.isInteger(v);
+  const argFits = (c: PhysTypeSpec): boolean => {
     if (p == null) return s == null && !unit; // 길이 없음 — 이름만(목업 typeStr)
     if (!isInt(p) || p < c.lo || (c.hi != null && p > c.hi)) return false;
     if (c.shape === 'n') return (inParen ? m[3] == null : true) && (!unit || (ORACLE_LIKE.has(dbms) && head.includes('CHAR')));
-    return !unit && (s == null || (isInt(s) && s <= p));
-  });
+    if (unit || s == null) return !unit;
+    if (!isInt(s)) return false;
+    return c.slo != null ? s >= c.slo && s <= (c.shi ?? s) && (!c.sLeP || s <= p) : s >= 0 && s <= p; // 범위 표 없으면 0 ~ p
+  };
+  // 재리뷰 TP6R05-RR1-01: 길이 · 소수가 있고 인수를 받는 매핑이 있으면 그것만(DATETIME + 3 → DATETIME(3), DATETIME + 7은 범위 밖 차단).
+  // 인수를 받는 매핑이 없는 이름만 길이를 무시한다(DATE + 7 → DATE, physType과 같음)
+  const withArg = p != null && cands.some((c) => c.shape !== 'none');
+  const spec = cands.find((c) => (c.shape === 'none' ? !withArg && !inParen && !unit : argFits(c)));
   if (!spec || (tail && !tailAllowed(tail, head, dbms, spec))) return bad;
   const name = m[1]!; // 검증된 영문 · 숫자 · _ 낱말(대문자)
   const args = spec.shape === 'none' || p == null ? '' : `(${p}${spec.shape === 'ps' && s != null ? ',' + s : ''}${unit ? ' ' + unit : ''})`;

@@ -63,8 +63,8 @@ describe('[F-1773] 게이트 B — 가져온 물리 타입(VARCHAR2 등)은 이 
     const bad: [string, number | null, number | null][] = [
       ['VARCHAR2(10', null, null], ['VARCHAR2(10))', null, null], ['VARCHAR2(10); DROP TABLE T1', null, null], ['VARCHAR2(10) -- 주석', null, null],
       ['VARCHAR2(10) /* x */', null, null], ['VARCHAR2(10) DEFAULT 1', null, null], ['NUMBER(10,2,3)', null, null], ['VARCHAR2(10,2)', null, null],
-      ['DATE(7)', null, null], ['VARCHAR2(5000)', null, null], ['NUMBER(5,9)', null, null], ['VARCHAR2(abc)', null, null], ['CLOB WITH TIME ZONE', null, null],
-      ['NUMBER(10 CHAR)', null, null], ['TIMESTAMP WITHOUT TIME ZONE', null, null], ['VARCHAR2', 0, null], ['NUMBER', 10, 11],
+      ['DATE(7)', null, null], ['VARCHAR2(5000)', null, null], ['NUMBER(5,128)', null, null], ['VARCHAR2(abc)', null, null], ['CLOB WITH TIME ZONE', null, null],
+      ['NUMBER(10 CHAR)', null, null], ['TIMESTAMP WITHOUT TIME ZONE', null, null], ['VARCHAR2', 0, null], ['NUMBER', 10, -85],
     ];
     const o = run('Oracle', bad);
     expect(o.blocked).toEqual(bad.map(([t], k) => `표.열${k}: 타입 없음 — 물리 타입 형식 오류(${t})`));
@@ -76,6 +76,61 @@ describe('[F-1773] 게이트 B — 가져온 물리 타입(VARCHAR2 등)은 이 
     // 줄바꿈이 든 원문도 메시지는 한 줄
     const nl = run('Oracle', [['VARCHAR2(10)\n;DROP TABLE X', null, null]]);
     expect(nl.blocked).toEqual(['표.열0: 타입 없음 — 물리 타입 형식 오류(VARCHAR2(10) ;DROP TABLE X)']);
+  });
+
+  // 재리뷰 TP6R05-RR1-01: 길이 · 소수를 따로 저장한 가져온 타입은 그 인수를 받는 매핑을 먼저 — 목업 typeStr처럼 다시 붙인다
+  it('[F-1773] 길이를 따로 준 타입은 인수를 받는 매핑을 먼저 고른다 — MySQL DATETIME + 3 → DATETIME(3), number + 15 · 2 → NUMBER(15,2)', () => {
+    const my = run('MySQL', [['DATETIME', 3, null], ['DATETIME', null, null], ['datetime', 6, null], ['DATETIME', 0, null]]);
+    expect(my.blocked).toEqual([]);
+    expect([0, 1, 2, 3].map(my.col)).toEqual(["DATETIME(3) COMMENT '열0'", "DATETIME COMMENT '열1'", "DATETIME(6) COMMENT '열2'", "DATETIME(0) COMMENT '열3'"]);
+    const o = run('Oracle', [['number', 15, 2], ['TIMESTAMP', 3, null], ['DATE', 7, null]]);
+    expect(o.blocked).toEqual([]);
+    expect([0, 1, 2].map(o.col)).toEqual(['NUMBER(15,2)', 'TIMESTAMP(3)', 'DATE']); // 인수 없는 타입(DATE)은 길이를 무시(physType과 같음)
+  });
+
+  // 재리뷰 TP6R05-RR1-02: 가변 인수는 DBMS · 타입별 범위 표(공식 문서)로, 고정 매핑(TIMESTAMP(0))은 지정 값만 — 경계값(최소 · 최대 · 밖)
+  const edge = (dbms: string, ok: [string, number | null, number | null][], out: string[], ng: [string, number | null, number | null][]) => {
+    const r = run(dbms, [...ok, ...ng]);
+    expect(r.blocked).toEqual(ng.map(([t], k) => `표.열${ok.length + k}: 타입 없음 — 물리 타입 형식 오류(${t})`));
+    expect(ok.map((_, k) => r.col(k).replace(/ COMMENT '.*$/, ''))).toEqual(out);
+  };
+  it('[F-1773] Oracle 인수 범위 — NUMBER p 1 ~ 38 · s -84 ~ 127(s > p · 음수 s 유효), CHAR 1 ~ 2000, VARCHAR2 1 ~ 4000, TIMESTAMP 0 ~ 9', () => {
+    edge('Oracle',
+      [['NUMBER(4,5)', null, null], ['NUMBER(10,-2)', null, null], ['NUMBER(1)', null, null], ['NUMBER(38,127)', null, null], ['NUMBER(38,-84)', null, null], ['NUMBER', 10, -2],
+        ['CHAR(1)', null, null], ['CHAR(2000)', null, null], ['VARCHAR2(1)', null, null], ['VARCHAR2(4000)', null, null], ['TIMESTAMP(0)', null, null], ['TIMESTAMP(9)', null, null]],
+      ['NUMBER(4,5)', 'NUMBER(10,-2)', 'NUMBER(1)', 'NUMBER(38,127)', 'NUMBER(38,-84)', 'NUMBER(10,-2)', 'CHAR(1)', 'CHAR(2000)', 'VARCHAR2(1)', 'VARCHAR2(4000)', 'TIMESTAMP(0)', 'TIMESTAMP(9)'],
+      [['NUMBER(0)', null, null], ['NUMBER(39)', null, null], ['NUMBER(10,128)', null, null], ['NUMBER(10,-85)', null, null], ['CHAR(0)', null, null], ['CHAR(2001)', null, null],
+        ['VARCHAR2(0)', null, null], ['VARCHAR2(4001)', null, null], ['TIMESTAMP(10)', null, null], ['NUMBER(10,--2)', null, null]]);
+  });
+  it('[F-1773] PostgreSQL 인수 범위 — TIMESTAMP · TIME 0 ~ 6(TIMESTAMP(7) 거부), NUMERIC p 1 ~ 1000 · s -1000 ~ 1000, VARCHAR · CHAR 1 ~ 10485760', () => {
+    edge('PostgreSQL',
+      [['TIMESTAMP(0)', null, null], ['TIMESTAMP(6)', null, null], ['TIMESTAMP', 6, null], ['TIMESTAMP(6) WITH TIME ZONE', null, null], ['NUMERIC(1)', null, null], ['NUMERIC(1000,1000)', null, null],
+        ['NUMERIC(10,-1000)', null, null], ['VARCHAR(1)', null, null], ['VARCHAR(10485760)', null, null], ['CHAR(10485760)', null, null]],
+      ['TIMESTAMP(0)', 'TIMESTAMP(6)', 'TIMESTAMP(6)', 'TIMESTAMP(6) WITH TIME ZONE', 'NUMERIC(1)', 'NUMERIC(1000,1000)', 'NUMERIC(10,-1000)', 'VARCHAR(1)', 'VARCHAR(10485760)', 'CHAR(10485760)'],
+      [['TIMESTAMP(7)', null, null], ['TIMESTAMP', 7, null], ['TIMESTAMP(7) WITH TIME ZONE', null, null], ['NUMERIC(0)', null, null], ['NUMERIC(1001)', null, null],
+        ['NUMERIC(10,1001)', null, null], ['NUMERIC(10,-1001)', null, null], ['VARCHAR(0)', null, null], ['VARCHAR(10485761)', null, null], ['CHAR(0)', null, null]]);
+  });
+  it('[F-1773] MySQL 인수 범위 — DECIMAL p 1 ~ 65 · s 0 ~ 30 · s ≤ p, DATETIME 0 ~ 6, CHAR 0 ~ 255, VARCHAR 0 ~ 65535', () => {
+    edge('MySQL',
+      [['DECIMAL(1)', null, null], ['DECIMAL(65,30)', null, null], ['DECIMAL(5,5)', null, null], ['DATETIME(0)', null, null], ['DATETIME(6)', null, null], ['CHAR(0)', null, null], ['CHAR(255)', null, null],
+        ['VARCHAR(0)', null, null], ['VARCHAR(65535)', null, null]],
+      ['DECIMAL(1)', 'DECIMAL(65,30)', 'DECIMAL(5,5)', 'DATETIME(0)', 'DATETIME(6)', 'CHAR(0)', 'CHAR(255)', 'VARCHAR(0)', 'VARCHAR(65535)'],
+      [['DECIMAL(0)', null, null], ['DECIMAL(66)', null, null], ['DECIMAL(65,31)', null, null], ['DECIMAL(4,5)', null, null], ['DECIMAL(10,-1)', null, null], ['DATETIME(7)', null, null], ['DATETIME', 7, null],
+        ['CHAR(256)', null, null], ['VARCHAR(65536)', null, null]]);
+  });
+  it('[F-1773] 고정 매핑(PostgreSQL D → TIMESTAMP(0))만 있으면 지정 값만 — TIMESTAMP(0) · 이름만 통과, TIMESTAMP(3) 거부 · 범위 표에 없는 이름은 매핑 규칙 범위', () => {
+    const sys = (rules: Record<string, { lo: number | null; hi: number | null; t: string }[]>) => ({ code: 'SYS', rules });
+    const only = (dbms: string, typeMap: ReturnType<typeof sys>, rows: [string, number | null, number | null][]) => {
+      const attrs = rows.map(([t, len, scale], k) => A(`c${k}`, `열${k}`, `COL_${k}`, t, len, scale != null ? { scale } : {}));
+      const r = ddl(input(dbms, { model: { entities: [E('t1', '표', 'T1', attrs)], relations: [] }, typeMap }));
+      return { blocked: r.gate.block.filter((f) => f.id === 'GB-COL-TYPE').map((f) => f.msg), text: r.text };
+    };
+    const pg = only('PostgreSQL', sys({ D: [{ lo: null, hi: null, t: 'TIMESTAMP(0)' }], T: [] }), [['TIMESTAMP(0)', null, null], ['TIMESTAMP', null, null], ['TIMESTAMP(3)', null, null], ['TIMESTAMP', 3, null]]);
+    expect(pg.blocked).toEqual(['표.열2: 타입 없음 — 물리 타입 형식 오류(TIMESTAMP(3))', '표.열3: 타입 없음 — 물리 타입 형식 오류(TIMESTAMP)']);
+    expect(pg.text).toMatch(/COL_0\s+TIMESTAMP\(0\)/);
+    // 범위 표에 없는 이름(시스템 매핑이 쓰는 NVARCHAR2(n) 1 ~ 2000) — 매핑 규칙 범위로
+    const o = only('Oracle', sys({ V: [{ lo: 1, hi: 2000, t: 'NVARCHAR2(n)' }] }), [['NVARCHAR2(2000)', null, null], ['NVARCHAR2(2001)', null, null]]);
+    expect(o.blocked).toEqual(['표.열1: 타입 없음 — 물리 타입 형식 오류(NVARCHAR2(2001))']);
   });
 });
 
