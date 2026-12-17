@@ -2,8 +2,7 @@
 // 기대 근거(목업 = 사양): docs/ux/mockups/system.html(머리 27 · 보관함 45 ~ 49 · 창 54 ~ 84 · amenu 196 ~ 200 · move 200 ~ 219 · off 220 ~ 233 · req 234 ~ 244
 //   · 실행 251 ~ 268 · 보관함 269 ~ 300 · 모두 옮기기 301 ~ 344 · 주소 345) + assets/app.js(areaActWhy 286 ~ 293) + behaviors/system.json.
 // - 실제 브라우저 · 실제 API. 파일 시작 · 끝에 DB를 시드 TEMPLATE에서 다시 만든다(resetScenarioBeforeAll). 자료는 API로만(fixtures/area-admin-data).
-// - 제품(apps/web/src/pages/system/SystemPage.tsx 9줄)은 옮기기 · 복제 · 사용 중지 · 삭제 · 보관함 · 모두 옮기기를 W1 밖으로 두어 만들지 않았고(g6b-ledger G6B12 — P6),
-//   API에도 그 경로가 없다. 그 행은 단언을 목업 그대로 두고 describe 단위 test.fixme(F-837 제품 결함)로 둔다(D-091 — 단언 약화 금지).
+// - T-P6-402(P6)에서 옮기기 · 복제 · 사용 중지 · 삭제 · 보관함 · 모두 옮기기 화면을 만들어 fixme를 풀었다(단언은 그대로 — D-091). 남은 fixme는 행마다 사유(R_DOC · F-1838).
 // - 행 문구와 지금 목업(W-6 · 30일 보관)이 다른 곳은 목업을 따른다: 046 · 049 ‘삭제’ → ‘삭제(30일 보관)’ · 054 요약 ‘사용 중지 · 삭제한 업무 영역’ ·
 //   050 결재 중 영역은 ⋯ 항목이 흐려지고(이유), 창 배너는 창을 연 뒤 결재가 시작됐을 때.
 // - BH-system-053(사용 중지한 영역이 없으면 보관함 숨김)은 시험을 만들지 않는다 — 지금 목업(W-6 · WC-15)은 보관함을 늘 두고 빈 상태를 보여 072가 대신한다(D-094 3 · F-902).
@@ -23,9 +22,9 @@ test.describe.configure({ timeout: 120_000 });
 
 resetScenarioBeforeAll();
 
-const R_AREA = 'F-837 제품 결함: 업무 영역 옮기기 · 복제 · 사용 중지 · 삭제(30일 보관) · 보관함이 화면 · API에 없음(SystemPage.tsx 9줄 W1 밖 — g6b-ledger G6B12 P6)';
-const R_BULK = 'F-837 제품 결함: [사용 중인 영역 모두 옮기기 · 복제] 버튼 · 창이 없음(SystemPage.tsx 9줄 W1 밖 — g6b-ledger G6B12 P6)';
-const R_SYS = 'F-837 제품 결함: 시스템 삭제(30일 보관) · 사용 중지가 계약 · 화면에 없음(settings/system/sysRules.ts 4줄) — 시스템 홈 안내 · 다른 시스템으로 바꾸기 없음';
+// T-P6-402: 화면 · API(T-P6-101 · 202)가 생겨 describe 단위 fixme를 풀었다. 남은 fixme는 행마다 사유를 단다 —
+// 작업본을 바꿔야 하는 옮기기(타입 변환 · 다시 잇기) · 복제 · 모두 처리 실행은 서버가 503 area_doc_pending(D-185)을 주므로 T-P6-303 병합 뒤 푼다(G6에서 확인).
+const R_DOC = 'T-P6-303 대기: 작업본 변경(타입 변환 · 다시 잇기 · 복제)이 필요한 실행은 서버 503 area_doc_pending(D-185) — 303 병합 뒤 푼다';
 
 const S = Date.now().toString(36).slice(-4).toUpperCase();
 const ERP: SysDef = { code: 'ERP', name: '통합ERP', dbms: 'Oracle', ver: '19c', schema: 'ERP' };
@@ -111,7 +110,6 @@ async function openMove(p: Page, areaId: string): Promise<Locator> {
 // ─────────────────────────────────────────────────────────────────────────────
 // 다른 사용 시스템이 없을 때 — 등록 순서가 맞아야 하므로(LONE 하나만 있는 때) 시스템을 따로 만든다
 test.describe('옮길 시스템 없음', () => {
-  test.fixme(true, R_AREA);
   let area = '';
   let lone: APIRequestContext;
   test.beforeAll(async ({ baseURL }) => {
@@ -185,7 +183,6 @@ test.describe('정리 메뉴 — Admin 아닌 역할', () => {
   });
 
   test('[BH-system-025] 담당 모델러가 ?area=…&act=off로 오면 직접 정리 대신 ‘Admin에게 삭제 요청’ 창이 열림(목업 system.html 345 · W-7)', async ({ browser, baseURL }) => {
-    test.fixme(true, 'F-837 제품 결함: 시스템 홈이 ?area=…&act= 주소를 읽지 않고 [Admin에게 삭제 요청] 창도 없음(SystemPage.tsx 9줄 W1 밖 — g6b-ledger G6B12 P6)');
     const p = await as(browser, baseURL, 'tmod');
     await home(p, ERP.code, `&area=${area}&act=off`);
     const d = p.getByRole('dialog', { name: `‘정리숨김${S}’ 삭제 요청` });
@@ -198,7 +195,6 @@ test.describe('정리 메뉴 — Admin 아닌 역할', () => {
 
 // ─────────────────────────────────────────────────────────────────────────────
 test.describe('다른 시스템으로 옮기기 · 복제 창', () => {
-  test.fixme(true, R_AREA);
   let collab: CollabHandle | null = null;
   const A = { plain: '', typed: '', conf: '', conf2: '', review: '', dup: '', fail: '' };
   const N = { plain: `옮김${S}`, typed: `타입${S}`, conf: `확정${S}`, conf2: `복제실패${S}`, review: `검토${S}`, dup: `같은${S}`, fail: `옮김실패${S}` };
@@ -348,6 +344,7 @@ test.describe('다른 시스템으로 옮기기 · 복제 창', () => {
   });
 
   test('[BH-system-043] [복제] — 대상에 v1 작업 중 복제본 · 원본 시스템 홈에 머문 채 원본 ‘사용 중지’ 창(배너 · ‘복제본 열기’ · 사유 미리 채움)', async ({ browser, baseURL }) => {
+    test.fixme(true, R_DOC);
     const p = await as(browser, baseURL, 'tadm');
     await home(p, ERP.code);
     const d = await openMove(p, A.conf);
@@ -370,6 +367,7 @@ test.describe('다른 시스템으로 옮기기 · 복제 창', () => {
   });
 
   test('[BH-system-040] [옮기기] — 대상 시스템으로 옮겨지고 새로고침 후 ‘‘<영역>’을(를) <시스템>(으)로 옮겼습니다 · 컬럼 타입 <n>개 변환 · 감사 로그에 기록’ · 표에서 빠짐', async ({ browser, baseURL }) => {
+    test.fixme(true, R_DOC);
     const p = await as(browser, baseURL, 'tadm');
     await home(p, ERP.code);
     const d = await openMove(p, A.typed);
@@ -383,7 +381,6 @@ test.describe('다른 시스템으로 옮기기 · 복제 창', () => {
 
 // ─────────────────────────────────────────────────────────────────────────────
 test.describe('사용 중지 · 삭제(30일 보관) · 보관함', () => {
-  test.fixme(true, R_AREA);
   let collab: CollabHandle | null = null;
   const A = { hist: '', del: '', late: '', revive: '', race: '', purge: '', req: '' };
   const N = { hist: `중지${S}`, del: `삭제${S}`, late: `늦은결재${S}`, revive: `되살림${S}`, race: `경합${S}`, purge: `영구${S}`, req: `요청${S}` };
@@ -474,6 +471,16 @@ test.describe('사용 중지 · 삭제(30일 보관) · 보관함', () => {
     await expect(r).toContainText(/v1/);
     await expect(r).toContainText(`P3COV 중복 정리 ${S}`);
     await expect(r).toContainText(/시험 Admin · \d+\/\d+ \d{2}:\d{2}/);
+  });
+
+  test('[BH-model-003] 보관함의 사용 중지 영역 링크로 열면 — 조회 전용 · 토스트 ‘사용 중지한 업무 영역입니다 — …[다시 사용]’ · 편집 도구 흐리게 + 이유', async ({ browser, baseURL }) => {
+    const p = await as(browser, baseURL, 'tmod');
+    await home(p, ERP.code);
+    await archive(p).locator('summary').click();
+    await archRow(p, N.hist).getByRole('link', { name: N.hist }).click();
+    await expect(p).toHaveURL(new RegExp(`/model\\?area=${A.hist}$`));
+    await expect(toasts(p)).toContainText('사용 중지한 업무 영역입니다 — 조회 전용 · 다시 쓰려면 시스템 홈 보관함에서 [다시 사용]');
+    await expect(p.locator('[aria-disabled="true"][title*="사용 중지한 업무 영역이라 편집할 수 없습니다"]').first()).toBeVisible();
   });
 
   test('[BH-system-056] Admin이 아닐 때 — 보관함에 [다시 사용] 버튼이 없음', async ({ browser, baseURL }) => {
@@ -624,7 +631,12 @@ test.describe('사용 중지 · 삭제(30일 보관) · 보관함', () => {
     await d.getByRole('button', { name: '요청 보내기', exact: true }).click();
     await expect(toasts(p)).toContainText(`Admin에게 ‘${N.req}’ 삭제 요청을 보냈습니다 · 감사 로그에 기록`);
     expect((await areaIn(baseURL!, ERP.code, A.req)), '요청만 — 영역은 그대로').toBeTruthy();
-    // 담당 밖(RQMS) — 흐리게 + 이유
+  });
+
+  test('[BH-system-068] 담당 밖 영역이면 ⋯ [Admin에게 삭제 요청…] 흐리게 + ‘내 담당 시스템의 영역만 정리를 요청할 수 있습니다’', async ({ browser, baseURL }) => {
+    // 모델러의 조회 범위 = 담당 시스템이라 담당 밖 시스템 홈은 403 화면이다(T-P6-402 실행 확인) — 이 분기에 닿는 시험 계정이 없다. 판정은 단위 시험(reqWhyOf — system-area-life.test.ts)
+    test.fixme(true, 'T-P6-402 시험 자료 없음: 담당 밖 시스템을 조회할 수 있는 모델러 계정이 없음(tmod의 RQMS는 403 — 조회 범위 = 담당) — 조정자 확인 요청(T-P6-402)');
+    const p = await as(browser, baseURL, 'tmod');
     await home(p, RQ.code);
     const item = (await openMenu(p, reqRq)).getByRole('menuitem', { name: 'Admin에게 삭제 요청…' });
     await expect(item).toHaveAttribute('aria-disabled', 'true');
@@ -649,7 +661,9 @@ test.describe('사용 중지 · 삭제(30일 보관) · 보관함', () => {
 //   기준 m.del && m.purgeAt < 오늘 · 감사 한 사람 ‘시스템’ · act ‘업무 영역 자동 영구 삭제’ · 결재 중 · 확정본 · 결재 이력 · 참조가 있으면 건드리지 않음.
 //   제품에 기능이 없고 만료 시각을 옮길 수단(시험 전용 서버 시계 · 만료 기준 시각 매개변수)도 없다 → fixme(D-094 4 · F-903).
 test.describe('삭제(30일 보관) 만료 — 자동 영구 삭제', () => {
-  test.fixme(true, 'F-837 제품 결함: 미구현 · 만료 시각 이동 수단 없음(D-094 4, F-903)');
+  // T-P6-402 조정자 답: 화면은 페이지를 열 때 areasPurgeExpired를 부른다(단위 · 통합 시험은 202). 만료 영역을 만들 수단은 API 환경값 NEODB_HOLD_DAYS=-1뿐이라
+  // 같은 실행의 049(30일 뒤 날짜)와 함께 쓸 수 없고 별도 API 픽스처는 만들지 않는다. 또 이 시험의 ‘삭제 영역 GET 200’ 단언은 서버가 404를 주는 빈틈(F-1836)과 같다
+  test.fixme(true, 'F-1838 만료 영역 픽스처 · 삭제 영역 GET(F-1836) 대기 — 화면은 열 때 자동 영구 삭제를 부름(T-P6-402)');
   const A = { exp: '', live: '', hist: '', review: '' };
   const N = { exp: `만료${S}`, live: `기간안${S}`, hist: `만료이력${S}`, review: `만료결재${S}` };
   let collab: CollabHandle | null = null;
@@ -711,7 +725,6 @@ test.describe('삭제(30일 보관) 만료 — 자동 영구 삭제', () => {
 
 // ─────────────────────────────────────────────────────────────────────────────
 test.describe('사용 중인 영역 모두 옮기기 · 복제', () => {
-  test.fixme(true, R_BULK);
   let collab: CollabHandle | null = null;
   const A = { plain: '', conf: '', skip: '' };
   const N = { plain: `일괄옮김${S}`, conf: `일괄확정${S}`, skip: `일괄검토${S}` };
@@ -730,14 +743,35 @@ test.describe('사용 중인 영역 모두 옮기기 · 복제', () => {
       const r = await a.patch('/api/v1/users/tmodin', { headers: { 'idempotency-key': randomUUID() }, data: { systems } });
       expect(r.status(), `tmodin 담당 ${systems.join(',')} — ${await r.text()}`).toBe(200);
     };
+    // 새 시스템(BLK · BSK)에는 DA 승인 · 최종 승인 담당이 없어 확정 신청이 409(승인 담당 없음)로 막힌다 — 결재자(tda · town)에게도 잠시 맡기고 원래대로 되돌린다
+    const scopeOf = async (id: string): Promise<string[]> => {
+      const r = await a.get(`/api/v1/users/${id}`);
+      expect(r.status(), `${id} 읽기 — ${await r.text()}`).toBe(200);
+      return ((await r.json()) as { systems: string[] }).systems;
+    };
+    const setUserScope = async (id: string, systems: string[]) => {
+      const r = await a.patch(`/api/v1/users/${id}`, { headers: { 'idempotency-key': randomUUID() }, data: { systems } });
+      expect(r.status(), `${id} 담당 ${systems.join(',')} — ${await r.text()}`).toBe(200);
+    };
+    const approvers = ['tda', 'town'];
+    const before = new Map<string, string[]>();
+    for (const id of approvers) before.set(id, await scopeOf(id));
     await setScope([ERP.code, BLK.code, BSK.code]);
     try {
+      for (const id of approvers) {
+        const cur = before.get(id)!;
+        if (!cur.includes('전체')) await setUserScope(id, [...new Set([...cur, BLK.code, BSK.code])]);
+      }
       const mod = await apiAs(baseURL!, 'tmodin');
       await confirmArea(baseURL!, mod, A.conf, `P3 일괄 확정 ${S}`);
       await submitArea(mod, A.skip, `P3 일괄 검토 ${S}`);
       await mod.dispose();
     } finally {
       await setScope([ERP.code]);
+      for (const id of approvers) {
+        const cur = before.get(id)!;
+        if (!cur.includes('전체')) await setUserScope(id, cur);
+      }
     }
     p = await openAs(browser, baseURL, 'tadm');
   });
@@ -823,6 +857,7 @@ test.describe('사용 중인 영역 모두 옮기기 · 복제', () => {
   });
 
   test('[BH-system-062][BH-system-063][BH-system-064] 두 번째 클릭 — 영역별 처리 · 결과 목록(열기) · 남은 영역 없음 안내 · [닫기] → 새로고침', async ({ baseURL }) => {
+    test.fixme(true, R_DOC);
     // F-906: 앞 시험이 연 창에 기대지 않는다 — 열린 창이 있으면 닫고 시스템 홈에서 다시 연다(단독 실행 가능)
     if (await bulkDlg(p).isVisible()) {
       await p.keyboard.press('Escape');
@@ -856,7 +891,6 @@ test.describe('사용 중인 영역 모두 옮기기 · 복제', () => {
 });
 // ─────────────────────────────────────────────────────────────────────────────
 test.describe('삭제 · 사용 중지한 시스템의 시스템 홈', () => {
-  test.fixme(true, R_SYS);
   const DEL: SysDef = { code: 'DELS', name: '삭제될시스템', dbms: 'Oracle', ver: '19c', schema: 'DELS' };
   test.beforeAll(async ({ baseURL }) => {
     await ensureSystems(baseURL!);
@@ -865,12 +899,13 @@ test.describe('삭제 · 사용 중지한 시스템의 시스템 홈', () => {
 
   test('[BH-system-073] 지금 시스템이 삭제(30일 보관) — 설정 권한자는 그대로 열림(안내 · [시스템 설정에서 되살리기]), 그 밖의 역할은 다른 시스템 + 토스트', async ({ browser, baseURL }) => {
     const p = await as(browser, baseURL, 'tadm');
-    // 설정 › 시스템에서 지운다(삭제 = 30일 보관)
-    await p.goto('/settings#sys');
-    const r = p.getByRole('row').filter({ hasText: DEL.name });
-    await r.getByRole('button', { name: /관리$/ }).click();
-    await p.getByRole('menuitem', { name: /^삭제\(30일 보관\)/ }).click();
-    await p.getByRole('dialog').getByRole('button', { name: /^삭제\(30일 보관\)$/ }).click();
+    // 시스템을 지운다(삭제 = 30일 보관) — 준비 자료는 API로(설정 › 시스템 화면은 이 시험 대상이 아니다 — 그 화면 구조(고르기 + [시스템 정보])가 바뀌어 예전 ⋯ 경로가 없다)
+    const a = await admin(baseURL!);
+    const g = await a.get(`/api/v1/systems/${DEL.code}`);
+    expect(g.status(), `시스템 ${DEL.code} 읽기`).toBe(200);
+    const rev = ((await g.json()) as { rev: number }).rev;
+    const rm = await a.post(`/api/v1/systems/${DEL.code}/delete`, { headers: { 'If-Match': String(rev) } });
+    expect(rm.ok(), `시스템 ${DEL.code} 삭제(30일 보관) — ${await rm.text()}`).toBe(true);
     await home(p, DEL.code);
     await expect(p.getByRole('heading', { level: 1 })).toHaveText(DEL.name);
     await expect(p.getByRole('note')).toContainText('삭제된 시스템(30일 보관)입니다 — 업무 영역을 열거나 만들 수 없습니다.');

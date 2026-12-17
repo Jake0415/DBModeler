@@ -6,7 +6,9 @@
  *   테이블 수 · 준수율 · 미준수 · 예외 · 수정일은 계약에 없어 ‘—’. #area-<id>로 오면 그 행 강조. 작성 상태 칩 + ?ws=
  * - #new → [+ 업무 영역]을 할 수 있을 때만 창(주소의 #new는 지운다), ?area=<id>&act=edit → 영역 정보 수정 창(흐리면 이유 토스트만)
  * - 읽기 실패(조회 범위 밖 403 · 없는 시스템 404 포함)는 CatalogFail 공통 처리
- * W1 밖(만들지 않음): 옮기기 · 복제 · 사용 중지 · 삭제 · 보관함 · 모두 옮기기(area.manage — T-P2-401 결정).
+ * - 업무 영역 정리(T-P6-402 · D-094 — AreaLifeDialogs): ⋯ ‘다른 시스템으로 옮기기 · 복제’ · ‘사용 중지…’/‘삭제(30일 보관)…’(area.manage), 모델러는 ‘Admin에게 … 요청…’,
+ *   보관함(다시 사용 · 되살리기 · 영구 삭제), 머리 [사용 중인 영역 모두 옮기기 · 복제], ?area=…&act=move|off, 페이지를 열 때 만료 영역 자동 영구 삭제(누가 열든)
+ * - 삭제 · 사용 중지한 시스템(BH-system-073): 설정 권한자는 안내와 함께 그대로, 그 밖의 역할은 볼 수 있는 다른 시스템으로 바꾸고 알림
  */
 import { useEffect, useId, useRef, useState, type MouseEvent } from 'react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
@@ -56,6 +58,13 @@ import { CatalogFail, NEED_SCOPE, SCOPE_WHAT } from './CatalogFail';
 import { DbcatCell } from './DbcatCell';
 import { FormDialog } from './FormDialog';
 import { areasKey, useAreas, useSystem, useSystems } from './useCatalog';
+import { Archive, BulkDialog, LifeMenuItems, MoveDialog, OffDialog, PurgeDialog, RequestDialog, bulkVisible, lifeRole, reqWhyOf, type AfterCopy, type ArchFilter, type LifeMenuAct } from './AreaLifeDialogs';
+import { REVIEW_BLOCK, autoPurgedText, guessHistory, sysGoneNote, sysRedirectText } from './areaLife';
+import type { AreaArchiveItem, SystemAdmin } from '@neodb/api-client';
+import { holdPurgeDate } from '@neodb/domain';
+import { useSources } from '../db-catalog/queries';
+import { CatalogError } from './useCatalog';
+import { type ToastType } from '../../shell/Toast';
 
 /** #area-<id> 해시 풀기 — 깨진 %가 있으면 대상 없음(F-320) */
 const safeDecode = (v: string): string | null => {
@@ -426,7 +435,7 @@ function AreaInfoDialog({ area, system, onClose }: { area: Area; system: System;
 }
 
 /* ---------- 행 끝 ⋯ ---------- */
-function AreaMenu({ area, onEdit }: { area: Area; onEdit: () => unknown }) {
+function AreaMenu({ area, system, onEdit, onAct }: { area: Area; system: System; onEdit: () => unknown; onAct: (a: LifeMenuAct) => void }) {
   const me = useMeData();
   const today = useToday();
   const toast = useToast();
@@ -460,6 +469,7 @@ function AreaMenu({ area, onEdit }: { area: Area; onEdit: () => unknown }) {
             영역 정보 수정
           </button>
           {dim && <Reason id={`${id}-why`} text={dim} />}
+          <LifeMenuItems area={area} system={system} close={close} onAct={onAct} />
         </>
       )}
     </DropMenu>
@@ -467,6 +477,33 @@ function AreaMenu({ area, onEdit }: { area: Area; onEdit: () => unknown }) {
 }
 
 /* ---------- 시스템 홈 ---------- */
+type HomeDlg =
+  | { kind: 'new' }
+  | { kind: 'edit'; id: string }
+  | { kind: 'move'; id: string }
+  | { kind: 'off'; id: string; after?: AfterCopy }
+  | { kind: 'req'; id: string; hist: boolean }
+  | { kind: 'purge'; item: AreaArchiveItem }
+  | { kind: 'bulk'; first: string };
+
+/** 페이지를 열 때 한 번 — 보관 기간이 지난 삭제 영역 자동 영구 삭제(누가 열든 — BH-system-071 · 목업 purgeExpiredAreas). 실패는 조용히(다음에 다시) */
+function usePurgeExpired(code: string, onPurged: (names: string[]) => void) {
+  const api = useApi();
+  const done = useRef('');
+  const cb = useRef(onPurged);
+  cb.current = onPurged;
+  useEffect(() => {
+    if (done.current === code) return;
+    done.current = code;
+    void api
+      .call('areasPurgeExpired', { path: { code } })
+      .then((r) => {
+        if (r.ok && r.data.count > 0) cb.current(r.data.purged.map((x) => x.name));
+      })
+      .catch(() => undefined);
+  }, [api, code]);
+}
+
 function SystemHome({ system }: { system: System }) {
   useOpenedSystem(system.code);
   const api = useApi();
@@ -475,8 +512,26 @@ function SystemHome({ system }: { system: System }) {
   const toast = useToast();
   const nav = useNavigate();
   const loc = useLocation();
+  const qc = useQueryClient();
   const q = useAreas(system.code);
-  const [dlg, setDlg] = useState<{ kind: 'new' } | { kind: 'edit'; id: string } | null>(null);
+  const systems = useSystems();
+  const [dlg, setDlg] = useState<HomeDlg | null>(null);
+  const [archOpen, setArchOpen] = useState(false);
+  const [archFilter, setArchFilter] = useState<ArchFilter>('all');
+  /** 정리 끝 — 목록 다시 읽기(보관함 · 미리보기 포함) · 알림 · 보관함 열기(목업 reload + dbm-open-arch) */
+  const lifeDone = (msg: string, tone: ToastType, arch?: 'all' | 'del') => {
+    setDlg(null);
+    void qc.invalidateQueries({ queryKey: areasKey(system.code) });
+    toast(msg, tone);
+    if (arch) {
+      setArchOpen(true);
+      setArchFilter(arch);
+    }
+  };
+  usePurgeExpired(system.code, (names) => {
+    void qc.invalidateQueries({ queryKey: areasKey(system.code) });
+    toast(autoPurgedText(names), 'info');
+  });
   useDocTitle(sysDocTitle(system.name));
   const onFail = useFailHandler();
   const add = addAreaAccess(me, system, today);
@@ -494,8 +549,11 @@ function SystemHome({ system }: { system: System }) {
     if (add.state === 'show') setDlg({ kind: 'new' });
   }, [loc.hash, loc.pathname, loc.search, nav, add.state]);
 
-  // ?area=<id>&act=edit(모델 트리 영역 메뉴) — 영역이 오면 한 번. 흐리면 이유 토스트만(BH-system-052)
-  const actArea = readAct(loc.search)?.area ?? null;
+  // ?area=<id>&act=edit|move|off(모델 트리 영역 메뉴 · 정리 요청 알림) — 영역이 오면 한 번. 흐리면 이유 토스트만(BH-system-052).
+  // 보이지 않는 항목은 주소로도 열리지 않는다(R-17 · BH-system-025) — 모델러의 act=off는 [Admin에게 요청] 창(W-7)
+  const actRead = readAct(loc.search);
+  const actArea = actRead?.area ?? null;
+  const actKind = actRead?.act ?? null;
   const areas = q.data;
   const latest = useRef({ loc, nav, me, today, toast });
   latest.current = { loc, nav, me, today, toast };
@@ -507,13 +565,27 @@ function SystemHome({ system }: { system: System }) {
     p.delete('act');
     const s = p.toString();
     void nav({ pathname: loc.pathname, search: s ? `?${s}` : '', hash: loc.hash }, { replace: true });
-    const a = areas.find((x) => x.id === actArea);
+    const a = areas.find((x) => x.id === actArea && !x.off);
     if (!a) return;
-    const acc = areaInfoAccess(me, a, today);
-    if (acc.state === 'show') setDlg({ kind: 'edit', id: a.id });
-    else if (acc.state === 'dim') toast(acc.reason, 'info');
+    if (actKind === 'edit') {
+      const acc = areaInfoAccess(me, a, today);
+      if (acc.state === 'show') setDlg({ kind: 'edit', id: a.id });
+      else if (acc.state === 'dim') toast(acc.reason, 'info');
+      return;
+    }
+    const role = lifeRole(me, today);
+    if (role.admin) {
+      if (actKind === 'move') return setDlg({ kind: 'move', id: a.id });
+      if (a.version.state === 'review') return toast(REVIEW_BLOCK, 'info');
+      return setDlg({ kind: 'off', id: a.id });
+    }
+    if (role.req && actKind === 'off') {
+      const w = reqWhyOf(me, today, a, system);
+      if (w) toast(w, 'info');
+      else setDlg({ kind: 'req', id: a.id, hist: guessHistory(a) });
+    }
   // 주소의 영역 · 영역 목록이 바뀔 때만(창을 열고 다시 그려도 되풀이하지 않게 — 나머지는 latest에서)
-  }, [actArea, areas]);
+  }, [actArea, actKind, areas]);
 
   useEffect(() => {
     if (target) document.getElementById(`area-${target}`)?.scrollIntoView?.({ block: 'center' });
@@ -536,6 +608,19 @@ function SystemHome({ system }: { system: System }) {
     void nav(`/model?area=${encodeURIComponent(id)}`);
   };
   const editArea = dlg?.kind === 'edit' ? live.find((a) => a.id === dlg.id) : undefined;
+  const dlgArea = dlg && (dlg.kind === 'move' || dlg.kind === 'off' || dlg.kind === 'req') ? live.find((a) => a.id === dlg.id) : undefined;
+  const showBulk = bulkVisible(me, today, live.length, systems.data, system.code);
+  /** ⋯ 정리 항목 — 다른 탭에서 사용자가 바뀌었으면 열지 않는다(목업 areaWhyLive) */
+  const startLife = async (a: LifeMenuAct) => {
+    const who = await checkUser(api, me);
+    if (who.kind === 'session') return void onFail(who, who);
+    if (who.kind === 'other') {
+      toast(ROLE_CHANGED, 'info');
+      document.querySelector<HTMLElement>(`#area-${CSS.escape(a.id)} [data-menu-btn]`)?.focus();
+      return;
+    }
+    setDlg(a);
+  };
   /** 영역 항목 실행 — 다른 탭에서 사용자가 바뀌었으면 열지 않고 이유 토스트 · ⋯로 초점(BH-system-026 · 목업 areaActWhy 288) */
   const startEdit = async (id: string) => {
     // 열 때는 바뀜만 막는다 — 확인 실패면 열고, 저장 직전에 다시 확인(TPG6F07-01)
@@ -566,6 +651,11 @@ function SystemHome({ system }: { system: System }) {
             <Link className="btn" to={`/settings?sys=${encodeURIComponent(system.code)}#sys`} id="sys-set">
               시스템 설정
             </Link>
+          )}
+          {showBulk && (
+            <button type="button" className="btn" id="bulk-btn" onClick={() => live[0] && setDlg({ kind: 'bulk', first: live[0].id })}>
+              사용 중인 영역 모두 옮기기 · 복제
+            </button>
           )}
           <Link className="btn" to="/model?sys=1">
             시스템 전체 ERD
@@ -682,7 +772,7 @@ function SystemHome({ system }: { system: System }) {
                     </td>
                     <td className="mono">{areaDay(a.submittedAt)}</td>
                     <td className="u-tc">
-                      <AreaMenu area={a} onEdit={() => startEdit(a.id)} />
+                      <AreaMenu area={a} system={system} onEdit={() => startEdit(a.id)} onAct={(x) => void startLife(x)} />
                     </td>
                   </tr>
                 );
@@ -706,13 +796,79 @@ function SystemHome({ system }: { system: System }) {
             </tbody>
           </table>
           {q.error ? <CatalogFail error={q.error} onRetry={() => void q.refetch()} /> : null}
+          <Archive
+            system={system}
+            open={archOpen}
+            setOpen={setArchOpen}
+            filter={archFilter}
+            setFilter={setArchFilter}
+            onPurge={(item) => setDlg({ kind: 'purge', item })}
+            onDone={lifeDone}
+          />
           <div className="caption muted u-mt-8">
-            상태·버전·준수율은 결재 문서와 모델 판정에서 계산합니다(모델 화면과 같은 값). 준수율이 ‘—’이면 아직 그 영역을 열지 않은 것입니다. 잘못 만든 영역은 행 끝 ⋯에서 이름 · 담당을 고칩니다.
+            상태·버전·준수율은 결재 문서와 모델 판정에서 계산합니다(모델 화면과 같은 값). 준수율이 ‘—’이면 아직 그 영역을 열지 않은 것입니다. 잘못 만든 영역은 행 끝 ⋯에서 이름 · 담당을 고치거나, 다른 시스템으로 옮기거나, 정리합니다 — 이력이 있으면 사용 중지, 없으면 삭제(30일 보관). 정리는 Admin이 하고, 모델러는 ⋯ › [Admin에게 요청]으로 부탁합니다.
           </div>
         </div>
       </div>
       {dlg?.kind === 'new' && <NewAreaDialog system={system} onClose={() => setDlg(null)} />}
       {editArea && <AreaInfoDialog area={editArea} system={system} onClose={() => setDlg(null)} />}
+      {dlg?.kind === 'move' && dlgArea && (
+        <MoveDialog
+          area={dlgArea}
+          system={system}
+          systems={systems.data}
+          onClose={() => setDlg(null)}
+          onCloned={(after) => {
+            void qc.invalidateQueries({ queryKey: areasKey(system.code) });
+            setDlg({ kind: 'off', id: dlgArea.id, after });
+          }}
+          onDone={lifeDone}
+        />
+      )}
+      {dlg?.kind === 'off' && dlgArea && <OffDialog key={`${dlgArea.id}-${dlg.after?.cloneId ?? ''}`} area={dlgArea} system={system} after={dlg.after} onClose={() => setDlg(null)} onDone={lifeDone} />}
+      {dlg?.kind === 'req' && dlgArea && <RequestDialog area={dlgArea} hist={dlg.hist} onClose={() => setDlg(null)} />}
+      {dlg?.kind === 'purge' && <PurgeDialog item={dlg.item} onClose={() => setDlg(null)} onDone={lifeDone} />}
+      {dlg?.kind === 'bulk' && (
+        <BulkDialog
+          system={system}
+          firstAreaId={dlg.first}
+          onClose={(ran) => {
+            setDlg(null);
+            if (ran) void qc.invalidateQueries({ queryKey: areasKey(system.code) });
+          }}
+        />
+      )}
+    </>
+  );
+}
+
+/** 삭제(30일 보관) · 사용 중지한 시스템의 홈 — 설정 권한자만(목업 system.html 122 ~ 124 UX4-02): 안내 + [시스템 설정에서 되살리기 · 다시 사용], 업무 영역은 열거나 만들지 않는다 */
+function GoneSystemHome({ sa }: { sa: SystemAdmin }) {
+  const s = sa.system;
+  useDocTitle(sysDocTitle(s.name));
+  const del = sa.state === 'deleted';
+  return (
+    <>
+      <div className="page-header">
+        <h1 id="sys-name">{s.name}</h1>
+        <span className="badge" id="sys-badge">
+          {sysBadge(s)}
+        </span>
+      </div>
+      <div className="scroll">
+        <div className="pad">
+          <div className="banner warning u-mb-12" role="note">
+            <Icon name="warn" />
+            <div className="grow">
+              <b>{s.name}</b> — {sysGoneNote(del ? 'deleted' : 'stopped')}
+              {del && sa.purgeAt ? ` ${holdPurgeDate(new Date(sa.purgeAt)) ?? ''}에 자동으로 영구 삭제됩니다.` : ''} 상단 시스템 목록에서 빠져 있습니다. {del ? '그동안은 시스템 설정에서 되살릴 수 있습니다.' : '시스템 설정에서 다시 쓸 수 있습니다.'}
+            </div>
+            <Link className="btn sm" to="/settings#sys">
+              {del ? '시스템 설정에서 되살리기' : '시스템 설정에서 다시 사용'}
+            </Link>
+          </div>
+        </div>
+      </div>
     </>
   );
 }
@@ -748,11 +904,38 @@ export function SystemPage() {
     const s = p.toString();
     void nav({ pathname: loc.pathname, search: s ? `?${s}` : '', hash: loc.hash }, { replace: true });
   }, [resolveArea, ownerDone, ownerCode, loc.pathname, loc.search, loc.hash, nav]);
-  const list = useSystems(!code && !resolveArea);
+  const me = useMeData();
+  const today = useToday();
+  const toast = useToast();
   const one = useSystem(code);
+  // 삭제 · 사용 중지한 시스템(BH-system-073): catalogGetSystem은 404 — 설정 권한자는 systemLifeList, 그 밖은 DB 카탈로그 원천 목록의 시스템 상태로 안다
+  const gone = !!code && one.error instanceof CatalogError && one.error.status === 404;
+  const settings = canNow(me, 'settings', today);
+  const admin = useQuery({
+    queryKey: ['catalog', 'system-admin-of', code ?? ''],
+    enabled: gone && settings,
+    retry: false,
+    queryFn: async ({ signal }): Promise<SystemAdmin | null> => {
+      const r = await api.call('systemLifeList', { signal });
+      return r.ok ? (r.data.items.find((x) => x.system.code === code) ?? null) : null;
+    },
+  });
+  const actor = meToActor(me);
+  const dbcat = useSources(gone && !settings && canUser(rulesCtxFor(actor, today), actor, 'dbcat.view') ? code : null);
+  const goneSys = dbcat.data?.sys && (dbcat.data.sys.deleted || dbcat.data.sys.off) ? dbcat.data.sys : null;
+  const list = useSystems((!code && !resolveArea) || !!goneSys);
+  const alt = goneSys ? (list.data?.find((s) => s.code !== code) ?? null) : null;
+  useEffect(() => {
+    if (!goneSys || !alt) return;
+    toast(sysRedirectText(goneSys.name || null, goneSys.deleted ? 'deleted' : 'stopped', alt.name), 'info');
+    void nav({ pathname: loc.pathname, search: `?system=${encodeURIComponent(alt.code)}` }, { replace: true });
+  }, [goneSys, alt, toast, nav, loc.pathname]);
   const q = code ? one : list;
   const system: System | undefined = code ? one.data : list.data?.[0];
   if (resolveArea) return <div className="pad" aria-busy="true" />;
+  if (gone && settings && admin.data && admin.data.state !== 'active') return <GoneSystemHome sa={admin.data} />;
+  const goneWait = gone && (settings ? admin.isPending : dbcat.fetchStatus === 'fetching' || (!!goneSys && (!list.data || !!alt)));
+  if (goneWait) return <div className="pad" aria-busy="true" />;
   if (q.error) return <CatalogFail error={q.error} onRetry={() => void q.refetch()} scope={code ? { need: NEED_SCOPE, what: SCOPE_WHAT } : undefined} />;
   if (!system) {
     if (!code && list.data && !list.data.length) return <div className="pad caption muted">등록된 시스템이 없습니다</div>;

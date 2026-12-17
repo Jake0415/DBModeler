@@ -1558,13 +1558,34 @@ test.describe('검증 패널 한 번에 처리 · 정의 한 번에 입력', () 
 
 /* ═════════════ 10. 삭제(30일 보관)된 영역 ═════════════ */
 test('[BH-model-527] 삭제(30일 보관)된 업무 영역을 열 때 — 조회 전용 · 안내 ‘…되살리려면 시스템 홈 보관함에서 [되살리기]’ · 편집 버튼 흐리게 + ‘사용 중지 · 삭제한 업무 영역입니다’', async ({ browser }) => {
-  test.fixme(true, 'P6 배정(D-094 덧붙임 1 · D-070): 업무 영역 삭제(30일 보관) · 사용 중지 기능(area.manage — API · 시스템 홈 보관함)이 없어 삭제된 영역을 만들 수 없음 · 안내 문구도 없음');
+  // T-P6-402: 화면 판정(modelRules deletedAreaOf — 단위 시험 [BH-model-527])은 만들었다. 서버가 삭제된 영역을 읽어 주지 않아(areasGet · areasList 404 · 제외) 열 수 없음
+  test.fixme(true, 'F-1836 삭제 영역 읽기 API 대기(areasGet · areasList가 삭제(30일 보관) 영역을 주지 않음 — T-P6-402 조정자 답)');
   const area = await mkArea('삭제영역');
-  const r = await adm!.delete(`/api/v1/areas/${area}`, { headers: { 'idempotency-key': randomUUID() } });
-  expect(r.ok(), `영역 삭제 — ${await r.text()}`).toBe(true);
+  const g = await adm!.get(`/api/v1/areas/${area}`);
+  const rev = ((await g.json()) as { rev: number }).rev;
+  const r = await adm!.post(`/api/v1/areas/${area}/cleanup`, { headers: { 'If-Match': String(rev) }, data: { kind: 'delete', why: '' } });
+  expect(r.ok(), `영역 삭제(30일 보관) — ${await r.text()}`).toBe(true);
   const p = await newPage(browser, 'tmod');
   await openModel(p, area);
   await expect(p.getByText(/되살리려면 시스템 홈 보관함에서 \[되살리기\]/).first()).toBeVisible();
   await expect(p.locator('[aria-disabled="true"][title*="사용 중지 · 삭제한 업무 영역입니다"]').first()).toBeVisible();
+});
+
+/* ═════════════ 11. 저장 때 영역이 정리됨 ═════════════ */
+test('[BH-model-035] 저장 시 — 영역이 다른 곳에서 사용 중지됐으면 서버에 쓰지 않고 브라우저 복구 사본 · 상태 ‘영역 정리됨’ · 토스트', async ({ browser }) => {
+  // 화면 쪽 복구 사본(dbm-recover:<사용자>:<영역>:v<버전>) · 문구는 단위 시험(model-collab-* [BH-model-035])이 본다. collab이 정리된 영역 저장을 area_retired로 거절하는 경로가 아직 없다
+  test.fixme(true, 'F-1837 collab area_retired 거절 경로 없음(T-P6-402 조정자 답)');
+  const area = await mkArea('정리저장');
+  const p = await newPage(browser, 'tmod');
+  await openModel(p, area);
+  const g = await adm!.get(`/api/v1/areas/${area}`);
+  const rev = ((await g.json()) as { rev: number }).rev;
+  const r = await adm!.post(`/api/v1/areas/${area}/cleanup`, { headers: { 'If-Match': String(rev) }, data: { kind: 'off', why: `P3COV 저장 중 정리 ${RUN}` } });
+  expect(r.ok(), `영역 사용 중지 — ${await r.text()}`).toBe(true);
+  await p.keyboard.press('Control+s');
+  await expect(p.getByText('이 업무 영역이 다른 곳에서 삭제되거나 사용 중지되어 서버에 저장하지 않았습니다').first()).toBeVisible();
+  await expect(p.getByText('영역 정리됨').first()).toBeVisible();
+  const kept = await p.evaluate((id) => Object.keys(localStorage).some((k) => k.startsWith('dbm-recover:') && k.includes(`:${id}:v`)), area);
+  expect(kept, '브라우저 복구 사본').toBe(true);
 });
 

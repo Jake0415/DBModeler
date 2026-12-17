@@ -111,10 +111,12 @@ export function withWs(search: string, ws: Ws): string {
 export const filterByWs = <T extends AreaWorkIn>(areas: readonly T[], ws: Ws): T[] => areas.filter((a) => !ws || areaWork(a).ws === ws);
 
 /** ?area=<id>&act=edit(모델 트리 영역 메뉴에서 옴 — BH-system-052). move · off는 W1 밖 */
-export function readAct(search: string): { area: string; act: 'edit' } | null {
+export function readAct(search: string): { area: string; act: 'edit' | 'move' | 'off' } | null {
   const p = new URLSearchParams(search);
   const area = p.get('area');
-  return area && p.get('act') === 'edit' ? { area, act: 'edit' } : null;
+  const act = p.get('act');
+  // move · off(T-P6-402 — 모델 트리 영역 메뉴 · 복제 뒤 원본 정리 · 정리 요청 알림 링크, 목업 system.html 345줄)
+  return area && (act === 'edit' || act === 'move' || act === 'off') ? { area, act } : null;
 }
 
 /* ---------- 새 업무 영역 ---------- */

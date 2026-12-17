@@ -4,7 +4,7 @@
  * 편집 역할 문구는 PERMS(model.edit = 모델러 · 업무 담당자 — FB-7a)를 따른다(목업 ‘모델러 역할만’과 다름 — 지시서대로 PERMS 우선, 보고).
  */
 import type { Area, Me, ModelVersion, System } from '@neodb/api-client';
-import { ROLE_NAME, type Actor, type Role } from '@neodb/domain';
+import { ROLE_NAME, areaOpenNotice, type Actor, type Role } from '@neodb/domain';
 import { PERMS, canUser } from '@neodb/rules';
 import { meToActor, rulesCtxFor } from '../../session/access';
 import { josa, josaM } from '../system/areaRules';
@@ -54,6 +54,16 @@ const DIM_REASON: Record<Exclude<DimCause, 'port'>, string> = {
 export const NEED_MODEL = '이 시스템 조회 범위(내 담당 시스템)';
 export const OFF_TOAST = '사용 중지한 업무 영역입니다 — 조회 전용 · 다시 쓰려면 시스템 홈 보관함에서 [다시 사용]';
 
+/**
+ * 삭제(30일 보관)된 영역인가(BH-model-527 — domain AreaLifeState · areaOpenNotice). 지금 areasGet · areasList는 삭제된 영역을 주지 않아(F-1836 삭제 영역 읽기 API 대기)
+ * 응답에 상태 칸(lifeState = 'deleted' · purgeDate)이 실려 올 때만 판정한다 — 칸이 없으면 삭제로 짐작하지 않는다
+ */
+export function deletedAreaOf(a: Area): { purgeDate: string | null } | null {
+  const x = a as Area & { lifeState?: unknown; purgeDate?: unknown };
+  if (x.lifeState !== 'deleted') return null;
+  return { purgeDate: typeof x.purgeDate === 'string' ? x.purgeDate : null };
+}
+
 export interface AccessInput {
   me: Me;
   today: string;
@@ -89,6 +99,11 @@ export function editAccessOf(i: AccessInput): EditAccess {
       reason: DIM_REASON.scope,
       banner: { text: `조회 전용 — 내 담당 시스템(${mine})에 ${josaM(i.system.name, '이/가')} 없습니다.`, href: `/mypage?req=sys&sys=${encodeURIComponent(i.system.code)}` },
     };
+  }
+  const gone = deletedAreaOf(i.area);
+  if (gone) {
+    const n = areaOpenNotice('deleted', gone.purgeDate);
+    return { ...base, state: 'dim', cause: 'off', reason: n?.why ?? DIM_REASON.off, openToast: n?.toast };
   }
   if (i.area.off) return { ...base, state: 'dim', cause: 'off', reason: DIM_REASON.off, openToast: OFF_TOAST };
   if (i.area.version.state === 'review') return { ...base, state: 'dim', cause: 'review', reason: DIM_REASON.review };

@@ -49,7 +49,8 @@ describe('F-857 시스템 홈 — 열어 둔 창에서 세션이 회수되면 �
     await waitFor(() => expect($('#area-a1')).not.toBeNull());
     return { g, f };
   };
-  const posts = (f: Awaited<ReturnType<typeof open>>['f'], m: string) => f.sent.filter((s) => s.method === m).length;
+  // 페이지를 열 때 한 번 부르는 만료 영역 자동 영구 삭제(T-P6-402 · BH-system-071 — POST …/areas/purge-expired)는 만들기 · 저장이 아니므로 세지 않는다
+  const posts = (f: Awaited<ReturnType<typeof open>>['f'], m: string) => f.sent.filter((s) => s.method === m && !s.url.includes('/purge-expired')).length;
   const CASES = [
     ['SESSION_REVOKED', 401, '&revoked=1'],
     ['SESSION_EXPIRED', 401, '&expired=1'],

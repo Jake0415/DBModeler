@@ -6,7 +6,7 @@
 import { useLayoutEffect, useRef, type KeyboardEvent, type ReactNode } from 'react';
 import { inertOutside, trapTab } from '../../shell/modal';
 
-export function FormDialog(props: { id: string; title: string; focusId: string; backTo?: string; wide?: boolean; onClose: () => void; children: ReactNode; foot: ReactNode }) {
+export function FormDialog(props: { id: string; title: string; focusId: string; backTo?: string; wide?: boolean; xwide?: boolean; onClose: () => void; children: ReactNode; foot: ReactNode }) {
   const boxRef = useRef<HTMLDivElement>(null);
   const opener = useRef<HTMLElement | null>(null);
   const { focusId, backTo } = props;
@@ -31,7 +31,7 @@ export function FormDialog(props: { id: string; title: string; focusId: string; 
   };
   return (
     <div className="overlay open" id={props.id} ref={boxRef} role="dialog" aria-modal="true" aria-labelledby={`${props.id}-t`} onKeyDown={onKey}>
-      <div className={`modal${props.wide ? ' wide' : ''}`}>
+      <div className={`modal${props.xwide ? ' xwide' : props.wide ? ' wide' : ''}`}>
         <div className="m-head">
           <h3 id={`${props.id}-t`}>{props.title}</h3>
         </div>
