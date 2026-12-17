@@ -473,6 +473,11 @@ export class ModelVersionsService {
         if (v.freezeKey !== p.fkey) throw fail('CONFLICT_FROZEN', undefined, { detail: { reason: 'frozen_other_key' } });
         if (v.frozenSeq === null || Number(v.frozenSeq) !== f.seq || v.frozenHash !== f.hash) throw fail('CONFLICT_FROZEN', undefined, { detail: { reason: 'freeze_changed' } });
         if (freezeStateOf(v, new Date()) !== 'frozen') throw fail('CONFLICT_FROZEN', undefined, { detail: { reason: 'freeze_expired' } });
+        // 영역 상태 다시 읽기(TP6202-02) — 업무 영역 정리(area-life: 영역 행 → 버전 행 FOR UPDATE → 이력 다시 모음)와 버전 행에서 직렬화된다.
+        // 정리가 먼저 커밋했으면(사용 중지 · 삭제 보관) 신청하지 않는다 — ‘삭제 보관 + 결재 중’이 함께 커밋되지 않게
+        const [ar] = await tx.select({ off: AREA.off, deletedAt: AREA.deletedAt }).from(AREA).where(eq(AREA.id, p.area.id));
+        if (!ar || ar.deletedAt) throw fail('NOT_FOUND');
+        if (ar.off) throw fail('CONFLICT_STATE', { action: '확정 신청' }, { detail: { reason: 'area_off' } });
         // 실행자 재검사(세션 rev · 권한 · 영역 범위 — 지금 DB). 사용자 행(FOR SHARE)은 신청번호 잠금보다 먼저(F-1743 — 사전 신청과 같은 순서:
         // 실행자 행 → appr:doc-id). 번호 잠금을 쥔 채 IAM 회수가 잡은 사용자 행을 기다리면 그동안 모든 신청의 번호 발급이 멈춘다
         const me = await this.freshActor(tx, p.me, p.origin);

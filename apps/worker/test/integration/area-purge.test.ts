@@ -90,4 +90,27 @@ describe('[BH-system-071] 업무 영역 자동 영구 삭제(catalog.areas_purge
     // 다시 돌려도 같은 결과(멱등) — 지울 것이 없다
     expect((await purgeExpiredAreas(app.db, NOW)).purged).toEqual([]);
   });
+
+  it('[TP6202-01][F-916] 다른 영역의 지금 결재 중 · 확정 버전 사본에만 남은 참조(작업본 없음)도 참조로 센다 — 영역 유지 · 자동 삭제 감사 없음', async () => {
+    const targets: string[] = [];
+    for (const st of ['review', 'confirmed'] as const) {
+      const t = await deletedArea(`사본참조대상-${st}`);
+      targets.push(t);
+      const { rows } = await sql(`insert into catalog.areas (system_code, name, created_by) values ('ERP', $1, 'tadm') returning id`, [`사본참조원-${st}`]);
+      const src = rows[0].id as string;
+      const body = { entities: [{ id: 'S1', name: '사본참조', phys: 'SR', ref: { area: t, id: 'E', ver: 1 }, attrs: [] }], relations: [], views: [], memos: [] };
+      const s = await sql(`insert into model.snapshots (area_id, ver, hash, body, seq, by, origin, check_ver) values ($1, 1, $2, $3, 0, 'tmod', 'submit', $4) returning id`,
+        [src, `${++n}`.padStart(64, 'c'), JSON.stringify(body), defaultCheckPolicy().ver]);
+      await sql(`update model.model_versions set state = 'review', snapshot_id = $2 where area_id = $1`, [src, s.rows[0].id]);
+      if (st === 'confirmed') await sql(`update model.model_versions set state = 'confirmed' where area_id = $1`, [src]);
+      expect((await collectAreaUse(app.db, t)).refBy, st).toEqual([`사본참조원-${st}`]);
+    }
+    const r = await purgeExpiredAreas(app.db, NOW);
+    for (const t of targets) {
+      expect(r.skipped.find((x) => x.areaId === t)?.reason, t).toBe('has_history');
+      expect(await exists(t), t).toBe(true);
+      expect((await audits(t)).map((a) => a.act), t).not.toContain(AREA_LIFE_AUDIT.auto_purge);
+    }
+    expect(r.purged.filter((x) => targets.includes(x.areaId))).toEqual([]);
+  });
 });

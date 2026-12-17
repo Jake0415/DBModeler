@@ -441,4 +441,169 @@ describe('통합: 업무 영역 정리 · 30일 보관 만료 영구 삭제(T-P6
       expect((await pg.db.select().from(RSV).where(eq(RSV.code, 'KEPT'))).length).toBe(1);
     });
   });
+
+  describe('리뷰 1 수정(TP6202-01 ~ 06)', () => {
+    const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
+    const plan = async (code: string, target: string) => {
+      const p = await req('GET', `/systems/${code}/areas/bulk-plan?target=${target}`, { who: 'tadm' });
+      expect(p.status, JSON.stringify(p.body)).toBe(200);
+      return p.body.planHash as string;
+    };
+    const bulk = (code: string, target: string, planHash: string, o: { owners?: boolean; offOriginals?: boolean } = {}) =>
+      req('POST', `/systems/${code}/areas/bulk`, { who: 'tadm', key: `bk-${randomUUID()}`, body: { target, planHash, owners: !!o.owners, offOriginals: !!o.offOriginals } });
+    /** 실행자 재검사(사용자 행 FOR SHARE)의 n번째 직전에 tadm 세션을 끊는다(자동 커밋 — 그 앞 영역 트랜잭션은 이미 커밋됨) */
+    const revokeAtShare = (nth: number) => {
+      let i = 0;
+      const arm = (): void => {
+        api.interleave('before', /from "iam"\."users".*for share/i, async () => {
+          if (++i < nth) { arm(); return; }
+          await pg.owner.pool.query("update iam.users set sess_rev = sess_rev + 1 where id = 'tadm'");
+        });
+      };
+      arm();
+    };
+    const relogin = async () => { ck.tadm = (await api.login('tadm', PW)).cookie!; };
+    /** 다른 영역의 지금 버전(결재 중 · 확정)에 사본으로만 남은 참조 — 작업본(ydoc) 없음 */
+    const snapRef = async (areaId: string, state: 'review' | 'confirmed', target: string) => {
+      const body = { entities: [{ id: 'S1', name: '사본참조', phys: 'SR', ref: { area: target, id: 'E', ver: 1 }, attrs: [] }], relations: [], views: [], memos: [] };
+      const [s] = await pg.owner.db.insert(SNAP).values({ areaId, ver: 1, hash: 'c'.repeat(64), body, seq: 0, by: 'tmod', origin: 'submit', checkVer: defaultCheckPolicy().ver } as never).returning({ id: SNAP.id });
+      await pg.owner.db.update(MV).set({ state, snapshotId: s!.id }).where(and(eq(MV.areaId, areaId), eq(MV.ver, 1)));
+    };
+
+    for (const st of ['review', 'confirmed'] as const) {
+      it(`[TP6202-01][F-916] 다른 영역의 ${st} 사본에만 남은 참조 — 미리보기에 보이고, 수동 영구 삭제 409 has_history · 시스템 홈 자동 삭제 건너뜀(영역 유지 · 삭제 감사 없음)`, async () => {
+        const a = await newArea(`사본대상-${st}`);
+        expect((await cleanup(a, 'delete', '', 'tadm', await rev(a))).status).toBe(200);
+        const o = await newArea(`사본참조원-${st}`);
+        await snapRef(o, st, a);
+        const pv = await req('GET', `/areas/${a}/cleanup`, { who: 'tadm' });
+        expect((pv.body.use as { refBy: string[] }).refBy).toEqual([`사본참조원-${st}`]);
+        const p = await req('POST', `/areas/${a}/purge`, { who: 'tadm', ifMatch: await rev(a), body: { confirm: true } });
+        expect([p.status, (p.body.detail as { reason?: string } | undefined)?.reason], JSON.stringify(p.body)).toEqual([409, 'has_history']);
+        await expire(a);
+        expect((await req('POST', '/systems/LIVE/areas/purge-expired', { who: 'tadm' })).status).toBe(200);
+        expect(await row(a)).toMatchObject({ id: a });
+        const acts = (await audits(a)).map((x) => x.act);
+        expect(acts).not.toContain(AREA_LIFE_AUDIT.purge);
+        expect(acts).not.toContain(AREA_LIFE_AUDIT.auto_purge);
+      });
+    }
+
+    it('[TP6202-02] 확정 신청 커밋이 버전 행을 쥔 동안 삭제(30일 보관)는 기다렸다가 결재 중을 보고 막는다 — ‘삭제 보관 + 결재 중’ 함께 커밋 없음', async () => {
+      const a = await newArea('경합영역');
+      const [s] = await pg.owner.db.insert(SNAP).values({ areaId: a, ver: 1, hash: 'd'.repeat(64), body: {}, seq: 0, by: 'tmod', origin: 'submit', checkVer: defaultCheckPolicy().ver } as never).returning({ id: SNAP.id });
+      const c = await pg.owner.pool.connect();
+      let r: Reply | null = null;
+      try {
+        // commitSubmit 흉내 — 버전 행 FOR UPDATE → review(아직 커밋 전)
+        await c.query('begin');
+        await c.query('select ver from model.model_versions where area_id = $1 for update', [a]);
+        await c.query("update model.model_versions set state = 'review', snapshot_id = $2 where area_id = $1", [a, s!.id]);
+        const p = cleanup(a, 'delete', '', 'tadm', await rev(a));
+        const early = await Promise.race([p, sleep(1500).then(() => null)]);
+        expect(early, '정리가 버전 행을 기다리지 않고 끝났다').toBeNull();
+        await c.query('commit');
+        r = await p;
+      } finally {
+        await c.query('rollback').catch(() => undefined);
+        c.release();
+      }
+      expect(r!.status, r!.raw).toBe(409);
+      expect((r!.body.detail as { reason?: string }).reason).toBe('review');
+      expect(await row(a)).toMatchObject({ off: false, deletedAt: null });
+      expect((await audits(a)).map((x) => x.act)).not.toContain(AREA_LIFE_AUDIT.delete);
+    });
+
+    it('[TP6202-03] 모두 옮기기 — 계획 뒤 다른 관리자가 영역을 제3 시스템으로 옮김 → 잠근 뒤 원래 시스템 · rev 대조로 실행하지 않고 건너뜀(다시 계획) · 그 시스템 할당 그대로', async () => {
+      await createSystem('RPA', '재계획원');
+      await createSystem('RPB', '재계획대상');
+      await createSystem('RPC', '제3시스템');
+      const x = await newArea('재계획영역', 'RPA');
+      const h = await plan('RPA', 'RPB');
+      const hook = api.interleave('before', /"areas".*for update/i, async () => {
+        await pg.owner.pool.query("update catalog.areas set system_code = 'RPC', rev = rev + 1 where id = $1", [x]);
+        await pg.owner.pool.query("insert into iam.user_areas (user_id, area_id, \"by\") values ('tbiz', $1, 'tadm')", [x]);
+      });
+      const r = await bulk('RPA', 'RPB', h);
+      hook.off();
+      expect(r.status, JSON.stringify(r.body)).toBe(200);
+      const rows = r.body.rows as Array<{ areaId: string; result: string; text: string; openId: string | null }>;
+      expect(rows).toEqual([{ areaId: x, name: '재계획영역', result: 'skip', text: '재계획영역 — 건너뜀(계획 뒤 바뀜 — 다시 계획하세요)', openId: null }]);
+      expect(await row(x)).toMatchObject({ systemCode: 'RPC' });
+      expect((await pg.db.select().from(UA).where(eq(UA.areaId, x))).length).toBe(1);
+      expect((await audits(x)).map((a) => a.act)).not.toContain(AREA_LIFE_AUDIT.move);
+    });
+
+    it('[TP6202-04] 모두 옮기기 후처리(담당자 배정) — 영역 커밋 뒤 실행자 세션 회수 → 401, 담당자 배정 · 요약 감사 없음', async () => {
+      await createSystem('RVA', '회수원');
+      await createSystem('RVB', '회수대상');
+      const x = await newArea('회수영역', 'RVA');
+      await pg.db.insert(US).values({ userId: 'tmod', systemCode: 'RVA' });
+      const h = await plan('RVA', 'RVB');
+      revokeAtShare(2); // 1 = 영역 트랜잭션, 2 = 담당자 배정
+      const r = await bulk('RVA', 'RVB', h, { owners: true });
+      await relogin();
+      expect([r.status, r.body.code], r.raw).toEqual([401, 'SESSION_REVOKED']);
+      expect(await row(x)).toMatchObject({ systemCode: 'RVB' }); // 회수 전에 커밋된 영역은 그대로(자기 감사 있음)
+      expect((await audits(x)).map((a) => a.act)).toContain(AREA_LIFE_AUDIT.move);
+      expect((await pg.db.select().from(US).where(and(eq(US.userId, 'tmod'), eq(US.systemCode, 'RVB')))).length).toBe(0);
+      expect((await pg.db.select().from(AE).where(and(eq(AE.act, '업무 담당자 시스템 배정'), eq(AE.sysCode, 'RVB')))).length).toBe(0);
+      expect((await pg.db.select().from(AE).where(and(eq(AE.act, '시스템 전체 업무 영역 옮기기'), eq(AE.target, '회수원 → 회수대상')))).length).toBe(0);
+    });
+
+    it('[TP6202-04] 모두 옮기기 후처리(참조 다시 잇기) — 회수 뒤 포트를 부르지 않는다', async () => {
+      await createSystem('RLA', '재연결원');
+      await createSystem('RLB', '재연결대상');
+      const c = await newArea('재연결확정', 'RLA');
+      await setState(c, 'confirmed');
+      const x = await newArea('재연결사용', 'RLA');
+      await seedDoc(x, (doc) => { addEntity(doc, { name: '확정참조', phys: 'CR', ref: { area: c, id: 'E', ver: 1 }, attrs: [] }); });
+      fakePort();
+      const h = await plan('RLA', 'RLB');
+      revokeAtShare(3); // 1 = 복제, 2 = 옮기기(복제본으로 다시 이음 — 포트 1회), 3 = 후처리 다시 잇기
+      const r = await bulk('RLA', 'RLB', h);
+      await relogin();
+      expect([r.status, r.body.code], r.raw).toEqual([401, 'SESSION_REVOKED']);
+      expect(calls.clone).toHaveLength(1);
+      expect(calls.retype.map((q) => q.requestKey.split(':')[0])).toEqual(['area_move']);
+      expect(await row(x)).toMatchObject({ systemCode: 'RLB' });
+    });
+
+    it('[TP6202-05][D-185] 같은 회차 영역을 참조해도 타입 변환 · 참조 대상 id 변경이 없으면 포트 없이 함께 옮긴다', async () => {
+      await createSystem('PNA', '포트없음원');
+      await createSystem('PNB', '포트없음대상');
+      const base = await newArea('포트없음기반', 'PNA');
+      const user = await newArea('포트없음사용', 'PNA');
+      await seedDoc(user, (doc) => { addEntity(doc, { name: '기반참조', phys: 'B', ref: { area: base, id: 'E', ver: 1 }, attrs: [] }); });
+      const r = await bulk('PNA', 'PNB', await plan('PNA', 'PNB'));
+      expect(r.status, JSON.stringify(r.body)).toBe(200);
+      expect((r.body.rows as Array<{ result: string }>).map((x) => x.result)).toEqual(['ok', 'ok']);
+      expect([(await row(base))!.systemCode, (await row(user))!.systemCode]).toEqual(['PNB', 'PNB']);
+      expect(calls.retype).toEqual([]);
+    });
+
+    it('[TP6202-06] 복제 멱등 — 복제 행 · 감사 · 끝남 기록이 한 커밋(커밋 직후 중단돼도 같은 키 = 첫 201 · cloneId) · 같은 키 재생', async () => {
+      const c = await newArea('멱등복제원');
+      await setState(c, 'confirmed');
+      fakePort();
+      const key = `idem-${randomUUID()}`;
+      let atCommit: string | null = null;
+      // 복제 트랜잭션(새 영역 insert) 안에서 다음 commit 직후 — 응답 전 · 인터셉터 끝남 기록 전 — 다른 연결에서 본 키 상태
+      const outer = api.interleave('before', /insert into "[a-z_]+"\."areas"/i, async () => {
+        api.interleave('after', /^\s*commit\b/i, async () => {
+          atCommit = (await pg.owner.pool.query<{ state: string }>('select state from api.idempotency_keys where key = $1', [key])).rows[0]?.state ?? 'none';
+        });
+      });
+      const send = async () => req('POST', `/areas/${c}/clone`, { who: 'tadm', ifMatch: await rev(c), key, body: { target: 'DST', name: '멱등복제본' } });
+      const r = await send();
+      outer.off();
+      expect(r.status, JSON.stringify(r.body)).toBe(201);
+      expect(atCommit).toBe('done');
+      const again = await send();
+      expect([again.status, again.body.cloneId]).toEqual([201, r.body.cloneId]);
+      expect((await pg.db.select().from(AREA).where(eq(AREA.copiedFrom, c))).length).toBe(1);
+      expect(calls.clone).toHaveLength(1);
+      expect((await audits(r.body.cloneId as string)).filter((x) => x.act === AREA_LIFE_AUDIT.clone)).toHaveLength(1);
+    });
+  });
 });

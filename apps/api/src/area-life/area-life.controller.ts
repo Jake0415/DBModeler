@@ -4,6 +4,7 @@ import type { FastifyRequest } from 'fastify';
 import type { Actor } from '@neodb/domain';
 import { Can, CurrentActor } from '../auth/guards.js';
 import { Errors } from '../common/error-meta.js';
+import { completeIdempotencyInTx } from '../common/idempotency.interceptor.js';
 import { ref } from '../openapi/schemas.js';
 import type { WriteOrigin } from '../catalog/catalog.service.js';
 import { AREA_LIFE_OPS as OPS, AREA_LIFE_PARAMS as P } from './area-life-contract.js';
@@ -139,7 +140,8 @@ export class AreasController {
     @CurrentActor() me: Actor, @Param('areaId') id: string, @Headers('if-match') ifMatch: string | undefined, @Headers('idempotency-key') key: string | undefined,
     @Body() body: unknown, @Req() req: FastifyRequest,
   ) {
-    return this.svc.clone(me, id, ifMatch, key, body, origin(req));
+    // 멱등 키 끝남 기록을 복제 행 · 감사와 같은 커밋에(TP6202-06 · F-1545) — 저장 응답 = 201 · 본문(머리 없음 — 인터셉터가 저장할 것과 같음)
+    return this.svc.clone(me, id, ifMatch, key, body, origin(req), (tx, d) => completeIdempotencyInTx(tx, req, { status: 201, body: d, headers: {} }));
   }
 
   @Can('area.manage')

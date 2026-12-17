@@ -37,7 +37,7 @@ import {
   cloneRefPlan, denyError, denyOf, docPending, moveRefPlan, parseBulkBody, parseCleanupBody, parseCloneBody, parseEmptyBody, parseMoveBody, parsePurgeBody,
   parseRequestBody, parseTargetQuery, planHashOf, typePlan, type DocEnt, type SysTypes,
 } from './area-life-plan.js';
-import { areaIdOrNull, areaRow, areaUseOf, curVersions, lockArea, lockVersionsThenHeads, refByOf, refGraph, refsToOf, type LockedArea, type RefGraph } from './area-life.reads.js';
+import { areaIdOrNull, areaRow, areaUseOf, curVersions, lockArea, lockVersions, lockVersionsThenHeads, refByOf, refGraph, refsToOf, type LockedArea, type RefGraph } from './area-life.reads.js';
 
 type Q = Db | DbTx;
 const AREA = schema.areas, SYS = schema.systems, U = schema.users, UA = schema.userAreas, US = schema.userSystems;
@@ -164,6 +164,7 @@ export class AreaLifeService {
     const rev = parseIfMatch(ifMatch);
     return this.manage(actor, origin, '업무 영역 정리', rawId, async (tx, a) => {
       if (a.rev !== rev) throw fail('CONFLICT_STALE_REVISION');
+      await lockVersions(tx, a.id);
       const use = await areaUseOf(tx, a.id, await refGraph(tx));
       this.check(p.kind, this.gateInput(a, use, { why: p.why }));
       const why = p.why.trim();
@@ -250,6 +251,7 @@ export class AreaLifeService {
     return this.manage(actor, origin, '업무 영역 영구 삭제', rawId, async (tx, a) => {
       if (a.rev !== rev) throw fail('CONFLICT_STALE_REVISION');
       purgeHistoryPolicy(process.env, (m) => this.log.warn(m));
+      await lockVersions(tx, a.id);
       const use = await areaUseOf(tx, a.id, await refGraph(tx));
       this.check('purge', this.gateInput(a, use, { confirm: p.confirm }));
       await this.purgeIn(tx, a, use, { actor, origin });
@@ -272,6 +274,7 @@ export class AreaLifeService {
         const r = await this.db.transaction(async (tx) => {
           const a = await areaRow(tx, c.id, true);
           if (!a || !a.deletedAt) return null;
+          await lockVersions(tx, a.id);
           const use = await areaUseOf(tx, a.id, await refGraph(tx));
           const d = areaLifeGate('auto_purge', this.gateInput(a, use, { canManage: false, now: new Date() }));
           if (d) { this.log.log(`자동 영구 삭제 건너뜀 ${a.id}: ${d.reason}`); return null; }
@@ -348,6 +351,7 @@ export class AreaLifeService {
   /** 옮기기 한 건(트랜잭션 안) — 단건 · 모두 처리가 같이 쓴다 */
   private async moveIn(tx: DbTx, actor: Actor, origin: WriteOrigin, a: LockedArea, targetCode: string, why?: string): Promise<AreaMoveResult & { needed: boolean }> {
     const { t, target } = await this.lockTarget(tx, targetCode, a);
+    await lockVersions(tx, a.id);
     const g = await refGraph(tx);
     const use = await areaUseOf(tx, a.id, g);
     const nameTaken = !!t && !!(await this.nameIn(tx, t.code, a.name, a.id));
@@ -410,6 +414,7 @@ export class AreaLifeService {
   /** 복제 한 건(트랜잭션 안) */
   private async cloneIn(tx: DbTx, actor: Actor, origin: WriteOrigin, a: LockedArea, targetCode: string, rawName: string, key: string, pending: ReadonlySet<string> = new Set()): Promise<AreaCloneResult> {
     const { t, target } = await this.lockTarget(tx, targetCode, a);
+    await lockVersions(tx, a.id);
     const g = await refGraph(tx);
     const use = await areaUseOf(tx, a.id, g);
     const name = rawName.trim();
@@ -433,7 +438,14 @@ export class AreaLifeService {
     return { areaId: a.id, cloneId: nid, name, target: t!.code, converted: r.converted, relinked: r.relinked, dropped: r.dropped, message: areaLifeDone('clone', { name, system: t!.name }) };
   }
 
-  async clone(actor: Actor, rawId: string, ifMatch: string | undefined, key: string | undefined, body: unknown, origin: WriteOrigin): Promise<AreaCloneResult> {
+  /**
+   * 복제 한 건. done = 멱등 키 끝남 기록(TP6202-06 — 컨트롤러가 completeIdempotencyInTx를 넘긴다): 복제 행 · 감사 · 성공 응답을 한 커밋에 남겨,
+   * 커밋 직후 중단돼도 같은 키 재시도는 첫 201 · cloneId를 재생한다(이름 겹침 409로 끝나지 않는다)
+   */
+  async clone(
+    actor: Actor, rawId: string, ifMatch: string | undefined, key: string | undefined, body: unknown, origin: WriteOrigin,
+    done?: (tx: DbTx, r: AreaCloneResult) => Promise<void>,
+  ): Promise<AreaCloneResult> {
     const p = parseCloneBody(body);
     const rev = parseIfMatch(ifMatch);
     if (!key) throw fail('VALIDATION_MALFORMED', undefined, { field: 'Idempotency-Key' });
@@ -442,7 +454,9 @@ export class AreaLifeService {
     const k = createHash('sha256').update(`${actor.id}:${key}`).digest('hex').slice(0, 32);
     return this.manage(actor, origin, '업무 영역 복제', rawId, async (tx, a) => {
       if (a.rev !== rev) throw fail('CONFLICT_STALE_REVISION');
-      return this.cloneIn(tx, actor, origin, a, p.target, p.name, k);
+      const r = await this.cloneIn(tx, actor, origin, a, p.target, p.name, k);
+      if (done) await done(tx, r);
+      return r;
     }, () => denyOf('name_taken_clone', `같은 이름의 업무 영역이 대상 시스템에 있습니다`));
   }
 
@@ -467,7 +481,7 @@ export class AreaLifeService {
     const byId = new Map(live.map((a) => [a.id, a as unknown as LockedArea]));
     const pending = new Set(order);
     const facts: AreaBulkFacts[] = [];
-    const needs = new Map<string, boolean>();
+    const docChange = new Map<string, boolean>();
     for (const id of order) {
       const a = byId.get(id)!;
       const use = await areaUseOf(db, id, g);
@@ -477,12 +491,18 @@ export class AreaLifeService {
       }));
       const hit = await this.nameIn(db, to.code, a.name, a.id);
       const p = await this.movePlanOf(db, a, g, to, pending);
-      const refsInRun = refsToOf(g, id).some((r) => pending.has(r));
-      needs.set(id, mode === 'clone' || p.tp.changes.length > 0 || p.mv.relink.length > 0 || refsInRun);
+      docChange.set(id, p.tp.changes.length > 0 || p.mv.relink.length > 0);
       facts.push({ id, name: a.name, use, deny, nameHit: hit ? { copiedFromThis: hit.copiedFrom === id } : null, typeChanges: p.tp.changes.length, refsKeep: p.cl.keep, refsLost: p.cl.lost });
     }
     const rows = areaBulkPlan(facts, to.name);
-    return { rows, needs, planHash: planHashOf(to.code, rows) };
+    // 작업본 포트가 필요한 영역(D-185 · TP6202-05) = 실제 변환 · 다시 잇기가 있을 때만: 복제(새 문서) · 타입 변환 · 복제본으로 다시 이음 ·
+    // 같은 회차에 복제할 영역을 참조(회차 끝에 복제본 id로 다시 잇는다). 같은 회차에 옮기기만 하는 영역 참조는 id가 그대로라 포트가 필요 없다
+    const cloned = new Set(rows.filter((r) => r.action === 'clone').map((r) => r.areaId));
+    const needs = new Map<string, boolean>();
+    for (const id of order) needs.set(id, cloned.has(id) || !!docChange.get(id) || refsToOf(g, id).some((r) => cloned.has(r)));
+    // 계획 당시 원래 시스템 · rev(TP6202-03 — 실행 때 잠근 행과 대조)
+    const revs = new Map(live.map((a) => [a.id, a.rev]));
+    return { rows, needs, revs, planHash: planHashOf(to.code, rows) };
   }
 
   private async owners(db: Q, code: string): Promise<Array<{ id: string; name: string }>> {
@@ -511,11 +531,17 @@ export class AreaLifeService {
     const pending = new Set(todo.map((r) => r.areaId));
     const map = new Map<string, string>();
     const rows: AreaBulkResult['rows'] = [];
+    // TP6202-03: 잠근 행이 계획 당시 그대로인지(원래 시스템 · rev) — 바뀌었으면 실행하지 않고 다시 계획할 대상으로 돌린다
+    const lockPlanned = async (tx: DbTx, id: string) => {
+      const a = await lockArea(tx, id);
+      if (a.systemCode !== from.code || a.rev !== c.revs.get(id)) throw new BulkReplan();
+      return { system: null, locked: a };
+    };
     for (const r of c.rows) {
       if (r.action === 'skip') { rows.push({ areaId: r.areaId, name: r.name, result: 'skip', text: `${r.name} — 건너뜀(${r.skipWhy ?? ''})`, openId: null }); continue; }
       try {
         if (r.action === 'clone') {
-          const out = await this.catalog.write(actor, origin, 'area.manage', async (tx) => ({ system: null, locked: await lockArea(tx, r.areaId) }), async (tx, a) => {
+          const out = await this.catalog.write(actor, origin, 'area.manage', (tx) => lockPlanned(tx, r.areaId), async (tx, a) => {
             const cr = await this.cloneIn(tx, actor, origin, a, to.code, a.name, `${k}:${a.id}`, pending);
             let off = false;
             if (p.offOriginals) {
@@ -533,21 +559,28 @@ export class AreaLifeService {
           map.set(r.areaId, out.cr.cloneId);
           rows.push({ areaId: r.areaId, name: r.name, result: 'ok', text: `${r.name} — 복제${out.cr.converted ? ` · 타입 ${out.cr.converted}` : ''}${out.cr.relinked ? ` · 참조 ${out.cr.relinked} 이음` : ''}${out.cr.dropped ? ` · 참조 ${out.cr.dropped} 빠짐` : ''}${out.off ? ' · 원본 사용 중지' : ''}`, openId: out.cr.cloneId });
         } else {
-          const out = await this.catalog.write(actor, origin, 'area.manage', async (tx) => ({ system: null, locked: await lockArea(tx, r.areaId) }), (tx, a) => this.moveIn(tx, actor, origin, a, to.code));
+          const out = await this.catalog.write(actor, origin, 'area.manage', (tx) => lockPlanned(tx, r.areaId), (tx, a) => this.moveIn(tx, actor, origin, a, to.code));
           map.set(r.areaId, r.areaId);
           rows.push({ areaId: r.areaId, name: r.name, result: 'ok', text: `${r.name} — 옮김${out.converted ? ` · 타입 ${out.converted}` : ''}${out.relinked ? ` · 참조 ${out.relinked} 이음` : ''}`, openId: r.areaId });
         }
       } catch (e) {
+        // 실행자 권한 회수 · 세션 끊김(TP6202-04) — 남은 영역 · 후처리 · 요약 감사 없이 멈춘다(이미 끝난 영역은 각자 감사가 있다)
+        if (actorGone(e)) throw e;
+        if (e instanceof BulkReplan) {
+          rows.push({ areaId: r.areaId, name: r.name, result: 'skip', text: `${r.name} — 건너뜀(${BULK_REPLAN_WHY})`, openId: null });
+          continue;
+        }
         const msg = e instanceof AppError ? String((e.getResponse() as { message?: string }).message ?? '') : '';
         rows.push({ areaId: r.areaId, name: r.name, result: 'fail', text: `${r.name} — ${r.action === 'clone' ? '복제' : '옮기기'} 실패${msg ? `(${msg})` : ''} · 원본은 그대로`, openId: null });
       }
     }
-    // Y-03: 이번 회차에 만든 · 옮긴 영역끼리 원본을 가리키던 참조를 새 영역으로 다시 잇는다(대상 확정 전 — 대기)
+    // Y-03: 이번 회차에 만든 · 옮긴 영역끼리 원본을 가리키던 참조를 새 영역으로 다시 잇는다(대상 확정 전 — 대기).
+    // 후처리도 실행 직전 실행자 재검사(TP6202-04 — catalog.write: 사용자 행 FOR SHARE → 세션 rev · area.manage). 회수됐으면 401 · 403으로 멈춘다
     const relinked = await this.relinkRun(actor, origin, map, k);
     let moved = 0;
     if (p.owners && map.size) moved = await this.addOwners(actor, origin, from, to);
     const done = rows.filter((x) => x.result === 'ok').length, failN = rows.filter((x) => x.result === 'fail').length, skipN = rows.filter((x) => x.result === 'skip').length;
-    await this.db.transaction(async (tx) => {
+    await this.catalog.write(actor, origin, 'area.manage', async () => ({ system: null, locked: null }), async (tx) => {
       await this.audit(tx, actor, origin, {
         act: '시스템 전체 업무 영역 옮기기', target: `${from.name} → ${to.name}`, sysCode: from.code,
         why: `완료 ${done} · 실패 ${failN} · 건너뜀 ${skipN}${relinked ? ` · 참조 ${relinked}개 다시 이음` : ''}${moved ? ` · 담당자 ${moved}명 배정` : ''} / ${rows.map((x) => x.text).join(' / ')}`.slice(0, 4000),
@@ -572,19 +605,23 @@ export class AreaLifeService {
         if (t && t !== nid && t !== to) links.push({ from: to, to: t, toName: names.get(t) ?? t });
       }
       if (!links.length) continue;
-      try {
-        const r = await this.port.retype({ requestKey: `area_relink:${nid}:${k}`, doc: { areaId: nid, ver: v.ver }, retype: [], relink: links, actor: { id: actor.id, name: actor.name } }, rid(origin));
-        n += r.relinked;
-      } catch (e) {
-        this.log.warn(`모두 옮기기 참조 다시 잇기 실패 ${nid}: ${e instanceof Error ? e.message : String(e)}`);
-      }
+      const port = this.port;
+      // 실행 직전 실행자 재검사(TP6202-04) — 재검사 실패(401 · 403)는 그대로 던지고, 포트 실패만 기록하고 다음으로
+      n += await this.catalog.write(actor, origin, 'area.manage', async () => ({ system: null, locked: null }), async () => {
+        try {
+          return (await port.retype({ requestKey: `area_relink:${nid}:${k}`, doc: { areaId: nid, ver: v.ver }, retype: [], relink: links, actor: { id: actor.id, name: actor.name } }, rid(origin))).relinked;
+        } catch (e) {
+          this.log.warn(`모두 옮기기 참조 다시 잇기 실패 ${nid}: ${e instanceof Error ? e.message : String(e)}`);
+          return 0;
+        }
+      });
     }
     return n;
   }
 
-  /** Y-05 — 원래 시스템 담당자에게 대상 시스템 담당을 더한다(감사 한 건) */
+  /** Y-05 — 원래 시스템 담당자에게 대상 시스템 담당을 더한다(감사 한 건). 실행 직전 실행자 재검사(TP6202-04) */
   private async addOwners(actor: Actor, origin: WriteOrigin, from: SysInfo, to: SysInfo): Promise<number> {
-    return this.db.transaction(async (tx) => {
+    return this.catalog.write(actor, origin, 'area.manage', async () => ({ system: null, locked: null }), async (tx) => {
       const ow = await this.owners(tx, from.code);
       if (!ow.length) return 0;
       const added = await tx.insert(US).values(ow.map((u) => ({ userId: u.id, systemCode: to.code }))).onConflictDoNothing().returning({ u: US.userId });
@@ -628,6 +665,16 @@ export class AreaLifeService {
       return { kind, to: admins.length, message: `Admin에게 ‘${a.name}’ ${what} 요청을 보냈습니다 · 감사 로그에 기록` };
     });
   }
+}
+
+/** 모두 옮기기 — 잠근 행이 계획 당시와 달라 실행하지 않음(TP6202-03) */
+class BulkReplan extends Error {}
+export const BULK_REPLAN_WHY = '계획 뒤 바뀜 — 다시 계획하세요';
+/** 실행자 재검사 실패(세션 끊김 · 권한 회수) */
+function actorGone(e: unknown): boolean {
+  if (!(e instanceof AppError)) return false;
+  const code = (e.getResponse() as { code?: string }).code;
+  return code === 'SESSION_REVOKED' || code === 'FORBIDDEN_STALE_PERMISSION';
 }
 
 /** 외래 키 위반(23503) — 드라이버 오류를 몇 겹 풀어 찾는다 */

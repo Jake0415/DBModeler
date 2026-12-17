@@ -5,7 +5,7 @@
 //   버전 → 판정 머리 잠금(F-575 — 짓기 · 알림과 같은 순서) → 영역 행 삭제(cascade) → 감사 ‘업무 영역 자동 영구 삭제’(행위자 없음 = 시스템).
 // 이력 있는 영역의 영구 삭제 정책(NEODB_PURGE_HISTORY_POLICY — F-431 사람 확인)은 block만 동작한다(다른 값은 경고 뒤 block).
 // 시스템 자동 영구 삭제는 API의 SystemPurgeSweeper(system-life — 시스템 정리 절차가 api org-store를 쓴다)가 맡는다 — 이 작업은 영역만.
-import { and, asc, eq, isNotNull, sql } from 'drizzle-orm';
+import { and, asc, desc, eq, isNotNull, sql } from 'drizzle-orm';
 import * as Y from 'yjs';
 import { insertAudit, latestCheckpoint, schema, updatesAfter, type Db, type DbTx } from '@neodb/db';
 import {
@@ -20,8 +20,26 @@ import { defineJob, type JobDefinition } from './registry.js';
 const AREA = schema.areas, MV = schema.modelVersions, DOC = schema.documents, UA = schema.userAreas, SNAP = schema.snapshots;
 type Q = Db | DbTx;
 
-/** 영역 지금 판(확정 안 된 판 먼저)의 참조 대상 영역 id — 문서가 없으면(아직 열지 않은 판) 직전 확정본 본문의 엔터티 */
-async function refsOf(db: Q, areaId: string, ver: number): Promise<{ refs: string[]; ents: number }> {
+type SnapEnts = Array<{ ref: { area: string } | null }>;
+/** 사본 본문(살아 있는 항목만)의 엔터티 참조 — entities 배열이 없으면 null(API area-life.reads snapshotEnts와 같은 읽기) */
+export function snapshotRefs(body: unknown): SnapEnts | null {
+  const es = body && typeof body === 'object' ? (body as { entities?: unknown }).entities : undefined;
+  if (!Array.isArray(es)) return null;
+  return (es as Array<{ ref?: { area?: unknown } | null } | null>).filter((e) => e && typeof e === 'object')
+    .map((e) => (e!.ref && typeof e!.ref.area === 'string' && e!.ref.area ? { ref: { area: e!.ref.area.toLowerCase() } } : { ref: null }));
+}
+const tally = (areaId: string, ents: SnapEnts) => ({ refs: ents.filter((e) => e.ref && e.ref.area !== areaId).map((e) => e.ref!.area), ents: ents.filter((e) => !e.ref).length });
+
+/**
+ * 영역 지금 판(확정 안 된 판 먼저)의 참조 대상 영역 id — 버전 상태에 맞춰(TP6202-01): 결재 중 · 확정 = 그 버전의 사본(snapshot_id — 작업본 갱신이 정리돼도 참조가 남는다,
+ * 사본 본문이 없으면 작업본), 작업 중 = 작업본, 문서가 없으면(아직 열지 않은 판) 직전 확정본 본문의 엔터티
+ */
+async function refsOf(db: Q, areaId: string, ver: number, state: string = 'edit', snapshotId: string | null = null): Promise<{ refs: string[]; ents: number }> {
+  if (state !== 'edit' && snapshotId) {
+    const [s] = await db.select({ body: SNAP.body }).from(SNAP).where(eq(SNAP.id, snapshotId));
+    const es = snapshotRefs(s?.body);
+    if (es) return tally(areaId, es);
+  }
   const cp = await latestCheckpoint(db, areaId, ver);
   const ups = await updatesAfter(db, areaId, ver, cp?.seq ?? 0);
   let ents: Array<{ ref: { area: string } | null }> = [];
@@ -35,24 +53,24 @@ async function refsOf(db: Q, areaId: string, ver: number): Promise<{ refs: strin
       doc.destroy();
     }
   } else {
-    const r = await db.execute<{ body: { entities?: Array<{ ref?: { area?: string } | null }> } }>(sql`
+    const r = await db.execute<{ body: unknown }>(sql`
       select s.body from ${MV} v join ${MV} b on b.area_id = v.area_id and b.state = 'confirmed'
          and b.ver = coalesce(v.base_ver, (select max(p.ver) from ${MV} p where p.area_id = v.area_id and p.ver < v.ver and p.state = 'confirmed'))
         join ${SNAP} s on s.id = b.snapshot_id where v.area_id = ${areaId} and v.ver = ${ver}`);
-    ents = ((r.rows?.[0]?.body?.entities) ?? []).map((e) => ({ ref: e.ref?.area ? { area: e.ref.area } : null }));
+    ents = snapshotRefs(r.rows?.[0]?.body) ?? [];
   }
-  return { refs: ents.filter((e) => e.ref && e.ref.area !== areaId).map((e) => e.ref!.area), ents: ents.filter((e) => !e.ref).length };
+  return tally(areaId, ents);
 }
 
 /** 이력(AreaUse) 다시 모음 — API area-life.reads areaUseOf와 같은 셈 */
 export async function collectAreaUse(db: Q, areaId: string): Promise<AreaUse> {
-  const vers = await db.execute<{ area_id: string; name: string; off: boolean; ver: number }>(sql`
-    select distinct on (v.area_id) v.area_id, a.name, a.off, v.ver from ${MV} v join ${AREA} a on a.id = v.area_id
+  const vers = await db.execute<{ area_id: string; name: string; off: boolean; ver: number; state: string; snapshot_id: string | null }>(sql`
+    select distinct on (v.area_id) v.area_id, a.name, a.off, v.ver, v.state, v.snapshot_id from ${MV} v join ${AREA} a on a.id = v.area_id
      order by v.area_id, (v.state <> 'confirmed') desc, v.ver desc`);
   const refBy: string[] = [];
   let ents = 0;
   for (const v of vers.rows ?? []) {
-    const r = await refsOf(db, v.area_id, Number(v.ver));
+    const r = await refsOf(db, v.area_id, Number(v.ver), v.state, v.snapshot_id ?? null);
     if (v.area_id === areaId) ents = r.ents;
     else if (r.refs.includes(areaId)) refBy.push(v.name + (v.off ? '(보관)' : ''));
   }
@@ -80,6 +98,8 @@ export async function purgeExpiredAreas(db: Db, at: Date, log?: Logger): Promise
       await db.transaction(async (tx) => {
         const [a] = await tx.select().from(AREA).where(eq(AREA.id, c.id)).for('update');
         if (!a || !a.deletedAt) return;
+        // TP6202-02: 버전 행을 먼저 잠그고 이력을 모은다(확정 신청 commitSubmit과 버전 행에서 직렬화 — 뒤의 판정 머리 잠금과 같은 순서)
+        await tx.select({ v: MV.ver }).from(MV).where(eq(MV.areaId, a.id)).orderBy(desc(MV.ver)).for('update');
         const use = await collectAreaUse(tx, a.id);
         const d = areaLifeGate('auto_purge', { exists: true, state: areaLifeState(a), use, canManage: false, roleChanged: false, now: at, purgeAt: a.purgeAt, name: a.name });
         if (d) { out.skipped.push({ areaId: a.id, reason: d.reason }); return; }
