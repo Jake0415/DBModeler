@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
-import { decomposeName, type CheckCtxInput } from '@neodb/rules';
+import { decomposeName, parseDdl, type CheckCtxInput } from '@neodb/rules';
+import { ddlLogical, ddlReverseCheck } from '@neodb/domain';
 import { decomposeCached, decomposeIndex, nameKeys } from '../../src/common/decompose-index.js';
 import { stdMarkOf } from '../../src/model-imports/ddl-upload.service.js';
 import { importStdOf, stdEstOf } from '../../src/model-imports/std-est.js';
@@ -87,6 +88,31 @@ describe('[F-1728][F-749] 긴 논리명 — 부분 문자열을 사전 단어 �
     const ctx2: CheckCtxInput = { dict: dict.slice(0, 3), open: [] };
     expect(stdMarkOf(new Set(), ctx2)(comb)).toBe('comb');
     expect(mark(long(10000))).toBe('unreg');
+  });
+
+  it('[F-1753] DDL 역검사 경로 — 긴 COMMENT(2,000자)가 파서 → ddlLogical → ddlReverseCheck 논리명으로 가서 판정 · 표준 미매핑 목록 · 개수에 그대로 반영된다', () => {
+    const combName = '고객번호주문상품'.repeat(250); // 2,000자 · 모두 아는 단어(comb)
+    const unregName = long(2000); // 모르는 글자 x 포함(unreg)
+    const ddl = [
+      'CREATE TABLE TB_A (A_NO VARCHAR2(10) PRIMARY KEY, A_COMB VARCHAR2(10), A_UNREG VARCHAR2(10), A_OK VARCHAR2(10));',
+      `COMMENT ON COLUMN TB_A.A_COMB IS '${combName}';`,
+      `COMMENT ON COLUMN TB_A.A_UNREG IS '${unregName}';`,
+      "COMMENT ON COLUMN TB_A.A_OK IS '고객번호';",
+      "COMMENT ON COLUMN TB_A.A_NO IS '고객번호';",
+    ].join('\n');
+    const parsed = parseDdl(ddl, 'Oracle');
+    const cols = parsed.tables[0]!.columns;
+    expect(cols.map((c) => ddlLogical(c).length)).toEqual([4, 2000, 2000, 4]);
+    const seen: string[] = [];
+    const mark = stdMarkOf(new Set(['고객번호']), ctx);
+    const r = ddlReverseCheck(parsed.tables, { typeNames: ['VARCHAR2'], std: (n) => { seen.push(n); return mark(n); } });
+    // 판정 함수가 받은 논리명 = COMMENT 전체(자르지 않음)
+    expect(seen).toEqual(['고객번호', combName, unregName, '고객번호']);
+    const std = r.items.filter((x) => x.kind === 'std_unmapped');
+    expect(std.map((x) => [x.column, x.std, x.logical.length])).toEqual([['A_COMB', 'comb', 2000], ['A_UNREG', 'unreg', 2000]]);
+    expect(std[0]!.logical).toBe(combName);
+    expect(r.counts.std_unmapped).toBe(2);
+    expect(r.stdAlign).toEqual({ columns: 2, tables: ['TB_A'] });
   });
 });
 
