@@ -67,14 +67,17 @@ describe('[T-P6-201] 알림 전이 계획(planAlert)', () => {
 
   it('[§8.7] 알림 outbox — 토픽이 계약(OUTBOX_TOPICS_DB)에 생기기 전에는 쓰지 않는다(켜는 자리), 생기면 업무 키 = 발생 · 사건 · 회차', async () => {
     expect(OPS_ALERT_TOPIC).toBe('ops.alert');
-    expect(opsAlertBizKey({ alertId: 'a1', event: 'renotify', round: '2026-12-19T00:05:00.000Z' })).toBe('ops:a1:renotify:2026-12-19T00:05:00.000Z');
+    // 업무 키 = 계약 T-P6-103 domain opsAlertBizKey(회차 = 1 이상 정수 — 재통지는 바뀐 뒤 rev)
+    expect(opsAlertBizKey({ alertId: 'a1', event: 'renotify', round: 3 })).toBe('ops:a1:renotify:3');
+    expect(() => opsAlertBizKey({ alertId: 'a1', event: 'renotify', round: 0 })).toThrow();
     const insert = vi.fn(async () => ({ written: true, id: 1 }));
-    const r = await writeOpsAlertOutbox({} as never, { alertId: 'a1', event: 'open', key: 'disk.data', level: 'fail', round: '1' }, { ready: () => false, write: insert });
+    const r = await writeOpsAlertOutbox({} as never, { alertId: 'a1', event: 'open', key: 'disk.data', level: 'fail', round: 1 }, { ready: () => false, write: insert });
     expect(r).toBe(false);
     expect(insert).not.toHaveBeenCalled();
-    const w = await writeOpsAlertOutbox({} as never, { alertId: 'a1', event: 'open', key: 'disk.data', level: 'fail', round: '1' }, { ready: () => true, write: insert });
+    const w = await writeOpsAlertOutbox({} as never, { alertId: 'a1', event: 'open', key: 'disk.data', level: 'fail', round: 1 }, { ready: () => true, write: insert });
     expect(w).toBe(true);
     expect(insert).toHaveBeenCalledWith({}, { bizKey: 'ops:a1:open:1', topic: 'ops.alert', payload: { alertId: 'a1', event: 'open', key: 'disk.data', level: 'fail' } });
-    expect(typeof opsAlertTopicReady()).toBe('boolean');
+    // T-P6-103 합침 — 토픽이 켜졌다
+    expect(opsAlertTopicReady()).toBe(true);
   });
 });

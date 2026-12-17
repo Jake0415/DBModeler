@@ -52,12 +52,14 @@ const fail = (problems: string[], hint: string) => {
  * F-1019 — worker 프로세스 하나가 동시에 열 수 있는 DB 연결(풀 최대치 합). 풀 크기는 이 값을 jobs/index.ts · boss.ts가 그대로 쓴다.
  * - boss: pg-boss 런타임 풀(boss.ts max)
  * - listen: 깨우기 LISTEN 연결 5개(outbox · 테이블 정의서 · 판정 · 검수 기준 영향 · 메일)
- * - fixed: 동시성과 상관없는 풀 — 작업 공용 2 · 엑셀 정의서 읽기 2 · 판정 4 · 알림 2 · 메일 2
+ * - fixed: 동시성과 상관없는 풀 — 작업 공용 2 · 엑셀 정의서 읽기 2 · 판정 4 · 알림 2 · 메일 2 · 운영 쓰기 1 · 점검 전용 앱 계정 2(opsCheck — ops.check 슬롯 1, TP6201-06)
  * - perConcurrency: 동시성 1당 — 테이블 정의서 1 · 사전 일괄 검증 1 + 진행률 1 · 검수 기준 영향 2
  */
 export const WORKER_POOLS = Object.freeze({
   // ops — 운영 쓰기 역할 연결(T-P6-201 — neodb_ops_worker, ops.check · ops.retention · 정기 작업 기록)
-  boss: 10, listen: 5, jobs: 2, intake: 2, judge: 4, notify: 2, mail: 2, ops: 2, fixed: 14, perConcurrency: 5,
+  // opsCheck — 점검 전용 앱 계정 연결(TP6201-06 — 만료 · 메일과 풀을 나눔, statement_timeout 10초). 운영 쓰기(ops)는 2 → 1:
+  // 점검 · 보존 · 대조 · 인계는 차례로 한 연결만 쓰고(겹쳐 쥐지 않음), 정기 작업 기록은 짧은 한 문장 — 기본 예산 50에서 동시성 4를 그대로 둔다
+  boss: 10, listen: 5, jobs: 2, intake: 2, judge: 4, notify: 2, mail: 2, ops: 1, opsCheck: 2, fixed: 15, perConcurrency: 5,
 });
 export const workerDbConnections = (concurrency: number): number =>
   WORKER_POOLS.boss + WORKER_POOLS.listen + WORKER_POOLS.fixed + WORKER_POOLS.perConcurrency * concurrency;

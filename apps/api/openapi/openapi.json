@@ -48939,6 +48939,16 @@
             }
           },
           {
+            "description": "나눠 받기 기준점 `<id 상한>.<기준 시각 ms>` — 첫 요청 응답 머리 X-Audit-Export-Anchor(422 포함) 값 그대로. part가 2 이상이면 필수, 꼴이 틀리거나 24시간보다 오래되면 400 VALIDATION_FORMAT(field anchor)",
+            "in": "query",
+            "name": "anchor",
+            "required": false,
+            "schema": {
+              "pattern": "^(0|[1-9][0-9]{0,18})\\.[1-9][0-9]{0,15}$",
+              "type": "string"
+            }
+          },
+          {
             "description": "F-1421 계약 자리(T-P6-201이 auditLogExportEvents에 붙인다) — 나눠 받기 몇 번째(1 ~ parts, 최근 순 — 1번째가 가장 최근 10000행, @neodb/domain auditExportPartRange). 없고 맞은 행이 10000을 넘으면 422 AUDIT_EXPORT_TOO_MANY, parts 밖이면 400 VALIDATION_FORMAT(field part). 조각마다 따로 감사(몇 번째 포함)",
             "in": "query",
             "name": "part",

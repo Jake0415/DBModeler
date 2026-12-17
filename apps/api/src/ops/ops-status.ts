@@ -38,25 +38,43 @@ export function buildOpsStatus(i: { now: Date; checks: readonly OpsCheckRow[]; a
   const by = new Map(i.checks.filter((c) => isOpsCheckKey(c.key)).map((c) => [c.key, c]));
   const ok = (key: string): OpsCheckRow | null => { const c = by.get(key); return c && !c.value.readFailed ? c : null; };
   const v = (key: string): V => ok(key)?.value ?? {};
-  const lvl = (key: string): OpsLevel => ok(key)?.level ?? 'unk';
+  /** 출처마다 유효기간(저장 공간 = 호스트 요약 60분, 그 밖 15분) — TP6201-05 */
+  const staleMinOf = (key: string): number => (key.startsWith('disk.') ? OPS_LIMITS.hostSummaryStaleMin : OPS_LIMITS.staleMin);
+  const freshOf = (c: OpsCheckRow) => opsFreshness(c.measuredAt, now, { staleMin: staleMinOf(c.key) });
+  /**
+   * 값 수준 — 읽기 실패 · 오래된 값은 확인 안 됨(나쁜 소식 fail은 그대로 — rules opsTiles와 같은 규칙). 오래된 WAL ok가 복구점 근거가 되지 않게(TP6201-05)
+   */
+  const lvl = (key: string): OpsLevel => {
+    const c = ok(key);
+    if (!c) return 'unk';
+    return freshOf(c) === 'fresh' || c.level === 'fail' ? c.level : 'unk';
+  };
 
   const at = i.checks.reduce<string | null>((a, c) => (a == null || ms(c.measuredAt) > ms(a) ? c.measuredAt : a), null);
-  const card = (rows: Array<OpsCheckRow | undefined>, staleMin: number = OPS_LIMITS.staleMin): OpsCard => {
-    const present = rows.filter((r): r is OpsCheckRow => !!r);
+  /**
+   * 카드 신선도 — 카드의 출처 행마다 따로 판정(TP6201-05): 읽기 실패 하나라도 → error, 아니면 가장 오래된 행의 시각 · 신선도
+   * (최신 대표 행이 다른 구성 값의 오래됨을 가리지 않게). 행이 없는 출처(설정 안 됨 · 아직)는 빼고 본다 — 모두 없으면 none.
+   */
+  const card = (keys: readonly string[]): OpsCard => {
+    const present = keys.map((k) => by.get(k)).filter((r): r is OpsCheckRow => !!r);
     if (!present.length) return { at: null, fresh: 'none' };
     const failed = present.find((r) => r.value.readFailed);
     if (failed) return { at: failed.value.never ? null : failed.measuredAt, fresh: 'error' };
-    const latest = present.reduce((a, r) => (ms(r.measuredAt) > ms(a.measuredAt) ? r : a));
-    return { at: latest.measuredAt, fresh: opsFreshness(latest.measuredAt, now, { staleMin }) };
+    const RANK = { fresh: 0, none: 1, stale: 2, error: 3 } as const;
+    const worst = present.reduce((a, r) => {
+      const fa = freshOf(a), fr = freshOf(r);
+      return RANK[fr] > RANK[fa] || (RANK[fr] === RANK[fa] && ms(r.measuredAt) < ms(a.measuredAt)) ? r : a;
+    });
+    return { at: worst.measuredAt, fresh: freshOf(worst) };
   };
-  const jobRows = [...by.values()].filter((c) => c.key.startsWith('jobs.'));
+  const jobKeys = [...by.keys()].filter((k) => k.startsWith('jobs.'));
   const cards: Record<OpsCardKey, OpsCard> = {
-    svc: card([by.get('restart')]),
-    backup: card([by.get('backup.run')]),
-    disk: card([by.get('disk.data')], OPS_LIMITS.hostSummaryStaleMin),
-    queue: card([by.get('queue')]),
-    jobs: card(jobRows.length ? jobRows : []),
-    etc: card([by.get('clock')]),
+    svc: card(['restart']),
+    backup: card(['backup.run', 'backup.wal', 'backup.verify']),
+    disk: card(OPS_DISKS.map((d) => d.check)),
+    queue: card(['queue']),
+    jobs: card(jobKeys),
+    etc: card(['clock', 'cert.tls', 'version']),
   };
 
   const svc = (v('restart').services ?? {}) as Record<string, V>;

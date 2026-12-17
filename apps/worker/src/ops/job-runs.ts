@@ -74,6 +74,7 @@ export function withJobRuns<T extends object>(def: JobDefinition<T>, opsKey: str
     name: def.name, timeoutSec: def.timeoutSec, retry: { ...def.retry },
     ...(def.dedupeKey ? { dedupeKey: def.dedupeKey } : {}),
     ...(def.cron !== undefined ? { cron: def.cron } : {}),
+    ...(def.concurrency !== undefined ? { concurrency: def.concurrency } : {}),
     handler: async (data, ctx) => {
       const attempt = ctx.retryCount + 1;
       const id = await safe('start', () => rec.start(opsKey, opsSlotOf(def.cron, now()), attempt));
@@ -87,6 +88,42 @@ export function withJobRuns<T extends object>(def: JobDefinition<T>, opsKey: str
       if (id != null) await safe('end', () => rec.end(id, 'ok', null, null));
     },
   });
+}
+
+/** 기록하는 작업의 큐 사정(OPS_JOBS key → pg-boss 큐 이름 · 시간 제한 · 재시도 수) — 대조(reconcileJobRuns) · 소진 판정 */
+export interface JobQueueInfo { queue: string; timeoutSec: number; retryLimit: number }
+/** 큐가 시간 제한 넘긴 시도를 정리할 여유(pg-boss 유지 보수 주기 + 점검 주기) */
+export const RECONCILE_GRACE_SEC = 300;
+/** 강제 종료로 확정한 시도의 오류 칸 — 이름만(§8.8) */
+export const KILLED_ERROR = 'killed';
+
+/**
+ * 끝 기록이 없는 시도 대조(§8.10 T-09 · TP6201-03) — 프로세스가 강제 종료되면 withJobRuns의 끝 기록(rec.end)이 돌지 않아 시도가 running으로 남는다.
+ * 큐(pg-boss)는 시간 제한(expire)이 지나면 그 시도를 끝낸다(재시도 남음 → retry, 소진 → failed). 그래서 시작 뒤 시간 제한 + 여유가 지난 running은
+ * 어떤 경우에도 이미 끝난 시도다 → killed로 확정한다(끝 시각 = 지금, 오류 = 이름만). 소진 여부 = 시도 번호가 끝이거나 큐가 그 뒤 최종 실패(failed)로 끝냄
+ * (큐 표를 읽지 못하면 시도 번호로만). 같은 행을 두 번 확정하지 않는다(result = 'running' 조건). 돌려주는 값 = 확정 수 · 그중 소진 수.
+ * 큐 작업 id 칸이 ops.job_runs에 없어(계약 0048) 큐 대조는 큐 이름 · 시도 시작 뒤 최종 실패로 한다 — 칸이 생기면 id로 좁힌다(followups).
+ */
+export async function reconcileJobRuns(d: { opsDb: Db; appDb: Db; jobs: Readonly<Record<string, JobQueueInfo>>; now: Date; graceSec?: number }): Promise<{ killed: number; exhausted: number }> {
+  let killed = 0, exhausted = 0;
+  for (const [job, info] of Object.entries(d.jobs)) {
+    const cut = new Date(d.now.getTime() - (info.timeoutSec + (d.graceSec ?? RECONCILE_GRACE_SEC)) * 1000);
+    const rows = (await d.opsDb.execute(sql`select id, attempt, started_at from ops.job_runs where job = ${job} and result = 'running' and started_at < ${cut} order by started_at`)).rows as Array<{ id: unknown; attempt: unknown; started_at: unknown }>;
+    for (const r of rows) {
+      const u = await d.opsDb.execute(sql`update ops.job_runs set result = 'killed', ended_at = greatest(${d.now}, started_at), error = ${KILLED_ERROR} where id = ${Number(r.id)} and result = 'running'`);
+      if (!u.rowCount) continue;
+      killed++;
+      let done = retryExhausted(Number(r.attempt), info.retryLimit);
+      if (!done) {
+        try {
+          const since = r.started_at instanceof Date ? r.started_at : new Date(String(r.started_at));
+          done = ((await d.appDb.execute(sql`select 1 as x from pgboss.job where name = ${info.queue} and state = 'failed' and completed_on >= ${since} limit 1`)).rows.length) > 0;
+        } catch { /* 큐 표를 읽지 못함 — 시도 번호로만 */ }
+      }
+      if (done) exhausted++;
+    }
+  }
+  return { killed, exhausted };
 }
 
 /** 운영 쓰기 역할 연결로 ops.job_runs에 쓰는 기록기 */

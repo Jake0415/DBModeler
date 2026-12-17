@@ -44,7 +44,8 @@ export interface OpsMeasures {
   /** OPS_JOBS key → 기록 요약(없으면 기록 없음) */
   jobs: Record<string, JobRunFacts>;
   cert: { until: string; daysLeft: number } | null | 'error';
-  version: { version: string; same: boolean } | null;
+  /** 설치 묶음 매니페스트 대조(TP6201-09) — same null = 근거 없음(확인 안 됨), mismatch = 기대와 다른 것(서비스 · 스키마) */
+  version: { version: string | null; same: boolean | null; mismatch?: string[] } | null;
   /** ops.service_starts 1시간 안 시작 수(서비스별) — 호스트 요약이 없을 때 재시작 수 */
   restarts: Record<string, number>;
 }
@@ -153,12 +154,14 @@ export function evaluateChecks(m: OpsMeasures): OpsCheckResult[] {
       what: bad(level) ? opsAlertWhat({ key: 'cert.tls', level: level as 'warn' | 'fail', days: c.daysLeft, until: c.until }) : null });
   }
 
-  // 버전(설치 묶음 매니페스트 대조 — 없으면 확인 안 됨)
+  // 버전(§8.5 · TP6201-09 — 설치 묶음 매니페스트의 서비스별 기대 버전 · 스키마 호환 범위와 대조, 근거가 없으면 확인 안 됨 — 전이 없음)
   if (!m.version) unread('version', null);
   else {
-    const level: OpsLevel = m.version.same ? 'ok' : 'fail';
-    add({ key: 'version', level, value: { ...m.version }, measuredAt: nowIso, mode: 'write',
-      what: bad(level) ? '서비스 버전이 서로 다릅니다 — 업그레이드가 끝났는지 서버에서 neodb.sh status로 확인하세요.' : null });
+    const v = m.version;
+    const level: OpsLevel = v.same === true ? 'ok' : v.same === false ? 'fail' : 'unk';
+    const diff = v.mismatch?.length ? `(${v.mismatch.slice(0, 5).join(' · ')})` : '';
+    add({ key: 'version', level, value: { version: v.version, same: v.same }, measuredAt: nowIso, mode: 'write', input: level === 'unk' ? 'unk' : level,
+      what: bad(level) ? `서비스 버전이 설치 묶음과 다릅니다${diff} — 업그레이드가 끝났는지 서버에서 neodb.sh status로 확인하세요.` : null });
   }
 
   // 재시작(호스트 요약 우선 — 없으면 DB 시작 기록, §8.1 ‘호스트에서 센다’)

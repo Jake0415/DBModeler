@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { runtimeBossOptions } from '../src/boss.js';
 import { ConfigError, WORKER_CONN_BUDGET_DEFAULT, WORKER_DEFAULTS, WORKER_POOLS, loadInstallConfig, loadWorkerConfig, workerDbConnections } from '../src/config.js';
+import { OPS_CHECK_POOL } from '../src/ops/ops-jobs.js';
 
 const APP = 'postgres://neodb_app:pw@localhost:55432/neodb';
 const OWNER = 'postgres://neodb_owner:pw@localhost:55432/neodb';
@@ -48,23 +49,27 @@ describe('worker 설정', () => {
 describe('[F-1019] DB 연결 예산', () => {
   it('[F-1019] 연결 최대 수 = pg-boss 풀 + 깨우기(LISTEN) + 고정 풀 + 동시성 비례 풀 — 기본 동시성 2는 37개', () => {
     expect(workerDbConnections(1)).toBe(WORKER_POOLS.boss + WORKER_POOLS.listen + WORKER_POOLS.fixed + WORKER_POOLS.perConcurrency);
-    // T-P6-201 — 운영 쓰기 역할 풀 2개(ops)가 더해졌다(37 → 39)
-    expect(workerDbConnections(2)).toBe(39);
+    // T-P6-201 — 운영 쓰기 역할 풀 2개(ops)가 더해졌다(37 → 39), 수정 1(TP6201-06) — 점검 전용 앱 계정 풀 2개(opsCheck) + 운영 쓰기 2 → 1(39 → 40).
+    // 기본 예산 50에서 동시성 4(50개)는 그대로 시작한다(아래 시험)
+    expect(workerDbConnections(2)).toBe(40);
+    expect(WORKER_POOLS.ops).toBe(1);
     expect(WORKER_CONN_BUDGET_DEFAULT).toBe(50);
     // 고정 풀 합 = 각 풀 크기 합 · pg-boss 런타임 풀은 예산의 값 그대로
-    expect(WORKER_POOLS.fixed).toBe(WORKER_POOLS.jobs + WORKER_POOLS.intake + WORKER_POOLS.judge + WORKER_POOLS.notify + WORKER_POOLS.mail + WORKER_POOLS.ops);
+    expect(WORKER_POOLS.fixed).toBe(WORKER_POOLS.jobs + WORKER_POOLS.intake + WORKER_POOLS.judge + WORKER_POOLS.notify + WORKER_POOLS.mail + WORKER_POOLS.ops + WORKER_POOLS.opsCheck);
+    expect(WORKER_POOLS.opsCheck).toBe(OPS_CHECK_POOL);
     expect(runtimeBossOptions(APP).max).toBe(WORKER_POOLS.boss);
   });
 
   it('[F-1019] 기본 예산(50)에서 동시성 4까지는 시작, 5 이상은 이유(연결 수 · 예산 · 허용 최대)를 보이며 시작 실패', () => {
     expect(loadWorkerConfig({ DATABASE_URL: APP, WORKER_CONCURRENCY: '4' }).concurrency).toBe(4);
-    expect(() => loadWorkerConfig({ DATABASE_URL: APP, WORKER_CONCURRENCY: '5' })).toThrow(/WORKER_CONCURRENCY=5 — DB 연결 최대 54개가 worker 예산 50개를 넘습니다.*최대 4/);
-    expect(() => loadWorkerConfig({ DATABASE_URL: APP, WORKER_CONCURRENCY: '16' })).toThrow(/DB 연결 최대 109개/);
+    // 수정 1(TP6201-06) — 고정 풀 14 → 15(점검 전용 2 · 운영 쓰기 2 → 1)
+    expect(() => loadWorkerConfig({ DATABASE_URL: APP, WORKER_CONCURRENCY: '5' })).toThrow(/WORKER_CONCURRENCY=5 — DB 연결 최대 55개가 worker 예산 50개를 넘습니다.*최대 4/);
+    expect(() => loadWorkerConfig({ DATABASE_URL: APP, WORKER_CONCURRENCY: '16' })).toThrow(/DB 연결 최대 110개/);
   });
 
   it('[F-1019] 예산을 올리면(WORKER_DB_CONN_BUDGET — max_connections를 늘린 서버) 그만큼 동시성을 올릴 수 있다 · 예산 값 범위 검사', () => {
-    expect(loadWorkerConfig({ DATABASE_URL: APP, WORKER_CONCURRENCY: '16', WORKER_DB_CONN_BUDGET: '109' }).concurrency).toBe(16);
-    expect(() => loadWorkerConfig({ DATABASE_URL: APP, WORKER_DB_CONN_BUDGET: '10' })).toThrow(/WORKER_DB_CONN_BUDGET=10 — 34 ~ 1000/);
+    expect(loadWorkerConfig({ DATABASE_URL: APP, WORKER_CONCURRENCY: '16', WORKER_DB_CONN_BUDGET: '110' }).concurrency).toBe(16);
+    expect(() => loadWorkerConfig({ DATABASE_URL: APP, WORKER_DB_CONN_BUDGET: '10' })).toThrow(/WORKER_DB_CONN_BUDGET=10 — 35 ~ 1000/);
     expect(() => loadWorkerConfig({ DATABASE_URL: APP, WORKER_DB_CONN_BUDGET: 'x' })).toThrow(/WORKER_DB_CONN_BUDGET/);
   });
 });

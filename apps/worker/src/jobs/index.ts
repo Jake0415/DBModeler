@@ -30,7 +30,7 @@ import { createDictRediagHandler, createDictRediagJob } from './dict-rediag.js';
 import { createRegistry, type JobDefinition, type JobSender } from './registry.js';
 import { createDbcatReadJob, enqueueDbcatPreview } from '../dbcat/read-preview.js';
 import { createDbcatPurgeJob } from '../dbcat/purge.js';
-import { createOpsDb, createOpsJobs, opsDbConfig } from '../ops/ops-jobs.js';
+import { createOpsDb, createOpsJobs, createOpsMeasureDb, opsDbConfig } from '../ops/ops-jobs.js';
 import { OPS_JOB_SOURCES, createJobRunRecorder, withJobRuns } from '../ops/job-runs.js';
 import { OPS_ALERT_TOPIC, opsAlertTopicReady } from '../ops/alerts.js';
 import { createOpsAlertHandler } from '../ops/notify.js';
@@ -139,14 +139,23 @@ const opsDb = () => {
 };
 const jobRuns = createJobRunRecorder(opsDb);
 /** 기록하는 정기 작업의 재시도 수(OPS_JOBS key → retry.limit) — 재시도 소진(retryExhausted) 계산 */
-const opsRetryLimits = Object.fromEntries(expiryJobs.filter((j) => OPS_JOB_SOURCES[j.name]).map((j) => [OPS_JOB_SOURCES[j.name]!, j.retry.limit]));
+const recordedDefs = expiryJobs.filter((j) => OPS_JOB_SOURCES[j.name]);
+const opsRetryLimits = Object.fromEntries(recordedDefs.map((j) => [OPS_JOB_SOURCES[j.name]!, j.retry.limit]));
+/** 큐 사정(큐 이름 · 시간 제한 · 재시도 수) — 강제 종료로 끝 기록이 없는 시도 대조(TP6201-03) */
+const opsJobQueues = Object.fromEntries(recordedDefs.map((j) => [OPS_JOB_SOURCES[j.name]!, { queue: j.name, timeoutSec: j.timeoutSec, retryLimit: j.retry.limit }]));
+/** 점검 전용 앱 계정 풀(TP6201-06 — 만료 · 메일 풀과 나눔, 질의마다 statement_timeout 10초) */
+let opsCheckDbInst: ReturnType<typeof createOpsMeasureDb> | undefined;
+const opsCheckDb = (): Db => (opsCheckDbInst ??= createOpsMeasureDb(dbUrl(), { max: WORKER_POOLS.opsCheck })).db;
 const opsJobs = createOpsJobs({
-  getAppDb: mailDb, getOpsDb: opsDb, getSender, log: opsLog, outboxDispatch: OUTBOX_DISPATCH,
+  getAppDb: opsCheckDb, getOpsDb: opsDb, getSender, log: opsLog, outboxDispatch: OUTBOX_DISPATCH,
   hostSummaryPath: process.env.OPS_HOST_SUMMARY?.trim() || '/var/lib/neodb/host-summary.json', tlsUrl: process.env.OPS_TLS_URL?.trim() || null, retryLimits: opsRetryLimits,
+  jobQueues: opsJobQueues,
+  // 설치 묶음 매니페스트(TP6201-09) — 경로 설정이 없으면 버전은 확인 안 됨(파일을 붙이는 것은 infra 701)
+  manifestPath: process.env.OPS_RELEASE_MANIFEST?.trim() || null,
 });
 /** 정기 작업 기록을 씌운 만료 작업(OPS_JOBS 표에 있는 것만 — 사용 기한 만료 · 관리 변경 확인 만료) */
 const recordedExpiryJobs = expiryJobs.map((j) => (OPS_JOB_SOURCES[j.name] ? withJobRuns(j, OPS_JOB_SOURCES[j.name]!, jobRuns, { log: opsLog }) : j));
-/** 운영 알림 전달(outbox ops.alert) — 계약 T-P6-103이 토픽을 더하면 켜진다(그 전에는 등록하지 않는다 — 처리기 목록 = 토픽 목록) */
+/** 운영 알림 전달(outbox ops.alert) — 계약 T-P6-103(0049)이 토픽을 더해 켜졌다(처리기 목록 = 토픽 목록 — outbox 시험이 같은지 본다) */
 const opsAlertHandlers: OutboxHandlers = opsAlertTopicReady() ? ({ [OPS_ALERT_TOPIC]: createOpsAlertHandler({ getDb: notifyDb, log: opsLog }) } as OutboxHandlers) : {};
 
 /** 제품 outbox 처리기 — 토픽마다 하나(처리기가 없는 토픽은 전달 완료로만 끝나므로 빠뜨리지 않는다 — 시험이 토픽 목록과 같은지 본다) */

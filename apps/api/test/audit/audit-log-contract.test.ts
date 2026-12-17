@@ -4,7 +4,7 @@ import { fileURLToPath } from 'node:url';
 import { beforeAll, describe, expect, it } from 'vitest';
 import { buildOpenApiDocument } from '../../src/openapi/document.js';
 import { APPR_STEPS, DICT_KINDS, ENCRYPT_KINDS, PRIVACY_KINDS } from '@neodb/domain';
-import { AUDIT_LOG_OPS, AUDIT_LOG_SCHEMAS } from '../../src/audit/audit-log-contract.js';
+import { AUDIT_EXPORT_ANCHOR_PARAM, AUDIT_LOG_OPS, AUDIT_LOG_SCHEMAS } from '../../src/audit/audit-log-contract.js';
 import { AUDIT_LIST_KINDS } from '../../src/audit/kinds.js';
 
 /*
@@ -28,7 +28,9 @@ const got = (o: { path: string; method: string }) => paths(doc)[o.path]?.[o.meth
 /** F-1421(T-P6-201) — 조각의 계약 자리(components.parameters.AuditExportPart · 422 AUDIT_EXPORT_TOO_MANY · parts 밖 400 VALIDATION_FORMAT)를 앱이 내보내기에 붙였다 */
 const F1421_ERRORS = ['AUDIT_EXPORT_TOO_MANY', 'VALIDATION_FORMAT'];
 const wantErrors = (op: Json) => [...(op['x-errors'] as string[]), ...(op.operationId === 'auditLogExportEvents' ? F1421_ERRORS : [])].sort();
-const wantParams = (op: Json) => params(op.operationId === 'auditLogExportEvents' ? { parameters: [...(op.parameters as Json[]), comps(fragment).parameters!.AuditExportPart] } : op);
+// TP6201-01 — 나눠 받기 기준점(anchor)은 앱이 더한 자리(계약 조각에 옮길 것 — followups). 앱 사본 그대로인지 본다
+const wantParams = (op: Json) => params(op.operationId === 'auditLogExportEvents'
+  ? { parameters: [...(op.parameters as Json[]), comps(fragment).parameters!.AuditExportPart, AUDIT_EXPORT_ANCHOR_PARAM as unknown as Json] } : op);
 
 describe('[F-1412][F-1698] audit-log 계약 조각 ↔ 앱 OpenAPI 문서', () => {
   it('[F-1412] 조각의 operation 2개가 같은 경로 · 메서드 · operationId · x-perm · x-errors로 있다', () => {

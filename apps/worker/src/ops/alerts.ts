@@ -6,7 +6,7 @@
 //   업무 키 = ops:<발생 id>:<사건>:<회차>(회차 = 사건 시각 — 재통지마다 다르다). 받는 사람은 전달 때 다시 검사(notify.ts — rules opsRecipients).
 import { sql } from 'drizzle-orm';
 import { schema, writeOutbox, type Db, type DbTx, type OutboxWriteInput } from '@neodb/db';
-import { OPS_ALERT_KEYS, type OpsAlertLevel, type Role } from '@neodb/domain';
+import { OPS_ALERT_KEYS, opsAlertBizKey as domainOpsAlertBizKey, type OpsAlertLevel, type Role } from '@neodb/domain';
 import { opsAlertStep, type OpsAlertEvent } from '@neodb/rules';
 import type { OpsCheckResult } from './checks.js';
 
@@ -41,8 +41,10 @@ export function planAlert(r: OpsCheckResult, check: { failStreak: number }, open
   return { failStreak: next.failStreak, event: null, plan: { kind: 'touch', id: open.id, rev: open.rev, okStreak, bad: r.input === 'warn' || r.input === 'fail', bump: false } };
 }
 
-export interface OpsAlertOutboxEvent { alertId: string; event: OpsAlertEvent; key: string; level: OpsAlertLevel; round: string }
-export const opsAlertBizKey = (e: Pick<OpsAlertOutboxEvent, 'alertId' | 'event' | 'round'>) => `ops:${e.alertId}:${e.event}:${e.round}`;
+/** round = 같은 사건의 회차(1 이상 정수) — 재통지 · 수준 상승은 바뀐 뒤 rev(사건마다 오른다), 열림 · 해결은 1, 인계(handover)는 점검 칸 번호 */
+export interface OpsAlertOutboxEvent { alertId: string; event: OpsAlertEvent | 'handover'; key: string; level: OpsAlertLevel; round: number }
+/** 업무 키 — 계약 T-P6-103 domain opsAlertBizKey(`ops:<발생 id>:<사건>:<회차>`) 그대로 */
+export const opsAlertBizKey = (e: Pick<OpsAlertOutboxEvent, 'alertId' | 'event' | 'round'>) => domainOpsAlertBizKey(e.alertId, e.event, e.round);
 /** 계약에 토픽이 있는가(T-P6-103이 OUTBOX_TOPICS_DB에 더하면 켜진다) */
 export const opsAlertTopicReady = (): boolean => (schema.OUTBOX_TOPICS_DB as readonly string[]).includes(OPS_ALERT_TOPIC);
 
@@ -109,7 +111,8 @@ export async function applyCheckResult(opsDb: Db, r: OpsCheckResult, toOf: (leve
     let outbox = false;
     if (p.event && alertId) {
       const level: OpsAlertLevel = pl.kind === 'open' ? pl.level : pl.kind === 'raise' ? 'fail' : open?.level ?? 'fail';
-      outbox = await writeOpsAlertOutbox(tx, { alertId, event: p.event, key: r.key, level, round: p.event === 'renotify' ? now.toISOString() : '1' }, port);
+      const round = pl.kind === 'renotify' || pl.kind === 'raise' ? pl.rev + 1 : 1;
+      outbox = await writeOpsAlertOutbox(tx, { alertId, event: p.event, key: r.key, level, round }, port);
     }
     return { event: p.event, alertId, outbox };
   });

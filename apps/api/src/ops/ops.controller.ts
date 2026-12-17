@@ -2,7 +2,7 @@ import { Controller, Get, Headers, HttpCode, Param, Post, Query, Req, Res } from
 import { ApiHeader, ApiOkResponse, ApiOperation, ApiParam, ApiQuery } from '@nestjs/swagger';
 import type { FastifyReply, FastifyRequest } from 'fastify';
 import type { Actor } from '@neodb/domain';
-import { Can, CurrentActor } from '../auth/guards.js';
+import { Can, CurrentActor, DenyDetail } from '../auth/guards.js';
 import { Errors } from '../common/error-meta.js';
 import { ref } from '../openapi/schemas.js';
 import { OPS_OPS as OPS, OPS_PARAMS as P } from './ops-contract.js';
@@ -39,6 +39,8 @@ export class OpsController {
   }
 
   @Can('settings')
+  // 계약 opsAckAlert 403 detail.reason no_perm — 가드 거부도 서비스 재검사(opsAckGate)와 같은 detail(TP6201-08)
+  @DenyDetail({ reason: 'no_perm' })
   @Errors('SESSION_ORIGIN_MISMATCH', 'FORBIDDEN_STALE_PERMISSION', 'VALIDATION_MALFORMED', 'NOT_FOUND', 'CONFLICT_STALE_REVISION', 'CONFLICT_STATE', 'SERVER_INTERNAL', 'SERVER_AUDIT_FAILED')
   @ApiOperation({ tags: ['ops'], summary: OPS.opsAckAlert.summary, description: OPS.opsAckAlert.description })
   @ApiParam(P.ALERT_ID)

@@ -5,7 +5,8 @@ import { describe, expect, it, vi } from 'vitest';
 import { PgDialect } from 'drizzle-orm/pg-core';
 import type { SQL } from 'drizzle-orm';
 import type { Db } from '@neodb/db';
-import { measureOps } from '../../src/ops/measure.js';
+import { evaluateChecks } from '../../src/ops/checks.js';
+import { BACKUP_ERROR_OTHER, BACKUP_ERROR_TEXT, HOST_SUMMARY_MAX_BYTES, backupErrorText, measureOps, readHostSummary } from '../../src/ops/measure.js';
 import { createOpsJobs, OPS_CHECK_JOB } from '../../src/ops/ops-jobs.js';
 
 // T-P6-201 — 측정 조립(measureOps): 출처마다 따로(한 출처 실패 = 그 출처만 'error') · 호스트 정기 작업(백업 · 복구 시험) · 인증서 만료일(KST 날짜 · 남은 날).
@@ -30,9 +31,9 @@ describe('[T-P6-201] 측정 조립(measureOps)', () => {
       if (q.includes('pgboss.job')) return [{ wait: 3, run: 1, fail24: 2 }];
       if (q.includes('pg_stat_archiver')) return [{ last_archived_time: new Date(NOW.getTime() - 60_000) }];
       if (q.includes("kind = 'restore-test' and result = 'ok'")) return [{ ended_at: '2026-12-01T00:00:00Z', recover_point: '2026-11-30T23:50:00Z' }];
-      if (q.includes("kind in ('full', 'diff') and result <> 'running'")) return [{ ended_at: '2026-12-18T02:30:00Z', result: 'fail', error: '백업 저장소 연결 실패' }];
+      if (q.includes("kind in ('full', 'diff') and result <> 'running'")) return [{ ended_at: '2026-12-18T02:30:00Z', result: 'fail', error: 'repo-unreachable' }];
       if (q.includes("kind in ('full', 'diff') and result = 'ok'")) return [{ ended_at: '2026-12-17T17:30:00Z', kind: 'diff' }];
-      if (q.includes('from ops.backup_runs where kind in (\'full\', \'diff\') order by')) return [{ at: '2026-12-18T02:30:00Z', result: 'fail', error: '백업 저장소 연결 실패' }];
+      if (q.includes('from ops.backup_runs where kind in (\'full\', \'diff\') order by')) return [{ at: '2026-12-18T02:30:00Z', result: 'fail', error: 'repo-unreachable' }];
       if (q.includes("from ops.backup_runs where kind in ('full', 'diff') and result = 'ok'")) return [{ ended_at: '2026-12-17T17:30:00Z' }];
       if (q.includes("from ops.backup_runs where kind in ('restore-test')")) return [];
       if (q.includes('from ops.job_runs') && q.includes("result = 'ok'")) return [];
@@ -47,23 +48,90 @@ describe('[T-P6-201] 측정 조립(measureOps)', () => {
     expect(m.jobs.backup).toMatchObject({ lastResult: 'fail', retryExhausted: true, note: '백업 저장소 연결 실패', lastOkAt: '2026-12-17T17:30:00.000Z' });
     expect(m.jobs['backup.restore-test']).toBeUndefined();
     expect(m.cert).toEqual({ until: '2027-01-12', daysLeft: 25 });
-    expect(m.version).toEqual({ version: '1.4.3', same: false });
+    // 설치 매니페스트가 없으면 버전 판정 근거가 없다 — 확인 안 됨(TP6201-09: ‘모두 같은 문자열’로 판정하지 않는다)
+    expect(m.version).toEqual({ version: null, same: null });
     expect(m.restarts).toEqual({ 'neodb-job-worker': 2 });
   });
 
   it('한 출처가 실패하면 그 출처만 error(나머지는 잰다) · 인증서 주소 없으면 null · 정기 작업 기록 읽기 실패는 기록 없음', async () => {
     const db = fakeDb((q) => (q.includes('pgboss') || q.includes('ops.') ? new Error('down') : q.includes('pg_stat_activity') ? [{ used: 1, max: 10, size: '1', ms: NOW.getTime() }] : []));
     const m = await measureOps({ appDb: db, now: () => NOW, hostSummaryPath: null, tlsUrl: null, retryLimits: {} });
-    expect(m).toMatchObject({ queue: 'error', backup: 'error', jobs: {}, cert: null, host: null, version: null, restarts: {} });
+    expect(m).toMatchObject({ queue: 'error', backup: 'error', jobs: {}, cert: null, host: null, version: { version: null, same: null }, restarts: {} });
     expect(m.db).not.toBe('error');
     const slow = await measureOps({ appDb: db, now: () => NOW, hostSummaryPath: null, tlsUrl: 'https://x', retryLimits: {}, certUntil: () => new Promise(() => {}), timeoutMs: 20 });
     expect(slow.cert).toBe('error');
+  });
+
+  it('[TP6201-02] 백업 오류 원문(경로 · 비밀처럼 보이는 값)은 내보내지 않는다 — 허용된 코드만 고정 안내 문구, 그 밖은 ‘원인 확인 필요’', async () => {
+    const raw = '/var/lib/neodb/secrets/pgbackrest.conf: repo1-s3-key=AKIAXXSECRET123 denied';
+    const db = fakeDb((q) => {
+      if (q.includes("kind in ('full', 'diff') and result <> 'running'")) return [{ ended_at: '2026-12-18T02:30:00Z', result: 'fail', error: raw }];
+      if (q.includes("from ops.backup_runs where kind in ('full', 'diff') order by")) return [{ at: '2026-12-18T02:30:00Z', result: 'fail', error: raw }];
+      if (q.includes("from ops.backup_runs where kind in ('restore-test') order by")) return [{ at: '2026-12-18T02:00:00Z', result: 'fail', error: 'timeout' }];
+      return [];
+    });
+    const m = await measureOps({ appDb: db, now: () => NOW, hostSummaryPath: null, tlsUrl: null, retryLimits: {} });
+    const text = JSON.stringify(m);
+    expect(text).not.toContain('AKIAXX');
+    expect(text).not.toContain('/var/lib');
+    expect(m.backup).toMatchObject({ lastTryError: BACKUP_ERROR_OTHER });
+    expect(m.jobs.backup!.note).toBe(BACKUP_ERROR_OTHER);
+    expect(m.jobs['backup.restore-test']!.note).toBe(BACKUP_ERROR_TEXT.timeout);
+    const what = evaluateChecks(m).map((r) => `${r.what ?? ''}${JSON.stringify(r.value)}`).join('\n');
+    expect(what).not.toContain('AKIAXX');
+    expect(what).toContain(BACKUP_ERROR_OTHER);
+    expect(backupErrorText('repo-unreachable')).toBe('백업 저장소 연결 실패');
+    expect(backupErrorText(null)).toBeNull();
+    expect(backupErrorText('REPO-UNREACHABLE')).toBe(BACKUP_ERROR_OTHER);
+  });
+
+  it('[TP6201-09] 버전 — 설치 매니페스트의 서비스별 기대 버전 · 스키마 호환 범위로 판정, 근거가 없으면 확인 안 됨', async () => {
+    const dir = mkdtempSync(join(tmpdir(), 'ops-v-'));
+    const host = join(dir, 'h.json');
+    writeFileSync(host, JSON.stringify({ at: NOW.toISOString(), disks: {}, ntpSynced: true, services: { 'neodb-api-1': { restarts1h: 0, version: '1.4.3' }, 'neodb-erd-collab': { restarts1h: 0, version: '1.4.1' } } }));
+    const man = (name: string, body: unknown) => { const p = join(dir, name); writeFileSync(p, JSON.stringify(body)); return p; };
+    let schemaN: number | Error = 49;
+    const db = fakeDb((q) => (q.includes('__drizzle_migrations') ? (schemaN instanceof Error ? schemaN : [{ n: schemaN }]) : []));
+    const v = async (manifestPath: string | null) => (await measureOps({ appDb: db, now: () => NOW, hostSummaryPath: host, tlsUrl: null, retryLimits: {}, manifestPath })).version;
+    // 매니페스트 없음(설정 안 됨 · 파일 없음) · 꼴이 틀림 → 확인 안 됨
+    expect(await v(null)).toEqual({ version: null, same: null });
+    expect(await v(join(dir, 'none.json'))).toEqual({ version: null, same: null });
+    expect(await v(man('bad.json', { services: 'x' }))).toEqual({ version: null, same: null });
+    // 서비스마다 기대 버전이 다르고(공동 편집 1.4.1) 실행 중인 버전이 그와 같으면 정상
+    const good = { version: '1.4.3', services: { 'neodb-api-1': '1.4.3', 'neodb-erd-collab': '1.4.1', 'neodb-web': '1.4.3' }, schema: { min: 48, max: 49 } };
+    expect(await v(man('good.json', good))).toEqual({ version: '1.4.3', same: true });
+    // 기대와 다르면 장애(어느 서비스인지)
+    const r = await v(man('old.json', { ...good, services: { ...good.services, 'neodb-api-1': '1.4.4' } }));
+    expect(r).toMatchObject({ version: '1.4.3', same: false, mismatch: ['neodb-api-1 1.4.3(기대 1.4.4)'] });
+    // 스키마가 호환 범위 밖이면 장애 · 스키마를 읽지 못하면 확인 안 됨
+    schemaN = 50;
+    expect(await v(man('good2.json', good))).toMatchObject({ same: false, mismatch: ['DB 스키마 50(호환 48 ~ 49)'] });
+    schemaN = new Error('permission denied');
+    expect(await v(man('good3.json', good))).toEqual({ version: '1.4.3', same: null });
+    const rr = Object.fromEntries(evaluateChecks({ ...(await measureOps({ appDb: fakeDb(() => []), now: () => NOW, hostSummaryPath: null, tlsUrl: null, retryLimits: {} })) }).map((x) => [x.key, x]));
+    expect(rr.version).toMatchObject({ level: 'unk', mode: 'write', input: 'unk' });
+  });
+
+  it('[TP6201-06] 점검별 제한 — 끝나지 않는 질의는 그 출처만 제한 시간 안에 읽기 실패(나머지는 잰다) · 호스트 요약은 크기 상한', async () => {
+    const db = fakeDb((q) => (q.includes('pg_stat_activity') ? [{ used: 1, max: 10, size: '1', ms: NOW.getTime() }] : []));
+    const hang = { execute: (s: SQL) => (dialect.sqlToQuery(s).sql.includes('pgboss.job') ? new Promise(() => {}) : db.execute(s as never)) } as unknown as Db;
+    const t0 = Date.now();
+    const m = await measureOps({ appDb: hang, now: () => NOW, hostSummaryPath: null, tlsUrl: null, retryLimits: {}, timeoutMs: 50 });
+    expect(Date.now() - t0).toBeLessThan(1_000);
+    expect(m.queue).toBe('error');
+    expect(m.db).not.toBe('error');
+    const dir = mkdtempSync(join(tmpdir(), 'ops-h-'));
+    const big = join(dir, 'big.json');
+    writeFileSync(big, `{"at":"${NOW.toISOString()}","pad":"${'x'.repeat(HOST_SUMMARY_MAX_BYTES)}"}`);
+    expect(await readHostSummary(big)).toBe('error');
   });
 
   it('ops.check 작업 — 운영 연결이 없으면 건너뜀 로그', async () => {
     const log = { info: vi.fn(), warn: vi.fn(), error: vi.fn() };
     const [check] = createOpsJobs({ getAppDb: () => fakeDb(() => []), getOpsDb: () => null, log });
     expect(check!.name).toBe(OPS_CHECK_JOB);
+    // TP6201-06 — 점검 전용 처리 슬롯 1(공통 WORKER_CONCURRENCY가 아니라)
+    expect(check!.concurrency).toBe(1);
     await check!.handler({}, { id: '1', name: OPS_CHECK_JOB, retryCount: 0, signal: new AbortController().signal });
     expect(log.info).toHaveBeenCalledWith('운영 점검', { events: 0, failed: 0, outbox: 0, skipped: true });
   });

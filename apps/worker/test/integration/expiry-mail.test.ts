@@ -283,7 +283,7 @@ describe('[TP4303-01 · 07] 줄을 넣을 때 · 보내기 직전 받는 사람 
       expect(await send()).toEqual({ sent: 1, retried: 0, failed: 1 });
       expect(sent.map((m) => m.to)).toEqual(['tda-new@neodb.test']);
       const [a, b] = await rows('mail:appr.line:appr:REQ-M9:%');
-      expect(a).toMatchObject({ to_user: 'tda', to_addr: 'tda@neodb.test', status: 'sent' }); // 기록은 넣을 때 주소(0037 열 권한), 보낸 곳은 지금 주소
+      expect(a).toMatchObject({ to_user: 'tda', to_addr: 'tda-new@neodb.test', status: 'sent' }); // F-1408(0049 열 권한) — 기록도 실제로 보낸 지금 주소. 보낸 곳은 지금 주소
       expect(b).toMatchObject({ to_user: 'tda2', status: 'failed' });
       expect(b!.last_error).toContain('no_view');
     } finally {

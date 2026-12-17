@@ -93,6 +93,31 @@ describe('[T-P6-201] 상태 조립(buildOpsStatus)', () => {
     expect(checksStopped(null, NOW)).toBe(false);
   });
 
+  it('[TP6201-05] 카드 신선도는 출처별 — 최신 대표 행이 오래된 구성 값을 가리지 않는다: 오래된 WAL이면 복구점 숨김 · 오래된 인증서는 시각이 신선해도 오래됨(opsTiles · opsBanner까지)', () => {
+    const checks = fresh().map((c) =>
+      c.key === 'backup.wal' ? { ...c, measuredAt: ago(40) } : c.key === 'cert.tls' ? { ...c, measuredAt: ago(50) } : c);
+    const s = buildOpsStatus({ now: NOW, checks, alerts: [], runs: [], services: SVC });
+    expect(s.fresh).toBe('fresh');
+    // 백업 카드 — backup.run은 신선해도 backup.wal이 40분 전이면 오래됨 · 가장 오래된 시각
+    expect(s.cards.backup).toEqual({ at: ago(40), fresh: 'stale' });
+    // 오래된 WAL ok는 복구점 근거가 아니다(opsRecoverPoint — 확인 안 됨)
+    expect(s.backup).toMatchObject({ walLevel: 'unk', recoverPoint: null, recoverWhy: 'wal-unk' });
+    // 인증서 · 시각 · 버전 카드 — clock이 신선해도 cert.tls가 50분 전이면 오래됨
+    expect(s.cards.etc).toEqual({ at: ago(50), fresh: 'stale' });
+    expect(s.cert.level).toBe('unk');
+    const tiles = Object.fromEntries(opsTiles(s, NOW).map((t) => [t.key, t]));
+    expect(tiles.backup).toMatchObject({ fresh: 'stale', level: 'unk' });
+    expect(tiles.cert).toMatchObject({ fresh: 'stale', level: 'unk' });
+    expect(tiles.svc!.fresh).toBe('fresh');
+    expect(opsBanner(s).fresh).toBe('stale');
+    // 읽기 실패가 섞이면 그 카드는 error(신선한 다른 값보다 우선)
+    const s2 = buildOpsStatus({ now: NOW, checks: fresh().map((c) => (c.key === 'version' ? { ...c, value: { ...c.value, readFailed: true } } : c)), alerts: [], runs: [], services: SVC });
+    expect(s2.cards.etc.fresh).toBe('error');
+    // 저장 공간 카드 — 데이터는 신선해도 로그 저장 공간 요약이 61분 전이면 오래됨(60분 기준)
+    const s3 = buildOpsStatus({ now: NOW, checks: fresh().map((c) => (c.key === 'disk.log' ? { ...c, measuredAt: ago(61) } : c)), alerts: [], runs: [], services: SVC });
+    expect(s3.cards.disk).toEqual({ at: ago(61), fresh: 'stale' });
+  });
+
   it('알림 목록 커서 — 같은 state에서만 · 깨지면 null', () => {
     const c = encodeAlertCursor({ s: 'open', at: ago(3), id: ALERT.id });
     expect(decodeAlertCursor(c, 'open')).toEqual({ s: 'open', at: ago(3), id: ALERT.id });

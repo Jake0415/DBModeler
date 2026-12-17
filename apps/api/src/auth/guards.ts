@@ -14,7 +14,7 @@ declare module 'fastify' {
 }
 
 /** 권한 표시 키 · 데코레이터는 perm-meta.ts 한 곳에 — 여기서는 다시 내보내기만(기존 import 경로 유지) */
-export { CAN, Can, PUBLIC, Public, PW_CHANGE_OK, PwChangeAllowed } from './perm-meta.js';
+export { CAN, Can, DENY_DETAIL, DenyDetail, PUBLIC, Public, PW_CHANGE_OK, PwChangeAllowed } from './perm-meta.js';
 
 /** Origin의 host가 요청 host와 같은가 — 해석할 수 없는 Origin(예: 'null')은 다른 출처로 본다 */
 const sameHost = (origin: string, host: string | undefined): boolean => {
@@ -42,7 +42,7 @@ export class AppGuard implements CanActivate {
   async canActivate(ctx: ExecutionContext): Promise<boolean> {
     const req = ctx.switchToHttp().getRequest<FastifyRequest>();
     // 권한 표시는 OpenAPI 내보내기(x-perm)와 같은 읽기 함수로(05 §4-1 2)
-    const { perm, pwChangeAllowed, crossSiteForm } = readPermMeta(this.reflector, [ctx.getHandler(), ctx.getClass()]);
+    const { perm, pwChangeAllowed, crossSiteForm, denyDetail } = readPermMeta(this.reflector, [ctx.getHandler(), ctx.getClass()]);
     // 출처 검사 제외는 공개 경로의 CrossSiteForm 표시(SAML ACS — IdP 사이트의 폼 POST)뿐이다(readPermMeta가 공개일 때만 true)
     if (req.method !== 'GET' && req.method !== 'HEAD' && !crossSiteForm) {
       const origin = req.headers.origin;
@@ -72,7 +72,7 @@ export class AppGuard implements CanActivate {
       const p = permOf(pids[0]!);
       const who = [...new Set(pids.flatMap((pid) => permOf(pid).roles).filter((r) => r !== '*'))].map((r) => ROLE_NAME[r as keyof typeof ROLE_NAME]).join(' · ');
       // 문구는 서버 글자 그대로 — domain error.permission.forbidden({roles}만 {action}할 수 있습니다)에 PERMS 명사구가 맞지 않는다(판정 ② · F-177). 배열이면 이름은 첫 id
-      throw new AppError(ERRORS.FORBIDDEN.status, 'FORBIDDEN', `${who}만 할 수 있습니다 — ${p.n}`, undefined, { perm });
+      throw new AppError(ERRORS.FORBIDDEN.status, 'FORBIDDEN', `${who}만 할 수 있습니다 — ${p.n}`, undefined, { perm, ...(denyDetail ?? {}) });
     }
     return true;
   }

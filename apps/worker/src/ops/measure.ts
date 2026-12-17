@@ -1,7 +1,7 @@
 // SC-OPS 측정(T-P6-201, 04 §3.5 · §8.4 · §8.5) — 가벼운 읽기만. 측정마다 제한 시간 10초(OPS_LIMITS.checkTimeoutMs), 넘거나 실패하면 그 출처만 'error'.
 // 읽는 곳: 앱 계정 DB(pg_stat_activity · pg_database_size · clock_timestamp · pgboss.job · pg_stat_archiver · ops 표 SELECT) ·
 //          호스트 요약 파일 하나(읽기 전용 마운트 — worker에 /data · Docker 소켓을 붙이지 않는다) · https://neodb-web 인증서(사용자가 받는 체인).
-import { readFile } from 'node:fs/promises';
+import { open } from 'node:fs/promises';
 import tls from 'node:tls';
 import { sql } from 'drizzle-orm';
 import type { Db } from '@neodb/db';
@@ -13,22 +13,112 @@ type Row = Record<string, unknown>;
 const isoOrNull = (v: unknown): string | null => (v == null ? null : new Date(v instanceof Date ? v : String(v)).toISOString());
 const num = (v: unknown): number | null => (typeof v === 'number' && Number.isFinite(v) ? v : typeof v === 'string' && v.trim() !== '' && Number.isFinite(Number(v)) ? Number(v) : null);
 
-/** 제한 시간 — 넘으면 거절(그 출처는 'error') */
+/**
+ * 제한 시간 — 넘으면 거절(그 출처는 'error'). 기다림만 끝낸다: DB 질의는 점검 전용 연결의 statement_timeout(createOpsMeasureDb)이
+ * 서버에서 취소하고, 파일 읽기는 AbortSignal로 멈춘다(TP6201-06).
+ */
 export function withTimeout<T>(p: Promise<T>, ms: number): Promise<T> {
   let t: NodeJS.Timeout | undefined;
   return Promise.race([p, new Promise<T>((_, rej) => { t = setTimeout(() => rej(new Error(`제한 시간 ${ms}ms 초과`)), ms); })]).finally(() => clearTimeout(t));
 }
 const orError = async <T>(f: () => Promise<T>, ms: number): Promise<T | 'error'> => { try { return await withTimeout(f(), ms); } catch { return 'error'; } };
 
+/** 호스트 요약 · 설치 매니페스트 한 파일 크기 상한(TP6201-06 — 무제한 읽기 없음) */
+export const HOST_SUMMARY_MAX_BYTES = 256 * 1024;
+
+/** 작은 JSON 파일 읽기 — 없음(ENOENT) null · 크기 상한 초과 · 제한 시간 초과 · 읽기 실패 'error'. 읽기는 AbortSignal로 멈춘다 */
+async function readSmallFile(path: string, ms: number): Promise<string | null | 'error'> {
+  const ac = new AbortController();
+  const t = setTimeout(() => ac.abort(), ms);
+  try {
+    const fh = await open(path, 'r');
+    try {
+      const st = await fh.stat();
+      if (!st.isFile() || st.size > HOST_SUMMARY_MAX_BYTES) return 'error';
+      return await fh.readFile({ encoding: 'utf8', signal: ac.signal });
+    } finally {
+      await fh.close();
+    }
+  } catch (e) {
+    return (e as { code?: string }).code === 'ENOENT' ? null : 'error';
+  } finally {
+    clearTimeout(t);
+  }
+}
+
 /**
- * 호스트 요약 읽기 — 없음(ENOENT) null · 꼴이 틀림 · 읽기 실패 'error'. 꼴(호스트 예약 실행기 — infra O-04):
+ * 호스트 요약 읽기 — 없음(ENOENT) null · 꼴이 틀림 · 읽기 실패 · 크기 상한 · 제한 시간 'error'. 꼴(호스트 예약 실행기 — infra O-04):
  * { at: ISO, disks: { data|pgwal|log: { usedBytes, totalBytes } }, ntpSynced: boolean|null, services: { 이름: { restarts1h, uptimeSec, version } } }
  */
-export async function readHostSummary(path: string | null): Promise<HostSummary | null | 'error'> {
+export async function readHostSummary(path: string | null, ms: number = OPS_LIMITS.checkTimeoutMs): Promise<HostSummary | null | 'error'> {
   if (!path) return null;
-  let text: string;
-  try { text = await readFile(path, 'utf8'); } catch (e) { return (e as { code?: string }).code === 'ENOENT' ? null : 'error'; }
+  const text = await withTimeout(readSmallFile(path, ms), ms).catch(() => 'error' as const);
+  if (text === null || text === 'error') return text;
   return parseHostSummary(text);
+}
+
+/**
+ * 백업 오류(ops.backup_runs.error — 호스트 예약 실행기가 쓴다) → 고정 안내 문구(§8.8 · TP6201-02). 원문은 내보내지 않는다:
+ * 허용된 오류 코드(소문자 · 붙임표)만 문구로 바꾸고, 그 밖(경로 · 메시지 원문 · 모르는 코드)은 모두 BACKUP_ERROR_OTHER.
+ * 호스트 실행기는 error 칸에 이 코드만 쓴다(infra 701 할 일 — 원문은 호스트 제한 디렉터리).
+ */
+export const BACKUP_ERROR_TEXT: Readonly<Record<string, string>> = Object.freeze({
+  'repo-unreachable': '백업 저장소 연결 실패',
+  'repo-full': '백업 저장소 공간 부족',
+  'repo-auth': '백업 저장소 인증 실패',
+  'db-unreachable': 'DB 연결 실패',
+  'wal-missing': 'WAL 보관 누락',
+  checksum: '검증(체크섬) 불일치',
+  timeout: '제한 시간 초과',
+  killed: '실행 중 중단됨',
+  config: '백업 설정 오류',
+  'disk-full': '서버 저장 공간 부족',
+});
+export const BACKUP_ERROR_OTHER = '원인 확인 필요 — 서버에서 neodb.sh status로 확인';
+export function backupErrorText(raw: unknown): string | null {
+  if (raw == null || raw === '') return null;
+  return typeof raw === 'string' && Object.hasOwn(BACKUP_ERROR_TEXT, raw) ? BACKUP_ERROR_TEXT[raw]! : BACKUP_ERROR_OTHER;
+}
+
+/**
+ * 설치 묶음 매니페스트의 운영 대조 칸(§8.5 · TP6201-09) — 경로는 설정값(OPS_RELEASE_MANIFEST). 꼴:
+ *   { version: "1.4.3", services: { "<OPS_SERVICES 이름>": "<기대 버전>" }, schema?: { min: <정수>, max: <정수> } }
+ * schema = 이 판이 호환하는 DB 스키마 수준(적용된 마이그레이션 수 — drizzle.__drizzle_migrations) 범위. 만드는 것은 설치 묶음(701 몫).
+ */
+export interface ReleaseManifest { version: string; services: Record<string, string>; schema: { min: number; max: number } | null }
+export function parseReleaseManifest(text: string): ReleaseManifest | null {
+  let j: Row;
+  try { j = JSON.parse(text) as Row; } catch { return null; }
+  if (!j || typeof j !== 'object' || typeof j.version !== 'string' || !j.version) return null;
+  const sv = j.services;
+  if (!sv || typeof sv !== 'object' || Array.isArray(sv)) return null;
+  const services: Record<string, string> = {};
+  for (const [k, v] of Object.entries(sv as Row)) if (typeof v === 'string' && v) services[k] = v;
+  const sc = j.schema as Row | undefined;
+  const schema = sc && Number.isSafeInteger(sc.min) && Number.isSafeInteger(sc.max) && (sc.min as number) <= (sc.max as number) ? { min: sc.min as number, max: sc.max as number } : null;
+  if (j.schema !== undefined && !schema) return null;
+  return { version: j.version, services, schema };
+}
+
+/** 버전 판정 — 기대와 다른 것이 하나라도 있으면 same false(mismatch), 비교한 것이 모두 맞고 스키마도 확인됐으면 true, 근거가 모자라면 null(확인 안 됨) */
+export function judgeVersion(host: HostSummary | null | 'error', man: ReleaseManifest | null, schemaLevel: number | null): { version: string | null; same: boolean | null; mismatch?: string[] } {
+  if (!man) return { version: null, same: null };
+  const mismatch: string[] = [];
+  let compared = 0;
+  const running = host && host !== 'error' ? host.services : {};
+  for (const [name, want] of Object.entries(man.services)) {
+    const got = running[name]?.version;
+    if (!got) continue;
+    compared++;
+    if (got !== want) mismatch.push(`${name} ${got}(기대 ${want})`);
+  }
+  let schemaKnown = true;
+  if (man.schema) {
+    if (schemaLevel == null) schemaKnown = false;
+    else if (schemaLevel < man.schema.min || schemaLevel > man.schema.max) mismatch.push(`DB 스키마 ${schemaLevel}(호환 ${man.schema.min} ~ ${man.schema.max})`);
+  }
+  if (mismatch.length) return { version: man.version, same: false, mismatch };
+  return { version: man.version, same: compared > 0 && schemaKnown ? true : null };
 }
 
 export function parseHostSummary(text: string): HostSummary | 'error' {
@@ -75,6 +165,10 @@ export interface MeasureDeps {
   tlsUrl: string | null;
   /** OPS_JOBS key → 최대 시도 수(1 + 재시도) — worker 작업 정의에서 */
   retryLimits: Readonly<Record<string, number>>;
+  /** OPS_JOBS key → pg-boss 큐 이름 — 강제 종료 시도의 소진 여부를 큐 상태(failed)와 대조(TP6201-03) */
+  jobQueues?: Readonly<Record<string, string>>;
+  /** 설치 묶음 매니페스트 경로(OPS_RELEASE_MANIFEST) — 없으면 버전 확인 안 됨(TP6201-09) */
+  manifestPath?: string | null;
   certUntil?: (url: string, ms: number) => Promise<Date>;
   timeoutMs?: number;
 }
@@ -83,8 +177,8 @@ export async function measureOps(d: MeasureDeps): Promise<OpsMeasures> {
   const ms = d.timeoutMs ?? OPS_LIMITS.checkTimeoutMs;
   const db = d.appDb;
   const q = async (s: ReturnType<typeof sql>) => (await db.execute(s)).rows as Row[];
-  const [host, dbm, queue, backup, jobs, cert, restarts] = await Promise.all([
-    readHostSummary(d.hostSummaryPath).catch(() => 'error' as const),
+  const [host, dbm, queue, backup, jobs, cert, restarts, manifest] = await Promise.all([
+    readHostSummary(d.hostSummaryPath, ms).catch(() => 'error' as const),
     orError(async () => {
       const t0 = Date.now();
       const [r] = await q(sql`select (select count(*) from pg_stat_activity)::int as used, current_setting('max_connections')::int as max,
@@ -98,7 +192,7 @@ export async function measureOps(d: MeasureDeps): Promise<OpsMeasures> {
       return { wait: Number(r!.wait), run: Number(r!.run), fail24: Number(r!.fail24) };
     }, ms),
     orError(() => readBackup(q), ms),
-    orError(() => readJobs(q, d.retryLimits), ms),
+    orError(() => readJobs(q, d.retryLimits, d.jobQueues ?? {}), ms),
     d.tlsUrl
       ? orError(async () => {
         const until = await (d.certUntil ?? readCertUntil)(d.tlsUrl!, ms);
@@ -106,8 +200,14 @@ export async function measureOps(d: MeasureDeps): Promise<OpsMeasures> {
       }, ms)
       : Promise.resolve(null),
     orError(async () => Object.fromEntries((await q(sql`select service, count(*)::int as n from ops.service_starts where started_at > now() - interval '1 hour' group by service`)).map((r) => [String(r.service), Number(r.n)])), ms),
+    d.manifestPath
+      ? withTimeout(readSmallFile(d.manifestPath, ms), ms).then((t) => (t === null || t === 'error' ? null : parseReleaseManifest(t)), () => null)
+      : Promise.resolve(null),
   ]);
-  const vers = host && host !== 'error' ? [...new Set(Object.values(host.services).map((s) => s.version).filter((v): v is string => !!v))] : [];
+  // 스키마 수준(적용된 마이그레이션 수) — 매니페스트가 호환 범위를 줄 때만 읽는다. 못 읽으면 null(확인 안 됨)
+  const schemaLevel = manifest?.schema
+    ? await orError(async () => Number((await q(sql`select count(*)::int as n from drizzle.__drizzle_migrations`))[0]?.n), ms).then((n) => (n === 'error' || !Number.isFinite(n) ? null : n))
+    : null;
   return {
     now: d.now(),
     host,
@@ -116,7 +216,7 @@ export async function measureOps(d: MeasureDeps): Promise<OpsMeasures> {
     backup: backup === 'error' ? 'error' : backup,
     jobs: jobs === 'error' ? {} : jobs,
     cert,
-    version: vers.length ? { version: vers.sort()[vers.length - 1]!, same: vers.length === 1 } : null,
+    version: judgeVersion(host, manifest, schemaLevel),
     restarts: restarts === 'error' ? {} : restarts,
   };
 }
@@ -128,7 +228,7 @@ async function readBackup(q: (s: ReturnType<typeof sql>) => Promise<Row[]>): Pro
   let walLastAt: string | null = null;
   try { walLastAt = isoOrNull((await q(sql`select last_archived_time from pg_stat_archiver`))[0]?.last_archived_time); } catch { walLastAt = null; }
   return {
-    lastTryAt: isoOrNull(tryRow?.ended_at), lastTryOk: tryRow ? tryRow.result === 'ok' : null, lastTryError: tryRow?.result === 'fail' ? (tryRow.error ? String(tryRow.error) : null) : null,
+    lastTryAt: isoOrNull(tryRow?.ended_at), lastTryOk: tryRow ? tryRow.result === 'ok' : null, lastTryError: tryRow?.result === 'fail' ? backupErrorText(tryRow.error) : null,
     lastOkAt: isoOrNull(okRow?.ended_at), lastOkKind: okRow ? (okRow.kind as 'full' | 'diff') : null,
     walLastAt, restoreTestAt: isoOrNull(rt?.ended_at), recoverPoint: isoOrNull(rt?.recover_point),
   };
@@ -136,7 +236,18 @@ async function readBackup(q: (s: ReturnType<typeof sql>) => Promise<Row[]>): Pro
 
 const HOST_JOBS: Readonly<Record<string, string[]>> = { backup: ['full', 'diff'], 'backup.restore-test': ['restore-test'] };
 
-async function readJobs(q: (s: ReturnType<typeof sql>) => Promise<Row[]>, limits: Readonly<Record<string, number>>): Promise<Record<string, JobRunFacts>> {
+/** 큐가 이 시도 뒤 최종 실패(failed — 재시도 소진)로 끝냈는가. 큐 표를 읽지 못하면 false(시도 번호로만 판정) */
+async function queueFailedSince(q: (s: ReturnType<typeof sql>) => Promise<Row[]>, queue: string | undefined, since: unknown): Promise<boolean> {
+  if (!queue || since == null) return false;
+  try {
+    const [r] = await q(sql`select 1 as x from pgboss.job where name = ${queue} and state = 'failed' and completed_on >= ${new Date(String(since instanceof Date ? since.toISOString() : since))} limit 1`);
+    return !!r;
+  } catch {
+    return false;
+  }
+}
+
+async function readJobs(q: (s: ReturnType<typeof sql>) => Promise<Row[]>, limits: Readonly<Record<string, number>>, queues: Readonly<Record<string, string>>): Promise<Record<string, JobRunFacts>> {
   const out: Record<string, JobRunFacts> = {};
   for (const j of OPS_JOBS) {
     const kinds = HOST_JOBS[j.key];
@@ -146,16 +257,19 @@ async function readJobs(q: (s: ReturnType<typeof sql>) => Promise<Row[]>, limits
       const [ok] = await q(sql`select ended_at from ops.backup_runs where kind in (${list}) and result = 'ok' order by started_at desc limit 1`);
       if (!last) continue;
       const lastResult: OpsJobResult = last.result === 'ok' ? 'ok' : last.result === 'running' ? 'running' : 'fail';
-      out[j.key] = { lastOkAt: isoOrNull(ok?.ended_at), lastResult, lastAt: isoOrNull(last.at), retryExhausted: lastResult === 'fail', note: lastResult === 'fail' && last.error ? String(last.error).slice(0, 200) : null };
+      // 오류 원문은 내보내지 않는다(§8.8 · TP6201-02) — 허용된 코드의 고정 문구만
+      out[j.key] = { lastOkAt: isoOrNull(ok?.ended_at), lastResult, lastAt: isoOrNull(last.at), retryExhausted: lastResult === 'fail', note: lastResult === 'fail' ? backupErrorText(last.error) : null };
       continue;
     }
-    const [last] = await q(sql`select coalesce(ended_at, started_at) as at, result, attempt from ops.job_runs where job = ${j.key} order by started_at desc, id desc limit 1`);
+    const [last] = await q(sql`select coalesce(ended_at, started_at) as at, started_at, result, attempt from ops.job_runs where job = ${j.key} order by started_at desc, id desc limit 1`);
     if (!last) continue;
     const [ok] = await q(sql`select ended_at from ops.job_runs where job = ${j.key} and result = 'ok' order by started_at desc limit 1`);
     const lastResult = last.result as OpsJobResult;
     const limit = limits[j.key] ?? 0;
+    // 강제 종료(killed)는 시도 번호가 끝이거나 큐가 그 뒤 최종 실패로 끝냈으면 소진(TP6201-03 — 점검의 reconcileJobRuns가 남은 running을 killed로 확정한다)
+    const exhausted = retryExhausted(Number(last.attempt), limit) || (lastResult === 'killed' && (await queueFailedSince(q, queues[j.key], last.started_at)));
     out[j.key] = {
-      lastOkAt: isoOrNull(ok?.ended_at), lastResult, lastAt: isoOrNull(last.at), retryExhausted: retryExhausted(Number(last.attempt), limit),
+      lastOkAt: isoOrNull(ok?.ended_at), lastResult, lastAt: isoOrNull(last.at), retryExhausted: exhausted,
       note: lastResult === 'retry' || lastResult === 'killed' ? '1건 다시 시도' : lastResult === 'fail' ? '재시도 소진' : null,
     };
   }

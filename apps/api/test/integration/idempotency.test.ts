@@ -282,4 +282,15 @@ describe('통합: 공용 멱등 키(T-P2-011)', () => {
     expect(await keyRows(dead)).toHaveLength(0);
     expect(await keyRows(live)).toHaveLength(1);
   });
+  it('[F-352 · T-P6-103] 정리 주기는 차지 판정과 같은 staleMs — 만료됐어도 하트비트가 살아 있는 처리 중 행은 남기고, 하트비트가 끊긴(죽은) 처리 중 행만 지운다', async () => {
+    const alive = newKey(), dead = newKey();
+    for (const [k, code] of [[alive, 'IDX'], [dead, 'IDY']] as const) {
+      expect((await post('/systems', { who: 'tadm', body: sysBody(code), key: k })).status).toBe(201);
+    }
+    await pg.db.update(IK).set({ state: 'processing', expiresAt: sql`now() - interval '1 second'`, claimedAt: sql`now()` }).where(eq(IK.key, alive));
+    await pg.db.update(IK).set({ state: 'processing', expiresAt: sql`now() - interval '1 second'`, claimedAt: sql`now() - interval '10 minutes'` }).where(eq(IK.key, dead));
+    await api.app.get(IdempotencySweeper).tick();
+    expect(await keyRows(alive)).toHaveLength(1);
+    expect(await keyRows(dead)).toHaveLength(0);
+  });
 });

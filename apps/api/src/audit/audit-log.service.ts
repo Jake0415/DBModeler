@@ -1,5 +1,5 @@
 import { HttpStatus, Injectable } from '@nestjs/common';
-import { and, desc, eq, gte, inArray, lt, or, sql, type SQL } from 'drizzle-orm';
+import { and, desc, eq, gte, inArray, lt, lte, or, sql, type SQL } from 'drizzle-orm';
 import { insertAudit, schema } from '@neodb/db';
 import { ATTR_SECURITY_AUDIT, AUDIT_EXPORT_MAX, ROLE_NAME, apiError, attrSecurityFrom, auditExportPartRange, auditExportParts, type Actor, type AttrSecurity, type AuditExportTooManyDetail } from '@neodb/domain';
 import { permOf } from '@neodb/rules';
@@ -28,6 +28,29 @@ export function parseAuditExportPart(raw: unknown): number | null {
   if (typeof raw !== 'string' || !/^[1-9]\d{0,8}$/.test(raw)) throw partOutOfRange();
   return Number(raw);
 }
+
+/**
+ * 나눠 받기 기준점(TP6201-01) — `<id 상한>.<기준 시각 ms>`. 첫 요청(part 없음 · part=1)이 그때의 감사 id 최댓값 · 서버 시각으로 정하고
+ * 응답 머리(X-Audit-Export-Anchor — 422 포함)로 준다. 나머지 조각은 같은 기준점을 실어 보낸다: 모든 조각이 id ≤ 상한 · 같은 기간 시작(기준 시각)으로
+ * 같은 집합을 나눈다 — 조각 사이에 감사 행(내보내기 감사 포함)이 늘어도 경계가 밀리지 않는다. 범위 판정(scope)은 조각마다 그대로 다시 건다(기준점을 바꿔도
+ * 보는 사람 범위 밖 행은 나오지 않는다 — 서명 없이 싣는다).
+ */
+export const AUDIT_EXPORT_ANCHOR_HEADER = 'X-Audit-Export-Anchor';
+export interface AuditExportAnchor { upto: string; at: Date }
+/** 기준 시각이 이보다 오래되면 거절(나눠 받기는 한 번에 이어서 받는다) */
+const ANCHOR_MAX_AGE_MS = 24 * 3_600_000;
+const anchorBad = () => fail('VALIDATION_FORMAT', { label: '나눠 받기 기준점(anchor)' }, { field: 'anchor' });
+export const formatAuditExportAnchor = (a: AuditExportAnchor): string => `${a.upto}.${a.at.getTime()}`;
+/** anchor 질의 — 없으면 null. 꼴(숫자.숫자) · 기준 시각(지금부터 24시간 안 · 미래 1분 안)이 틀리면 400 VALIDATION_FORMAT(field anchor) */
+export function parseAuditExportAnchor(raw: unknown, now: Date = new Date()): AuditExportAnchor | null {
+  if (raw === undefined) return null;
+  const m = typeof raw === 'string' ? /^(0|[1-9]\d{0,18})\.([1-9]\d{0,15})$/.exec(raw) : null;
+  if (!m) throw anchorBad();
+  const at = Number(m[2]);
+  if (at > now.getTime() + 60_000 || at < now.getTime() - ANCHOR_MAX_AGE_MS) throw anchorBad();
+  return { upto: m[1]!, at: new Date(at) };
+}
+
 /** 파일 첫 줄 필터 · 칸 이름(목업 audit.html PN · KN) */
 const AUDIT_PERIOD_NAME: Record<AuditPeriod, string> = { '30': '최근 30일', '365': '최근 1년', all: '전체 기간' };
 const AUDIT_KIND_NAME: Record<string, string> = { self: '자기 승인', purge: '영구 삭제', appr: '결재', role: '역할·권한', set: '설정', dict: '사전 반영', model: '모델 확정' };
@@ -257,18 +280,27 @@ export class AuditLogService {
    * 내보내기(F-195 · D-150) + 나눠 받기(F-1421 · T-P6-201): 맞은 행 수와 그 조각을 한 시점(반복 읽기)에서. part 없음 + 상한 초과 = 422 AUDIT_EXPORT_TOO_MANY detail { total, max, parts },
    * part가 parts 밖 = 400 VALIDATION_FORMAT(field part). 조각마다 따로 감사(몇 번째 · 몇 개 중).
    */
-  async exportCsv(actor: Actor, q: AuditListQuery, qText: string, ip: string | null, part: number | null = null, now: Date = new Date()): Promise<{ body: string; disposition: string; rows: number }> {
+  async exportCsv(
+    actor: Actor, q: AuditListQuery, qText: string, ip: string | null, part: number | null = null, now: Date = new Date(),
+    o: { anchor?: AuditExportAnchor | null; onAnchor?: (a: string) => void } = {},
+  ): Promise<{ body: string; disposition: string; rows: number; anchor: string }> {
     const scope = this.scopeOf(actor, '감사 로그 내보내기');
-    const { matched } = this.conds(scope, q, now);
-    const { rows, total } = await this.db.transaction(
+    // 2번째 이후 조각은 첫 요청의 기준점이 있어야 같은 집합을 나눈다(TP6201-01)
+    if (part != null && part > 1 && !o.anchor) throw anchorBad();
+    const { rows, total, anchor } = await this.db.transaction(
       async (tx) => {
+        const a: AuditExportAnchor = o.anchor ?? { upto: String((await tx.select({ m: sql<string>`coalesce(max(${t.id}), 0)::text` }).from(t))[0]!.m), at: now };
+        const anchorText = formatAuditExportAnchor(a);
+        o.onAnchor?.(anchorText);
+        // 기간 시작은 기준 시각으로, 집합은 id ≤ 상한으로 고정(조각마다 같은 조건)
+        const matched = and(this.conds(scope, q, a.at).matched, lte(t.id, sql`${a.upto}::bigint`));
         const n = (await tx.select({ n: sql<number>`count(*)::int` }).from(t).where(matched))[0]!.n;
         const parts = auditExportParts(n);
         if (part == null && n > AUDIT_EXPORT_MAX) throw fail('AUDIT_EXPORT_TOO_MANY', { total: n, max: AUDIT_EXPORT_MAX, parts }, { detail: { total: n, max: AUDIT_EXPORT_MAX, parts } satisfies AuditExportTooManyDetail });
         if (part != null && part > parts) throw partOutOfRange();
         const r = auditExportPartRange(part ?? 1);
         const list = await tx.select(ROW_SELECT).from(t).where(matched).orderBy(desc(t.at), desc(t.id)).limit(r.limit).offset(r.offset);
-        return { rows: list.map((x) => toItem(x as RawRow, scope)), total: n };
+        return { rows: list.map((x) => toItem(x as RawRow, scope)), total: n, anchor: anchorText };
       },
       { isolationLevel: 'repeatable read', accessMode: 'read only' },
     );
@@ -283,7 +315,7 @@ export class AuditLogService {
     try {
       await this.db.transaction((tx) => insertAudit(tx, {
         actor: { id: actor.id, name: actor.name }, ip, ...exportRecordScope(scope), act: AUDIT_EXPORT_ACT, target: `감사 로그 ${rows.length}건`, why: flt, before: null,
-        after: { filter: flt, rows: rows.length, scope: sd.kind, ...(part != null ? { part, parts, total } : {}) },
+        after: { filter: flt, rows: rows.length, scope: sd.kind, ...(part != null ? { part, parts, total, anchor } : {}) },
       }));
     } catch {
       throw fail('SERVER_AUDIT_FAILED', { verb: '내보내기' });
@@ -295,7 +327,7 @@ export class AuditLogService {
     ]);
     const body = `\ufeff${[csvCell(`필터: ${flt}`), ...[AUDIT_EXPORT_HEAD, ...lines].map((l) => l.map(csvCell).join(','))].join('\r\n')}\r\n`;
     const tail = part != null ? `_${part}-${parts}` : '';
-    return { body, disposition: attachment(`감사로그_${AUDIT_PERIOD_NAME[q.period].replace(/ /g, '')}_${rows.length}건${tail}.csv`), rows: rows.length };
+    return { body, disposition: attachment(`감사로그_${AUDIT_PERIOD_NAME[q.period].replace(/ /g, '')}_${rows.length}건${tail}.csv`), rows: rows.length, anchor };
   }
 
   async list(actor: Actor, q: AuditListQuery, now: Date = new Date()): Promise<AuditListPage> {

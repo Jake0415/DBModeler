@@ -29,6 +29,20 @@ const alertRow = (r: Row): OpsAlertRow => ({
   ackedBy: (r.acked_by as string | null) ?? null, ackedByName: (r.acked_by_name as string | null) ?? null, ackedAt: isoOrNull(r.acked_at), resolvedAt: isoOrNull(r.resolved_at), rev: Number(r.rev),
 });
 const malformed = (field: string) => fail('VALIDATION_MALFORMED', undefined, { field });
+
+/** 마감 여유(ms) — 서버 질의 취소(statement_timeout)가 JS 마감보다 먼저 오게, 응답 조립 시간을 남긴다 */
+const STATUS_MARGIN_MS = 150;
+/** 남은 시간 안에 끝나지 않으면 거절(기다림만 끝낸다 — 질의 취소는 setStatementTimeout) */
+function within<T>(p: Promise<T>, ms: number): Promise<T> {
+  let t: NodeJS.Timeout | undefined;
+  return Promise.race([p, new Promise<T>((_, rej) => { t = setTimeout(() => rej(new Error('상태 API 마감')), Math.max(0, ms)); })]).finally(() => clearTimeout(t));
+}
+/** 이 트랜잭션의 질의 제한 = 남은 시간 − 여유(서버가 취소). 남은 시간이 없으면 바로 실패 */
+async function setStatementTimeout(tx: DbTx, left: () => number): Promise<void> {
+  const ms = Math.floor(left() - STATUS_MARGIN_MS);
+  if (ms < 1) throw new Error('상태 API 마감');
+  await tx.execute(sql.raw(`set local statement_timeout = ${ms}`));
+}
 const one = (q: Record<string, unknown>, k: string): string | undefined => {
   const v = q[k];
   if (v === undefined) return undefined;
@@ -70,24 +84,34 @@ export class OpsService {
     return { ctx, fresh, can: canSeeOps(ctx, fresh) };
   }
 
+  /**
+   * 상태 API — 요청 전체에 마감 하나(§8.5 · TP6201-04, OPS_LIMITS.statusTimeoutMs 2초): 서비스 묻기는 남은 시간 안에서 부분 결과(답 없음 = 확인 안 됨),
+   * 필수 DB 읽기(권한 재검사 · 점검 · 실행 · 알림)를 마감 안에 끝내지 못하면 503 SERVER_UNAVAILABLE — 질의는 statement_timeout으로 서버에서 취소된다.
+   * ‘점검 멈춤’ 열기 · 다시 읽기는 남은 시간이 있을 때만, 실패하거나 시간이 모자라면 읽은 알림으로 응답(다음 요청이 다시 연다).
+   */
   async status(me: Actor, now: Date = new Date()): Promise<OpsStatus> {
-    const [read, probes] = await Promise.all([
-      this.readAll(me).catch((e: unknown) => { if (e instanceof AppError) throw e; throw fail('SERVER_UNAVAILABLE'); }),
-      this.probe.run(OPS_LIMITS.statusTimeoutMs),
-    ]);
+    const deadline = Date.now() + OPS_LIMITS.statusTimeoutMs;
+    const left = () => deadline - Date.now();
+    // 서비스 묻기는 처음부터 나란히(남은 시간 안) — DB 읽기 · ‘점검 멈춤’ 열기가 묻기를 기다리지 않는다
+    const probesP = this.probe.run(Math.max(1, left() - STATUS_MARGIN_MS));
+    const read = await within(this.readAll(me, left), left()).catch((e: unknown) => { if (e instanceof AppError) throw e; throw fail('SERVER_UNAVAILABLE'); });
     let { alerts } = read;
     const at = read.checks.reduce<string | null>((a, c) => (a == null || c.measuredAt > a ? c.measuredAt : a), null);
     // §8.6 — 점검이 30분 넘게 멈췄으면 이 요청이 ‘점검 멈춤’ 알림을 연다(같은 키 열린 행 유일 — 여러 번 와도 하나)
-    if (checksStopped(at, now) && !alerts.some((a) => a.key === 'checks.stale')) {
-      await this.openChecksStale(read.ctx, at!, now);
-      alerts = await this.openAlerts(this.db);
+    if (checksStopped(at, now) && !alerts.some((a) => a.key === 'checks.stale') && left() > STATUS_MARGIN_MS * 2) {
+      alerts = await within((async () => {
+        await this.openChecksStale(read.ctx, at!, now, left);
+        return this.db.transaction(async (tx) => { await setStatementTimeout(tx, left); return this.openAlerts(tx); });
+      })(), left()).catch(() => alerts);
     }
+    const probes = await probesP;
     const services = { ...probes, ...(OPS_SERVICES.some((s) => s.name === 'neodb-postgres') ? { 'neodb-postgres': 'ok' as const } : {}) };
     return buildOpsStatus({ now, checks: read.checks, alerts, runs: read.runs, services });
   }
 
-  private async readAll(me: Actor) {
+  private async readAll(me: Actor, left: () => number) {
     return this.db.transaction(async (tx) => {
+      await setStatementTimeout(tx, left);
       const r = await this.recheck(tx, me);
       if (!r.can) throw fail('FORBIDDEN');
       const checks = ((await tx.execute(sql`select key, level, value, measured_at from ops.checks`)).rows as Row[])
@@ -104,11 +128,12 @@ export class OpsService {
   }
 
   /** 점검 멈춤 알림 열기(ops.open_checks_stale — 앱 역할이 ops.alerts에 쓰는 유일한 길) + 열렸으면 outbox 같은 트랜잭션 */
-  private async openChecksStale(ctx: Awaited<ReturnType<typeof loadRulesCtx>>['ctx'], at: string, now: Date): Promise<void> {
+  private async openChecksStale(ctx: Awaited<ReturnType<typeof loadRulesCtx>>['ctx'], at: string, now: Date, left: () => number): Promise<void> {
     const sec = Math.floor((now.getTime() - new Date(at).getTime()) / 1000);
     const what = opsAlertWhat({ key: 'checks.stale', level: 'fail', since: opsDurationText(sec) });
     const to = opsRecipients(ctx, 'checks.stale', 'fail').to;
     await this.db.transaction(async (tx) => {
+      await setStatementTimeout(tx, left);
       const [r] = (await tx.execute(sql`select alert_id, opened from ops.open_checks_stale(${'fail'}, ${what}, ${sql.raw(`array[${to.map((x) => `'${x === 'owner' ? 'owner' : 'admin'}'`).join(',')}]::text[]`)})`)).rows as Row[];
       if (r?.opened && opsAlertTopicReady()) {
         const alertId = String(r.alert_id);
@@ -137,7 +162,6 @@ export class OpsService {
 
   /** [확인] — 행 잠금 → opsAckGate → If-Match → ack 칸 · rev + 1 → 감사, 한 트랜잭션(감사 실패면 확인도 없음) */
   async ack(me: Actor, rawId: string, ifMatch: string | undefined, origin: { ip: string | null }): Promise<OpsAlert> {
-    const rev = parseAlertIfMatch(ifMatch);
     return this.db.transaction(async (tx) => {
       const id = UUID.test(rawId) ? rawId : null;
       const [r] = id ? ((await tx.execute(sql`select ${ALERT_COLS} from ops.alerts where id = ${id} for update`)).rows as Row[]) : [];
@@ -145,6 +169,8 @@ export class OpsService {
       const { fresh, can } = await this.recheck(tx, me);
       const deny = opsAckGate({ canManage: can, alert: row ? { state: row.state, ack: toOpsAlert(row).ack } : null });
       if (deny) throw fail(deny.code, { action: '알림 확인' }, { detail: { reason: deny.reason } });
+      // 계약 순서(TP6201-08) — 잠금 → 게이트(403 · 404 · 409) → If-Match(400 · 409 rev)
+      const rev = parseAlertIfMatch(ifMatch);
       if (row!.rev !== rev) throw fail('CONFLICT_STALE_REVISION');
       const name = fresh?.name ?? me.name;
       const [u] = (await tx.execute(sql`update ops.alerts set acked_by = ${me.id}, acked_by_name = ${name}, acked_at = now(), rev = rev + 1

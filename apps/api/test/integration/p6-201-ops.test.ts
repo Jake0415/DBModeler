@@ -13,7 +13,7 @@ import { startMigratedPg, type TestPg } from './pg.js';
 // [확인] 행 잠금 → opsAckGate → If-Match → ack · 감사 같은 트랜잭션 · 목록 커서. F-1421 감사 내보내기 나눠 받기(422 · part · 400 · 조각마다 감사).
 // worker가 쓰는 점검 행은 소유 계정으로 넣는다(점검 · 전이 실행은 apps/worker 통합 시험).
 type Method = 'GET' | 'POST';
-const ACCOUNTS: Record<string, Role[]> = { tadm: ['admin'], tmod: ['modeler'], town: ['owner'] };
+const ACCOUNTS: Record<string, Role[]> = { tadm: ['admin'], tadm2: ['admin'], tmod: ['modeler'], town: ['owner'] };
 
 describe('통합: 시스템 상태 · 운영 알림 · 감사 내보내기 나눠 받기(T-P6-201)', () => {
   let pg: TestPg;
@@ -138,6 +138,52 @@ describe('통합: 시스템 상태 · 운영 알림 · 감사 내보내기 나�
     expect(err(await req('POST', '/ops/alerts/not-a-uuid/ack', { who: 'tadm', ifMatch: '1' }))).toEqual([404, 'NOT_FOUND', 'not_found']);
   });
 
+  it('[TP6201-08] [확인] 계약 순서 — 잠금 → opsAckGate → If-Match: 없는 알림 · 해결된 · 확인된 알림은 If-Match가 없거나 틀려도 404 · 409, 가드 · 서비스 403 모두 detail.reason no_perm', async () => {
+    expect(err(await req('POST', '/ops/alerts/7a3e1b2c-0000-4000-8000-0000000000fe/ack', { who: 'tadm' }))).toEqual([404, 'NOT_FOUND', 'not_found']);
+    expect(err(await req('POST', '/ops/alerts/7a3e1b2c-0000-4000-8000-0000000000fe/ack', { who: 'tadm', ifMatch: 'x' }))).toEqual([404, 'NOT_FOUND', 'not_found']);
+    const done = await openAlert('clock', 'warn', 'resolved');
+    expect(err(await req('POST', `/ops/alerts/${done.id}/ack`, { who: 'tadm' }))).toEqual([409, 'CONFLICT_STATE', 'resolved']);
+    const a = await openAlert('version', 'fail');
+    expect((await req('POST', `/ops/alerts/${a.id}/ack`, { who: 'tadm', ifMatch: String(a.rev) })).status).toBe(200);
+    expect(err(await req('POST', `/ops/alerts/${a.id}/ack`, { who: 'tadm' }))).toEqual([409, 'CONFLICT_STATE', 'acked']);
+    // 가드 403(settings 없음) — 본문 detail.reason no_perm(계약 opsAckAlert)
+    const g = await req('POST', `/ops/alerts/${a.id}/ack`, { who: 'tmod', ifMatch: '1' });
+    expect(err(g)).toEqual([403, 'FORBIDDEN', 'no_perm']);
+    // 서비스 재검사 403 — 로그인 뒤 Admin 역할을 거둔 세션(가드는 세션 역할로 통과할 수도, 거부할 수도 있다 — 어느 쪽이든 reason no_perm)
+    const b = await openAlert('restart', 'warn');
+    await own(`delete from iam.user_roles where user_id = 'tadm2'`);
+    try {
+      expect(err(await req('POST', `/ops/alerts/${b.id}/ack`, { who: 'tadm2' }))).toEqual([403, 'FORBIDDEN', 'no_perm']);
+    } finally {
+      await own(`insert into iam.user_roles (user_id, role) values ('tadm2', 'admin') on conflict do nothing`);
+    }
+  });
+
+  it('[TP6201-04] 상태 API 요청 전체 2초 — 필수 DB 읽기를 끝내지 못하면 2초 안에 503 SERVER_UNAVAILABLE(질의 취소), 응답 없는 서비스는 확인 안 됨으로 부분 결과', async () => {
+    const c = await pg.owner.pool.connect();
+    try {
+      await c.query('begin');
+      await c.query('lock table ops.checks in access exclusive mode');
+      const t0 = Date.now();
+      const r = await req('GET', '/ops/status', { who: 'tadm' });
+      const took = Date.now() - t0;
+      expect([r.status, r.body.code], r.raw.slice(0, 300)).toEqual([503, 'SERVER_UNAVAILABLE']);
+      expect(took).toBeLessThan(2_600);
+      await c.query('rollback');
+      // 질의가 취소돼 잠금 대기가 남지 않는다
+      const waiting = (await own(`select count(*)::int n from pg_stat_activity where wait_event_type = 'Lock' and query ilike '%ops.checks%'`)).rows[0].n;
+      expect(waiting).toBe(0);
+    } finally {
+      await c.query('rollback').catch(() => {});
+      c.release();
+    }
+    const t1 = Date.now();
+    const ok = await req('GET', '/ops/status', { who: 'tadm' });
+    expect(ok.status, ok.raw.slice(0, 300)).toBe(200);
+    expect(Date.now() - t1).toBeLessThan(2_600);
+    expect(Object.fromEntries((ok.body.services as Array<{ name: string; level: string }>).map((s) => [s.name, s.level]))['neodb-erd-collab']).toBe('unk');
+  });
+
   it('[확인] 감사를 남기지 못하면 500 SERVER_AUDIT_FAILED — 확인도 남지 않는다(같은 트랜잭션)', async () => {
     const a = await openAlert('cert.tls', 'warn');
     // 감사 쓰기만 막는다 — 이 시험 동안 앱 역할의 audit.events INSERT를 거둔다
@@ -179,20 +225,48 @@ describe('통합: 시스템 상태 · 운영 알림 · 감사 내보내기 나�
     expect(csv(p1).trimEnd().split('\r\n').length - 2).toBe(AUDIT_EXPORT_MAX);
     expect(csv(p1).split('\r\n')[0]).toContain(`${parts}개 중 1번째(전체 ${n}건)`);
     expect(decodeURIComponent(String(p1.headers['content-disposition']))).toContain(`_1-${parts}.csv`);
-    const p2 = await req('GET', `/audit/events/export?period=all&part=${parts}`, { who: 'tadm' });
+    // 2번째 이후 조각은 첫 조각의 기준점(TP6201-01)을 싣는다 — 앞 조각의 내보내기 감사 한 줄이 더해져도 같은 집합(전체 n건)
+    const anchor = String(p1.headers['x-audit-export-anchor']);
+    const p2 = await req('GET', `/audit/events/export?period=all&part=${parts}&anchor=${anchor}`, { who: 'tadm' });
     expect(p2.status).toBe(200);
-    // 앞 조각 내보내기 감사 한 줄이 더해졌다(내보내기도 감사 기록 — 맞은 행에 든다)
-    const n2 = n + 1;
-    expect(csv(p2).split('\r\n')[0]).toContain(`${parts}개 중 ${parts}번째(전체 ${n2}건)`);
-    expect(csv(p2).trimEnd().split('\r\n').length - 2).toBe(n2 - AUDIT_EXPORT_MAX * (parts - 1));
+    expect(csv(p2).split('\r\n')[0]).toContain(`${parts}개 중 ${parts}번째(전체 ${n}건)`);
+    expect(csv(p2).trimEnd().split('\r\n').length - 2).toBe(n - AUDIT_EXPORT_MAX * (parts - 1));
     for (const bad of [String(parts + 1), '0', 'abc', '1.0']) {
-      const r = await req('GET', `/audit/events/export?period=all&part=${bad}`, { who: 'tadm' });
+      const r = await req('GET', `/audit/events/export?period=all&part=${bad}&anchor=${anchor}`, { who: 'tadm' });
       expect([r.status, r.body.code, r.body.field], bad).toEqual([400, 'VALIDATION_FORMAT', 'part']);
     }
     const audits = (await own(`select target, why, after from audit.events where act = '내려받기 — 감사 로그' order by id`)).rows as Array<{ target: string; why: string; after: { part?: number; parts?: number } }>;
-    expect(audits.map((a) => [a.target, a.after.part, a.after.parts])).toEqual([[`감사 로그 ${AUDIT_EXPORT_MAX}건`, 1, parts], [`감사 로그 ${n + 1 - AUDIT_EXPORT_MAX * (parts - 1)}건`, parts, parts]]);
+    expect(audits.map((a) => [a.target, a.after.part, a.after.parts])).toEqual([[`감사 로그 ${AUDIT_EXPORT_MAX}건`, 1, parts], [`감사 로그 ${n - AUDIT_EXPORT_MAX * (parts - 1)}건`, parts, parts]]);
     // 상한 안이면 part 없이도 그대로(전과 같다)
     const small = await req('GET', `/audit/events/export?period=all&act=${encodeURIComponent(OPS_ALERT_ACK_ACT)}`, { who: 'tadm' });
     expect(small.status).toBe(200);
+  });
+
+  it('[TP6201-01] 감사 내보내기 기준점 — 첫 요청이 준 기준점(anchor)으로 모든 조각이 같은 집합을 나눈다: 조각 사이 감사 행이 늘어도 원본 행이 정확히 한 번씩', async () => {
+    const many = await req('GET', '/audit/events/export?period=all', { who: 'tadm' });
+    expect(many.status).toBe(422);
+    const anchor = String(many.headers['x-audit-export-anchor'] ?? '');
+    expect(anchor).toMatch(/^\d+\.\d+$/);
+    const { total, parts } = many.body.detail as { total: number; parts: number };
+    const base = (await own(`select count(*)::int n from audit.events`)).rows[0].n as number;
+    expect(total).toBe(base);
+    const lines: string[] = [];
+    for (let p = 1; p <= parts; p++) {
+      const r = await req('GET', `/audit/events/export?period=all&part=${p}&anchor=${anchor}`, { who: 'tadm' });
+      expect(r.status, r.raw.slice(0, 300)).toBe(200);
+      expect(r.headers['x-audit-export-anchor']).toBe(anchor);
+      expect(csv(r).split('\r\n')[0]).toContain(`${parts}개 중 ${p}번째(전체 ${total}건)`);
+      lines.push(...csv(r).trimEnd().split('\r\n').slice(2));
+      // 조각 사이에 다른 활동의 감사 행이 늘어난다(내보내기 감사 + 새 행)
+      await own(`insert into audit.events (act, target, why, kind, actor_id, actor_name) values ('조각 사이 새 행', 'y${p}', '', 'admin', 'tadm', '시험 tadm')`);
+    }
+    expect(lines).toHaveLength(total);
+    expect(new Set(lines).size).toBe(total);
+    expect(lines.some((l) => l.includes('조각 사이 새 행'))).toBe(false);
+    // 2번째 이후 조각은 기준점이 있어야 한다 · 꼴이 틀린 기준점 400
+    for (const q of [`part=2`, `part=1&anchor=abc`, `part=1&anchor=1.1`]) {
+      const r = await req('GET', `/audit/events/export?period=all&${q}`, { who: 'tadm' });
+      expect([r.status, r.body.code, r.body.field], q).toEqual([400, 'VALIDATION_FORMAT', 'anchor']);
+    }
   });
 });

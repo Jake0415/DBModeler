@@ -103,6 +103,16 @@ export const AUDIT_EXPORT_PART_PARAM = {
   schema: { type: 'integer', minimum: 1 },
 } as const;
 
+/**
+ * TP6201-01(앱이 더한 자리 — 계약 조각에 옮길 것: followups) — 나눠 받기 기준점. 첫 요청(part 없음 · 1)의 응답 머리 X-Audit-Export-Anchor(422 포함)를
+ * 2번째 이후 조각에 그대로 싣는다: 모든 조각이 같은 집합(id 상한 · 기준 시각의 기간)을 나눈다.
+ */
+export const AUDIT_EXPORT_ANCHOR_PARAM = {
+  name: 'anchor', in: 'query', required: false,
+  description: '나눠 받기 기준점 `<id 상한>.<기준 시각 ms>` — 첫 요청 응답 머리 X-Audit-Export-Anchor(422 포함) 값 그대로. part가 2 이상이면 필수, 꼴이 틀리거나 24시간보다 오래되면 400 VALIDATION_FORMAT(field anchor)',
+  schema: { type: 'string', pattern: '^(0|[1-9][0-9]{0,18})\\.[1-9][0-9]{0,15}$' },
+} as const;
+
 export const AUDIT_LOG_OPS = {
   auditLogListEvents: {
     summary: '감사 로그 목록 — 기간 · 종류 · 검색 · 정확 일치(act · target) · 커서 쪽, 최근 순',

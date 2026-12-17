@@ -6,11 +6,12 @@ import { fileURLToPath } from 'node:url';
 import { migrate } from 'drizzle-orm/node-postgres/migrator';
 import type pg from 'pg';
 import { createDb, type Db } from '@neodb/db';
-import type { OpsMeasures } from '../../src/ops/checks.js';
+import { evaluateChecks, type OpsMeasures } from '../../src/ops/checks.js';
 import { applyCheckResult, opsAlertTopicReady } from '../../src/ops/alerts.js';
-import { createJobRunRecorder, withJobRuns } from '../../src/ops/job-runs.js';
+import { createJobRunRecorder, reconcileJobRuns, withJobRuns } from '../../src/ops/job-runs.js';
 import { measureOps } from '../../src/ops/measure.js';
-import { createOpsDb, runOpsCheck, runOpsRetention } from '../../src/ops/ops-jobs.js';
+import { createOpsDb, createOpsMeasureDb, runOpsCheck, runOpsRetention } from '../../src/ops/ops-jobs.js';
+import { dispatchOutbox } from '../../src/jobs/outbox.js';
 import { createOpsAlertHandler } from '../../src/ops/notify.js';
 import { defineJob } from '../../src/jobs/registry.js';
 import { startRolePg, type RolePg } from '../../../api/test/integration/pg.js';
@@ -64,7 +65,8 @@ describe('[T-P6-201] 운영 쓰기 역할 · 알림 전이', () => {
     await denied(`select 1 from iam.users limit 1`);
     await denied(`insert into audit.events (act) values ('x')`);
     await denied(`insert into ops.backup_runs (id, kind, started_at, result) values ('x', 'full', now(), 'running')`);
-    expect(opsAlertTopicReady()).toBe(false);
+    // T-P6-103 합침 — 토픽 ops.alert가 켜졌다(운영 역할이 outbox에 넣는다)
+    expect(opsAlertTopicReady()).toBe(true);
   });
 
   it('[§8.10 T-07] 저장 공간 82% 2회 → 열림 1(받는 사람 Admin · 기관 담당자) → 24시간 재통지 1(5분마다 중복 없음) → ok 3회 해결 1 → 다시 2회에 새 발생', async () => {
@@ -162,6 +164,110 @@ describe('[T-P6-201] 정기 작업 기록 · 보존 · 알림 전달', () => {
     expect(errs).toHaveLength(1);
     expect((await sql(`select count(*)::int n from notify.notifications where event_key like $1`, [`ops:${a.id}:renotify%`])).rows[0].n).toBe(0);
     await sql(`update iam.users set status = 'active' where id in ('tadm', 'town')`);
+  });
+
+  it('[T-P6-103 합침] 알림 전이가 같은 트랜잭션에 ops.alert outbox를 넣고(운영 역할) · 전달이 앱 알림을 한 번 쓴다', async () => {
+    await sql(`delete from ops.alerts where key = 'disk.log'`);
+    const res = (pct: number, now: Date) => runOpsCheck({ getAppDb: () => app.db, getOpsDb: () => ops.db, now: () => now,
+      measure: async () => ({ ...measures(now, 10), host: { at: now.toISOString(), disks: { data: { usedBytes: 10 * GB, totalBytes: 100 * GB }, log: { usedBytes: pct * GB, totalBytes: 100 * GB } }, ntpSynced: true, services: {} } }) });
+    await res(85, at(9000));
+    const r = await res(85, at(9005));
+    expect(r.outbox).toBeGreaterThanOrEqual(1);
+    const [a] = await alerts('disk.log');
+    const ob = (await sql(`select biz_key, topic, payload from outbox.events where biz_key like $1`, [`ops:${a.id}:%`])).rows;
+    expect(ob).toEqual([{ biz_key: `ops:${a.id}:open:1`, topic: 'ops.alert', payload: { alertId: a.id, event: 'open', key: 'disk.log', level: 'fail' } }]);
+    const d1 = await dispatchOutbox(app.pool, { handlers: { 'ops.alert': createOpsAlertHandler({ getDb: () => app.db }) } });
+    expect(d1.failed).toBe(0);
+    await dispatchOutbox(app.pool, { handlers: { 'ops.alert': createOpsAlertHandler({ getDb: () => app.db }) } });
+    const n = (await sql(`select user_id from notify.notifications where event_key like $1 order by user_id`, [`ops:${a.id}:%`])).rows.map((x) => x.user_id);
+    expect(n).toEqual(['tadm']);
+  });
+
+  it('[TP6201-07 · §8.7] 받는 사람이 없으면 보류(전달 표시만으로 잃지 않음) — 적격자가 생기면 다음 점검이 열린 발생을 한 번만 넘겨 준다', async () => {
+    await sql(`update iam.users set status = 'stopped' where id in ('tadm', 'town')`);
+    const handler = createOpsAlertHandler({ getDb: () => app.db, log: { info: () => {}, warn: () => {}, error: () => {} } });
+    const deliver = () => dispatchOutbox(app.pool, { handlers: { 'ops.alert': handler } });
+    try {
+      const now0 = at(20000);
+      const runV = (now: Date) => runOpsCheck({ getAppDb: () => app.db, getOpsDb: () => ops.db, now: () => now, measure: async () => ({ ...measures(now, 10), version: { version: '1.4.3', same: false, mismatch: ['neodb-api-1 1.4.2(기대 1.4.3)'] } }) });
+      await runV(now0);
+      await runV(at(20005));
+      const [a] = await alerts('version');
+      expect(a).toMatchObject({ state: 'open' });
+      await deliver();
+      expect((await sql(`select count(*)::int n from notify.notifications where event_key like $1`, [`ops:${a.id}:%`])).rows[0].n).toBe(0);
+      // 아직 아무도 없다 — 다음 점검도 넘겨 줄 사람이 없어 쓰지 않는다
+      await runV(at(20010));
+      await deliver();
+      expect((await sql(`select count(*)::int n from notify.notifications where event_key like $1`, [`ops:${a.id}:%`])).rows[0].n).toBe(0);
+      // 적격자(Admin)가 다시 사용 중 → 다음 점검이 열린 발생을 넘겨 준다 — 한 번만
+      await sql(`update iam.users set status = 'active' where id = 'tadm'`);
+      await runV(at(20015));
+      await deliver();
+      await runV(at(20020));
+      await deliver();
+      await runV(at(20025));
+      await deliver();
+      const got = (await sql(`select user_id, title from notify.notifications where event_key like $1`, [`ops:${a.id}:%`])).rows;
+      expect(got).toEqual([{ user_id: 'tadm', title: '시스템 상태 장애 — 서비스 버전' }]);
+    } finally {
+      await sql(`update iam.users set status = 'active' where id in ('tadm', 'town')`);
+    }
+  });
+
+  it('[TP6201-03 · §8.10 T-09] 강제 종료로 끝 기록이 없는 시도(running) — 제한 시간이 지나면 점검이 큐 상태와 대조해 killed로 확정, 큐가 소진(failed)이면 알림 입력 fail', async () => {
+    await sql(`create schema if not exists pgboss`);
+    await sql(`create table if not exists pgboss.job (id uuid primary key default gen_random_uuid(), name text not null, state text not null, retry_count int not null default 0, retry_limit int not null default 0,
+      started_on timestamptz, completed_on timestamptz, created_on timestamptz not null default now())`);
+    await sql(`grant usage on schema pgboss to neodb_app; grant select on pgboss.job to neodb_app`);
+    await sql(`delete from ops.job_runs where job = 'org.expire-admin-requests'`);
+    const queue = 'org.admin_requests_expire';
+    // 재시도 남은 첫 시도가 강제 종료 — 큐는 다시 시도 대기(retry)
+    const [r1] = (await sql(`insert into ops.job_runs (job, scheduled_for, attempt, started_at, result) values ('org.expire-admin-requests', now() - interval '3 hours', 1, now() - interval '3 hours', 'running') returning id`)).rows;
+    await sql(`insert into pgboss.job (name, state, retry_count, retry_limit, started_on) values ($1, 'retry', 1, 2, now() - interval '3 hours')`, [queue]);
+    const jobs = { 'org.expire-admin-requests': { queue, timeoutSec: 600, retryLimit: 2 } };
+    const fix1 = await reconcileJobRuns({ opsDb: ops.db, appDb: app.db, jobs, now: new Date() });
+    expect(fix1).toEqual({ killed: 1, exhausted: 0 });
+    expect((await sql(`select result, error, ended_at is not null as ended from ops.job_runs where id = $1`, [r1.id])).rows[0]).toEqual({ result: 'killed', error: 'killed', ended: true });
+    let m = await measureOps({ appDb: app.db, now: () => new Date(), hostSummaryPath: null, tlsUrl: null, retryLimits: { 'org.expire-admin-requests': 2 }, jobQueues: { 'org.expire-admin-requests': queue } });
+    expect(m.jobs['org.expire-admin-requests']).toMatchObject({ lastResult: 'killed', retryExhausted: false });
+    // 마지막 시도도 강제 종료 — 큐는 소진 실패(failed). 아직 제한 시간 안인 running은 건드리지 않는다
+    const [r2] = (await sql(`insert into ops.job_runs (job, scheduled_for, attempt, started_at, result) values ('org.expire-admin-requests', now() - interval '3 hours', 2, now() - interval '2 hours', 'running') returning id`)).rows;
+    const [r3] = (await sql(`insert into ops.job_runs (job, scheduled_for, attempt, started_at, result) values ('org.expire-admin-requests', now() - interval '1 minute', 1, now() - interval '1 minute', 'running') returning id`)).rows;
+    await sql(`update pgboss.job set state = 'failed', completed_on = now() - interval '100 minutes' where name = $1`, [queue]);
+    const fix2 = await reconcileJobRuns({ opsDb: ops.db, appDb: app.db, jobs, now: new Date() });
+    expect(fix2).toEqual({ killed: 1, exhausted: 1 });
+    expect((await sql(`select id, result from ops.job_runs where id in ($1, $2) order by id`, [r2.id, r3.id])).rows.map((x) => x.result)).toEqual(['killed', 'running']);
+    await sql(`delete from ops.job_runs where id = $1`, [r3.id]);
+    m = await measureOps({ appDb: app.db, now: () => new Date(), hostSummaryPath: null, tlsUrl: null, retryLimits: { 'org.expire-admin-requests': 2 }, jobQueues: { 'org.expire-admin-requests': queue } });
+    expect(m.jobs['org.expire-admin-requests']).toMatchObject({ lastResult: 'killed', retryExhausted: true });
+    const ck = evaluateChecks(m).find((x) => x.key === 'jobs.org.expire-admin-requests')!;
+    expect(ck.input).toBe('fail');
+    expect(ck.what).toContain('강제 종료된 뒤 재시도가 모두 끝났습니다');
+    await sql(`drop schema pgboss cascade`);
+  });
+
+  it('[TP6201-06] 점검 전용 연결 — 질의마다 statement_timeout으로 서버에서 취소된다(대기만 끝내지 않음)', async () => {
+    const m = createOpsMeasureDb(rpg.uri('neodb_app'), { statementTimeoutMs: 300 });
+    try {
+      const t0 = Date.now();
+      const e = await m.db.execute(`select pg_sleep(5)` as never).then(() => null, (x: unknown) => x as { message?: string; cause?: { message?: string } });
+      expect(Date.now() - t0).toBeLessThan(3_000);
+      expect(String(e?.cause?.message ?? e?.message)).toMatch(/statement timeout/);
+      expect((await m.db.execute(`select current_setting('application_name') as a` as never)).rows[0]).toEqual({ a: 'neodb-worker-ops-check' });
+    } finally {
+      await m.end();
+    }
+  });
+
+  it('[TP6201-02] 백업 오류 원문은 점검 저장값 · 알림 글에 남지 않는다', async () => {
+    const secret = '/etc/neodb/secrets/s3.key=ZZSECRET999';
+    await sql(`insert into ops.backup_runs (id, kind, started_at, ended_at, result, error) values ('t-p6201-02', 'full', now() - interval '5 minutes', now() - interval '4 minutes', 'fail', $1)`, [secret]);
+    for (const m of [0, 5]) await runOpsCheck({ getAppDb: () => app.db, getOpsDb: () => ops.db, hostSummaryPath: null, tlsUrl: null, now: () => new Date(Date.now() + m * 60_000) });
+    const leaked = (await sql(`select (select count(*) from ops.checks where value::text like '%ZZSECRET%' or message like '%ZZSECRET%')::int
+      + (select count(*) from ops.alerts where what like '%ZZSECRET%')::int as n`)).rows[0].n;
+    expect(leaked).toBe(0);
+    expect((await sql(`select what from ops.alerts where key = 'backup.run' and state = 'open'`)).rows[0]?.what ?? '').toContain('원인 확인 필요');
   });
 
   it('없는 발생(보존으로 지워짐)은 보낼 것이 없다 · 읽기 실패(mode error)는 마지막 값에 표시만', async () => {
