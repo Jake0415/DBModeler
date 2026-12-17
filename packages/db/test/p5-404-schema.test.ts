@@ -14,7 +14,10 @@ describe('0046 공통 엔터티 변경 알림 토픽', () => {
     expect(OUTBOX_TOPICS_DB).toContain('model.lib_changed');
   });
   it('제약을 같은 목록으로 다시 만든다 — 지우는 문장 없음 · 되돌리기 설명 · 저널 마지막', () => {
-    const list = OUTBOX_TOPICS_DB.map((t) => `'${t}'`).join(', ');
+    // 0046 당시 목록 = 'model.lib_changed'까지(0049가 'ops.alert'를 더함 — T-P6-103)
+    const upto = OUTBOX_TOPICS_DB.indexOf('model.lib_changed');
+    expect(upto).toBeGreaterThan(0);
+    const list = OUTBOX_TOPICS_DB.slice(0, upto + 1).map((t) => `'${t}'`).join(', ');
     expect(SQL).toContain(`ADD CONSTRAINT "events_topic_ck" CHECK ("outbox"."events"."topic" in (${list}))`);
     expect(SQL).not.toMatch(/\b(DROP\s+TABLE|DROP\s+COLUMN|DELETE\s+FROM|TRUNCATE)\b/i);
     expect(SQL).toMatch(/^-- 되돌리기/m);

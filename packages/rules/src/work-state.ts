@@ -105,7 +105,14 @@ export interface WorkSetCtx {
 export function nextWork(prev: WorkState | null | undefined, st: WorkSetSt, ctx: WorkSetCtx): WorkState {
   const w0 = own(prev, ctx.ver);
   const base: WorkState = { ver: ctx.ver, st, rev: (w0?.rev ?? 0) + 1, startAt: w0?.startAt ?? ctx.now };
-  return st === 'done' ? { ...base, doneAt: ctx.now, by: ctx.by } : base;
+  return st === 'done' ? { ...base, doneAt: notBefore(ctx.now, base.startAt), by: ctx.by } : base;
+}
+
+/** F-1145: 완료일 ≥ 시작일(model_versions_work_ck) — 시작일을 쓴 프로세스(collab · api)와 시계가 어긋나 지금이 시작일보다 앞서면 시작일로 맞춘다. 시각으로 비교(꼴이 달라도) */
+function notBefore(now: string, startAt: string | undefined): string {
+  if (!startAt) return now;
+  const n = Date.parse(now), s = Date.parse(startAt);
+  return Number.isFinite(n) && Number.isFinite(s) && n < s ? startAt : now;
 }
 
 /**

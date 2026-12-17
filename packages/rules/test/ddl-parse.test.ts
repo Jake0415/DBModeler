@@ -489,10 +489,18 @@ describe('DDL 파서 — 테이블이 많을 때(F-1595)', () => {
     }
     return out.join('\n');
   };
-  const best = (src: string): number => {
-    let min = Infinity;
-    for (let k = 0; k < 3; k += 1) { const t0 = performance.now(); parseDdl(src, 'Oracle'); min = Math.min(min, performance.now() - t0); }
-    return min;
+  /**
+   * 두 입력을 번갈아 재어 각각의 가장 빠른 시간(F-1671 — 작업자 여럿이 동시에 돌 때 한쪽만 부하를 받아 비율이 흔들리던 문제).
+   * 차례로 3번씩 재면 큰 입력을 재는 동안의 부하가 큰 쪽에만 실린다. 번갈아 5번 재면 부하 구간이 양쪽에 고르게 걸리고, 최솟값은 부하 없는 회차를 고른다.
+   * 기준(8배 미만)은 그대로 — 재는 방법만 바꿨다.
+   */
+  const bestPair = (a: string, b: string, rounds = 5): [number, number] => {
+    let ma = Infinity, mb = Infinity;
+    const once = (src: string) => { const t0 = performance.now(); parseDdl(src, 'Oracle'); return performance.now() - t0; };
+    for (let k = 0; k < rounds; k += 1) {
+      if (k % 2) { mb = Math.min(mb, once(b)); ma = Math.min(ma, once(a)); } else { ma = Math.min(ma, once(a)); mb = Math.min(mb, once(b)); }
+    }
+    return [ma, mb];
   };
 
   it('8천 개 테이블 — 결과가 맞고, 테이블 수를 4배로 늘려도 시간이 8배를 넘지 않는다(중복 · 이름 조회가 스키마+이름 키 조회)', () => {
@@ -505,8 +513,7 @@ describe('DDL 파서 — 테이블이 많을 때(F-1595)', () => {
     expect(notes(dup)).toEqual(['9:DDL_DUP_TABLE']);
     expect(dup.tables.map((t) => `${t.schema}.${t.name}`)).toEqual(['app.t0', 'app.t1', 'app.t2', 'other.t1']);
     parseDdl(big(500), 'Oracle'); // 데우기
-    const small = best(big(2000));
-    const large = best(src8k);
+    const [small, large] = bestPair(big(2000), src8k);
     expect(large / small).toBeLessThan(8);
   }, 120_000);
 });

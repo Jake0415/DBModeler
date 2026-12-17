@@ -21,7 +21,7 @@ const idx = (t: Parameters<typeof getTableConfig>[0]) => getTableConfig(t).index
 
 describe('0048 ops 스키마 계약', () => {
   it('마이그레이션 0048_p6_102_ops가 저널 다음 번호로 있다 · 지우는 문장이 없다', () => {
-    expect(JOURNAL.entries.at(-1)).toMatchObject({ idx: 48, tag: '0048_p6_102_ops' });
+    expect(JOURNAL.entries.find((e) => e.idx === 48)).toMatchObject({ idx: 48, tag: '0048_p6_102_ops' }); // 다음 번호는 0049(T-P6-103)
     expect(SQL).toContain('CREATE SCHEMA "ops"');
     expect(SQL).not.toMatch(/\bDROP\s+(TABLE|SCHEMA|COLUMN)\b|\bDELETE\s+FROM\b|\bTRUNCATE\b/i);
   });

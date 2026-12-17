@@ -1,5 +1,5 @@
 import { createHash, randomUUID } from 'node:crypto';
-import { and, eq, inArray, lte, sql } from 'drizzle-orm';
+import { and, eq, inArray, lte, or, sql } from 'drizzle-orm';
 import type { DbTx } from './audit.js';
 import type { Db } from './index.js';
 import { IDEMPOTENCY_KEY_MAX, idempotencyKeys } from './schema-api.js';
@@ -73,9 +73,11 @@ export interface ExistingKeyRow {
  */
 export function decideClaim(row: ExistingKeyRow, o: { fingerprint: string; now: Date; staleMs: number }): 'replay' | 'conflict' | 'in_progress' | 'takeover' {
   const now = o.now.getTime();
-  if (row.expiresAt.getTime() <= now) return 'takeover';
+  const stale = now - row.claimedAt.getTime() >= o.staleMs;
+  // F-352: 처리 중 행은 만료됐어도 하트비트가 살아 있으면(staleMs 안) 다시 차지하지 않는다 — TTL보다 오래 걸리는 업무를 두 번 실행하지 않게
+  if (row.expiresAt.getTime() <= now) return row.state === 'processing' && !stale ? 'in_progress' : 'takeover';
   if (row.state === 'done') return row.fingerprint === o.fingerprint ? 'replay' : 'conflict';
-  return now - row.claimedAt.getTime() >= o.staleMs ? 'takeover' : 'in_progress';
+  return stale ? 'takeover' : 'in_progress';
 }
 
 export interface IdempotencyScope {
@@ -184,16 +186,25 @@ export async function touchIdempotency(db: IdempotencyDb, s: OwnedClaim): Promis
   return rows.length > 0;
 }
 
-/** 만료 행 정리 — 한 번에 limit개까지(긴 잠금 없이 여러 번 나눠). 지운 수 */
-export async function purgeExpiredIdempotency(db: IdempotencyDb, limit = 1_000): Promise<number> {
+/**
+ * 만료 행 정리 — 한 번에 limit개까지(긴 잠금 없이 여러 번 나눠). 지운 수.
+ * F-352: o.staleMs를 주면 처리 중 행은 만료 + 하트비트도 staleMs 이상 끊긴 것만 지운다(살아 있는 오래 걸리는 업무의 행을 지워
+ * 같은 키 재시도가 업무를 한 번 더 실행하지 않게 — decideClaim과 같은 판정). 하트비트가 끊긴 처리 중 행(프로세스가 죽음)은 만료 뒤 정리된다.
+ * staleMs를 주지 않으면 예전처럼 만료 행을 상태와 상관없이 지운다.
+ */
+export async function purgeExpiredIdempotency(db: IdempotencyDb, limit = 1_000, o: { staleMs?: number } = {}): Promise<number> {
+  const expired = lte(idempotencyKeys.expiresAt, sql`now()`);
+  const cond = o.staleMs === undefined
+    ? expired
+    : and(expired, or(eq(idempotencyKeys.state, 'done'), lte(idempotencyKeys.claimedAt, sql`now() - ${`${Math.max(0, Math.floor(o.staleMs))} milliseconds`}::interval`)));
   const victims = db
     .select({ ctid: sql`ctid` })
     .from(idempotencyKeys)
-    .where(lte(idempotencyKeys.expiresAt, sql`now()`))
+    .where(cond)
     .limit(limit);
   const rows = await db
     .delete(idempotencyKeys)
-    .where(and(inArray(sql`ctid`, victims), lte(idempotencyKeys.expiresAt, sql`now()`)))
+    .where(and(inArray(sql`ctid`, victims), cond))
     .returning({ key: idempotencyKeys.key });
   return rows.length;
 }

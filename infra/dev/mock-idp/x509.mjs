@@ -23,7 +23,17 @@ const oid = (s) => {
   }
   return tlv(0x06, Buffer.from(out));
 };
-const int = (buf) => tlv(0x02, buf[0] & 0x80 ? Buffer.concat([Buffer.from([0]), buf]) : buf);
+/**
+ * 음 아닌 정수(큰 끝 바이트) → DER INTEGER — 최소 길이(F-1687): 불필요한 앞 0x00을 떼고(다음 바이트 높은 비트가 0이면 채움 금지 —
+ * Node 파서 ‘asn1 illegal padding’), 높은 비트가 1이면 양수 표시 0x00 하나만 붙인다. 빈 값 · 모두 0은 0.
+ */
+export const derInteger = (buf) => {
+  let i = 0;
+  while (i < buf.length - 1 && buf[i] === 0) i++;
+  const v = buf.length ? buf.subarray(i) : Buffer.from([0]);
+  return tlv(0x02, v[0] & 0x80 ? Buffer.concat([Buffer.from([0]), v]) : v);
+};
+const int = derInteger;
 const utf8 = (s) => tlv(0x0c, Buffer.from(s, 'utf8'));
 const bits = (buf, unused = 0) => tlv(0x03, Buffer.from([unused]), buf);
 const octet = (buf) => tlv(0x04, buf);
@@ -60,7 +70,7 @@ class X509Light {
 
 /**
  * 인증서 하나 만들기. issuer가 없으면 자기 서명(CA).
- * @param {{ cn: string, ca?: boolean, dns?: string[], ips?: string[], days?: number, issuer?: { cn: string, key: import('node:crypto').KeyObject, spki: Buffer } }} o
+ * @param {{ cn: string, ca?: boolean, dns?: string[], ips?: string[], days?: number, serial?: Buffer, issuer?: { cn: string, key: import('node:crypto').KeyObject, spki: Buffer } }} o
  */
 export function makeCert(o) {
   const { publicKey, privateKey } = generateKeyPairSync('rsa', { modulusLength: 2048 });
@@ -79,8 +89,10 @@ export function makeCert(o) {
     exts.push(ext('2.5.29.17', false, seq(...(o.dns ?? []).map((d) => tlv(0x82, Buffer.from(d))), ...(o.ips ?? []).map((ip) => tlv(0x87, ipBytes(ip))))));
     exts.push(ext('2.5.29.37', false, seq(oid('1.3.6.1.5.5.7.3.1'))));
   }
-  const serial = randomBytes(16);
+  // 일련번호 — 양수 · 0 아님(RFC 5280 §4.1.2.2). 시험은 o.serial로 바이트를 줄 수 있다(F-1687 재현). 꼴은 derInteger가 최소 길이로 맞춘다
+  const serial = Buffer.from(o.serial ?? randomBytes(16));
   serial[0] &= 0x7f;
+  if (serial.every((b) => b === 0)) serial[serial.length - 1] = 1;
   const tbs = seq(tlv(0xa0, int(Buffer.from([2]))), int(serial), SHA256_RSA, name(o.issuer ? o.issuer.cn : o.cn), seq(time(nb), time(na)), name(o.cn), spki, tlv(0xa3, seq(...exts)));
   const sig = sign('sha256', tbs, o.issuer ? o.issuer.key : privateKey);
   const der = seq(tbs, SHA256_RSA, bits(sig));

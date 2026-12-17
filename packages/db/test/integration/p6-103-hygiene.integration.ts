@@ -1,0 +1,161 @@
+import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { cpSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { sql } from 'drizzle-orm';
+import { migrate } from 'drizzle-orm/node-postgres/migrator';
+import { Pool } from 'pg';
+import { OPS_ALERT_OUTBOX_TOPIC, opsAlertBizKey } from '@neodb/domain';
+import { INITDB_SQL, startRolePg, type RolePg } from '../../../../apps/api/test/integration/pg.js';
+import { createDb, writeOutbox, type Db } from '../../src/index.js';
+import { ROLLBACK_PRECHECKS, UPGRADE_PRECHECKS, runPrechecks } from '../../src/upgrade-checks.js';
+
+// T-P6-103 계약③ 통합 — 0049 권한 · 토픽(F-1408 · 201 요청) · 0014 업그레이드 사전 점검(F-562) · 0007 중간 실패 롤백 · 재실행(F-380) ·
+// 0010 · 0045 되돌림 사전 점검(F-471 · F-1657). 운영 역할(neodb_ops_worker)은 NOLOGIN — 슈퍼유저로 붙어 세션 역할을 바꾼다(ALTER ROLE 없이).
+const migrations = fileURLToPath(new URL('../../migrations', import.meta.url));
+type Conn = { db: Db; pool: Pool };
+interface Journal { entries: Array<{ idx: number; tag: string }> }
+const tmps: string[] = [];
+
+async function pgErr(p: Promise<unknown>): Promise<string> {
+  try { await p; } catch (e) {
+    const x = e as { code?: string; constraint?: string; cause?: { code?: string; constraint?: string } };
+    const c = x.code ?? x.cause?.code ?? 'unknown';
+    const k = x.constraint ?? x.cause?.constraint;
+    return [c, k].filter(Boolean).join(' ');
+  }
+  return 'ok';
+}
+
+/** 0000 ~ last까지만 담은 마이그레이션 폴더 */
+function upTo(last: number): string {
+  const dir = mkdtempSync(join(tmpdir(), `neodb-103-${last}-`));
+  tmps.push(dir);
+  cpSync(migrations, dir, { recursive: true });
+  const file = join(dir, 'meta', '_journal.json');
+  const j = JSON.parse(readFileSync(file, 'utf8')) as Journal;
+  for (const e of j.entries.filter((x) => x.idx > last)) rmSync(join(dir, `${e.tag}.sql`));
+  j.entries = j.entries.filter((x) => x.idx <= last);
+  writeFileSync(file, JSON.stringify(j));
+  return dir;
+}
+
+describe('T-P6-103 계약③', () => {
+  let pg: RolePg;
+  let owner: Conn, app: Conn, worker: Pool;
+  const extra: Conn[] = [];
+
+  /** 같은 컨테이너에 새 업무 DB(20-database.sql로 권한) — 소유 계정 연결 */
+  async function newDb(name: string): Promise<Conn> {
+    const s = new Pool({ connectionString: pg.superUri(), max: 1 });
+    try { await s.query(`create database ${name}`); } finally { await s.end(); }
+    const r = await pg.psqlFile(INITDB_SQL[1], name);
+    expect(r.exitCode, r.output).toBe(0);
+    const c = createDb(pg.uri('neodb_owner', name), 1);
+    extra.push(c);
+    return c;
+  }
+  const journalCount = async (c: Conn) => (await c.pool.query<{ n: number }>('select count(*)::int as n from drizzle.__drizzle_migrations')).rows[0]!.n;
+
+  beforeAll(async () => {
+    pg = await startRolePg();
+    owner = createDb(pg.uri('neodb_owner'), 2);
+    await migrate(owner.db, { migrationsFolder: migrations });
+    app = createDb(pg.uri('neodb_app'), 2);
+    worker = new Pool({ connectionString: pg.superUri(), options: '-c role=neodb_ops_worker', max: 1 });
+  }, 180_000);
+  afterAll(async () => {
+    await worker?.end();
+    for (const c of [...extra, app, owner]) await c?.pool.end();
+    await pg?.container.stop();
+    for (const d of tmps) rmSync(d, { recursive: true, force: true });
+  });
+
+  it('[F-1408] 앱 계정이 notify.mails.to_addr를 고칠 수 있다(보낼 때 바뀐 주소) — 다른 열 권한은 그대로', async () => {
+    await owner.pool.query("insert into iam.users (id, name, mail) values ('u1408', '메일', 'old@example.test')");
+    const id = (await app.pool.query<{ id: string }>("insert into notify.mails (biz_key, topic, to_user, to_addr, subject) values ('f1408', 'test', 'u1408', 'old@example.test', '제목') returning id")).rows[0]!.id;
+    expect(await pgErr(app.pool.query("update notify.mails set to_addr = 'new@example.test' where id = $1", [id]))).toBe('ok');
+    expect((await app.pool.query('select to_addr from notify.mails where id = $1', [id])).rows[0]).toEqual({ to_addr: 'new@example.test' });
+    expect(await pgErr(app.pool.query("update notify.mails set subject = '바꿈' where id = $1", [id]))).toBe('42501');
+    expect(await pgErr(app.pool.query("update notify.mails set to_addr = 'x' where id = $1", [id]))).toBe('23514 mails_len_ck');
+  });
+
+  it('[201 요청] ops.alert — neodb_ops_worker가 writeOutbox로 넣고(같은 업무 키는 한 번) 깨우기를 보낸다 · 그 밖 outbox 권한은 거부', async () => {
+    const wdb = createDb(pg.superUri(), 1);
+    extra.push(wdb);
+    await wdb.pool.query('set role neodb_ops_worker');
+    const bizKey = opsAlertBizKey('17', 'open', 1);
+    const payload = { alertId: '17', event: 'open', key: 'disk.data', level: 'warn' };
+    const first = await wdb.db.transaction(async (tx) => {
+      const r = await writeOutbox(tx, { topic: OPS_ALERT_OUTBOX_TOPIC, bizKey, payload });
+      await tx.execute(sql`select pg_notify('neodb_outbox_wake', '')`);
+      return r;
+    });
+    expect(first.written).toBe(true);
+    expect(first.id).not.toBeNull();
+    const again = await wdb.db.transaction((tx) => writeOutbox(tx, { topic: OPS_ALERT_OUTBOX_TOPIC, bizKey, payload }));
+    expect(again).toEqual({ written: false, id: null });
+    expect((await owner.pool.query('select topic, payload from outbox.events where biz_key = $1', [bizKey])).rows).toEqual([{ topic: 'ops.alert', payload }]);
+    // 그 밖 권한 거부 — 읽기(payload) · 고치기 · 지우기 · 다른 outbox 표
+    expect(await pgErr(worker.query('select payload from outbox.events'))).toBe('42501');
+    expect(await pgErr(worker.query("update outbox.events set delivered_at = now() where biz_key = $1", [bizKey]))).toBe('42501');
+    expect(await pgErr(worker.query('delete from outbox.events where biz_key = $1', [bizKey]))).toBe('42501');
+    const others = (await owner.pool.query<{ t: string }>("select table_name as t from information_schema.tables where table_schema = 'outbox' and table_name <> 'events'")).rows.map((r) => r.t);
+    for (const t of others) expect(await pgErr(worker.query(`select 1 from outbox.${t} limit 1`)), t).toBe('42501');
+    // 토픽 제약 — 목록 밖은 거부(앱 계정도)
+    expect(await pgErr(app.pool.query("insert into outbox.events (biz_key, topic) values ('x-103', 'ops.unknown')"))).toBe('23514 events_topic_ck');
+    expect(await pgErr(app.pool.query("insert into outbox.events (biz_key, topic) values ('x-103b', 'ops.alert')"))).toBe('ok');
+  });
+
+  it('[F-562] 0014 사전 점검 — 0013 DB의 위반 행을 세고(적용하면 실패), 고친 뒤 0건이면 0014가 올라간다', async () => {
+    const c = await newDb('neodb_it_562');
+    await migrate(c.db, { migrationsFolder: upTo(13) });
+    const base = "'00000000-0000-4000-8000-000000000001', 1";
+    // 투영 행은 모델 · 버전 행을 가리킨다(FK) — 이 시험은 사유 범위만 보므로 슈퍼유저 세션에서 FK 트리거만 끄고 넣는다(CHECK는 그대로 검사)
+    const su = new Pool({ connectionString: pg.superUri('neodb_it_562'), max: 1 });
+    try {
+      await su.query('set session_replication_role = replica');
+      await su.query(`insert into model.attr_idx (area_id, ver, item_id, ent_id, name, st, code, reason, s, dict_gen, type_gen, policy_gen) values (${base}, 'a1', 'e1', '속성', 'ok', 'OK', 'entity_term_unset', 'ok', 0, 0, 0)`);
+      await su.query(`insert into model.entity_idx (area_id, ver, item_id, system_code, name, st, code, reason, dict_gen, type_gen, policy_gen) values (${base}, 'e1', 'ERP', '엔터티', 'ok', 'OK', 'term_unset', 0, 0, 0)`);
+      await su.query(`insert into model.entity_idx (area_id, ver, item_id, system_code, name, st, code, reason, dict_gen, type_gen, policy_gen) values (${base}, 'e2', 'ERP', '엔터티2', null, null, 'entity_term_unset', 0, 0, 0)`);
+    } finally { await su.end(); }
+    const pending = await runPrechecks(c.pool, UPGRADE_PRECHECKS.filter((x) => x.migration === '0014_judge_reason_kind'));
+    expect(pending.map((x) => [x.id, x.n])).toEqual([['0014.attr_reason', 1], ['0014.entity_reason', 2]]);
+    expect(await pgErr(migrate(c.db, { migrationsFolder: upTo(14) }))).toBe('23514 attr_idx_reason_ck');
+    await c.pool.query('update model.attr_idx set reason = null');
+    await c.pool.query('update model.entity_idx set reason = null');
+    expect((await runPrechecks(c.pool, UPGRADE_PRECHECKS)).every((x) => x.n === 0)).toBe(true);
+    expect(await pgErr(migrate(c.db, { migrationsFolder: upTo(14) }))).toBe('ok');
+  });
+
+  it('[F-380] 0007 중간 실패 — 한 트랜잭션이라 앞 문장까지 되돌리고 기록 없음 · 원인을 치우고 다시 돌리면 0007 기록은 한 번', async () => {
+    const c = await newDb('neodb_it_380');
+    await migrate(c.db, { migrationsFolder: upTo(6) });
+    expect(await journalCount(c)).toBe(7);
+    // 0007의 셋째 표를 미리 만들어 중간 문장이 실패하게 한다(앞의 change_batches · item_changes는 이미 만들어진 뒤)
+    await c.pool.query('create table model.ydoc_checkpoints (x int)');
+    expect(await pgErr(migrate(c.db, { migrationsFolder: upTo(7) }))).toBe('42P07');
+    expect((await c.pool.query("select to_regclass('model.change_batches') as a, to_regclass('model.item_changes') as b")).rows[0]).toEqual({ a: null, b: null });
+    expect(await journalCount(c)).toBe(7);
+    await c.pool.query('drop table model.ydoc_checkpoints');
+    expect(await pgErr(migrate(c.db, { migrationsFolder: upTo(7) }))).toBe('ok');
+    expect(await journalCount(c)).toBe(8);
+    // 다시 돌려도 그대로(재실행 한 번만 기록)
+    expect(await pgErr(migrate(c.db, { migrationsFolder: upTo(7) }))).toBe('ok');
+    expect(await journalCount(c)).toBe(8);
+    expect((await c.pool.query("select to_regclass('model.ydoc_updates')::text as t")).rows[0]).toEqual({ t: 'model.ydoc_updates' });
+  });
+
+  it('[F-471][F-1657] 되돌림 사전 점검 — 새 이력 · 할당 · 제외 유형 · 반영 순번 · 처리 안 된 새 토픽 행을 센다(읽기만)', async () => {
+    const empty = await runPrechecks(owner.pool, ROLLBACK_PRECHECKS);
+    expect(empty.map((x) => x.id)).toEqual(ROLLBACK_PRECHECKS.map((x) => x.id));
+    const before = Object.fromEntries(empty.map((x) => [x.id, x.n]));
+    await owner.pool.query("update catalog.system_columns set excl_types = '{virtual}' where id = (select id from catalog.system_columns order by id limit 1)");
+    await owner.pool.query("insert into outbox.events (biz_key, topic) values ('lib-103', 'model.lib_changed')");
+    const after = Object.fromEntries((await runPrechecks(owner.pool, ROLLBACK_PRECHECKS)).map((x) => [x.id, x.n]));
+    const sysCols = (await owner.pool.query<{ n: number }>('select count(*)::int as n from catalog.system_columns')).rows[0]!.n;
+    if (sysCols > 0) expect(after['0045.excl_types']).toBe(before['0045.excl_types']! + 1);
+    expect(after['0045.lib_changed_pending']).toBe(before['0045.lib_changed_pending']! + 1);
+  });
+});

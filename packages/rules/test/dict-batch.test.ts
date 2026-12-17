@@ -235,6 +235,14 @@ describe('파일 단위 판정(classifyDictRows)', () => {
     expect(out[4]).toMatchObject({ rule: 'CV-LEN', bad: 'v', why: "코드값 'ZZ'는 2자리 — 도메인 길이는 1자리" });
   });
 
+  it('[F-1178] 코드값 행은 X-DUPID가 없다 — 같은 코드(항목 ID)의 여러 값 행은 서로 복사가 아니다', () => {
+    const code = (n: number, v: string, nm: string): DictRowInput => ({ kind: 'code', n, r: n + 1, itemId: 'C-0006', values: { grp: '요구사항상태', v, nm, ord: String(n) } });
+    const ctx: DictBatchCtx = { ...CTX, codes: { 요구사항상태: { id: 'C-0006', len: 1, vals: [{ v: 'R', nm: '접수', ord: 1 }] } } };
+    const out = classifyDictRows([code(1, 'R', '접수'), code(2, 'A', '승인')], ctx);
+    expect(out.map((x) => x.rule ?? null)).not.toContain('X-DUPID');
+    expect(out.map((x) => x.st)).toEqual(['same', 'new']);
+  });
+
   it('[S-23][T-P3-G6F1] 코드값명이 검수 기준 글자 규칙(차단)에 걸리면 검증에서 오류 — 신청 검사(checkItem)와 같은 문구 · 코드값명 칸', () => {
     const code = (n: number, v: string, nm: string): DictRowInput => ({ kind: 'code', n, r: n + 1, values: { grp: '상태', v, nm, ord: String(n) } });
     const ctx: DictBatchCtx = { ...CTX, codes: { 상태: { id: 'C-9', len: null, ownType: 'VARCHAR', ownLength: 10, vals: [] } as never } };
