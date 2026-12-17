@@ -126,8 +126,7 @@ export type ExportFormat = (typeof EXPORT_FORMATS)[number];
 export const EXPORT_INPUTS = ['model', 'snap', 'dbms', 'policy', 'dict', 'prevVer'] as const;
 export type ExportInput = (typeof EXPORT_INPUTS)[number];
 
-/** 개인정보 컬럼 목록을 내려받을 수 있는 역할(29-rbac-r2 R-14 · 목업 secBlocked) — out.export 권한 위에 덧붙는 종류별 제한(PERMS out.export note) */
-export const PII_EXPORT_ROLES = ['da', 'owner', 'auditor'] as const;
+// 개인정보 컬럼 목록의 역할 제한(PII_EXPORT_ROLES · canExportKind)은 권한 한 곳인 @neodb/rules perms.ts로 옮겼다(F-1013 · T-P6-102)
 
 export interface ExportKindSpec {
   kind: ExportKind;
@@ -144,19 +143,17 @@ export interface ExportKindSpec {
   pick: boolean;
   /** 사유(R-14) — always 늘 필수 · pii 개인정보 열이 들어가면 필수 · never 개인정보 열이 들어가지 않음 */
   reason: 'always' | 'pii' | 'never';
-  /** 역할 제한(null = out.export 권한만) */
-  roles: readonly (typeof PII_EXPORT_ROLES)[number][] | null;
 }
 
 export const EXPORT_KIND_SPECS = [
-  { kind: 'ddl', card: 'ddl', title: 'DDL', formats: ['sql'], inputs: ['model', 'snap', 'dbms'], via: 'direct', pick: false, reason: 'pii', roles: null },
-  { kind: 'table_def', card: 'tbl', title: '테이블 정의서', formats: ['xlsx', 'pdf'], inputs: ['model', 'snap', 'dbms'], via: 'worker', pick: true, reason: 'pii', roles: null },
-  { kind: 'compliance', card: 'cmp', title: '표준 준수검사 결과', formats: ['xlsx'], inputs: ['model', 'snap', 'policy'], via: 'worker', pick: true, reason: 'never', roles: null },
-  { kind: 'term_usage', card: 'term', title: '용어 사용 현황', formats: ['xlsx'], inputs: ['model', 'snap', 'dict'], via: 'worker', pick: true, reason: 'never', roles: null },
-  { kind: 'pii_cols', card: 'sec', title: '개인정보 컬럼 목록', formats: ['xlsx', 'pdf'], inputs: ['model', 'snap', 'dict'], via: 'worker', pick: true, reason: 'always', roles: PII_EXPORT_ROLES },
-  { kind: 'erd', card: 'erd', title: 'ERD', formats: ['pdf', 'png', 'svg'], inputs: ['model', 'snap', 'dbms'], via: 'worker', pick: true, reason: 'pii', roles: null },
-  { kind: 'model_review', card: 'rev', title: '모델 검토 결과', formats: ['xlsx'], inputs: ['model', 'snap', 'dbms'], via: 'worker', pick: true, reason: 'never', roles: null },
-  { kind: 'change_log', card: 'chg', title: '변경 이력', formats: ['xlsx', 'html'], inputs: ['model', 'snap', 'prevVer'], via: 'worker', pick: true, reason: 'never', roles: null },
+  { kind: 'ddl', card: 'ddl', title: 'DDL', formats: ['sql'], inputs: ['model', 'snap', 'dbms'], via: 'direct', pick: false, reason: 'pii' },
+  { kind: 'table_def', card: 'tbl', title: '테이블 정의서', formats: ['xlsx', 'pdf'], inputs: ['model', 'snap', 'dbms'], via: 'worker', pick: true, reason: 'pii' },
+  { kind: 'compliance', card: 'cmp', title: '표준 준수검사 결과', formats: ['xlsx'], inputs: ['model', 'snap', 'policy'], via: 'worker', pick: true, reason: 'never' },
+  { kind: 'term_usage', card: 'term', title: '용어 사용 현황', formats: ['xlsx'], inputs: ['model', 'snap', 'dict'], via: 'worker', pick: true, reason: 'never' },
+  { kind: 'pii_cols', card: 'sec', title: '개인정보 컬럼 목록', formats: ['xlsx', 'pdf'], inputs: ['model', 'snap', 'dict'], via: 'worker', pick: true, reason: 'always' },
+  { kind: 'erd', card: 'erd', title: 'ERD', formats: ['pdf', 'png', 'svg'], inputs: ['model', 'snap', 'dbms'], via: 'worker', pick: true, reason: 'pii' },
+  { kind: 'model_review', card: 'rev', title: '모델 검토 결과', formats: ['xlsx'], inputs: ['model', 'snap', 'dbms'], via: 'worker', pick: true, reason: 'never' },
+  { kind: 'change_log', card: 'chg', title: '변경 이력', formats: ['xlsx', 'html'], inputs: ['model', 'snap', 'prevVer'], via: 'worker', pick: true, reason: 'never' },
 ] as const satisfies readonly ExportKindSpec[];
 
 export function exportKindSpec(kind: ExportKind): ExportKindSpec {
@@ -258,12 +255,6 @@ export function exportNeedsReason(kind: ExportKind, piiCols: number, erd?: Parti
   const r = exportKindSpec(kind).reason;
   if (kind === 'erd' && (erd?.notation ?? ERD_RENDER_DEFAULTS.notation) !== 'physical') return false;
   return r === 'always' || (r === 'pii' && piiCols > 0);
-}
-
-/** 이 역할들로 그 종류를 만들 · 내려받을 수 있는가 — out.export 권한 판정(@neodb/rules canUser) 뒤에 덧붙는 종류별 제한. 아니면 403 FORBIDDEN detail.reason 'piiRole' */
-export function canExportKind(roles: readonly string[], kind: ExportKind): boolean {
-  const r = exportKindSpec(kind).roles;
-  return !r || roles.some((x) => (r as readonly string[]).includes(x));
 }
 
 /**

@@ -2,8 +2,8 @@ import { describe, expect, it } from 'vitest';
 import { readFileSync } from 'node:fs';
 import {
   ERD_NOTATIONS, ERD_ORIENTS, ERD_PAPERS, ERD_PAPER_MM, ERD_PRINT_PATH, ERD_RENDER_DEFAULTS, ERD_RENDER_TOKEN_PARAM, ERD_RENDER_TOKEN_TTL_SEC,
-  EXPORT_AUDIT_OPS, EXPORT_FORMATS, EXPORT_KINDS, EXPORT_KIND_SPECS, EXPORT_PICK_MAX, EXPORT_REASON_MAX, PII_EXPORT_ROLES,
-  ERROR_CODES, checkExportCreate, erdPageMm, exportAuditAct, exportAuditAfter, exportFileName, exportKindSpec, exportNeedsReason, canExportKind,
+  EXPORT_AUDIT_OPS, EXPORT_FORMATS, EXPORT_KINDS, EXPORT_KIND_SPECS, EXPORT_PICK_MAX, EXPORT_REASON_MAX,
+  ERROR_CODES, checkExportCreate, erdPageMm, exportAuditAct, exportAuditAfter, exportFileName, exportKindSpec, exportNeedsReason,
   ERD_RENDER_NONCE_RE, ERD_RENDER_TOKEN_REJECTS, checkErdRenderClaims, erdRenderSigningInput, formatErdRenderToken, parseErdRenderToken,
   type ExportCreateInput,
 } from '../src/index.js';
@@ -112,12 +112,7 @@ describe('ExportCreate 검사(F-808 · R-14) — 400 오류 코드는 domain에 
     expect(exportNeedsReason('table_def', 2, { notation: 'logical' })).toBe(true);
   });
 
-  it('[OUT-R04][R-14] 개인정보 컬럼 목록은 DA · 기관 담당자 · 감리만(목업 secBlocked) — 다른 종류는 역할 제한 없음', () => {
-    expect(PII_EXPORT_ROLES).toEqual(['da', 'owner', 'auditor']);
-    expect(canExportKind(['modeler'], 'pii_cols')).toBe(false);
-    expect(canExportKind(['modeler', 'auditor'], 'pii_cols')).toBe(true);
-    expect(canExportKind(['modeler'], 'erd')).toBe(true);
-  });
+  // [OUT-R04][R-14] 개인정보 컬럼 목록 역할 제한(PII_EXPORT_ROLES · canExportKind)은 @neodb/rules로 옮겼다(F-1013) — packages/rules/test/export-roles.test.ts
 });
 
 describe('감사 기록(R-14) · 파일 이름', () => {

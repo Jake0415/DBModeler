@@ -62,6 +62,7 @@ export const ENTITY_LIBRARY_OPS = {
     description:
       '권한: model.view + 시스템 열람 범위(범위 밖 403 FORBIDDEN_SCOPE — 존재를 알리지 않음). 판별 기준(@neodb/domain LIBRARY_RULE): 원본 업무 영역의 최신 확정본 스냅샷에서 lib = true · 참조 아님 · 지우지 않은 엔터티 = reg. ' +
       '영역 · 엔터티 이름의 ‘공통’ 글자는 보지 않는다. 행 = @neodb/rules entityLibrary — 이 시스템의 업무 영역(호출자 열람 범위 안, 지우지 않음)마다 최신 확정본 ver · 확정본 엔터티 · 작업본 엔터티. ' +
+      '별도 공통 묶음 원천은 없다(D-173 · T-P5-407): 서버는 COMMON_GROUP_AREA(_common) 행을 싣지 않는다 — 여러 영역이 함께 쓰는 엔터티는 그 업무 영역(예: ‘공통’ 영역)에서 등록 · 확정해 라이브러리에 올린다(common · COMMON_GROUP_AREA 칸은 호환을 위해 남김). ' +
       'uses[].stale = 원본 최신 확정본 ver > 사용처가 참조한 ver(‘갱신 필요’). 참조 사본 범위 LIBRARY_REF_COPY = full.',
     params: { code: { name: 'code', in: 'path', required: true, description: '시스템 코드', schema: { type: 'string', pattern: '^[A-Z][A-Z0-9]{1,9}$' } } },
   },

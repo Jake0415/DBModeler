@@ -4,8 +4,8 @@
 import { vi } from 'vitest';
 import type { Area, DdlBasis, DdlView, Export, Me, System } from '@neodb/api-client';
 import { EXPORT_APPENDIX_KINDS, EXPORT_COVER_DEFAULT, EXPORT_TEMPLATES, EXPORT_TEMPLATE_DEFAULT, type ExportAppendix, type ExportTemplate } from '@neodb/domain';
-import { DDL_ENDED_STEP_NAME, DDL_PRESETS, DDL_SCOPES, DEFAULT_LOGICAL_TYPES, DEFAULT_NAMING_TEMPLATE, ERD_RENDER_TOKEN_REJECTS, EXPORT_FORMATS, EXPORT_KINDS, EXPORT_SCOPES, canExportKind, checkExportCreate, ddlFileName, defaultCheckPolicy, exportFileName, exportKindSpec, exportNeedsReason, type DdlBasisKind, type DdlPreset, type DdlScope, type ExportCreateInput, type ExportFormat, type ExportKind, type ExportScope } from '@neodb/domain';
-import { complianceOf, ddl, denyCodeOf, exportAppendixEffective, type CompliancePolicy, type DdlModel } from '@neodb/rules';
+import { DDL_ENDED_STEP_NAME, DDL_PRESETS, DDL_SCOPES, DEFAULT_LOGICAL_TYPES, DEFAULT_NAMING_TEMPLATE, ERD_RENDER_TOKEN_REJECTS, EXPORT_FORMATS, EXPORT_KINDS, EXPORT_SCOPES, checkExportCreate, ddlFileName, defaultCheckPolicy, exportFileName, exportKindSpec, exportNeedsReason, type DdlBasisKind, type DdlPreset, type DdlScope, type ExportCreateInput, type ExportFormat, type ExportKind, type ExportScope } from '@neodb/domain';
+import { canExportKind, complianceOf, ddl, denyCodeOf, exportAppendixEffective, type CompliancePolicy, type DdlModel } from '@neodb/rules';
 import { meToActor, rulesCtxFor } from '../src/session/access';
 import type { Responder } from './render';
 import { area, sys } from './catalogServer';

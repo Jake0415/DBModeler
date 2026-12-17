@@ -189,3 +189,5 @@ export * from './schema-auth.js';
 export * from './schema-deleg.js';
 // T-P5-202 — DB 카탈로그(dbcat) 원천 · 판 · 판 행 · 비교 · 준수 실행
 export * from './schema-dbcat.js';
+// T-P6-102 — 운영 확인(ops) 점검 최신값 · 백업 실행 · 정기 작업 실행 · 프로세스 시작 · 알림(SC-OPS)
+export * from './schema-ops.js';

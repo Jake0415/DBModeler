@@ -1,4 +1,4 @@
-import type { Role } from '@neodb/domain';
+import type { ExportKind, Role } from '@neodb/domain';
 
 /**
  * 권한표 — 역할 × 할 수 있는 일 × 범위 (docs/ux/15-rbac.md §2 · 29).
@@ -121,3 +121,17 @@ export const permOf = (id: PermId): Perm => {
   if (!p) throw new Error(`unknown permission: ${id}`);
   return p;
 };
+
+/**
+ * 산출물 종류별 역할 제한(F-1013 · D-095 — domain 상수에서 옮김, 동작 그대로) — out.export 권한(canUser) 위에 덧붙는 제한.
+ * 개인정보 컬럼 목록만 DA · 기관 담당자 · 감리(29-rbac-r2 R-14 · 목업 secBlocked · out.export note). 순서 = 403 piiRole 문구의 역할 이름 순서.
+ * 권한표(PERMS) 칸은 바뀌지 않는다 — 제한 역할은 모두 out.export를 가진 역할 안이다(시험이 확인).
+ */
+export const PII_EXPORT_ROLES = ['da', 'owner', 'auditor'] as const satisfies readonly Role[];
+export const EXPORT_KIND_ROLES: Readonly<Partial<Record<ExportKind, readonly Role[]>>> = Object.freeze({ pii_cols: PII_EXPORT_ROLES });
+
+/** 이 역할들로 그 종류를 만들 · 내려받을 수 있는가 — out.export 권한 판정 뒤에 덧붙는 종류별 제한. 아니면 403 FORBIDDEN detail.reason 'piiRole' */
+export function canExportKind(roles: readonly string[], kind: ExportKind): boolean {
+  const r = EXPORT_KIND_ROLES[kind];
+  return !r || roles.some((x) => (r as readonly string[]).includes(x));
+}

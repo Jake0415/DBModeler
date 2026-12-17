@@ -6,7 +6,7 @@ import type { Pool } from 'pg';
 import { consumeErdRenderNonce, readTypeRuleVer, schema, type DbTx } from '@neodb/db';
 import {
   DDL_BASIS_KINDS, DDL_RENDERER_VER, ERD_NOTATIONS, ERD_ORIENTS, ERD_PAPERS, ERD_RENDER_DEFAULTS, ERD_RENDER_TOKEN_REJECTS, ERD_RENDERER_VER, EXPORT_FORMATS, EXPORT_KINDS,
-  EXPORT_QUEUE_CHANNEL, EXPORT_SCOPES, PII_EXPORT_ROLES, ROLE_NAME, canExportKind, checkExportCreate, exportAuditAct, exportAuditAfter, exportFileName, exportKindSpec,
+  EXPORT_QUEUE_CHANNEL, EXPORT_SCOPES, ROLE_NAME, checkExportCreate, exportAuditAct, exportAuditAfter, exportFileName, exportKindSpec,
   exportNeedsReason, snapHashLabel, EXPORT_APPENDIX_KINDS, EXPORT_COVER_DEFAULT, EXPORT_TEMPLATE_DEFAULT, EXPORT_TEMPLATES, type ExportAppendix, type ExportAppendixKind,
   type Actor, type ErdRenderInput, type ErdRenderModel, type ErdRenderOptions, type ErdRenderTokenReject, type ExportCreateInput, type ExportFormat, type ExportKind, type ExportScope, type ExportTemplate,
 } from '@neodb/domain';
@@ -16,7 +16,7 @@ import { erdRenderSecret, verifyErdRenderToken } from './render-token.js';
 import { fail } from '../common/errors.js';
 import { filesDir, keyPath, recheckActor } from '../model-imports/access.js';
 import { DOC_COLS, loadHist, toApprovalDoc, type DocRow } from '../approvals/approvals.sql.js';
-import { canUserSeeDoc, exportAppendixEffective } from '@neodb/rules';
+import { PII_EXPORT_ROLES, canExportKind, canUserSeeDoc, exportAppendixEffective } from '@neodb/rules';
 import { REVIEW_STEPS, areaFor, basisCtx, resolveBasis, type BasisCtx, type BasisQuery } from './basis.js';
 import { badFormat, checkDownloadable, exportGate, malformed, type FileReply, type WriteOrigin } from './outputs.service.js';
 import {

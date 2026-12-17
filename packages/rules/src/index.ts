@@ -57,6 +57,7 @@ export * from './org.js';
 export * from './auth-sso.js';
 export * from './delegation.js';
 export * from './area-life.js';
+export * from './ops.js';
 export * from './audit-scope.js';
 export * from './me.js';
 export * from './model-w2.js';

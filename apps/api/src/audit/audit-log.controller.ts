@@ -1,10 +1,11 @@
 import { Controller, Get, Query, Req, Res } from '@nestjs/common';
-import { ApiOkResponse, ApiQuery } from '@nestjs/swagger';
+import { ApiOkResponse, ApiOperation, ApiQuery } from '@nestjs/swagger';
 import type { FastifyReply, FastifyRequest } from 'fastify';
 import type { Actor } from '@neodb/domain';
 import { Can, CurrentActor } from '../auth/guards.js';
 import { Errors } from '../common/error-meta.js';
 import { ref } from '../openapi/schemas.js';
+import { AUDIT_LOG_OPS as OPS } from './audit-log-contract.js';
 import { AUDIT_EXPORT_ACT, AUDIT_EXPORT_MAX, AuditLogService } from './audit-log.service.js';
 import { AUDIT_LIST_KINDS } from './kinds.js';
 import { AUDIT_LIST_LIMIT_DEFAULT, AUDIT_LIST_LIMIT_MAX, AUDIT_PERIODS, AUDIT_Q_MAX, parseAuditListQuery } from './query.js';
@@ -26,6 +27,7 @@ export class AuditLogController {
   @ApiQuery({ name: 'q', required: false, description: `사용자 · 대상 · 내용 · 사유 부분 일치(단어 모두 · ${AUDIT_Q_MAX}자까지). 검색어와 칸 모두 NFC · 전각 → 반각 · 소문자 · 띄어쓰기 무시. NUL 글자는 400`, schema: { type: 'string', maxLength: AUDIT_Q_MAX } })
   @ApiQuery({ name: 'cursor', required: false, description: '앞 응답의 nextCursor(첫 페이지는 비움) — 같은 기간 · 종류 · 검색어에서만 쓴다(다르면 400)', schema: { type: 'string' } })
   @ApiQuery({ name: 'limit', required: false, description: `한 번에 받을 수(기본 ${AUDIT_LIST_LIMIT_DEFAULT} · 최대 ${AUDIT_LIST_LIMIT_MAX})`, schema: { type: 'integer', minimum: 1, maximum: AUDIT_LIST_LIMIT_MAX, default: AUDIT_LIST_LIMIT_DEFAULT } })
+  @ApiOperation({ tags: ['AuditLog'], summary: OPS.auditLogListEvents.summary, description: OPS.auditLogListEvents.description })
   @ApiOkResponse({ description: '감사 로그 한 페이지 — 최근 순(at · id 내림차순) · 기간 안 수 · 맞은 수 · 더 오래된 수', schema: ref('AuditEventPage') })
   @ApiQuery(AUDIT_ACT_Q as never)
   @ApiQuery(AUDIT_TARGET_Q as never)
@@ -40,6 +42,7 @@ export class AuditLogController {
   @ApiQuery({ name: 'period', required: false, description: '기간 — 목록과 같다', schema: { type: 'string', enum: [...AUDIT_PERIODS], default: '30' } })
   @ApiQuery({ name: 'kind', required: false, description: '종류 — 목록과 같다(비우면 전체)', schema: { type: 'string', enum: [...AUDIT_LIST_KINDS] } })
   @ApiQuery({ name: 'q', required: false, description: `검색어 — 목록과 같다(${AUDIT_Q_MAX}자까지)`, schema: { type: 'string', maxLength: AUDIT_Q_MAX } })
+  @ApiOperation({ tags: ['AuditLog'], summary: OPS.auditLogExportEvents.summary, description: OPS.auditLogExportEvents.description })
   @ApiOkResponse({ description: `감사 로그 CSV(UTF-8 BOM) — 첫 줄 필터(기간 · 종류 · 검색 · 감리 범위), 둘째 줄 칸 이름, 최근 순 ${AUDIT_EXPORT_MAX}행까지. 감리는 목록과 같은 좁은 범위. 내보내기 자체가 감사 ‘${AUDIT_EXPORT_ACT}’(필터 · 행 수)`, content: { 'text/csv; charset=utf-8': { schema: { type: 'string' } } } })
   @ApiQuery(AUDIT_ACT_Q as never)
   @ApiQuery(AUDIT_TARGET_Q as never)

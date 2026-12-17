@@ -382,6 +382,7 @@
               "DBCAT_ARCHIVE_FORBIDDEN",
               "LIBRARY_IN_USE",
               "MODEL_SUBTYPE_INVALID",
+              "AUDIT_EXPORT_TOO_MANY",
               "LOCK_HELD",
               "SERVER_INTERNAL",
               "SERVER_UNAVAILABLE",
@@ -3448,6 +3449,7 @@
         "type": "object"
       },
       "AuditEventPage": {
+        "description": "감사 로그 한 쪽. scope(보는 사람의 감사 조회 범위)는 iam-me 조각 AuditViewScope가 x-adds-to로 더한다(T-P4-202 · F-003)",
         "properties": {
           "counts": {
             "properties": {
@@ -3830,7 +3832,8 @@
           "kinds",
           "doc",
           "docCompletes",
-          "purge"
+          "purge",
+          "sec"
         ],
         "type": "object"
       },
@@ -19614,7 +19617,7 @@
             "type": "string"
           },
           "kind": {
-            "description": "domain INTAKE_BATCH_KINDS — model_def = 엑셀 정의서(.xlsx 올리기), ddl = DDL(T-P5-101 — 붙여넣기 · .sql 파일 본문) · dbcat = DB 카탈로그 판의 DB에만 있는 테이블 가져오기(T-P5-208 C3-5 — dbcat 조각 dbcatImport가 만든다, file_name ‘DB 카탈로그 <판>’)",
+            "description": "domain INTAKE_BATCH_KINDS — model_def = 엑셀 정의서(.xlsx 올리기), ddl = DDL(T-P5-101 — 붙여넣기 · .sql 파일 본문) · dbcat = DB 카탈로그 판의 DB에만 있는 테이블 가져오기(T-P5-208 C3-5 — dbcat 조각 dbcatImportSnapshot이 만든다, file_name ‘DB 카탈로그 <판>’)",
             "enum": [
               "model_def",
               "ddl",
@@ -19888,7 +19891,7 @@
             "type": "string"
           },
           "kind": {
-            "description": "가져오기 종류(목업 import.html 이력 ‘종류’ 열 — 엑셀 정의서 · DDL) · dbcat = DB 카탈로그 판의 DB에만 있는 테이블 가져오기(T-P5-208 C3-5 — dbcat 조각 dbcatImport가 만든다, file_name ‘DB 카탈로그 <판>’)",
+            "description": "가져오기 종류(목업 import.html 이력 ‘종류’ 열 — 엑셀 정의서 · DDL) · dbcat = DB 카탈로그 판의 DB에만 있는 테이블 가져오기(T-P5-208 C3-5 — dbcat 조각 dbcatImportSnapshot이 만든다, file_name ‘DB 카탈로그 <판>’)",
             "enum": [
               "model_def",
               "ddl",
@@ -40011,7 +40014,7 @@
         "x-perm": "model.view"
       },
       "post": {
-        "description": "권한: out.export + 열람 범위(§13.2): 담당 범위 밖 영역은 403 FORBIDDEN_SCOPE(BH-ddl-001). 결재 중 제출 사본(basis = review)은 신청자 · 결재 담당자만(appr-visibility — BH-ddl-005 · 035), 아니면 403 FORBIDDEN. 반려 · 회수 사본은 그 결재 문서를 볼 수 있는 사람만(BH-ddl-038). 기준은 확정본 · 결재 중 제출 사본만(아니면 409 CONFLICT_STATE). 개인정보 컬럼이 들어 있으면 reason 필수(400 VALIDATION_REQUIRED_INPUT) — 개인정보 컬럼 목록(pii_cols)은 늘 필수이고 DA · 기관 담당자 · 감리만(29 R-14 · @neodb/domain PII_EXPORT_ROLES, 그 밖은 403 FORBIDDEN detail { reason: 'piiRole' }). 본문 검사 = @neodb/domain checkExportCreate(형식 짝 · 범위 · entityIds · fromVer · erd · 사유) 뒤 사본을 읽어 entityIds가 그 사본에 있는지(400 VALIDATION_FORMAT reason unknownEntities). 감사(R-14): 만들 때 act ‘산출물 만들기 — <산출물>’( (검토용)) · why = 사유(있으면) + 출처 · after = kind · format · scope · entityCount · entityIds · piiCols · reason · basis · ver · docId · snapshotHash(@neodb/domain exportAuditAct · exportAuditAfter), 역할 제한 · 사유 없음으로 거절하면 같은 act에 result denied. 같은 Idempotency-Key 재시도는 같은 작업. 만든 파일은 GET /api/v1/exports/{id}/file로 받는다(받을 때마다 감사).",
+        "description": "권한: out.export + 열람 범위(§13.2): 담당 범위 밖 영역은 403 FORBIDDEN_SCOPE(BH-ddl-001). 결재 중 제출 사본(basis = review)은 신청자 · 결재 담당자만(appr-visibility — BH-ddl-005 · 035), 아니면 403 FORBIDDEN. 반려 · 회수 사본은 그 결재 문서를 볼 수 있는 사람만(BH-ddl-038). 기준은 확정본 · 결재 중 제출 사본만(아니면 409 CONFLICT_STATE). 개인정보 컬럼이 들어 있으면 reason 필수(400 VALIDATION_REQUIRED_INPUT) — 개인정보 컬럼 목록(pii_cols)은 늘 필수이고 DA · 기관 담당자 · 감리만(29 R-14 · @neodb/rules PII_EXPORT_ROLES, 그 밖은 403 FORBIDDEN detail { reason: 'piiRole' }). 본문 검사 = @neodb/domain checkExportCreate(형식 짝 · 범위 · entityIds · fromVer · erd · 사유) 뒤 사본을 읽어 entityIds가 그 사본에 있는지(400 VALIDATION_FORMAT reason unknownEntities). 감사(R-14): 만들 때 act ‘산출물 만들기 — <산출물>’( (검토용)) · why = 사유(있으면) + 출처 · after = kind · format · scope · entityCount · entityIds · piiCols · reason · basis · ver · docId · snapshotHash(@neodb/domain exportAuditAct · exportAuditAfter), 역할 제한 · 사유 없음으로 거절하면 같은 act에 result denied. 같은 Idempotency-Key 재시도는 같은 작업. 만든 파일은 GET /api/v1/exports/{id}/file로 받는다(받을 때마다 감사).",
         "operationId": "exportsCreate",
         "parameters": [
           {
@@ -47716,6 +47719,7 @@
     },
     "/api/v1/audit/events": {
       "get": {
+        "description": "권한: audit.view. 보는 사람 범위(rules auditScopeOf · auditScopeFilter — 감리는 기관 관리 기록 빼고 · 담당 밖 시스템 빼고 · 문서 기록은 승인 완료만)를 질의에 건다. 최근 순(at · id 내림차순), counts = 기간 안 전체 · 맞은 수 · 더 오래된 수. 커서는 같은 기간 · 종류 · 검색어에서만(다르면 400 VALIDATION_MALFORMED). 행 모양 AuditListItem(sec는 보안 속성 직접 지정 · 되돌림 행만 값, 그 밖은 null — F-1698).",
         "operationId": "auditLogListEvents",
         "parameters": [
           {
@@ -47913,6 +47917,7 @@
             "description": "오류 — SERVER_INTERNAL"
           }
         },
+        "summary": "감사 로그 목록 — 기간 · 종류 · 검색 · 정확 일치(act · target) · 커서 쪽, 최근 순",
         "tags": [
           "AuditLog"
         ],
@@ -47931,6 +47936,7 @@
     },
     "/api/v1/audit/events/export": {
       "get": {
+        "description": "권한: audit.view(F-195 · T-P4-202 · D-150). 목록과 같은 쿼리(기간 · 종류 · 검색 · 정확 일치) · 같은 범위 판정, 커서 · limit은 받지 않는다. 내보내기 자체를 감사 ‘내려받기 — 감사 로그’(필터 · 행 수)로 남긴 뒤에만 파일을 준다(못 남기면 500 SERVER_AUDIT_FAILED). 파일: UTF-8 BOM CSV — 첫 줄 필터(기간 · 종류 · 검색 · 감리 범위), 둘째 줄 칸 이름. 한 번 상한 10000행(@neodb/domain AUDIT_EXPORT_MAX) — 지금은 최근 10000행에서 자른다. F-1421(계약 자리): 맞은 행이 상한을 넘고 part가 없으면 422 AUDIT_EXPORT_TOO_MANY detail AuditExportTooManyDetail { total, max, parts }, part = 1 ~ parts(components.parameters.AuditExportPart — 1번째가 가장 최근)로 나눠 받는다 — T-P6-201이 이 operation에 붙인다.",
         "operationId": "auditLogExportEvents",
         "parameters": [
           {
@@ -48113,6 +48119,7 @@
             "description": "오류 — SERVER_INTERNAL · SERVER_AUDIT_FAILED"
           }
         },
+        "summary": "감사 로그 내려받기(CSV) — 목록과 같은 필터 · 같은 범위, 커서 없이 맞은 행(최근 순 10000행까지)",
         "tags": [
           "AuditLog"
         ],
@@ -59044,7 +59051,7 @@
         "x-perm": "dbcat.view"
       },
       "post": {
-        "description": "BH-db-catalog-017 · 037 · 038. 저장 직전 다시 본다: 미리보기의 원천 · 지문이 지금 원천(domain dbcatFingerprint)과 요청 fingerprint와 모두 같아야 한다 — 다르면 409 DBCAT_PREVIEW_CHANGED(R-04). 미리보기가 reading · failed면 409 DBCAT_PREVIEW_NOT_READY, 막음이 남았으면 422 DBCAT_BLOCKED(detail.blocks). 권한 · 원천 수집 중지 · 시스템 상태는 dbcatWriteGate(403 · 409 DBCAT_WRITE_LOCKED). 새 판 id = CAT-<원천 꼬리>-<seq>(원천을 잠그고 seq + 1), 판 · 판 행을 한 트랜잭션에 넣고 감사 ‘DB 카탈로그 판 저장’(실패하면 되돌림 — 500 SERVER_AUDIT_FAILED). 응답 diff = 이전 판 대비(첫 판이면 null). 판은 불변. 권한 dbcat.collect — 범위 sys(Admin은 모든 시스템 · 그 시스템 담당 DA · 담당 모델러만, CAT-10). 없으면 403 FORBIDDEN(화면은 숨기지 않고 흐리게 + 이유 ‘Admin · 이 시스템 담당 DA · 담당 모델러만 할 수 있습니다’). 서비스가 쓰기 직전 domain dbcatWriteGate로 다시 판정 — 권한이 바뀌었으면 403 FORBIDDEN_STALE_PERMISSION, 시스템 사용 중지 · 삭제 · 대체 시스템 · 원천 수집 중지면 409 DBCAT_WRITE_LOCKED(detail.reason · why). DDL 미리보기(method ddl)를 저장하면 판 method = ddl · fmt = ddl(C3 §2-3 · D-167 — 파일 · 접속 판만 v1) · files = 올린 .sql · .ddl(이름 · 크기 · 해시), 감사 ‘DB 카탈로그 판 저장’ 이유에 ‘DDL 파일’. DDL 미리보기에 막는 문제가 남으면 422 DBCAT_DDL_INVALID(detail.blocks — CSV 막음 DBCAT_BLOCKED 대신, T-P5-208).",
+        "description": "BH-db-catalog-017 · 037 · 038. 저장 직전 다시 본다: 미리보기의 원천 · 지문이 지금 원천(domain dbcatFingerprint)과 요청 fingerprint와 모두 같아야 한다 — 다르면 409 DBCAT_PREVIEW_CHANGED(R-04) — 지문이 다르면 detail { preview, current }(미리보기 지문 · 지금 지문), 다른 원천의 미리보기면 미리보기 쪽 원천을 드러내지 않으려 detail { fingerprint }(지금 지문만, F-1713). 미리보기가 reading · failed면 409 DBCAT_PREVIEW_NOT_READY, 막음이 남았으면 422 DBCAT_BLOCKED(detail.blocks). 권한 · 원천 수집 중지 · 시스템 상태는 dbcatWriteGate(403 · 409 DBCAT_WRITE_LOCKED). 새 판 id = CAT-<원천 꼬리>-<seq>(원천을 잠그고 seq + 1), 판 · 판 행을 한 트랜잭션에 넣고 감사 ‘DB 카탈로그 판 저장’(실패하면 되돌림 — 500 SERVER_AUDIT_FAILED). 응답 diff = 이전 판 대비(첫 판이면 null). 판은 불변. 권한 dbcat.collect — 범위 sys(Admin은 모든 시스템 · 그 시스템 담당 DA · 담당 모델러만, CAT-10). 없으면 403 FORBIDDEN(화면은 숨기지 않고 흐리게 + 이유 ‘Admin · 이 시스템 담당 DA · 담당 모델러만 할 수 있습니다’). 서비스가 쓰기 직전 domain dbcatWriteGate로 다시 판정 — 권한이 바뀌었으면 403 FORBIDDEN_STALE_PERMISSION, 시스템 사용 중지 · 삭제 · 대체 시스템 · 원천 수집 중지면 409 DBCAT_WRITE_LOCKED(detail.reason · why). DDL 미리보기(method ddl)를 저장하면 판 method = ddl · fmt = ddl(C3 §2-3 · D-167 — 파일 · 접속 판만 v1) · files = 올린 .sql · .ddl(이름 · 크기 · 해시), 감사 ‘DB 카탈로그 판 저장’ 이유에 ‘DDL 파일’. DDL 미리보기에 막는 문제가 남으면 422 DBCAT_DDL_INVALID(detail.blocks — CSV 막음 DBCAT_BLOCKED 대신, T-P5-208).",
         "operationId": "dbcatSaveSnapshot",
         "parameters": [
           {
@@ -84913,7 +84920,7 @@
     },
     "/api/v1/systems/{code}/entity-library": {
       "get": {
-        "description": "권한: model.view + 시스템 열람 범위(범위 밖 403 FORBIDDEN_SCOPE — 존재를 알리지 않음). 판별 기준(@neodb/domain LIBRARY_RULE): 원본 업무 영역의 최신 확정본 스냅샷에서 lib = true · 참조 아님 · 지우지 않은 엔터티 = reg. 영역 · 엔터티 이름의 ‘공통’ 글자는 보지 않는다. 행 = @neodb/rules entityLibrary — 이 시스템의 업무 영역(호출자 열람 범위 안, 지우지 않음)마다 최신 확정본 ver · 확정본 엔터티 · 작업본 엔터티. uses[].stale = 원본 최신 확정본 ver > 사용처가 참조한 ver(‘갱신 필요’). 참조 사본 범위 LIBRARY_REF_COPY = full.",
+        "description": "권한: model.view + 시스템 열람 범위(범위 밖 403 FORBIDDEN_SCOPE — 존재를 알리지 않음). 판별 기준(@neodb/domain LIBRARY_RULE): 원본 업무 영역의 최신 확정본 스냅샷에서 lib = true · 참조 아님 · 지우지 않은 엔터티 = reg. 영역 · 엔터티 이름의 ‘공통’ 글자는 보지 않는다. 행 = @neodb/rules entityLibrary — 이 시스템의 업무 영역(호출자 열람 범위 안, 지우지 않음)마다 최신 확정본 ver · 확정본 엔터티 · 작업본 엔터티. 별도 공통 묶음 원천은 없다(D-173 · T-P5-407): 서버는 COMMON_GROUP_AREA(_common) 행을 싣지 않는다 — 여러 영역이 함께 쓰는 엔터티는 그 업무 영역(예: ‘공통’ 영역)에서 등록 · 확정해 라이브러리에 올린다(common · COMMON_GROUP_AREA 칸은 호환을 위해 남김). uses[].stale = 원본 최신 확정본 ver > 사용처가 참조한 ver(‘갱신 필요’). 참조 사본 범위 LIBRARY_REF_COPY = full.",
         "operationId": "modelListEntityLibrary",
         "parameters": [
           {

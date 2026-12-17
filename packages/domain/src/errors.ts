@@ -86,7 +86,7 @@ export const ERROR_DEFS = [
   { code: 'DBCAT_FILE_TYPE', area: 'validation', status: 400, key: 'error.dbcat.fileType', basis: `${DBCAT_C1} §3 · §8 CAT-1(CSV + 엑셀, zip은 P6)` },
   // 판 저장 — 미리보기에 막는 문제가 남음(형식은 맞지만 업무 규칙에 걸림 → 422). detail = { blocks: string[] }
   { code: 'DBCAT_BLOCKED', area: 'validation', status: 422, key: 'error.dbcat.blocked', basis: `${DBCAT_C1} §4(막음) · mockups/assets/dbcat.js 384줄` },
-  // 판 저장 — 미리보기를 만든 원천 id · 스키마 지문이 지금 원천과 다름(R-04). detail = { fingerprint: 지금 지문 }
+  // 판 저장 — 미리보기를 만든 원천 id · 스키마 지문이 지금 원천과 다름(R-04). detail = { preview, current }(지문 다름) · 다른 원천의 미리보기면 { fingerprint: 지금 지문 }(F-1713)
   { code: 'DBCAT_PREVIEW_CHANGED', area: 'conflict', status: 409, key: 'error.dbcat.previewChanged', basis: `${DBCAT_C1} §5 dbcatSave(R-04) · mockups/assets/dbcat.js 386줄` },
   // 판 저장 — 엑셀 미리보기를 worker가 아직 읽는 중(비동기)이거나 읽기에 실패함. detail = { status }
   { code: 'DBCAT_PREVIEW_NOT_READY', area: 'conflict', status: 409, key: 'error.dbcat.previewNotReady', basis: 'T-P5-202 조정자 답(2026-12-15 — 엑셀은 worker가 읽고 미리보기는 비동기)' },
@@ -115,6 +115,8 @@ export const ERROR_DEFS = [
   // 서브타입 정의 저장 거부 — 정의 검사(자기 자신 · 없는 · 참조 · 다른 슈퍼타입 · 구분 속성) 또는 저장된 전략의 전제(split 서브 1개 이상 · one 구분 속성 · each 슈퍼 PK)를 어김(T-P5-402 TP5402-03 · 33 §4).
   // detail = { entityId: 슈퍼타입 id, reason: SubtypeIssue code }(rules subtypeSaveBlock)
   { code: 'MODEL_SUBTYPE_INVALID', area: 'validation', status: 422, key: 'error.model.subtypeInvalid', basis: 'ux/33-w2-mockup.md §4 · §3 sub.phys · mockups/assets/w2.js(w2SubSplit) · TP5402-03' },
+  // 감사 로그 내보내기 — 맞은 행이 한 번 상한(AUDIT_EXPORT_MAX 1만)을 넘고 나눠 받기(part)를 고르지 않음. detail = AuditExportTooManyDetail { total, max, parts } (F-1421 · T-P6-102 계약 자리 — 201이 낸다)
+  { code: 'AUDIT_EXPORT_TOO_MANY', area: 'validation', status: 422, key: 'error.audit.exportTooMany', basis: 'followups F-1421(202 재리뷰 1 R03 — 1만 행 상한 안내 · 나눠 받기) · mockups/audit.html 103줄(L-12 내보내기)' },
   // 잠금(고정 중) — 409: 설계 §6 오류 상태에 423이 없다 → 충돌 계열 HTTP, 코드 LOCK_HELD로 구분(조정자 방향 TP103-04)
   { code: 'LOCK_HELD', area: 'lock', status: 409, key: 'error.lock.held', basis: `mockups/assets/app.js 3278줄(‘결재 중이라 편집할 수 없습니다 — 회수하거나 결재가 끝난 뒤 편집하세요’) · ${ARCH} §6` },
   // 서버

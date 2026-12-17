@@ -115,6 +115,67 @@ BEGIN
 END
 $roles$;
 
+-- 운영 확인 역할 2개(T-P6-102 · 설계 04 §8.7 역할 분리) — 로그인 없는(NOLOGIN) 권한 묶음. 비밀번호 · 로그인 · 서비스 연결은 운영 설치(compose · 비밀 파일) 몫.
+--   neodb_ops_writer  호스트 예약 실행기 결과 기록(ops.backup_runs · ops.service_starts INSERT만)
+--   neodb_ops_worker  점검 · 알림 전이 · 보존(ops 표 — 백업 결과는 읽기 · 정리만)
+-- 없으면 만들고, 있으면 위험한 속성만 다시 맞춘다(LOGIN 여부는 건드리지 않는다 — 운영 설치가 붙인 접속을 끊지 않게). 다른 역할을 물려받지도, 물려주지도 않는다.
+DO $ops_roles$
+DECLARE
+	r record;
+BEGIN
+	FOR r IN SELECT x AS name FROM unnest(ARRAY['neodb_ops_writer', 'neodb_ops_worker']) x LOOP
+		IF NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = r.name) THEN
+			EXECUTE format('CREATE ROLE %I NOLOGIN', r.name);
+			RAISE NOTICE '역할 %: 새로 만듦(NOLOGIN)', r.name;
+		ELSE
+			RAISE NOTICE '역할 %: 이미 있음 — 속성 다시 맞춤', r.name;
+		END IF;
+		EXECUTE format('ALTER ROLE %I WITH NOSUPERUSER NOCREATEDB NOCREATEROLE NOBYPASSRLS NOREPLICATION INHERIT', r.name);
+	END LOOP;
+	FOR r IN
+		SELECT g.rolname AS grp, m.rolname AS mem, pg_get_userbyid(am.grantor) AS granted_by
+		FROM pg_auth_members am JOIN pg_roles g ON g.oid = am.roleid JOIN pg_roles m ON m.oid = am.member
+		WHERE g.rolname IN ('neodb_ops_writer', 'neodb_ops_worker') OR m.rolname IN ('neodb_ops_writer', 'neodb_ops_worker')
+	LOOP
+		EXECUTE format('REVOKE %I FROM %I GRANTED BY %I', r.grp, r.mem, r.granted_by);
+		RAISE NOTICE '역할 소속 회수: % ← %', r.grp, r.mem;
+	END LOOP;
+END
+$ops_roles$;
+
+-- 운영 확인 역할의 ops 권한 — 지금 DB에 ops 스키마(마이그레이션 0048)가 있을 때만. 역할이 0048보다 늦게 생겨도 이것으로 권한이 채워진다(npm run db:roles).
+-- 아래 표시 사이 문장은 packages/db/migrations/0048_p6_102_ops.sql과 같아야 한다(packages/db/test/p6-102-schema.test.ts가 본다).
+-- worktree 준비(worktree-env.ps1)는 이 파일을 postgres DB에서 돌리므로 여기는 건너뛰고, 그 뒤 마이그레이션 0048이 권한을 준다.
+DO $ops_grants$
+BEGIN
+	IF to_regnamespace('ops') IS NULL THEN
+		RAISE NOTICE 'ops 스키마 없음(DB %) — 운영 역할 권한은 마이그레이션 0048이 준다', current_database();
+		RETURN;
+	END IF;
+	-- ops-grants:writer:begin
+	REVOKE ALL ON SCHEMA ops FROM neodb_ops_writer;
+	REVOKE ALL ON ALL TABLES IN SCHEMA ops FROM neodb_ops_writer;
+	REVOKE ALL ON ALL SEQUENCES IN SCHEMA ops FROM neodb_ops_writer;
+	GRANT USAGE ON SCHEMA ops TO neodb_ops_writer;
+	GRANT INSERT ON ops.backup_runs, ops.service_starts TO neodb_ops_writer;
+	GRANT USAGE ON SEQUENCE ops.service_starts_id_seq TO neodb_ops_writer;
+	EXECUTE format('GRANT CONNECT ON DATABASE %I TO neodb_ops_writer', current_database());
+	-- ops-grants:writer:end
+	-- ops-grants:worker:begin
+	REVOKE ALL ON SCHEMA ops FROM neodb_ops_worker;
+	REVOKE ALL ON ALL TABLES IN SCHEMA ops FROM neodb_ops_worker;
+	REVOKE ALL ON ALL SEQUENCES IN SCHEMA ops FROM neodb_ops_worker;
+	GRANT USAGE ON SCHEMA ops TO neodb_ops_worker;
+	GRANT SELECT, INSERT, UPDATE, DELETE ON ops.checks, ops.job_runs, ops.alerts TO neodb_ops_worker;
+	GRANT SELECT, INSERT, DELETE ON ops.service_starts TO neodb_ops_worker;
+	GRANT SELECT, DELETE ON ops.backup_runs TO neodb_ops_worker;
+	GRANT USAGE ON SEQUENCE ops.job_runs_id_seq, ops.service_starts_id_seq TO neodb_ops_worker;
+	EXECUTE format('GRANT CONNECT ON DATABASE %I TO neodb_ops_worker', current_database());
+	-- ops-grants:worker:end
+	RAISE NOTICE 'DB %: ops 역할 권한 맞춤', current_database();
+END
+$ops_grants$;
+
 -- 세션에 남은 비밀번호 설정을 지운다
 SELECT set_config('neodb.pw_neodb_owner', '', false) AS _1, set_config('neodb.pw_neodb_app', '', false) AS _2,
        set_config('neodb.pw_neodb_ro', '', false) AS _3, set_config('neodb.pw_neodb_backup', '', false) AS _4,
