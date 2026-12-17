@@ -196,6 +196,22 @@ describe('통합: DB 카탈로그 C1 API(T-P5-203)', () => {
       expect((await req('DELETE', `/dbcat/previews/${p.body.id}`, { who: 'tda' })).status).toBe(404);
     });
 
+    it('[F-1705] 담당 밖 계정(수집 권한은 있음 — ERP 모델러)이 틀린 파일 · 맞는 파일을 올리면 파일 검사 전에 403 FORBIDDEN_SCOPE — 미리보기 · 임시 파일 · 멱등 기록 없음', async () => {
+      const tmp = path.join(files, 'tmp');
+      const tmpCount = () => (fs.existsSync(tmp) ? fs.readdirSync(tmp).length : 0);
+      const pv = async () => Number((await pg.owner.pool.query<{ n: string }>('select count(*) n from dbcat.previews')).rows[0]!.n);
+      const t0 = tmpCount(), p0 = await pv();
+      for (const list of [[{ name: 'a.txt', data: 'x' }], [{ name: 'a.xlsx', data: 'not zip' }], three()]) {
+        const idem = `u-f1705-${Math.random()}`;
+        const r = await upload('tmod', list, idem);
+        expect(r.status, JSON.stringify(r.body)).toBe(403);
+        expect(r.body).toMatchObject({ code: 'FORBIDDEN_SCOPE' });
+        expect((await pg.owner.pool.query('select 1 from api.idempotency_keys where key = $1', [idem])).rowCount).toBe(0);
+      }
+      expect(await pv()).toBe(p0);
+      expect(tmpCount()).toBe(t0);
+    });
+
     it('상한(작은 상한 주입) — 파일 합계가 정확히 상한이면 받는다(F-1556: multipart 머리는 세지 않음), 1바이트 넘으면 413, Content-Length가 상한 + 여유를 넘으면 읽지 않고 413', async () => {
       const keep = { ...dbcatUploadLimits };
       const total = three().reduce((n, f) => n + Buffer.byteLength(f.data), 0);

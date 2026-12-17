@@ -13,9 +13,9 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { Transform } from 'node:stream';
 import { pipeline } from 'node:stream/promises';
-import { Injectable, type CanActivate, type ExecutionContext } from '@nestjs/common';
+import { Inject, Injectable, type CanActivate, type ExecutionContext } from '@nestjs/common';
 import type { FastifyReply, FastifyRequest } from 'fastify';
-import { DBCAT_LIMIT, dbcatUploadKind } from '@neodb/domain';
+import { DBCAT_LIMIT, dbcatUploadKind, type Actor } from '@neodb/domain';
 import { AppError, fail } from '../common/errors.js';
 import { displayName } from '../model-imports/upload.service.js';
 import { filesDir } from '../model-imports/access.js';
@@ -65,11 +65,20 @@ export function contentLengthTooLarge(header: unknown, limits = dbcatUploadLimit
   return Number.isFinite(n) && n > limits.bytes + limits.headroom;
 }
 
+/** 원천 범위 판정(F-1705) — DbcatCollectService.assertCollectScope(순환 import를 피해 이름으로 찾는다) */
+export const DBCAT_COLLECT_SCOPE = Symbol('DBCAT_COLLECT_SCOPE');
+export type DbcatCollectScope = (actor: Actor, sourceId: string) => Promise<unknown>;
+
 @Injectable()
 export class DbcatUploadReceiver implements CanActivate {
+  constructor(@Inject(DBCAT_COLLECT_SCOPE) private readonly scope: DbcatCollectScope) {}
+
   async canActivate(ctx: ExecutionContext): Promise<boolean> {
     const req = ctx.switchToHttp().getRequest<UploadRequest>();
     const reply = ctx.switchToHttp().getResponse<FastifyReply>();
+    // F-1705 — 원천 범위(담당 시스템 · 없음 404)를 파일 검사(형식 · 크기 · 본문 읽기)보다 먼저: 담당 밖 계정은 무엇을 올리든 403 FORBIDDEN_SCOPE · 임시 파일 없음
+    const actor = req.session?.actor;
+    if (actor) await this.scope(actor, String((req.params as { sourceId?: string } | undefined)?.sourceId ?? ''));
     const limits = dbcatUploadLimits;
     if (contentLengthTooLarge(req.headers['content-length'], limits)) {
       // 본문을 읽지 않는다(R-08) — 연결을 닫아 클라이언트가 나머지를 보내지 않게
