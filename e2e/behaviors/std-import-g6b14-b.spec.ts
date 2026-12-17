@@ -51,7 +51,7 @@ const one = (t: string, tl: string, c = 'ID', cl = `${tl}아이디`): DefRow[] =
 
 /** 엑셀을 API로 올리고(새 영역 또는 기존 영역) 반영 — 새 영역이면 영역 id */
 async function importApi(ctx: APIRequestContext, target: { areaName: string } | { areaId: string }, rows: DefRow[]): Promise<string> {
-  const mp = 'areaName' in target ? { target: 'new_area', areaName: target.areaName } : { target: 'existing_area', areaId: target.areaId };
+  const mp: Record<string, string> = 'areaName' in target ? { target: 'new_area', areaName: target.areaName } : { target: 'existing_area', areaId: target.areaId };
   const up = await ctx.post(`/api/v1/systems/${SYS.code}/model-imports`, {
     headers: key(),
     multipart: { ...mp, file: { name: `g6b14-${n}.xlsx`, mimeType: XLSX_MIME, buffer: await defXlsx(rows) } },

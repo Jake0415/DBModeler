@@ -401,6 +401,7 @@ test.describe('설정 › 기관 · 결재(T-P4-G6S4)', () => {
   });
 
   test.fixme('[BH-settings-016] 사업 종료 창 · 고른 계정을 중지하면 Admin이 0명 → ‘마지막 Admin은 중지할 수 없습니다’', async () => {
+    // D-177: 마지막 Admin 행은 E2E 제외 — 단위 시험(rules projectClosePlan last_admin)으로 판정한다(F-1714)
     // 실제 흐름으로 만들 수 없음: 사업 종료는 settings · users 권한(PERMS = admin만)이 있는 사용 중 Admin만 실행하고, 실행자 본인은 중지 목록에서 빠진다
     // (packages/rules org.ts projectClosePlan stoppable = 나 제외) → 고른 계정을 모두 중지해도 실행자가 사용 중 Admin으로 남아 last_admin(350줄)에 닿지 않는다.
     // 판정은 rules 단위 시험(projectClosePlan last_admin)이 본다 — 조정자 판단 필요(행을 단위 시험 행으로 돌릴지). 마지막 Admin 부분은 rules 단위 — D-160
@@ -435,8 +436,5 @@ test.describe('설정 › 기관 · 결재(T-P4-G6S4)', () => {
     // 미리보기는 저장하지 않는다 — 시스템의 명명 템플릿 그대로
     expect(((await (await adm.get('/api/v1/systems/E2EN')).json()) as { naming: { table: string } }).naming.table).toBe(s.naming.table);
   });
-
-  test.fixme('[BH-settings-051] 시스템 탭 · 시스템 컬럼 [용어로 추가] → ‘(목업)’ 알림', async () => {
-    // 화면 없음 — 범위 결정 T-P4-010(requirements exemptReason): P5(PH-R05). SysLife.tsx가 버튼을 그리지 않는다.
-  });
+  // BH-settings-051 옛 fixme(‘(목업)’ 알림)는 지웠다 — 실제 [용어로 추가] 창 시험 p5-406-model-w2.spec.ts [PH-R05][BH-settings-051]로 대체(D-177 · F-1714)
 });

@@ -186,11 +186,28 @@ async function openOutputs(browser: Browser, id: string): Promise<Page> {
   const rows = ((await (await api.get(`/api/v1/areas/${area}/versions`)).json()) as { items: Ver[] }).items;
   await api.dispose();
   const v2 = rows.find((x) => x.ver === 2 && x.state !== 'edit');
+  const v1 = rows.find((x) => x.ver === 1 && x.state !== 'edit');
   expect(v2, 'v2 확정본').toBeTruthy();
+  expect(v1, 'v1 확정본').toBeTruthy();
   const seen = v2!.docVisible !== false;
   if (id === 'tmod') expect(seen, 'tmod는 v2 확정 신청자 — 문서 번호 열람').toBe(true);
   if (seen) expect(v2!.docId, 'v2 문서 번호 = 확정 신청 응답의 docId').toBe(confDocs[2]);
-  await expect(p.locator('#o-ver option:checked')).toHaveText(seen ? `v2 확정본 (공식) · ${confDocs[2]}` : 'v2 확정본 (공식)', { timeout: 30_000 });
+  // TP6602-01: 조회 전용(tview)은 확정 문서 결재선 밖 — 문서는 있으나(docId) 열람 불가(docVisible false)를 응답에서 명시 단언하고,
+  // 화면 라벨은 서버 응답에서 만들지 않고 고정값(번호 없는 ‘vN 확정본 (공식)’ 두 줄)으로 확인한다
+  if (id === 'tview') {
+    expect([v2!.docId, v1!.docId], 'tview — v2 · v1 확정 문서 번호는 있다(확정을 만든 문서)').toEqual([confDocs[2], confDocs[1]]);
+    expect([v2!.docVisible, v1!.docVisible], 'tview — v2 · v1 확정 문서 열람 불가').toEqual([false, false]);
+    await expect(p.locator('#o-ver option').filter({ hasText: '확정본 (공식)' })).toHaveText(['v2 확정본 (공식)', 'v1 확정본 (공식)'], { timeout: 30_000 });
+    await expect(p.locator('#o-ver option:checked')).toHaveText('v2 확정본 (공식)');
+    return p;
+  }
+  // F-1764: 버전 목록을 받기 전에도 최신 확정본 한 줄(‘v2 확정본 (공식)’)은 그려진다 — 이전 확정본(v1)은 목록을 받은 뒤에만 생기므로
+  // 확정본 선택지 전체(v2 · v1, 최신부터)를 기다려 목록 반영을 확인한 뒤 고른 값을 단언한다.
+  // 꼬리: 열람 가능한 문서 = ‘ · <문서 번호>’, 문서는 있으나 열람 불가(docVisible false) = 꼬리 없음, 문서 기록 없음 = ‘ · 결재 문서 기록 없음’(목업 117 docTxt · outputsRules verOptionsOf)
+  const tail = (r: Ver, doc: string | undefined): string => (!r.docId ? ' · 결재 문서 기록 없음' : r.docVisible !== false ? ` · ${doc}` : '');
+  const v2Txt = `v2 확정본 (공식)${tail(v2!, confDocs[2])}`;
+  await expect(p.locator('#o-ver option').filter({ hasText: '확정본 (공식)' })).toHaveText([v2Txt, `v1 확정본 (공식)${tail(v1!, confDocs[1])}`], { timeout: 30_000 });
+  await expect(p.locator('#o-ver option:checked')).toHaveText(v2Txt);
   return p;
 }
 const cardOf = (p: Page, title: string) => p.locator('#cards button.ocard').filter({ has: p.locator('b', { hasText: new RegExp(`^${title}$`) }) });

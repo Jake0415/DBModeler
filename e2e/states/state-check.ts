@@ -21,6 +21,37 @@ const UPLOADS = {
   },
 } as const;
 
+/**
+ * 기준 화면별 추가 단언(T-P6-602) — 생성 자료의 checks(글자 보임)만으로는 빈 화면 · 다른 탭에서도 통과하는 상태.
+ * - import__s1(MS-import-1, F-1725): 목업 import.html 33 · 39 · 45줄 — 원천 선택 DDL 눌림 · 엑셀 정의서 안 눌림, DDL 입력란 편집 가능, 미리보기 빈 안내.
+ * - db-catalog__s13 · s14(MS-db-catalog-13 · 14, F-1724 · C3 계약 §4): Admin · 감리는 읽기 전용 표지 · 원천 고르기(원천 관리 없음),
+ *   모델러는 안내만 — 원천 고르기 · 탭 · [DB 카탈로그로] 대신 탭 없음. 영구 삭제한 시스템의 판 · 테이블 내용은 이 공용 DB에서 만들지 않고
+ *   (영구 삭제는 시나리오 DB를 되돌리는 파일에서만) s29-dbcat-c3 ⑪ [MS-db-catalog-13][MS-db-catalog-14]가 준비해 확인한다.
+ */
+const STATE_EXTRA: Partial<Record<string, (p: Page) => Promise<void>>> = {
+  'db-catalog__s13': async (p) => {
+    await expect(p.locator('#dc-sys')).toHaveText('삭제한 시스템 보관 · 읽기 전용');
+    await expect(p.getByRole('combobox', { name: '수집 원천' })).toBeVisible();
+    await expect(p.locator('#dc-srcmgr')).toHaveCount(0);
+    await expect(p.locator('#dc-gate')).toHaveCount(0);
+  },
+  'db-catalog__s14': async (p) => {
+    await expect(p.locator('#dc-gate .et')).toHaveText('삭제한 시스템의 카탈로그 보관은 Admin · 감리만 봅니다');
+    await expect(p.locator('#dc-src')).toHaveCount(0);
+    await expect(p.locator('#dc-srcmgr')).toHaveCount(0);
+    await expect(p.getByRole('tablist', { name: 'DB 카탈로그' })).toHaveCount(0);
+    await expect(p.locator('#dc-gate-back')).toHaveAttribute('href', '/db-catalog');
+  },
+  import__s1: async (p) => {
+    await expect(p.getByRole('button', { name: 'DDL', exact: true })).toHaveAttribute('aria-pressed', 'true');
+    await expect(p.getByRole('button', { name: '엑셀 정의서', exact: true })).toHaveAttribute('aria-pressed', 'false');
+    const ddl = p.getByRole('textbox', { name: 'DDL', exact: true });
+    await expect(ddl).toBeVisible();
+    await expect(ddl).toBeEditable();
+    await expect(p.locator('#prev')).toContainText('왼쪽에 DDL을 넣고 [읽기]를 누르세요');
+  },
+};
+
 /** 목업 예시 데이터(T-P2-G6F13) — 처음 쓰는 시험에서 collab · worker를 띄우고 API로 만든 뒤, 작업자 프로세스가 끝날 때 끈다 */
 export type MockData = { get: () => Promise<MockIds> };
 
@@ -384,6 +415,8 @@ export async function verifyState({ accountAuth, baseURL, browser, page, mockDat
       }
       // 올린 파일은 읽기 worker가 읽은 뒤 다음 단계가 그려진다 — 그 화면(ready)이 보일 때까지(상태 기반, 고정 대기 없음)
       if (state.upload) await expect(statePage.locator(UPLOADS[state.upload].ready)).toBeVisible({ timeout: 90_000 });
+      // 생성 자료(scripts/states-gen.mjs)가 담지 못한 기준 화면별 추가 단언 — 목업 근거 줄과 함께(STATE_EXTRA)
+      await STATE_EXTRA[state.baseline]?.(statePage);
       for (const check of state.checks) {
         const filled = fillCheck(check, values);
         await expect.soft(locate(statePage, filled).filter({ visible: true }).first(), String(filled)).toBeVisible();

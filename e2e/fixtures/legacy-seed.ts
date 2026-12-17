@@ -22,6 +22,11 @@ const RUNNER = join(__dirname, 'legacy-seed-run.mjs');
 export function legacyOwnerUrl(url = databaseUrl()): string {
   const owner = process.env.DATABASE_OWNER_URL ?? parseEnv(readFileSync(join(ROOT, '.env'), 'utf8')).DATABASE_OWNER_URL;
   if (!owner) throw new Error('.env에 DATABASE_OWNER_URL이 필요합니다(선택 시드 legacy 준비).');
+  return sameDbOwner(url, owner);
+}
+
+/** 소유 주소의 DB 가 시나리오 DB 와 같아야 한다 — 직접 넘긴 owner 도 같은 검사(F-1726) */
+function sameDbOwner(url: string, owner: string): string {
   const want = dbName(url);
   if (dbName(owner) !== want) throw new Error(`DATABASE_OWNER_URL 의 DB(${dbName(owner)})가 시나리오 DB(${want})와 다릅니다 — 선택 시드를 넣지 않습니다.`);
   return owner;
@@ -39,7 +44,7 @@ export interface LegacySeedOptions {
 
 /** 잡은 초기화 잠금 아래에서 선택 시드 legacy 를 넣는다 — 잠금 불일치 · 유실이면 실행하지 않거나(실행 중이면 자식을 끝내고) 던진다 */
 export async function seedLegacyUnder(l: DbLock, { url = databaseUrl(), owner, args = [RUNNER], onSpawn }: LegacySeedOptions = {}): Promise<string> {
-  const env = { ...process.env, DATABASE_OWNER_URL: owner ?? legacyOwnerUrl(url) };
+  const env = { ...process.env, DATABASE_OWNER_URL: owner === undefined ? legacyOwnerUrl(url) : sameDbOwner(url, owner) };
   const r = await l.run('선택 시드 legacy 넣기', process.execPath, args, { targetDb: dbName(url), cwd: ROOT, env, onSpawn });
   if (r.code !== 0) throw new Error(`선택 시드 legacy 준비 실패(종료 코드 ${r.code}) — ${(r.stderr || r.stdout).trim()}`);
   return r.stdout.trim();

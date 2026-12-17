@@ -2,7 +2,7 @@
 //   F-1688 보안 속성 직접 지정 · 도메인으로 되돌림 감사(BH-model-557 · 558) — 공동 편집 저장과 같은 트랜잭션, 감사 목록 ‘모델’ 종류.
 //   F-1690 시스템 컬럼 빼기 [되돌리기] API systemLifeRestoreColumn(BH-settings-161) — 원래 자리 · 원래 값(옛 기본 줄 termId null).
 //   F-1689 공통 엔터티 라이브러리(BH-model-550 · D-173) — 별도 공통 묶음 원천 없음, ‘공통’ 업무 영역의 등록 · 확정 행.
-//   F-1685 dict-links entityTerms[].active(BH-model-537) — 사용 중 true · 사용 중지 false(준수율 판정과 같은 rules entityTermActive).
+//   F-1685 dict-links entityTerms[].active(서버 계약 — BH-model-537 화면 추적은 model-g6b07-b) — 사용 중 true · 사용 중지 false(준수율 판정과 같은 rules entityTermActive).
 // 자료는 모두 API · 공동 편집 접속으로 만든다(DB 직접 넣기 없음). DB는 시나리오 훅이 시드 TEMPLATE에서 되돌린다.
 import { randomUUID } from 'node:crypto';
 import { expect, test, type APIRequestContext, type Page } from '@playwright/test';
@@ -211,7 +211,9 @@ test('[RP-R03][BH-model-550] ‘공통’ 업무 영역에서 부서기본 · �
 });
 
 /* ================= F-1685 dict-links entityTerms[].active ================= */
-test('[BH-model-537] dict-links entityTerms — 연결한 엔터티 용어마다 active(사용 중 true · 사용 중지 false), 사용 중지도 목록에 남는다', async () => {
+// F-1696: 이 시험은 작업본 entityTerms active(서버 계약)만 본다 — BH-model-537 추적 행(확정본 · 제출 사본 ‘당시 표준 · 지금 삭제됨’)은
+// model-g6b07-b.spec.ts [BH-model-536][BH-model-537]가 화면으로 확인한다. 그래서 이 시험의 태그는 F-1685만.
+test('[F-1685] dict-links entityTerms — 연결한 엔터티 용어마다 active(사용 중 true · 사용 중지 false), 사용 중지도 목록에 남는다', async () => {
   test.setTimeout(240_000);
   const live = await entityTerm(['직원', '기본']);
   const stop = await entityTerm(['고객', '기본']);

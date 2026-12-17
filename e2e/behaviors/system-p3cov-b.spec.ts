@@ -24,7 +24,8 @@ async function setStart(p: Page, v: '홈' | '결재함' | '최근 업무 영역'
   const sel = p.getByLabel('로그인 후 첫 화면');
   await expect(sel).toBeVisible();
   await sel.selectOption({ label: v });
-  await expect(p.locator('#toasts')).toContainText(`시작 화면을 ‘${v}’(으)로 바꿨습니다`);
+  // F-907: 꼬리 ‘— 다음 로그인부터’까지(목업 mypage.html 222줄)
+  await expect(p.locator('#toasts')).toContainText(`시작 화면을 ‘${v}’(으)로 바꿨습니다 — 다음 로그인부터`);
 }
 /** 같은 브라우저에서 다시 로그인(from 없음) — 설정 · 최근 영역은 남긴다. 로그인 뒤 처음 간 주소(로그인 화면 밖)를 돌려준다 */
 async function relogin(p: Page, who: string): Promise<URL> {
