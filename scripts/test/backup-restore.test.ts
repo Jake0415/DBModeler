@@ -235,6 +235,11 @@ describe('[T-P1-15b][I-06] 운영 compose · 묶음 · 비밀 — neodb-backup',
     expect(sh).toMatch(/^ {2}restore\) cmd_restore "\$@" ;;$/m);
     expect(sh).not.toMatch(/upgrade\|rollback\|backup\|restore/);
   });
+  it('neodb.sh restore: 키 파일은 root 소유 검사(check_trust file)가 아니라 링크 아님 · 999 · 0400으로 본다(키는 postgres 소유가 정상 — 리허설에서 찾음)', () => {
+    const sh = read('infra/neodb.sh');
+    expect(sh).not.toMatch(/check_trust 'neodb-secret-backup-cipher'/);
+    expect(sh).toMatch(/'999 400'\) ;;/);
+  });
   it('writeSecrets: 저장소 복호화 키(neodb-secret-backup-cipher)를 만들고 postgres · backup UID(999) 소유 · 0400 — 있으면 그대로', () => {
     const dir = mkdtempSync(join(tmpdir(), 'neodb-bk-sec-'));
     try {

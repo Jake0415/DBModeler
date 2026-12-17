@@ -996,7 +996,14 @@ cmd_restore() {
   _t0=$STEP_T
   _repo="$NEODB_PROJECT-backup-repo"
   _key="$NEODB_SECRETS_DIR/neodb-secret-backup-cipher"
-  check_trust 'neodb-secret-backup-cipher' "$_key" file '복원 전 — 아무것도 바꾸지 않았습니다'
+  # 키 파일은 postgres · backup(UID 999) 소유 0400이 정상(prod-secrets --chown) — 폴더(조상까지)는 root 소유(load_installed가 본다), 파일은 링크 아님 · 999 · 400만 받는다
+  if [ -L "$_key" ] || [ ! -f "$_key" ]; then
+    die "$EXIT_FAIL" "저장소 복호화 키가 없거나 일반 파일이 아닙니다($_key) — 기관이 보관한 키를 이 이름으로 넣습니다(chown 999:999 · chmod 0400). 아무것도 바꾸지 않았습니다"
+  fi
+  case "$(stat -c '%u %a' "$_key" 2>/dev/null)" in
+    '999 400') ;;
+    *) die "$EXIT_FAIL" "저장소 복호화 키의 소유 · 권한이 999 · 0400이 아닙니다($_key) — chown 999:999 · chmod 0400으로 고칩니다. 아무것도 바꾸지 않았습니다" ;;
+  esac
   # ① 확인 — 시점 꼴 · 저장소 · 키로 열림 · 시점 이전 백업(아무것도 바꾸지 않음. 저장소 읽기 전용)
   say "① 확인: 시점 $_target · 저장소 $_repo"
   _pre=$(bk_run 999:999 -v "$_repo:/var/lib/pgbackrest:ro" -v "$_key:/run/secrets/neodb-secret-backup-cipher:ro" "$BACKUP_ID" precheck "$_target" </dev/null 2>&1)
