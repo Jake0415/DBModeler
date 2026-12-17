@@ -42,3 +42,28 @@ DB 보상이 적용되지 않아 `undone: false`인 경우에도 감사 결과�
 보고 ③의 오류 메타데이터·OpenAPI·생성물 보완과 관련 시험 수정은 작업 범위에 해당합니다. 리뷰는 읽기 전용으로 수행했습니다. 통합 시험은 메모리 부족으로 미실행 상태이며, 이 리뷰에서도 시험을 실행하지 않았습니다.
 
 - 조정자 판정: 치명 1 · 높음 7 → 수정 1(opus-5-5 medium). 중간 09 · 10 · 11 → F-1813 · F-1814 · F-1815. 통합 시험 미실행(메모리) — 수정 1에서 함께.
+
+## 재리뷰 1 (gpt-6.2-sol · medium, c3153763..d44bf92f)
+
+치명 0 · 높음 5 · 중간 2 · 낮음 0
+
+T-P6-303 재리뷰 1에서 `c3153763 → d44bf92f` 변경분을 정적으로 검토했습니다. 메모리 제약으로 시험은 실행하지 않았습니다.
+
+**막는 지적**
+
+- **[TP6303-RR1-01] 높음 · `area-life.service.ts:459` · TP6303-02 잔존.** 첫 포트 호출에서 옮기기 묶음이 커밋되고 응답이 유실된 뒤, 같은 키 재요청이 세션 회수로 `revoked`를 받으면 API는 문서 되돌림 없이 DB만 원래 시스템으로 보상합니다. 작업본의 타입과 참조는 대상 시스템 기준으로 남습니다. D-186 §1·§4 및 수정 지시서 2·7항에 따라, 앞선 시도의 결과가 불명이거나 대기 건을 재처리할 때는 같은 키의 커밋 여부를 확인하고, 이미 반영됐다면 문서 되돌림 결과에 맞춰 DB를 보상하면서 401·403을 유지해야 합니다. [포트 재시도](/C:/Users/ysh/orca/workspaces/DBModeler/t-p3-107/apps/api/src/area-life/area-doc.port.ts:134) · [서비스 보상 분기](/C:/Users/ysh/orca/workspaces/DBModeler/t-p3-107/apps/api/src/area-life/area-life.service.ts:459)
+- **[TP6303-RR1-02] 높음 · `batch/kinds/area-doc.ts:45` · TP6303-02 잔존.** 되돌림 표시는 원래 묶음이 없을 때만 조회합니다. 원래 묶음과 `area_revert`가 모두 커밋된 뒤 되돌림 응답이 유실되면, 복구는 원래 묶음의 성공 응답을 받아 이미 원복된 문서를 `done`으로 기록할 수 있습니다. D-186 §4·§5에 따라 되돌림 표시를 원래 성공보다 우선하고, API가 이 상태에서 DB 보상을 이어가도록 해야 합니다. [Collab 재응답](/C:/Users/ysh/orca/workspaces/DBModeler/t-p3-107/apps/collab/src/batch/kinds/area-doc.ts:45)
+- **[TP6303-RR1-03] 높음 · `area-life.service.ts:531` · 수정 1 회귀.** 키별 잠금이 API DB 풀의 연결을 점유한 상태에서 `docFinal`, tx2, 보상이 같은 풀에서 별도 연결을 구합니다. 서로 다른 키의 작업이 기본 풀 10개 연결을 모두 점유하면 각 작업은 두 번째 연결을 기다리고, 다른 API 요청도 연결을 얻지 못합니다. 수정 지시서 3항의 키별 직렬화를 유지하면서 잠금 연결을 요청 풀과 분리하거나, 잠금을 보유한 구간에서 두 번째 연결이 필요 없도록 구성해야 합니다. [키 잠금](/C:/Users/ysh/orca/workspaces/DBModeler/t-p3-107/apps/api/src/area-life/area-life.service.ts:531) · [기본 풀 크기](/C:/Users/ysh/orca/workspaces/DBModeler/t-p3-107/packages/db/src/index.ts:200)
+- **[TP6303-RR1-04] 높음 · `area-life.service.ts:750` · TP6303-05 부분 해결.** 자동 복구는 hold를 갱신하지만 같은 키로 복제를 이어가는 경로는 일반 `finishClone`으로 들어갑니다. Collab 재시작이나 만료로 hold가 사라졌으면 편집이 열린 채로 작업본 복사를 재시도합니다. D-186 §5① 및 수정 지시서 5항에 따라, 대기 복제의 같은 키 재시도도 잠금 아래 최종 상태를 확인한 뒤 포트 호출 전에 hold를 갱신해야 합니다. [복제 재시도](/C:/Users/ysh/orca/workspaces/DBModeler/t-p3-107/apps/api/src/area-life/area-life.service.ts:750) · [hold 갱신 조건](/C:/Users/ysh/orca/workspaces/DBModeler/t-p3-107/apps/api/src/area-life/area-life.service.ts:449)
+- **[TP6303-RR1-05] 높음 · `area-life.service.ts:632` · TP6303-08 부분 해결.** 정상 요청은 복제 반영 감사와 원본 중지를 tx2에 함께 넣습니다. 하지만 원본 중지 의도가 메모리 콜백에만 있어 tx1 뒤 프로세스가 중단되면 복구는 `offOriginals`를 적용할 수 없습니다. 복제본과 반영 감사는 확정되고 원본은 활성 상태로 남습니다. 수정 지시서 8항과 D-186 §3·§5에 따라 대기 기록에 중지 의도를 남기고, 복구에서도 같은 tx2 동작을 적용하거나 복제를 보상해야 합니다. [복구 호출](/C:/Users/ysh/orca/workspaces/DBModeler/t-p3-107/apps/api/src/area-life/area-life.service.ts:632) · [원본 중지 콜백](/C:/Users/ysh/orca/workspaces/DBModeler/t-p3-107/apps/api/src/area-life/area-life.service.ts:878)
+
+**후속**
+
+- **[TP6303-RR1-06] 중간 · `collab/test/integration/area-doc-303.test.ts:89`.** 묶음 뒤 편집이 있으면 되돌림을 409로 거절하는 기대값은 TP6303-01에 맞습니다. 다만 기존 hold 해제 검증을 `area_revert` 뒤로 옮겨, `area_retype` 커밋이 hold를 풀지 않아도 시험이 통과할 수 있습니다. `area_revert` 전에 같은 키의 `moving on:false`를 확인하면 기존 검증을 복원할 수 있습니다. [Collab 통합 시험](/C:/Users/ysh/orca/workspaces/DBModeler/t-p3-107/apps/collab/test/integration/area-doc-303.test.ts:89)
+- **[TP6303-RR1-07] 중간 · `p6-202-area-life.test.ts:891`.** TP6303-04 구현 지문에는 대상 시스템이 포함됩니다. 새 시험은 대상·이름·If-Match를 모두 검증한다고 적었지만 이름과 If-Match만 바꿉니다. 같은 키에서 대상만 바꾼 요청의 409 단언을 추가해야 합니다. [요청 지문 시험](/C:/Users/ysh/orca/workspaces/DBModeler/t-p3-107/apps/api/test/integration/p6-202-area-life.test.ts:891)
+
+TP6303-01의 사용자 편집 보존, 04의 요청 지문 비교, 06의 `lib` 표시 제거는 코드에서 확인했습니다. 07의 단독 `revoked`·`forbidden` 응답은 401·403으로 보존되며, 앞선 커밋이 있는 경우는 RR1-01에 해당합니다. 03의 같은 키 직렬화는 구현됐고 연결 풀 회귀가 남았습니다.
+
+나머지 기존 시험 변경은 검증을 유지합니다. 세션 회수 지점 `3→5`는 추가된 tx2 재검사 두 번을 반영해 같은 후처리 지점을 겨냥합니다. 참조 비교는 키 순서와 무관하게 `area`, `id`, `ver`와 키 개수를 확인합니다. `model-imports`의 가짜 포트에 `hold`와 `revert`를 추가한 뒤에도 취소 409, 복제 201, 잠금 순서 단언이 유지됩니다.
+
+- 조정자 판정: 01 · 04 · 06 · 07 해결(07 단독 응답), 03은 직렬화 됐으나 연결 풀 회귀. 막는 실패 높음 5 — RR1-01 · 02(TP6303-02 잔존) · 04(05 부분) · 05(08 부분) · 03(수정 1 회귀) → 수정 2(opus-5-5 medium). RR1-06(단언 약화 — 지시 위반이라 수정 2에 포함) · RR1-07 → F-1816.
