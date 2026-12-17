@@ -95,3 +95,30 @@ TP6201-05는 출처별 신선도와 오래된 WAL의 복구점 숨김을, TP6201
 - TP6201-02 · 05 · 07 · 08 · 103 켜기 해결. RR1-01 ~ 05(01 · 03 · 04 · 06 · 09 미해결분, 높음 5) → 수정 2(T-P6-201-fix2.md, opus-5-5 medium). RR1-02는 큐 작업 id 칸이 필요해 0050 마이그레이션을 이 작업에 허용(D-187).
 - 후속: RR1-06 → F-1840, RR1-07 → F-1841.
 - 작업자 자진 보고(08 · 09 · 06 일부 RED 증거 없음) — 기록. 수정 2에서는 RED 먼저를 다시 강조.
+
+## 재리뷰 2 (gpt-6.2-sol · medium, d219b7c5..6bbfc820)
+
+치명 0 · 높음 3 · 중간 1 · 낮음 0
+
+`d219b7c5` → `6bbfc820` 변경분을 검토했습니다. RR1-02와 RR1-03은 보완이 필요합니다. RR1-01의 서명 결합, RR1-04의 파일 읽기 상한, RR1-05의 관측 누락 판정은 반영됐습니다.
+
+**[TP6201-RR2-01] 높음 · RR1-02 미해결**  
+큐 작업 ID가 없는 오래된 `running` 기록도 대조 과정에서 `killed`로 확정됩니다. 측정은 시도 번호로 소진 여부를 계산하며, 한도 미만이면 알림 판정에 `ok`를 넘깁니다. 수정 지시서 §고칠 곳 2와 D-187은 ID가 없으면 `unk`로 남기도록 요구합니다. 큐 상태를 확인할 수 없을 때는 미확인 상태를 알림 판정까지 전달하고, 기존 행을 확정 갱신하지 않는 시험을 추가해야 합니다. [job-runs.ts:115](/C:/Users/ysh/orca/workspaces/DBModeler/t-p3-102/apps/worker/src/ops/job-runs.ts:115) · [measure.ts:274](/C:/Users/ysh/orca/workspaces/DBModeler/t-p3-102/apps/worker/src/ops/measure.ts:274) · [수정 지시서](/D:/project/DBModeler/docs/impl/specs/T-P6-201-fix2.md:12)
+
+**[TP6201-RR2-02] 높음 · RR1-03 취소 처리 회귀**  
+취소 SQL이 요청용 풀을 함께 써서 풀이 꽉 차면 취소도 대기합니다. 이때 여러 문장에 같은 `statement_timeout`이 반복 적용되어 503 이후에도 질의가 남을 수 있습니다. 또한 `xact_start` 확인과 PID에 대한 취소 신호 전송은 원자적이지 않아, 그 사이 연결이 재사용되면 다음 요청의 질의를 취소할 수 있습니다. 설계 §8.5의 전체 마감을 DB 트랜잭션 자체에 적용하고, 풀 포화 시 마감과 연결 재사용 시 취소 격리를 검증해야 합니다. [request-deadline.ts:51](/C:/Users/ysh/orca/workspaces/DBModeler/t-p3-102/apps/api/src/common/request-deadline.ts:51) · [PostgreSQL 취소 함수](${`https://www.postgresql.org/docs/18/functions-admin.html`}) · [PostgreSQL 제한 시간 설정](https://www.postgresql.org/docs/18/runtime-config-client.html)
+
+**[TP6201-RR2-03] 높음 · RR1-03 가드 오류 처리 미해결**  
+세션 조회에서 PostgreSQL의 `statement_timeout`이 JS 타이머보다 먼저 끝나면 가드는 DB 예외를 그대로 올려 `500 SERVER_INTERNAL`을 반환할 수 있습니다. 비밀번호 기한이 지난 세션의 `pwDays()` 재조회도 요청 마감 밖에 있습니다. 마감으로 인한 DB 예외를 `503 SERVER_UNAVAILABLE`로 통일하고, 기한 안내에는 세션 조회에서 이미 읽은 정책을 사용해야 합니다. [guards.ts:58](/C:/Users/ysh/orca/workspaces/DBModeler/t-p3-102/apps/api/src/auth/guards.ts:58) · [guards.ts:69](/C:/Users/ysh/orca/workspaces/DBModeler/t-p3-102/apps/api/src/auth/guards.ts:69) · [수정 지시서](/D:/project/DBModeler/docs/impl/specs/T-P6-201-fix2.md:13)
+
+**[TP6201-RR2-04] 중간 · RR1-01 운영 설정 후속**  
+운영 서명 키가 없으면 프로세스마다 임시 키를 생성합니다. 이 구성에서는 첫 조각을 발급한 API와 다른 API가 후속 조각을 받거나 API가 재시작되면, 이전 버전에서 이어받을 수 있던 요청이 400으로 실패합니다. 표준 운영 Compose는 두 복제본에 같은 비밀 파일을 마운트하므로, 비밀을 공급하지 않는 배포 구성에 한정된 회귀로 판단했습니다. 해당 구성을 지원하려면 인스턴스가 공유하는 영속 키를 공급해야 합니다. [audit-log.service.ts:49](/C:/Users/ysh/orca/workspaces/DBModeler/t-p3-102/apps/api/src/audit/audit-log.service.ts:49) · [compose.prod.yml:150](/C:/Users/ysh/orca/workspaces/DBModeler/t-p3-102/infra/compose.prod.yml:150) · [compose.prod.yml:176](/C:/Users/ysh/orca/workspaces/DBModeler/t-p3-102/infra/compose.prod.yml:176)
+
+작업자가 RED를 확인하지 못했다고 보고한 두 통합 시험도 코드로 확인했습니다. Worker 시험은 같은 큐의 별개 실패를 배제하고 해당 작업의 실패를 알림 판정 입력까지 확인합니다. 실제 알림 생성과 `active` 상태에서 시도 번호가 다른 경우는 단언하지 않습니다. 0050 시험은 기존 행 보존, 운영 역할 읽기·쓰기, 롤백 거부 조건, 롤백 후 재적용을 직접 확인합니다. p6-102는 전체 열 목록의 정확 일치를 유지하고, p6-103은 0049의 번호·태그·위치를 유지하며, 새 시험이 0050의 저널 마지막 위치를 확인합니다.
+
+`git diff --check`를 통과했고 0050 스냅샷 차이와 롤백 해시를 대조했습니다. 통합 시험은 이번 읽기 전용 재리뷰에서 재실행하지 않았습니다.
+### 조정자 판정(2026-12-18)
+- RR1-01(서명 결합) · RR1-04(파일 상한) · RR1-05(관측 누락) 해결, p6-102 · p6-103 단언 약화 없음 확인.
+- RR2-01(RR1-02 미해결) · RR2-02(RR1-03 수정이 만든 회귀 — 요청 풀로 취소 · 연결 재사용 시 다른 요청 질의 취소 위험) · RR2-03(RR1-03 미해결 — 가드 500 · 기한 밖 재조회) → 막는 실패 3 → **수정 3**(T-P6-201-fix3.md, Codex gpt-6.3-astra · high, D-153).
+- RR2-04(중간) → F-1847.
+- 원인 점검(수정 3 진입 — 조정자): 요청 기한 · 취소 장치가 회차마다 커짐(JS 타이머 + statement_timeout + xact_start 대조 + pg_cancel_backend). 사양 · 계약 문제가 아니라 **설계 선택** 문제로 판단 — 다른 연결에서 취소하는 방식을 버리고, 개발 PG 18.7(docker-compose.dev.yml)이 지원하는 `SET LOCAL transaction_timeout`(PG 17+, 트랜잭션 전체 기한 · 그 연결에만 적용) + 남은 시간 기준 `statement_timeout`으로 DB 쪽 기한을 한 곳에서 걸고, 시간 초과 SQLSTATE(57014 · 25P04 등)를 503 SERVER_UNAVAILABLE로 옮기는 단순한 구조로 지시. 수정 3 뒤 다시 원인 점검.
