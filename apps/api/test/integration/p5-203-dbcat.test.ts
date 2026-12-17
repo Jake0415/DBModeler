@@ -618,6 +618,12 @@ describe('통합: DB 카탈로그 C1 API(T-P5-203)', () => {
       expect(other.status, JSON.stringify(other.body)).toBe(404);
       const other2 = await req('POST', `/dbcat/sources/${SRC2}/snapshots`, { who: 'tadm', body: { previewId: p.body.id, fingerprint: p.body.fingerprint }, idem: 's-413-o2' });
       expect(other2.status, JSON.stringify(other2.body)).toBe(404);
+      // F-1712 — 남의 미리보기 = 없는 미리보기와 같은 본문(코드 · 문구 · detail · field 모두) — 존재를 드러내지 않는다
+      const none = await req('POST', `/dbcat/sources/${SRC}/snapshots`, { who: 'tadm', body: { previewId: '00000000-0000-4000-8000-000000000000', fingerprint: cur }, idem: 's-413-none' });
+      expect(none.status, JSON.stringify(none.body)).toBe(404);
+      expect(none.body).toMatchObject({ code: 'NOT_FOUND' });
+      expect(other.body).toEqual(none.body);
+      expect(other2.body).toEqual(none.body);
       expect(await snapCount()).toBe(n0);
     });
   });
