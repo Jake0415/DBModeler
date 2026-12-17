@@ -4,16 +4,24 @@
  * 사전 단어 + 결재 중 신규 단어)가 모두 아는 사용 단어면 comb, 아니면 모르는 조각을 미등록 단어로(서로 다른 것만, 처음 나온 순).
  * pend = 호출자가 볼 수 있는(결재 열람 판정 canUserSeeDoc — 설계 §13.2 집계에도 열람 필터) 결재 중 사전 신청 중 단어 · 용어 추가 항목이 있는 문서 수(U-23).
  * 사전은 바뀌므로 저장하지 않고 응답 때마다 계산한다(호출자마다 pend가 다르다).
+ *
+ * 두 경로 맞춤 규칙(F-1727 · D-180 — 가져온 속성 이름 기준 · 목업 우선):
+ *  - 가져오기(importStdOf · stdMarkOf)는 속성의 저장 표시 s만 정한다 — 목업 import.html 253 · import-excel stdOf 그대로: 사용 용어 이름 = ok, 사전 단어(결재 중 신규 단어 제외)로
+ *    모두 나뉨 = comb, 아니면 unreg. 비대상 규칙 · 결재 중 용어 · 결재 중 단어 · 후보 단어는 보지 않는다(목업 stdOf에 없다).
+ *  - 화면 상태(판정 행 st · code)는 api · worker 모두 @neodb/rules stdJudge가 그 s를 입력으로 다시 정한다(같은 함수): ok는 살아 있는 같은 이름 용어가 확인될 때만 OK,
+ *    comb는 사전에 있음(T-HAVE) → 신청 중(T-WAIT, 같은 이름 용어 신청) → 조합(T-COMB) 순, unreg는 비대상 규칙(X-NA-RULE — 예 REG_DT · 등록일시)이 먼저,
+ *    아니면 결재 중 단어(W-PEND) · 후보(W-CAND) · 미등록(W-UNREG).
+ *  - 그래서 가져오기 s와 다시 판정한 s가 다를 수 있다(예 REG_DT unreg → na, 결재 중 용어 comb → req) — 의도한 차이다. 저장 s를 판정에 맞춰 바꾸지 않는다
+ *    (판정은 사전 · 신청이 바뀌면 달라지고, 저장 s는 가져온 때의 이름 기준 표시다). 같은 입력 비교 시험: apps/api/test/model-imports/std-est.test.ts [F-1727].
  */
-import { and, eq, inArray, sql } from 'drizzle-orm';
+import { and, eq, inArray } from 'drizzle-orm';
 import { schema, type DbTx } from '@neodb/db';
 import { APPR_REVIEW_STEPS, IMPORT_STD_EST_WORDS_MAX, type Actor, type ImportStdEst, type ModelDefDraft, type ModelDefPlan, type StdMark } from '@neodb/domain';
 import { canUserSeeDoc, type CheckCtxInput } from '@neodb/rules';
 import { decomposeIndex } from '../common/decompose-index.js';
 import type { Db } from '../common/db.provider.js';
 import { DOC_COLS, loadHist, loadRulesCtx, toApprovalDoc, type DocRow } from '../approvals/approvals.sql.js';
-import { loadStdJudgeInput } from '../model-versions/model-check.ctx.js';
-import { loadStdMark, stdMarkOf } from './ddl-upload.service.js';
+import { loadStdInput, loadStdMark, stdMarkOf } from './ddl-upload.service.js';
 
 type Q = Db | DbTx;
 
@@ -82,15 +90,14 @@ export async function loadImportStd(db: Q, draft: Pick<ModelDefDraft, 'tables'>,
   return out;
 }
 
-/** 계획 응답의 stdEst — 사전(단어 전체 · 결재 중 신규 단어 · 이름이 같은 사용 용어)을 지금 읽어 계산 */
-export async function loadStdEst(db: Q, actor: Actor, draft: Pick<ModelDefDraft, 'tables'>, plan: Pick<ModelDefPlan, 'tables' | 'summary'>): Promise<ImportStdEst> {
+/**
+ * 계획 응답의 stdEst — 사전(단어 · 결재 중 신규 단어 · 이름이 같은 사용 용어)을 지금 읽어 계산.
+ * 사전 범위는 반영(loadImportStd)과 같은 로더 · 같은 대상 시스템(system — 묶음의 시스템): 기관 공통 + 그 시스템 전용(F-1732)
+ */
+export async function loadStdEst(db: Q, actor: Actor, draft: Pick<ModelDefDraft, 'tables'>, plan: Pick<ModelDefPlan, 'tables' | 'summary'>, system: string): Promise<ImportStdEst> {
   const names = stdEstColumns(draft, plan);
   const pend = await visiblePendDocs(db, actor);
   if (!names.length) return stdEstOf([], new Set(), { dict: [], open: [] }, pend);
-  const uniq = [...new Set(names)];
-  const T = schema.terms;
-  // 이름 배열은 매개변수 하나(text[]) — 고유명마다 바인드하면 65,535개 한도를 넘는다(TPG6F19-02 · 엑셀 100,000행 한도 안)
-  const used = await db.select({ name: T.name }).from(T).where(and(sql`${T.name} = any(${sql.param(uniq)}::text[])`, eq(T.status, 'active')));
-  const j = await loadStdJudgeInput(db, { entities: [], relations: [] } as never);
-  return stdEstOf(names, new Set(used.map((u) => u.name)), { dict: j.dict.entries, open: j.dict.open ?? [] }, pend);
+  const { useTerms, ctx } = await loadStdInput(db, names, system);
+  return stdEstOf(names, useTerms, ctx, pend);
 }

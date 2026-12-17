@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
-import type { CheckCtxInput } from '@neodb/rules';
+import { stdJudge, type CheckCtxInput } from '@neodb/rules';
+import { defaultCheckPolicy } from '@neodb/domain';
 import { importStdOf, stdEstColumns, stdEstOf } from '../../src/model-imports/std-est.js';
 import { stdMarkOf } from '../../src/model-imports/ddl-upload.service.js';
 
@@ -7,6 +8,28 @@ const word = (name: string, abbr: string, status: 'active' | 'retired' = 'active
 const ctx = (open: string[] = []): CheckCtxInput => ({
   dict: [word('고객', 'CUST'), word('명', 'NM'), word('부서', 'DEPT'), word('코드', 'CD')],
   open: open.map((n) => ({ doc: null, item: { key: n, kind: 'word', op: 'add', name: n, abbr: 'X' } })) as CheckCtxInput['open'],
+});
+
+describe('[F-1727] 가져오기 표준 상태(stdMarkOf) ↔ 다시 판정(rules stdJudge) — 같은 입력 비교(맞춤 규칙: std-est.ts 머리)', () => {
+  const term = (name: string, abbr: string) => ({ id: `T-${name}`, kind: 'term' as const, name, abbr, ver: 1, status: 'active', syn: [], forbid: [], isFormat: false });
+  const entries = [word('고객', 'CUST'), word('명', 'NM'), word('부서', 'DEPT'), word('코드', 'CD'), term('고객명', 'CUST_NM')];
+  const open = [
+    { doc: null, item: { key: 'k1', kind: 'term', op: 'add', name: '부서코드', abbr: 'DEPT_CD' } },
+    { doc: null, item: { key: 'k2', kind: 'word', op: 'add', name: '빙글', abbr: 'BG' } },
+  ] as unknown as CheckCtxInput['open'];
+  // 이름 · 물리명 — 사용 용어 · 단어로 나뉨(용어 없음) · 결재 중 용어 · 결재 중 단어 · 모르는 단어 · 비대상 규칙(등록일시 · REG_DT)
+  const cols: Array<[string, string]> = [['고객명', 'CUST_NM'], ['고객코드', 'CUST_CD'], ['부서코드', 'DEPT_CD'], ['빙글코드', 'BG_CD'], ['미상명', 'MS_NM'], ['등록일시', 'REG_DT']];
+  it('가져오기 s(목업 이름 기준 ok · comb · unreg)를 그대로 쓴 모델을 다시 판정하면 — ok → OK · comb → 조합(T-COMB) · 결재 중 용어 comb → 신청 중(T-WAIT) · 결재 중 단어 unreg → W-PEND · 모르는 단어 unreg → W-UNREG · 비대상 규칙 unreg → 비대상(X-NA-RULE)', () => {
+    const mark = stdMarkOf(new Set(['고객명']), { dict: entries, open });
+    const s = cols.map(([n]) => mark(n));
+    expect(s).toEqual(['ok', 'comb', 'comb', 'unreg', 'unreg', 'unreg']);
+    const attrs = cols.map(([name, phys], i) => ({ id: `a${i}`, name, phys, type: 'V', len: 20, pk: i === 0, nn: i === 0, desc: '' }));
+    const model = { entities: [{ id: 'e1', name: '고객', phys: 'TB_CUST', desc: '', attrs }], relations: [], extra: { attrs: Object.fromEntries(attrs.map((a, i) => [a.id, { s: s[i] }])) } } as never;
+    const rows = stdJudge(model, { entries, open }, { policy: defaultCheckPolicy() });
+    expect(rows.map((r) => [r.a, r.s, r.code])).toEqual([
+      ['고객명', 'ok', 'OK'], ['고객코드', 'comb', 'T-COMB'], ['부서코드', 'req', 'T-WAIT'], ['빙글코드', 'unreg', 'W-PEND'], ['미상명', 'unreg', 'W-UNREG'], ['등록일시', 'na', 'X-NA-RULE'],
+    ]);
+  });
 });
 
 describe('stdEst — 사전 기준 표준 예상(F-735 ①)', () => {
