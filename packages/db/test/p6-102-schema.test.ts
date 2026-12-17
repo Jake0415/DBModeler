@@ -73,12 +73,58 @@ describe('0048 ops 스키마 계약', () => {
     expect(SQL).toContain('REFERENCES "iam"."users"("id") ON DELETE set null');
   });
 
-  it('[ARCH-13.7] 권한 — 앱 계정은 ops 읽기 · 쓰기 · 정리(1년 보관), 읽기 전용은 읽기만, 백업 계정 · PUBLIC은 없음', () => {
+  it('[ARCH-13.7] 권한(설계 04 §8.7, 리뷰 TP6102-01) — 앱 계정은 ops 읽기 + 알림 확인 열 갱신 + ‘점검 멈춤’ 함수만, 읽기 전용은 읽기만, 백업 계정 · PUBLIC은 없음', () => {
     expect(SQL).toContain('REVOKE ALL ON SCHEMA "ops" FROM PUBLIC, neodb_app, neodb_ro, neodb_backup;');
     expect(SQL).toContain('GRANT USAGE ON SCHEMA "ops" TO neodb_app, neodb_ro;');
-    expect(SQL).toContain('GRANT SELECT, INSERT, UPDATE, DELETE ON ALL TABLES IN SCHEMA "ops" TO neodb_app;');
-    expect(SQL).toContain('GRANT USAGE, SELECT ON ALL SEQUENCES IN SCHEMA "ops" TO neodb_app;');
-    expect(SQL).toContain('GRANT SELECT ON ALL TABLES IN SCHEMA "ops" TO neodb_ro;');
+    expect(SQL).toContain('GRANT SELECT ON ALL TABLES IN SCHEMA "ops" TO neodb_app, neodb_ro;');
+    expect(SQL).toContain('GRANT UPDATE ("acked_by", "acked_by_name", "acked_at", "rev") ON "ops"."alerts" TO neodb_app;');
+    expect(SQL).toContain('GRANT EXECUTE ON FUNCTION "ops"."open_checks_stale"(text, text, text[]) TO neodb_app;');
+    expect(SQL).toContain('REVOKE ALL ON FUNCTION "ops"."open_checks_stale"(text, text, text[]) FROM PUBLIC;');
+    // 앱 계정에 표 단위 쓰기 · 시퀀스 권한이 없다
+    expect(SQL).not.toMatch(/GRANT[^;]*\b(INSERT|DELETE|TRUNCATE)\b[^;]*TO[^;]*neodb_app/);
+    expect(SQL).not.toMatch(/GRANT[^;]*SEQUENCE[^;]*neodb_app/);
     expect(SQL).not.toMatch(/GRANT[^;]*"ops"[^;]*neodb_backup/);
+    // ‘점검 멈춤’ 함수: 소유자 권한 · search_path 고정 · 키는 checks.stale로 고정
+    const fn = SQL.slice(SQL.indexOf('CREATE FUNCTION "ops"."open_checks_stale"'));
+    expect(fn).toMatch(/^CREATE FUNCTION[^$]*SECURITY DEFINER[^$]*SET search_path = pg_catalog, pg_temp/);
+    expect(fn).toContain("'checks.stale'");
+  });
+
+  it('[ARCH-13.7] 운영 역할 권한(neodb_ops_writer · neodb_ops_worker) — 0048은 역할이 있을 때만 주고(없으면 NOTICE), 역할 초기화 SQL(10-roles.sql)이 같은 문장으로 다시 준다', () => {
+    const ROLES = readFileSync(fileURLToPath(new URL('../../../infra/postgres/initdb/10-roles.sql', import.meta.url)), 'utf8');
+    const block = (text: string, name: string) => {
+      const m = new RegExp(`-- ops-grants:${name}:begin\\r?\\n([\\s\\S]*?)-- ops-grants:${name}:end`).exec(text);
+      return m ? m[1]!.split(/\r?\n/).map((l) => l.trim()).filter(Boolean) : null;
+    };
+    for (const name of ['writer', 'worker']) {
+      const a = block(SQL, name);
+      expect(a, name).not.toBeNull();
+      expect(block(ROLES, name), name).toEqual(a);
+    }
+    expect(block(SQL, 'writer')).toEqual([
+      'REVOKE ALL ON SCHEMA ops FROM neodb_ops_writer;',
+      'REVOKE ALL ON ALL TABLES IN SCHEMA ops FROM neodb_ops_writer;',
+      'REVOKE ALL ON ALL SEQUENCES IN SCHEMA ops FROM neodb_ops_writer;',
+      'GRANT USAGE ON SCHEMA ops TO neodb_ops_writer;',
+      'GRANT INSERT ON ops.backup_runs, ops.service_starts TO neodb_ops_writer;',
+      'GRANT USAGE ON SEQUENCE ops.service_starts_id_seq TO neodb_ops_writer;',
+      "EXECUTE format('GRANT CONNECT ON DATABASE %I TO neodb_ops_writer', current_database());",
+    ]);
+    expect(block(SQL, 'worker')).toEqual([
+      'REVOKE ALL ON SCHEMA ops FROM neodb_ops_worker;',
+      'REVOKE ALL ON ALL TABLES IN SCHEMA ops FROM neodb_ops_worker;',
+      'REVOKE ALL ON ALL SEQUENCES IN SCHEMA ops FROM neodb_ops_worker;',
+      'GRANT USAGE ON SCHEMA ops TO neodb_ops_worker;',
+      'GRANT SELECT, INSERT, UPDATE, DELETE ON ops.checks, ops.job_runs, ops.alerts TO neodb_ops_worker;',
+      'GRANT SELECT, INSERT, DELETE ON ops.service_starts TO neodb_ops_worker;',
+      'GRANT SELECT, DELETE ON ops.backup_runs TO neodb_ops_worker;',
+      'GRANT USAGE ON SEQUENCE ops.job_runs_id_seq, ops.service_starts_id_seq TO neodb_ops_worker;',
+      "EXECUTE format('GRANT CONNECT ON DATABASE %I TO neodb_ops_worker', current_database());",
+    ]);
+    expect(SQL).toMatch(/RAISE NOTICE '역할 neodb_ops_writer 없음/);
+    expect(SQL).not.toMatch(/RAISE EXCEPTION[^;]*neodb_ops_/);
+    // 역할 초기화: NOLOGIN으로 만들고(있으면 LOGIN 여부는 건드리지 않음 — 운영 설치가 접속을 붙인다), ops 스키마가 있는 DB에서만 권한
+    expect(ROLES).toMatch(/CREATE ROLE %I NOLOGIN/);
+    expect(ROLES).toMatch(/to_regnamespace\('ops'\) IS NULL/);
   });
 });

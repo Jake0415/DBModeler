@@ -2,8 +2,8 @@
  * SC-OPS 시스템 상태 판정(T-P6-102) — 순수 함수(DB · DOM 없음, 시각은 now로 받는다).
  * 기준: docs/arch/04-ops-self-check-plan.md §8(앞 절보다 우선) · §3.5 · 목업 ops-status.html render(요약 칸 · 배너) · BH-ops-status-*.
  *
- * 쓰는 곳: worker(201) — 점검 결과 → 수준(ops*Level) · 알림 전이(opsAlertStep) · 받는 사람(opsRecipients).
- *          api(201)    — 권한(canSeeOps) · 신선도(opsFreshness — 요청 때 판단, §8.6) · 확인 막기(opsAckGate).
+ * 쓰는 곳: worker(201) — 점검 결과 → 화면 수준(ops*Level) · 알림 전이(opsAlertStep — 정기 작업은 opsJobAlertInput을 넣는다, T-09) · 받는 사람(opsRecipients).
+ *          api(201)    — 권한(canSeeOps) · 카드별 신선도(opsFreshness — 요청 때 판단, §8.6 → OpsStatus.cards) · 복구 가능 시점(opsRecoverPoint) · 확인 막기(opsAckGate).
  *          web(401)    — 요약 칸(opsTiles) · 배너(opsBanner).
  *
  * 알림 전이표(§8.7):
@@ -17,8 +17,9 @@
  *   해결          | 다시 fail             | 새 발생 — (없음)과 같은 규칙 | open
  */
 import {
-  OPS_LIMITS, OPS_OWNER_ALSO, OPS_TEXT, OPS_THRESHOLDS, opsAgoText, opsAtText, opsDaysLeftText, opsUsageText,
-  type Actor, type ErrorCode, type OpsAck, type OpsAlertLevel, type OpsAlertState, type OpsCheckKey, type OpsFreshness, type OpsJobResult, type OpsLevel, type OpsQueue, type OpsStatus, type Role,
+  OPS_CARD_KEYS, OPS_CARD_NAME, OPS_FRESHNESS_NAME, OPS_LIMITS, OPS_OWNER_ALSO, OPS_TEXT, OPS_THRESHOLDS, opsAgoText, opsAtText, opsDaysLeftText, opsUsageText,
+  type Actor, type ErrorCode, type OpsAck, type OpsAlertLevel, type OpsAlertState, type OpsCard, type OpsCardKey, type OpsCheckKey, type OpsFreshness, type OpsJobResult, type OpsLevel,
+  type OpsQueue, type OpsRecoverWhy, type OpsStatus, type Role,
 } from '@neodb/domain';
 import { canUser, expired, type RulesCtx } from './access.js';
 import type { PermId } from './perms.js';
@@ -67,8 +68,50 @@ export function opsJobLevel(j: { everyMin: number; lastOkAt: Date | string | nul
   return j.lastResult === 'retry' || j.lastResult === 'killed' ? 'warn' : 'ok';
 }
 
-/** 요약 칸(목업 os-sum 5칸 — 순서 · 글 그대로) */
-export interface OpsTile { key: 'svc' | 'backup' | 'disk' | 'queue' | 'cert'; label: string; level: OpsLevel; value: string; sub: string }
+/**
+ * 정기 작업의 **알림 전이 입력**(opsAlertStep에 넣는 값) — 화면 수준(opsJobLevel)과 따로(§8.10 T-09 ‘소진과 누락만 알림’, 리뷰 TP6102-03).
+ *   재시도 소진(fail) · 예약 누락(missed) → fail. 주기 × 2 넘게 성공이 없는데 마지막 실행이 재시도 · 실행 중이 아니면(예약이 기록 없이 빠짐) → 누락과 같게 fail.
+ *   재시도 중(retry) · 실행 중(running) · 강제 종료(killed — 다시 시도된다) · 재시도 성공(ok) → ok(알림 없음 — 화면은 주의로 보일 수 있다).
+ *   기록 없음 → unk(전이 없음).
+ * worker(201)는 jobs.* 키에 opsJobLevel이 아니라 이 값을 opsAlertStep에 넣는다 — warn을 넣지 않으므로 재시도 중에 알림이 열리지 않는다.
+ */
+export function opsJobAlertInput(j: { everyMin: number; lastOkAt: Date | string | null; lastResult: OpsJobResult | null }, now: Date): 'ok' | 'fail' | 'unk' {
+  if (j.lastOkAt == null && j.lastResult == null) return 'unk';
+  if (j.lastResult === 'fail' || j.lastResult === 'missed') return 'fail';
+  if (j.lastResult === 'retry' || j.lastResult === 'running') return 'ok';
+  return j.lastOkAt == null || minutesSince(j.lastOkAt, now) > j.everyMin * 2 ? 'fail' : 'ok';
+}
+
+/**
+ * 복구 가능 시점(§8.4 ③ · §8.10 T-06, 리뷰 TP6102-04) — 복구 시험으로 확인된 시각(testedPoint = ops.backup_runs restore-test ok의 recover_point)은
+ * WAL 보관이 정상(ok)일 때만 보여 준다. WAL 보관이 끊기면(fail) 과거 복구 시험이 성공했어도 null + wal-fail, 상태를 모르면(unk 등) null + wal-unk.
+ * 상태 API(201)는 OpsBackup.recoverPoint · recoverWhy를 이 함수로만 채운다.
+ */
+export function opsRecoverPoint(i: { testedPoint: string | null; walLevel: OpsLevel }): { recoverPoint: string | null; recoverWhy: OpsRecoverWhy } {
+  if (i.walLevel === 'fail') return { recoverPoint: null, recoverWhy: 'wal-fail' };
+  if (i.walLevel !== 'ok') return { recoverPoint: null, recoverWhy: 'wal-unk' };
+  if (i.testedPoint == null) return { recoverPoint: null, recoverWhy: 'not-tested' };
+  return { recoverPoint: i.testedPoint, recoverWhy: 'verified' };
+}
+
+/** 요약 칸(목업 os-sum 5칸 — 순서 · 글 그대로). fresh = 이 칸이 보는 카드의 신선도(화면은 fresh가 아니면 배지 · 툴팁, OPS_FRESHNESS_NAME · TIP) */
+export interface OpsTile { key: 'svc' | 'backup' | 'disk' | 'queue' | 'cert'; label: string; level: OpsLevel; value: string; sub: string; fresh: OpsFreshness }
+
+/** 칸 → 카드(인증서 칸은 ‘인증서 · 시각 · 버전’ 카드) */
+const TILE_CARD: Readonly<Record<OpsTile['key'], OpsCardKey>> = { svc: 'svc', backup: 'backup', disk: 'disk', queue: 'queue', cert: 'etc' };
+
+/**
+ * 카드 신선도를 칸에 반영(§8.6 · BH-ops-status-022 · 027 · 029, 리뷰 TP6102-02) — 오래된 정상값을 보여 주지 않는다.
+ *   fresh → 그대로. stale → 수준은 확인 안 됨(마지막 값이 장애였으면 장애 그대로 — 나쁜 소식은 낮추지 않음), 값은 마지막 값, 아래 글 ‘오래됨 · 마지막 확인 {시각}’.
+ *   none · error → 값이 없다: 확인 안 됨 · ‘—’ · ‘측정 안 됨’ · ‘읽기 실패’.
+ */
+function withFresh(t: Omit<OpsTile, 'fresh'>, card: OpsCard): OpsTile {
+  if (card.fresh === 'fresh') return { ...t, fresh: 'fresh' };
+  if (card.fresh === 'stale') {
+    return { ...t, level: t.level === 'fail' ? 'fail' : 'unk', sub: `${OPS_FRESHNESS_NAME.stale} · ${OPS_TEXT.lastChecked(opsAtText(card.at))}`, fresh: 'stale' };
+  }
+  return { ...t, level: 'unk', value: '—', sub: OPS_FRESHNESS_NAME[card.fresh], fresh: card.fresh };
+}
 
 export function opsTiles(s: OpsStatus, now: Date): OpsTile[] {
   const bad = s.services.filter((r) => r.level !== 'ok');
@@ -77,7 +120,7 @@ export function opsTiles(s: OpsStatus, now: Date): OpsTile[] {
   const bkLevel: OpsLevel = b.level === 'fail' || b.walLevel === 'fail' ? 'fail' : b.walLevel === 'unk' ? 'unk' : 'ok';
   const walAgo = b.walLastAt == null ? OPS_TEXT.unknown : opsAgoText(Math.floor(minutesSince(b.walLastAt, now)));
   const data = s.disk?.find((d) => d.key === 'data') ?? null;
-  return [
+  const raw: Array<Omit<OpsTile, 'fresh'>> = [
     { key: 'svc', label: OPS_TEXT.tile.svc, level: svcLevel, value: `${s.services.length - bad.length} / ${s.services.length}`, sub: bad.length ? OPS_TEXT.svcBad(bad.map((r) => r.name)) : OPS_TEXT.svcAll },
     { key: 'backup', label: OPS_TEXT.tile.backup, level: bkLevel, value: opsAtText(b.lastOkAt), sub: OPS_TEXT.backupSub(walAgo) },
     data
@@ -90,17 +133,30 @@ export function opsTiles(s: OpsStatus, now: Date): OpsTile[] {
       ? { key: 'cert', label: OPS_TEXT.tile.cert, level: s.cert.level, value: opsDaysLeftText(s.cert.daysLeft), sub: OPS_TEXT.certSub(s.cert.until) }
       : { key: 'cert', label: OPS_TEXT.tile.cert, level: 'unk', value: '—', sub: OPS_TEXT.unknown },
   ];
+  return raw.map((t) => withFresh(t, s.cards[TILE_CARD[t.key]]));
 }
 
-/** 맨 위 배너(목업 bn) — 오래됨 · 측정 안 됨 · 읽기 실패 > 장애 알림 > 주의 알림 > 정상 */
-export interface OpsBanner { level: OpsLevel; tone: 'success' | 'warning' | 'danger'; title: string; sub: string }
+/**
+ * 맨 위 배너(목업 bn) — 점검 전체가 신선하지 않음(오래됨 · 측정 안 됨 · 읽기 실패 — 글이 서로 다르다) > 장애 알림 > 주의 알림 > 일부 카드가 신선하지 않음 > 정상.
+ * fresh = 배너를 정한 신선도(일부 카드면 그 카드들 가운데 가장 나쁜 것 — 읽기 실패 > 측정 안 됨 > 오래됨). 리뷰 TP6102-02.
+ */
+export interface OpsBanner { level: OpsLevel; tone: 'success' | 'warning' | 'danger'; fresh: OpsFreshness; title: string; sub: string }
+
+const FRESH_RANK: Readonly<Record<OpsFreshness, number>> = { fresh: 0, stale: 1, none: 2, error: 3 };
 
 export function opsBanner(s: OpsStatus): OpsBanner {
-  if (s.fresh !== 'fresh') return { level: 'unk', tone: 'warning', ...OPS_TEXT.banner.unk(s.at ? opsAtText(s.at).slice(6) : '—') };
+  if (s.fresh === 'stale') return { level: 'unk', tone: 'warning', fresh: 'stale', ...OPS_TEXT.banner.unk(s.at ? opsAtText(s.at).slice(6) : '—') };
+  if (s.fresh === 'none') return { level: 'unk', tone: 'warning', fresh: 'none', ...OPS_TEXT.banner.none };
+  if (s.fresh === 'error') return { level: 'unk', tone: 'warning', fresh: 'error', ...OPS_TEXT.banner.error };
   const nFail = s.alerts.filter((a) => a.level === 'fail').length;
-  if (nFail) return { level: 'fail', tone: 'danger', ...OPS_TEXT.banner.fail(nFail) };
-  if (s.alerts.length) return { level: 'warn', tone: 'warning', ...OPS_TEXT.banner.warn(s.alerts.length) };
-  return { level: 'ok', tone: 'success', ...OPS_TEXT.banner.ok(opsAtText(s.at)) };
+  if (nFail) return { level: 'fail', tone: 'danger', fresh: 'fresh', ...OPS_TEXT.banner.fail(nFail) };
+  if (s.alerts.length) return { level: 'warn', tone: 'warning', fresh: 'fresh', ...OPS_TEXT.banner.warn(s.alerts.length) };
+  const notFresh = OPS_CARD_KEYS.filter((k) => s.cards[k].fresh !== 'fresh');
+  if (notFresh.length) {
+    const worst = notFresh.map((k) => s.cards[k].fresh).reduce((a, f) => (FRESH_RANK[f] > FRESH_RANK[a] ? f : a), 'stale' as OpsFreshness);
+    return { level: 'unk', tone: 'warning', fresh: worst, ...OPS_TEXT.banner.partial(notFresh.map((k) => OPS_CARD_NAME[k])) };
+  }
+  return { level: 'ok', tone: 'success', fresh: 'fresh', ...OPS_TEXT.banner.ok(opsAtText(s.at)) };
 }
 
 /** 알림 추적 상태 — open = 열린 발생(ops.alerts 열린 행), failStreak = 열리기 전 fail 연속(ops.checks.fail_streak) */

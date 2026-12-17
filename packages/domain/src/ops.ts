@@ -33,6 +33,33 @@ export const OPS_FRESHNESS_TIP: Readonly<Record<OpsFreshness, string>> = Object.
   error: '확인 결과를 읽지 못함',
 });
 
+/**
+ * 화면 카드(목업 os-card 머리 — 카드마다 ‘마지막 확인 {시각}’ + 신선도 배지, BH-ops-status-022). 값의 출처가 다르면 측정 시각 · 신선도도 따로:
+ * svc 서비스(/readyz · 호스트 요약 재시작) · backup 백업 · disk 저장 공간(호스트 요약 — 60분) · queue 작업 대기열 · jobs 정기 작업 · etc 인증서 · 시각 · 버전.
+ * 목업 ‘작업 대기열 · 정기 작업’ 카드 머리는 queue를 쓴다(목업 os-job-m = 대기열 값 유무). 리뷰 TP6102-02.
+ */
+export const OPS_CARD_KEYS = ['svc', 'backup', 'disk', 'queue', 'jobs', 'etc'] as const;
+export type OpsCardKey = (typeof OPS_CARD_KEYS)[number];
+export const OPS_CARD_NAME: Readonly<Record<OpsCardKey, string>> = Object.freeze({
+  svc: '서비스', backup: '백업', disk: '저장 공간', queue: '작업 대기열', jobs: '정기 작업', etc: '인증서 · 시각 · 버전',
+});
+/** 카드 하나의 측정 시각(없으면 null) · 신선도(상태 API가 요청 때 rules opsFreshness로 판단) */
+export interface OpsCard { at: string | null; fresh: OpsFreshness }
+
+/**
+ * 복구 가능 시점을 보여 주는지 · 못 보여 주면 왜(§8.4 ③ · §8.10 T-06, BH-ops-status-024 — 리뷰 TP6102-04).
+ * verified = 복구 시험으로 확인된 시각 + WAL 보관 정상 → 시각 표시 / not-tested = 복구 시험 기록 없음 / wal-fail = WAL 보관 끊김(과거 복구 시험이 성공했어도)
+ * / wal-unk = WAL 보관 상태를 모름. verified가 아니면 recoverPoint는 null(화면 ‘확인 안 됨’ + 이 툴팁) — 추정 시각을 보여 주지 않는다.
+ */
+export const OPS_RECOVER_WHYS = ['verified', 'not-tested', 'wal-fail', 'wal-unk'] as const;
+export type OpsRecoverWhy = (typeof OPS_RECOVER_WHYS)[number];
+export const OPS_RECOVER_WHY_TIP: Readonly<Record<OpsRecoverWhy, string>> = Object.freeze({
+  verified: '',
+  'not-tested': '복구 시험으로 확인된 복구점이 아직 없습니다.',
+  'wal-fail': 'WAL 보관이 끊겨 복구 시험 뒤 변경분을 되돌릴 수 있는지 확인되지 않습니다.',
+  'wal-unk': 'WAL 보관 상태를 확인하지 못해 복구 가능 시점을 확인할 수 없습니다.',
+});
+
 /** 알림 수준 — 알림은 주의 · 장애만 연다(§8.7) */
 export const OPS_ALERT_LEVELS = ['warn', 'fail'] as const;
 export type OpsAlertLevel = (typeof OPS_ALERT_LEVELS)[number];
@@ -160,8 +187,12 @@ export interface OpsBackup {
   level: OpsLevel;
   walLastAt: string | null;
   walLevel: OpsLevel;
-  /** 검증된 복구점 — 복구 시험으로 확인된 경우에만(§8.4 ③ · 추정 시각 금지). 아니면 null(‘확인 안 됨’) */
+  /**
+   * 검증된 복구점 — 복구 시험으로 확인된 시각이고 WAL 보관이 정상(walLevel ok)일 때만(§8.4 ③ · §8.10 T-06 · 추정 시각 금지).
+   * 그 밖에는 null(‘확인 안 됨’) — 이유는 recoverWhy. rules opsRecoverPoint가 둘을 함께 만든다.
+   */
   recoverPoint: string | null;
+  recoverWhy: OpsRecoverWhy;
   restoreTestAt: string | null;
   repoFreeBytes: number | null;
   repoFreePct: number | null;
@@ -198,10 +229,10 @@ export interface OpsStatus {
   db: { connUsed: number | null; connMax: number | null; sizeBytes: number | null };
   backup: OpsBackup;
   runs: OpsBackupRun[];
+  /** 호스트 요약이 없거나 못 읽으면 null(cards.disk = none · error) */
   disk: OpsDisk[] | null;
-  diskFresh: OpsFreshness;
+  /** 못 읽으면 null(cards.queue = none · error) */
   queue: OpsQueue | null;
-  queueFresh: OpsFreshness;
   jobs: OpsJob[];
   cert: { level: OpsLevel; until: string | null; daysLeft: number | null };
   clock: { level: OpsLevel; driftMs: number | null; ntpSynced: boolean | null };
@@ -209,6 +240,11 @@ export interface OpsStatus {
   bundle: { name: string; signed: boolean } | null;
   /** 열린 알림(처음 발생 순) */
   alerts: OpsAlert[];
+  /**
+   * 카드마다 측정 시각 · 신선도(BH-ops-status-022 · 027 · 029, 리뷰 TP6102-02). 요약 칸 · 배너는 이 값을 반영한다(rules opsTiles · opsBanner) —
+   * 오래됨 · 측정 안 됨 · 읽기 실패인 카드의 마지막 값은 ‘정상’으로 보이지 않는다. at · fresh(위)는 점검 전체(가장 최근 점검)의 것.
+   */
+  cards: Record<OpsCardKey, OpsCard>;
 }
 
 // ---- 문구(목업 글자 그대로) ----
@@ -224,6 +260,13 @@ export const OPS_TEXT = Object.freeze({
     warn: (n: number) => ({ title: `주의 ${n}건 — 지금 장애는 아니지만 미리 손보세요.`, sub: '아래 열린 알림에서 무엇을 해야 하는지 확인하세요.' }),
     fail: (n: number) => ({ title: `장애 ${n}건 — 바로 조치가 필요합니다.`, sub: 'Admin과 기관 담당자에게 앱 알림을 보냈습니다(메일 설정 시 메일도).' }),
     unk: (at: string) => ({ title: `상태 확인이 오래되었습니다 — 아래 값은 ${at} 기준입니다.`, sub: '확인 작업(neodb-job-worker)이 멈춘 것 같아요. 서버에서 neodb.sh status로 확인하세요.' }),
+    // 아래 셋은 목업에 없는 상태의 계약 문구(리뷰 TP6102-02 — 오래됨과 구분): 한 번도 측정 못 함 · 결과를 읽지 못함 · 일부 카드만 신선하지 않음
+    none: Object.freeze({ title: '아직 상태를 한 번도 확인하지 못했습니다.', sub: '확인 작업(neodb-job-worker)이 시작되었는지 서버에서 neodb.sh status로 확인하세요.' }),
+    error: Object.freeze({ title: '상태 확인 결과를 읽지 못했습니다.', sub: '잠시 뒤 새로 고침하세요. 계속되면 서버에서 neodb.sh status로 확인하세요.' }),
+    partial: (cards: readonly string[]) => ({
+      title: `일부 항목을 확인하지 못했습니다 — ${cards.join(' · ')}.`,
+      sub: '해당 카드 머리의 ‘오래됨’ · ‘측정 안 됨’ · ‘읽기 실패’를 보고, 서버에서 neodb.sh status로 확인하세요.',
+    }),
   }),
   tile: Object.freeze({ svc: '서비스', backup: '백업', disk: '저장 공간', queue: '작업 대기열', cert: '인증서' }),
   svcAll: '모두 응답함',

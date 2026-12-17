@@ -11,7 +11,7 @@ import { INITDB_SQL, IT_ROLE_PASSWORDS, pinnedPostgresImage, startRolePg, type R
 import { createDb, formatDbError, type Db } from '../../src/index.js';
 import { ensureAuditPartitions, insertAudit } from '../../src/audit.js';
 import { ownerPreflight } from '../../src/roles.js';
-import type { Pool } from 'pg';
+import { Pool } from 'pg';
 
 // T-P1-17 DB 역할 · 권한(인프라 03 §6.1 · §14 I-03 · F-099) 통합 시험 — 추적 ID 없음(01-task-list T-P1-17 행에 ID 없음).
 // 개발 compose와 같은 초기화 SQL(infra/postgres/initdb)로 역할을 만든 컨테이너에 소유 계정으로 마이그레이션한 뒤, 역할마다 실제로 붙어 본다.
@@ -31,6 +31,41 @@ async function failText(p: Promise<unknown>): Promise<string> {
   try { await p; } catch (e) { return formatDbError(e, {}); }
   throw new Error('실패해야 하는데 성공했습니다');
 }
+
+/**
+ * ops 표 권한(설계 04 §8.7 역할 분리 · 리뷰 TP6102-01) — 역할 → 표 → 표 단위 권한(S SELECT · I INSERT · U UPDATE · D DELETE · T TRUNCATE).
+ * 앱은 읽기만(알림 확인 열 UPDATE는 열 권한 — OPS_APP_UPDATE_COLS), 호스트 실행기 기록 역할은 INSERT만, worker 전용 역할은 점검 · 실행 · 알림 전이 · 보존.
+ */
+const OPS_TABLES = ['alerts', 'backup_runs', 'checks', 'job_runs', 'service_starts'] as const;
+const OPS_PRIVS: Record<string, Record<(typeof OPS_TABLES)[number], string>> = {
+  neodb_app: { alerts: 'S', backup_runs: 'S', checks: 'S', job_runs: 'S', service_starts: 'S' },
+  neodb_ro: { alerts: 'S', backup_runs: 'S', checks: 'S', job_runs: 'S', service_starts: 'S' },
+  neodb_backup: { alerts: '', backup_runs: '', checks: '', job_runs: '', service_starts: '' },
+  neodb_ops_writer: { alerts: '', backup_runs: 'I', checks: '', job_runs: '', service_starts: 'I' },
+  neodb_ops_worker: { alerts: 'SIUD', backup_runs: 'SD', checks: 'SIUD', job_runs: 'SIUD', service_starts: 'SID' },
+};
+const OPS_APP_UPDATE_COLS = ['acked_at', 'acked_by', 'acked_by_name', 'rev'];
+const OPS_NOLOGIN = ['neodb_ops_worker', 'neodb_ops_writer'] as const;
+
+/** 그 DB의 ops 표 권한 — OPS_PRIVS 모양(없는 역할은 빠진다) */
+async function opsPrivs(c: Conn): Promise<Record<string, Record<string, string>>> {
+  const r = await c.pool.query<{ role: string; tbl: string; p: string }>(`select r.rolname as role, c.relname as tbl, concat(
+      case when has_table_privilege(r.oid, c.oid, 'SELECT') then 'S' end, case when has_table_privilege(r.oid, c.oid, 'INSERT') then 'I' end,
+      case when has_table_privilege(r.oid, c.oid, 'UPDATE') then 'U' end, case when has_table_privilege(r.oid, c.oid, 'DELETE') then 'D' end,
+      case when has_table_privilege(r.oid, c.oid, 'TRUNCATE') then 'T' end) as p
+    from pg_class c join pg_namespace n on n.oid = c.relnamespace cross join pg_roles r
+    where n.nspname = 'ops' and c.relkind = 'r' and r.rolname = any($1) order by 1, 2`, [Object.keys(OPS_PRIVS)]);
+  const out: Record<string, Record<string, string>> = {};
+  for (const x of r.rows) (out[x.role] ??= {})[x.tbl] = x.p;
+  return out;
+}
+/** 앱이 UPDATE할 수 있는 ops.alerts 열 */
+async function appAlertUpdateCols(c: Conn): Promise<string[]> {
+  return (await c.pool.query<{ a: string }>(`select attname as a from pg_attribute where attrelid = 'ops.alerts'::regclass and attnum > 0 and not attisdropped
+    and has_column_privilege('neodb_app', 'ops.alerts', attname, 'UPDATE') order by 1`)).rows.map((x) => x.a);
+}
+/** 슈퍼유저로 붙어 세션 역할을 바꾼 연결 — NOLOGIN 역할(neodb_ops_*)의 권한으로 실제 질의를 해 본다 */
+const asRole = (uri: string, role: string) => new Pool({ connectionString: uri, options: `-c role=${role}`, max: 1 });
 
 /** 앞 n개 마이그레이션만 담은 폴더(기존 개발 DB 상태 만들기) */
 function firstMigrations(n: number): string {
@@ -175,6 +210,92 @@ describe('DB 역할 · 권한 — 초기화 SQL로 역할을 만든 컨테이너
       (select extname from pg_extension where extname = 'pg_trgm') as trgm,
       pg_get_userbyid((select datdba from pg_database where datname = current_database())) as db_owner`);
     expect(r.rows[0]).toEqual({ app_usage: 'api,appr,audit,catalog,dbcat,dict,iam,intake,model,notify,ops,org,outbox,outputs,policy,types', foreign_owned: 0, trgm: 'pg_trgm', db_owner: 'neodb_owner' });
+  });
+
+  // ── T-P6-102 수정 1(리뷰 TP6102-01) — ops 역할 분리(설계 04 §8.7) ──
+  it('[ARCH-13.7] ops 역할 분리 — 운영 역할 2개는 NOLOGIN · 소속 없음, ops 표 권한은 역할별 표대로(앱 = 읽기 + 확인 열, 기록 역할 = INSERT만, worker 역할 = 전이 · 보존)', async () => {
+    const roles = await su.pool.query(`select rolname, rolcanlogin, rolsuper, rolcreaterole, rolcreatedb, rolreplication, rolbypassrls from pg_roles where rolname = any($1) order by 1`, [[...OPS_NOLOGIN]]);
+    expect(roles.rows).toEqual(OPS_NOLOGIN.map((rolname) => ({ rolname, rolcanlogin: false, rolsuper: false, rolcreaterole: false, rolcreatedb: false, rolreplication: false, rolbypassrls: false })));
+    const members = await su.pool.query(`select count(*)::int as n from pg_auth_members am join pg_roles g on g.oid = am.roleid join pg_roles m on m.oid = am.member
+      where g.rolname = any($1) or m.rolname = any($1)`, [[...OPS_NOLOGIN]]);
+    expect(members.rows[0].n).toBe(0);
+    expect(await opsPrivs(su)).toEqual(OPS_PRIVS);
+    expect(await appAlertUpdateCols(su)).toEqual(OPS_APP_UPDATE_COLS);
+    const fn = await su.pool.query(`select p.prosecdef as definer, pg_get_userbyid(p.proowner) as owner, p.proconfig as config,
+        has_function_privilege('neodb_app', p.oid, 'EXECUTE') as app, has_function_privilege('neodb_ro', p.oid, 'EXECUTE') as ro,
+        has_function_privilege('public', p.oid, 'EXECUTE') as pub, has_function_privilege('neodb_ops_writer', p.oid, 'EXECUTE') as writer
+      from pg_proc p join pg_namespace n on n.oid = p.pronamespace where n.nspname = 'ops' order by p.proname`);
+    expect(fn.rows).toEqual([{ definer: true, owner: 'neodb_owner', config: ['search_path=pg_catalog, pg_temp'], app: true, ro: false, pub: false, writer: false }]);
+    // 운영 역할은 다른 업무 스키마에 들어갈 수 없다
+    const other = await su.pool.query(`select string_agg(nspname, ',' order by nspname) as s from pg_namespace
+      where nspname not like 'pg\\_%' and nspname not in ('information_schema', 'public') and nspname <> 'ops'
+        and (has_schema_privilege('neodb_ops_writer', oid, 'USAGE') or has_schema_privilege('neodb_ops_worker', oid, 'USAGE'))`);
+    expect(other.rows[0].s).toBeNull();
+  });
+
+  it('[ARCH-13.7] ops — 앱 계정의 일반 쓰기는 거부(점검 · 실행 · 백업 · 시작 기록 · 알림 열기 · 전이 · 정리), 알림 확인 열 갱신과 ‘점검 멈춤’ 열기 함수만 된다', async () => {
+    const worker = asRole(pg.superUri(), 'neodb_ops_worker');
+    try {
+      const id = (await worker.query<{ id: string }>("insert into ops.alerts (key, level, what, to_roles) values ('disk.data', 'warn', '데이터 저장 공간 74%', '{admin}') returning id")).rows[0]!.id;
+      await denied(app.pool.query("insert into ops.checks (key, level, measured_at) values ('disk.data', 'ok', now())"));
+      await denied(app.pool.query("update ops.checks set level = 'ok'"));
+      await denied(app.pool.query("insert into ops.job_runs (job, scheduled_for, result) values ('backup', now(), 'running')"));
+      await denied(app.pool.query("insert into ops.backup_runs (id, kind, started_at, result) values ('r1', 'full', now(), 'running')"));
+      await denied(app.pool.query("insert into ops.service_starts (service, started_at, source) values ('neodb-api', now(), 'app')"));
+      await denied(app.pool.query("insert into ops.alerts (key, level, what) values ('restart', 'fail', '재시작')"));
+      await denied(app.pool.query("update ops.alerts set level = 'fail' where id = $1", [id]));
+      await denied(app.pool.query("update ops.alerts set state = 'resolved', resolved_at = now() where id = $1", [id]));
+      await denied(app.pool.query("update ops.alerts set notified_at = now(), count = count + 1 where id = $1", [id]));
+      for (const t of OPS_TABLES) {
+        await denied(app.pool.query(`delete from ops.${t}`));
+        await denied(app.pool.query(`truncate ops.${t}`));
+      }
+      // 확인(ACK) — 확인 열 · rev만, 조건부(state open · 확인 전 · rev)
+      const ack = await app.pool.query("update ops.alerts set acked_by = null, acked_by_name = '관리자', acked_at = now(), rev = rev + 1 where id = $1 and state = 'open' and acked_at is null and rev = 1", [id]);
+      expect(ack.rowCount).toBe(1);
+      // ‘점검 멈춤’(§8.6 — api가 요청 때 연다): 함수로만, 같은 키 열린 행은 하나(두 번째는 열지 않음)
+      const open1 = (await app.pool.query("select * from ops.open_checks_stale('warn', '1시간 33분 동안 상태 확인이 돌지 않았습니다.', '{admin}')")).rows[0];
+      expect(open1).toMatchObject({ opened: true });
+      const open2 = (await app.pool.query("select * from ops.open_checks_stale('warn', '1시간 38분 동안 상태 확인이 돌지 않았습니다.', '{admin}')")).rows[0];
+      expect(open2).toEqual({ alert_id: open1.alert_id, opened: false });
+      expect((await app.pool.query("select key, level, state from ops.alerts where id = $1", [open1.alert_id])).rows).toEqual([{ key: 'checks.stale', level: 'warn', state: 'open' }]);
+      // 함수 입력 검사(22023) — 수준 · 글 · 받는 사람
+      for (const args of [["'unk'", "'멈춤'", "'{admin}'"], ["'fail'", "'   '", "'{admin}'"], ["'fail'", `'${'가'.repeat(501)}'`, "'{admin}'"], ["'fail'", "'멈춤'", "'{modeler}'"], ['null', "'멈춤'", "'{admin}'"], ["'fail'", "'멈춤'", 'null']]) {
+        await expect(app.pool.query(`select * from ops.open_checks_stale(${args.join(', ')})`), args.join(' ')).rejects.toMatchObject({ code: '22023' });
+      }
+      // 읽기 전용 · 백업 · 기록 역할은 함수를 부를 수 없다
+      await denied(backup.pool.query("select * from ops.open_checks_stale('warn', '멈춤', '{admin}')"));
+      await worker.query("delete from ops.alerts");
+    } finally { await worker.end(); }
+  });
+
+  it('[ARCH-13.7] ops — 호스트 실행기 기록 역할(neodb_ops_writer)은 backup_runs · service_starts INSERT만(중복 무시 포함), SELECT · UPDATE · DELETE · 다른 표는 거부', async () => {
+    const writer = asRole(pg.superUri(), 'neodb_ops_writer');
+    try {
+      const ins = "insert into ops.backup_runs (id, kind, started_at, ended_at, result) values ('run-w1', 'diff', '2026-12-18T01:00:00Z', '2026-12-18T01:10:00Z', 'ok') on conflict do nothing";
+      expect((await writer.query(ins)).rowCount).toBe(1);
+      expect((await writer.query(ins)).rowCount).toBe(0); // 같은 실행 ID를 다시 보내도 무시(§8.4)
+      expect((await writer.query("insert into ops.service_starts (service, started_at, prev_exit_code, oom, source) values ('neodb-api', '2026-12-18T01:00:00Z', 137, true, 'host') on conflict do nothing")).rowCount).toBe(1);
+      await denied(writer.query('select count(*) from ops.backup_runs'));
+      await denied(writer.query("update ops.backup_runs set result = 'fail', error = 'x' where id = 'run-w1'"));
+      await denied(writer.query("delete from ops.backup_runs where id = 'run-w1'"));
+      await denied(writer.query("insert into ops.backup_runs (id, kind, started_at, result) values ('run-w2', 'full', now(), 'running') returning id"));
+      await denied(writer.query('select count(*) from ops.service_starts'));
+      await denied(writer.query("update ops.service_starts set oom = false"));
+      await denied(writer.query("insert into ops.checks (key, level, measured_at) values ('disk.data', 'ok', now())"));
+      await denied(writer.query("insert into ops.alerts (key, level, what) values ('restart', 'fail', '재시작')"));
+      await denied(writer.query('select count(*) from iam.users'));
+      await denied(writer.query('create table ops.x (a int)'));
+      // worker 역할은 백업 결과를 만들거나 고칠 수 없다(기록 주체는 호스트 실행기 — §8.4), 보존 정리(DELETE)는 된다
+      const worker = asRole(pg.superUri(), 'neodb_ops_worker');
+      try {
+        await denied(worker.query("insert into ops.backup_runs (id, kind, started_at, result) values ('run-w3', 'full', now(), 'running')"));
+        await denied(worker.query("update ops.backup_runs set result = 'fail', error = 'x' where id = 'run-w1'"));
+        expect((await worker.query("delete from ops.backup_runs where id = 'run-w1'")).rowCount).toBe(1);
+        expect((await worker.query("delete from ops.service_starts where service = 'neodb-api'")).rowCount).toBe(1);
+        await denied(worker.query('select count(*) from iam.users'));
+      } finally { await worker.end(); }
+    } finally { await writer.end(); }
   });
 
   it('소유 계정 사전 점검은 통과하고, 앱 계정으로 붙으면 이유를 보이며 멈춘다', async () => {
@@ -540,6 +661,50 @@ describe('DB 역할 · 권한 — 초기화 SQL로 역할을 만든 컨테이너
       } finally { await a.pool.end(); }
     } finally { await d.end(); }
   }, 60_000);
+
+  it('[ARCH-13.7] 운영 역할(neodb_ops_*)이 없는 클러스터에서도 0048은 멈추지 않고(NOTICE) 앱 권한 축소는 그대로 — 역할 초기화(10-roles.sql)를 다시 돌리면 역할을 만들고 ops 권한을 준다(리뷰 TP6102-01)', async () => {
+    // 클러스터 공용 역할을 잠깐 다른 이름으로 — 권한은 oid를 따라가므로 끝에 이름만 되돌리면 앞 시험 DB들의 권한이 그대로다
+    await su.pool.query('alter role neodb_ops_writer rename to neodb_ops_writer_away; alter role neodb_ops_worker rename to neodb_ops_worker_away');
+    const name = 'neodb_noops';
+    try {
+      await su.pool.query(`create database ${name} owner neodb_owner`);
+      expect((await pg.psqlFile(INITDB_SQL[1], name)).exitCode).toBe(0);
+      const o = createDb(pg.uri('neodb_owner', name), 1);
+      const s = createDb(pg.superUri(name), 1);
+      const notes: string[] = [];
+      o.pool.on('connect', (c) => { c.on('notice', (n) => notes.push(n.message ?? '')); });
+      try {
+        await migrate(o.db, { migrationsFolder: migrations });
+        expect(await applied(s)).toBe(ALL_MIGRATIONS);
+        expect(notes.join('\n')).toMatch(/neodb_ops_writer 없음/);
+        expect(notes.join('\n')).toMatch(/neodb_ops_worker 없음/);
+        // 앱 · 읽기 전용 · 백업 권한은 역할 유무와 상관없이 표대로, 운영 역할 권한은 아직 없다
+        const before = await opsPrivs(s);
+        expect(before).toEqual({ neodb_app: OPS_PRIVS.neodb_app, neodb_ro: OPS_PRIVS.neodb_ro, neodb_backup: OPS_PRIVS.neodb_backup });
+        expect(await appAlertUpdateCols(s)).toEqual(OPS_APP_UPDATE_COLS);
+        // 역할 초기화(db:roles와 같이 대상 DB에서) → 역할 생성(NOLOGIN) · ops 권한
+        const r = await pg.psqlFile(INITDB_SQL[0], name);
+        expect(r.exitCode, r.output).toBe(0);
+        expect(r.output).toMatch(/역할 neodb_ops_writer: 새로 만듦\(NOLOGIN\)/);
+        expect(r.output).toMatch(new RegExp(`DB ${name}: ops 역할 권한 맞춤`));
+        expect(await opsPrivs(s)).toEqual(OPS_PRIVS);
+        // 다시 돌려도 같다(멱등) · 앱 권한은 건드리지 않는다
+        const again = await pg.psqlFile(INITDB_SQL[0], name);
+        expect(again.output).toMatch(/역할 neodb_ops_worker: 이미 있음/);
+        expect(await opsPrivs(s)).toEqual(OPS_PRIVS);
+        expect(await appAlertUpdateCols(s)).toEqual(OPS_APP_UPDATE_COLS);
+        // ops 스키마가 없는 DB(postgres — worktree 준비가 역할을 맞출 때)에서는 권한 단계를 건너뛴다
+        const pgDb = await pg.psqlFile(INITDB_SQL[0], 'postgres');
+        expect(pgDb.exitCode, pgDb.output).toBe(0);
+        expect(pgDb.output).toMatch(/ops 스키마 없음/);
+      } finally { await o.pool.end(); await s.pool.end(); }
+    } finally {
+      await su.pool.query(`drop database if exists ${name} with (force)`);
+      await su.pool.query('drop role if exists neodb_ops_writer; drop role if exists neodb_ops_worker');
+      await su.pool.query('alter role neodb_ops_writer_away rename to neodb_ops_writer; alter role neodb_ops_worker_away rename to neodb_ops_worker');
+    }
+    expect(await opsPrivs(su)).toEqual(OPS_PRIVS);
+  }, 120_000);
 });
 
 describe('역할 없이 띄운 컨테이너 — 마이그레이션 0002가 이유를 보이며 멈춘다', () => {

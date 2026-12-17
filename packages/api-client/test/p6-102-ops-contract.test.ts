@@ -4,10 +4,10 @@ import { resolve } from 'node:path';
 import { Ajv2020 } from 'ajv/dist/2020.js';
 import addFormatsMod from 'ajv-formats';
 import {
-  ERROR_CODES, OPS_ALERT_LEVELS, OPS_ALERT_STATES, OPS_FRESHNESS, OPS_LEVELS, OPS_LIMITS, OPS_MAINTENANCE, httpStatusOf,
+  ERROR_CODES, OPS_ALERT_LEVELS, OPS_ALERT_STATES, OPS_CARD_KEYS, OPS_FRESHNESS, OPS_LEVELS, OPS_LIMITS, OPS_MAINTENANCE, OPS_RECOVER_WHYS, httpStatusOf,
   type OpsAlert, type OpsStatus,
 } from '@neodb/domain';
-import { OPS_ACK_DENY, OPS_PERM, PERM_IDS } from '@neodb/rules';
+import { OPS_ACK_DENY, OPS_PERM, PERM_IDS, opsRecoverPoint } from '@neodb/rules';
 import { main as checkMain } from '../src/cli/check.js';
 import { PACKAGE_ROOT } from '../src/cli/shared.js';
 
@@ -69,10 +69,14 @@ function status(): OpsStatus {
     at: NOW, fresh: 'fresh', nextCheckAt: '2026-11-25T05:40:00Z',
     services: [{ name: 'neodb-api-1', role: '업무 API', level: 'ok', uptimeSec: 796_800, restarts1h: 0, version: '1.0.0-b20261125' }, { name: 'neodb-job-worker', role: '뒤에서 도는 작업', level: 'unk', uptimeSec: null, restarts1h: 0, version: null }],
     db: { connUsed: 18, connMax: 200, sizeBytes: 45_740_000_000 },
-    backup: { lastOkAt: '2026-11-24T17:10:00Z', lastOkKind: 'diff', level: 'ok', walLastAt: '2026-11-25T05:34:00Z', walLevel: 'ok', recoverPoint: null, restoreTestAt: null, repoFreeBytes: 1_319_413_953_331, repoFreePct: 61 },
+    backup: {
+      lastOkAt: '2026-11-24T17:10:00Z', lastOkKind: 'diff', level: 'ok', walLastAt: '2026-11-25T05:34:00Z', walLevel: 'ok', recoverPoint: null, recoverWhy: 'not-tested', restoreTestAt: null,
+      repoFreeBytes: 1_319_413_953_331, repoFreePct: 61,
+    },
     runs: [{ id: 'run-20261125-0210', at: '2026-11-24T17:10:00Z', kind: 'diff', ok: true, durationSec: 840, sizeBytes: 3_328_599_654 }],
-    disk: [{ key: 'data', name: '데이터 (DB · 파일)', usedBytes: 2_023_073_048_576, totalBytes: 4_398_046_511_104, pct: 46 }], diskFresh: 'fresh',
-    queue: { wait: 2, run: 1, fail24: 0 }, queueFresh: 'fresh',
+    disk: [{ key: 'data', name: '데이터 (DB · 파일)', usedBytes: 2_023_073_048_576, totalBytes: 4_398_046_511_104, pct: 46 }],
+    queue: { wait: 2, run: 1, fail24: 0 },
+    cards: Object.fromEntries(OPS_CARD_KEYS.map((k) => [k, { at: NOW, fresh: 'fresh' as const }])) as OpsStatus['cards'],
     jobs: [{ key: 'backup', name: '백업 (전체 · 차등)', cycle: '매일 02:10', level: 'ok', at: '2026-11-24T17:10:00Z', note: null }],
     cert: { level: 'ok', until: '2027-08-31', daysLeft: 279 }, clock: { level: 'ok', driftMs: 200, ntpSynced: true }, version: { level: 'ok', version: '1.0.0-b20261125', same: true },
     bundle: { name: 'neodb-bundle-1.0.0-b20261125', signed: true }, alerts: [ALERT],
@@ -140,8 +144,9 @@ describe('T-P6-102 SC-OPS 조각 — 스키마가 domain 형식을 받아들인�
 
   it('[BH-ops-status-006 ~ 031] OpsStatus — 정상 · 오래됨(값 없음) 모두 통과, 모르는 칸 · 틀린 값은 거절', () => {
     expect(valid('OpsStatus', status())).toBe(true);
-    const stale: OpsStatus = { ...status(), at: null, fresh: 'none', nextCheckAt: null, disk: null, diskFresh: 'none', queue: null, queueFresh: 'error', bundle: null, alerts: [] };
-    stale.backup = { ...stale.backup, lastOkAt: null, lastOkKind: null, level: 'unk', walLastAt: null, walLevel: 'unk', repoFreeBytes: null, repoFreePct: null };
+    const stale: OpsStatus = { ...status(), at: null, fresh: 'none', nextCheckAt: null, disk: null, queue: null, bundle: null, alerts: [] };
+    stale.cards = { ...stale.cards, disk: { at: null, fresh: 'none' }, queue: { at: '2026-11-25T05:20:00Z', fresh: 'error' }, svc: { at: '2026-11-25T05:00:00Z', fresh: 'stale' } };
+    stale.backup = { ...stale.backup, lastOkAt: null, lastOkKind: null, level: 'unk', walLastAt: null, walLevel: 'unk', recoverWhy: 'wal-unk', repoFreeBytes: null, repoFreePct: null };
     stale.cert = { level: 'unk', until: null, daysLeft: null };
     stale.clock = { level: 'unk', driftMs: null, ntpSynced: null };
     stale.version = { level: 'unk', version: null, same: null };
@@ -151,6 +156,53 @@ describe('T-P6-102 SC-OPS 조각 — 스키마가 domain 형식을 받아들인�
     const bad = status();
     (bad.services[0] as { level: string }).level = 'warn';
     expect(valid('OpsStatus', bad)).not.toBe(true);
+  });
+
+  it('[BH-ops-status-022][BH-ops-status-027][BH-ops-status-029] 카드마다 측정 시각 · 신선도 — 6카드 모두 필수, 옛 diskFresh · queueFresh는 없다, 측정 안 됨이면 시각 없음', () => {
+    const S = doc.components.schemas as Record<string, { required?: string[]; properties?: Record<string, unknown>; enum?: unknown[] }>;
+    expect(S.OpsStatus!.required).toContain('cards');
+    expect(S.OpsStatus!.required).not.toContain('diskFresh');
+    expect(S.OpsStatus!.required).not.toContain('queueFresh');
+    expect(S.OpsCards!.required).toEqual([...OPS_CARD_KEYS]);
+    const s = status();
+    const { disk: _d, ...noDisk } = s.cards;
+    expect(valid('OpsStatus', { ...s, cards: noDisk })).not.toBe(true);
+    expect(valid('OpsStatus', { ...s, diskFresh: 'fresh' })).not.toBe(true);
+    expect(valid('OpsCard', { at: NOW, fresh: 'stale' })).toBe(true);
+    expect(valid('OpsCard', { at: NOW, fresh: 'error' })).toBe(true);
+    expect(valid('OpsCard', { at: null, fresh: 'error' })).toBe(true);
+    expect(valid('OpsCard', { at: null, fresh: 'none' })).toBe(true);
+    // 측정 안 됨인데 시각이 있음 · 신선 · 오래됨인데 시각이 없음 → 거절
+    expect(valid('OpsCard', { at: NOW, fresh: 'none' })).not.toBe(true);
+    expect(valid('OpsCard', { at: null, fresh: 'fresh' })).not.toBe(true);
+    expect(valid('OpsCard', { at: null, fresh: 'stale' })).not.toBe(true);
+    expect(JSON.stringify(S.OpsStatus)).toContain('opsTiles');
+  });
+
+  it('[BH-ops-status-024] 복구 가능 시점 — 과거 복구 시험 성공 + WAL 보관 끊김이면 recoverPoint null + recoverWhy wal-fail(§8.10 T-06), 시각은 verified일 때만', () => {
+    const S = doc.components.schemas;
+    expect(S.OpsRecoverWhy!.enum).toEqual([...OPS_RECOVER_WHYS]);
+    expect(S.OpsBackup!.required).toContain('recoverWhy');
+    const ok = status().backup;
+    const tested = { ...ok, recoverPoint: '2026-11-25T05:00:00Z', recoverWhy: 'verified', restoreTestAt: '2026-11-24T18:00:00Z' };
+    expect(valid('OpsBackup', tested)).toBe(true);
+    // 리뷰 TP6102-04 재현: 복구 시험은 성공했는데 WAL 보관이 끊김 → 시각을 그대로 내보내면 거절
+    const walBroken = { ...tested, walLevel: 'fail', walLastAt: '2026-11-25T05:10:00Z' };
+    expect(valid('OpsBackup', walBroken)).not.toBe(true);
+    expect(valid('OpsBackup', { ...walBroken, recoverWhy: 'wal-fail' })).not.toBe(true);
+    expect(valid('OpsBackup', { ...walBroken, recoverPoint: null, recoverWhy: 'wal-fail' })).toBe(true);
+    expect(valid('OpsBackup', { ...walBroken, recoverPoint: null, recoverWhy: 'verified' })).not.toBe(true);
+    expect(valid('OpsBackup', { ...tested, walLevel: 'unk', recoverPoint: null, recoverWhy: 'wal-unk' })).toBe(true);
+    expect(valid('OpsBackup', { ...tested, walLevel: 'unk' })).not.toBe(true);
+    expect(valid('OpsBackup', { ...tested, recoverPoint: null, recoverWhy: 'not-tested' })).toBe(true);
+    // rules opsRecoverPoint가 만든 값은 모두 스키마를 지난다
+    for (const walLevel of OPS_LEVELS) {
+      for (const testedPoint of [null, '2026-11-25T05:00:00Z']) {
+        const r = opsRecoverPoint({ testedPoint, walLevel });
+        expect(valid('OpsBackup', { ...ok, walLevel, ...r }), `${walLevel} ${testedPoint}`).toBe(true);
+      }
+    }
+    expect(JSON.stringify(S.OpsBackup)).toContain('opsRecoverPoint');
   });
 
   it('[BH-ops-status-017][BH-ops-status-019] OpsAlert — 확인 전 · 확인 뒤 · 해결 모두 통과, 받는 사람은 admin · owner만', () => {

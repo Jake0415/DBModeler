@@ -8,8 +8,12 @@ import { users } from './schema.js';
  * 값 목록은 @neodb/domain ops.ts와 같다(worktree 접합 때문에 import 없이 — 같음은 test/p6-102-schema.test.ts가 본다).
  *
  * 보관(§3.3): checks 최신값만(키별 한 줄) · backup_runs · job_runs · service_starts · alerts 1년(OPS_LIMITS.keepDays) — 정리는 worker 정기 작업 ops.retention(201).
- * DB 역할: 지금은 neodb_app(api · collab · worker 공용)이 읽기 · 쓰기 · 정리, neodb_ro 읽기. 설계 §8.7의 역할 분리(neodb_ops_writer — 호스트 실행기 기록 INSERT만,
- * neodb_ops_worker — 전이 · 보존 전용, neodb_app — 읽기 + ack 열만)는 역할 묶음(infra/postgres/initdb · roles.ts)을 바꾸는 일이라 운영 compose 작업과 함께 한다(followups).
+ * DB 역할(설계 §8.7 — 0048 · infra/postgres/initdb/10-roles.sql, 리뷰 TP6102-01):
+ *   neodb_app        — ops 읽기 + alerts 확인 열(acked_by · acked_by_name · acked_at · rev)만 갱신 + ops.open_checks_stale(‘점검 멈춤’ 열기, §8.6) 실행. 그 밖 쓰기 없음.
+ *   neodb_ops_writer — 호스트 예약 실행기: backup_runs · service_starts INSERT만(SELECT 없음 — 중복 무시는 대상 없는 ON CONFLICT DO NOTHING으로.
+ *                      ON CONFLICT (id)처럼 대상을 적으면 SELECT 권한이 필요해 거부된다).
+ *   neodb_ops_worker — job-worker 점검 · 알림 전이 · 보존: checks · job_runs · alerts 읽기 · 쓰기 · 정리, service_starts 읽기 · 대조 기록(source app 포함) · 정리, backup_runs 읽기 · 정리.
+ *   neodb_ro 읽기. 두 운영 역할은 NOLOGIN — 접속(LOGIN · 비밀번호 · 서비스 연결)은 운영 설치 몫.
  */
 export const ops = pgSchema('ops');
 
@@ -112,7 +116,8 @@ export const opsJobRuns = ops.table(
 
 /**
  * 프로세스 시작 기록(§3.2 · §8.1) — 재시작 수는 호스트에서 센다(docker inspect RestartCount · 이전 종료 코드 · OOMKilled를 호스트 요약으로) → worker가 대조 기록(source host).
- * 앱이 뜰 때 스스로 남기는 줄은 source app. 같은 서비스 · 같은 시작 시각은 한 줄.
+ * 호스트 예약 실행기(neodb_ops_writer)가 남기는 줄은 source host, job-worker(neodb_ops_worker)가 스스로 뜰 때 남기는 줄은 source app — api(neodb_app)는 쓰지 않는다(§8.7).
+ * 같은 서비스 · 같은 시작 시각은 한 줄.
  */
 export const opsServiceStarts = ops.table(
   'service_starts',

@@ -12,7 +12,7 @@
         "operationId": "opsGetStatus",
         "tags": ["ops"],
         "summary": "시스템 상태 — 마지막 점검 결과 · 열린 알림 · 서비스 준비 상태(목업 ops-status.html 전체)",
-        "description": "권한: settings(Admin — 목업 can('settings'), 그 밖은 403 FORBIDDEN → 화면은 error.html?code=403&need=Admin&what=시스템 상태로 바꿈, BH-ops-status-001). [새로 고침](BH-ops-status-004)은 이 요청을 다시 보낼 뿐 — 서버는 ops 표의 마지막 확인 결과를 읽기만 하고 점검을 새로 돌리지 않는다. 서비스 준비 상태(/readyz)만 그 자리에서 묻는다: 전체 2초 제한(domain OPS_LIMITS.statusTimeoutMs), 답이 없는 서비스는 level 'unk'(‘확인 안 됨’)로 두고 나머지를 보여 준다(04 §8.5 부분 응답). 신선도(fresh · diskFresh · queueFresh)는 요청 때 rules opsFreshness로 판단한다(15분 — 저장 공간 요약은 60분, §8.6): 오래된 값을 ‘정상’으로 보여 주지 않는다. 마지막 점검이 30분(OPS_LIMITS.checksStoppedMin)보다 오래되면 이 요청이 ‘점검 멈춤’ 알림(key checks.stale)을 연다(worker가 죽어도 열림, §8.6 — 같은 키 열린 행 유일이라 여러 번 와도 하나). 백업 recoverPoint는 복구 시험으로 확인된 시각만(§8.4 ③ — 없으면 null, 화면 ‘확인 안 됨’). runs = 전체 · 차등 최근 5회(OPS_LIMITS.backupRuns). alerts = 열린 알림(처음 발생 순). DB에 닿지 못하면 503 SERVER_UNAVAILABLE(평소에는 nginx가 /readyz로 먼저 막는다). 응답은 저장하지 않는다(Cache-Control: no-store).",
+        "description": "권한: settings(Admin — 목업 can('settings'), 그 밖은 403 FORBIDDEN → 화면은 error.html?code=403&need=Admin&what=시스템 상태로 바꿈, BH-ops-status-001). [새로 고침](BH-ops-status-004)은 이 요청을 다시 보낼 뿐 — 서버는 ops 표의 마지막 확인 결과를 읽기만 하고 점검을 새로 돌리지 않는다. 서비스 준비 상태(/readyz)만 그 자리에서 묻는다: 전체 2초 제한(domain OPS_LIMITS.statusTimeoutMs), 답이 없는 서비스는 level 'unk'(‘확인 안 됨’)로 두고 나머지를 보여 준다(04 §8.5 부분 응답). 신선도(fresh · 카드마다 cards.{svc · backup · disk · queue · jobs · etc}.at · fresh)는 요청 때 rules opsFreshness로 판단한다(15분 — 저장 공간 요약은 60분, §8.6): 오래된 값을 ‘정상’으로 보여 주지 않는다. 마지막 점검이 30분(OPS_LIMITS.checksStoppedMin)보다 오래되면 이 요청이 ‘점검 멈춤’ 알림(key checks.stale)을 연다(worker가 죽어도 열림, §8.6 — 같은 키 열린 행 유일이라 여러 번 와도 하나). 백업 recoverPoint는 복구 시험으로 확인된 시각이고 WAL 보관이 정상일 때만(§8.4 ③ · §8.10 T-06 — rules opsRecoverPoint, 아니면 null + recoverWhy, 화면 ‘확인 안 됨’). runs = 전체 · 차등 최근 5회(OPS_LIMITS.backupRuns). alerts = 열린 알림(처음 발생 순). DB에 닿지 못하면 503 SERVER_UNAVAILABLE(평소에는 nginx가 /readyz로 먼저 막는다). 응답은 저장하지 않는다(Cache-Control: no-store).",
         "x-perm": "settings",
         "x-errors": ["AUTH_REQUIRED", "SESSION_EXPIRED", "SESSION_REVOKED", "SESSION_PASSWORD_CHANGE_REQUIRED", "SESSION_PASSWORD_EXPIRED", "FORBIDDEN", "VALIDATION_MALFORMED", "SERVER_INTERNAL", "SERVER_UNAVAILABLE"],
         "responses": {
@@ -105,13 +105,46 @@
       },
       "OpsBackup": {
         "type": "object", "additionalProperties": false,
-        "required": ["lastOkAt", "lastOkKind", "level", "walLastAt", "walLevel", "recoverPoint", "restoreTestAt", "repoFreeBytes", "repoFreePct"],
-        "description": "백업(04 §8.4 — 넷을 따로): 마지막 성공(전체 · 차등) · 마지막 시도 수준(rules opsBackupLevel) · WAL 마지막 보관(pg_stat_archiver — 10분 넘으면 장애, rules opsWalLevel) · 검증된 복구점(복구 시험이 확인한 시각만 — 아니면 null) · 마지막 복구 시험 · 백업 저장소 남은 공간",
+        "required": ["lastOkAt", "lastOkKind", "level", "walLastAt", "walLevel", "recoverPoint", "recoverWhy", "restoreTestAt", "repoFreeBytes", "repoFreePct"],
+        "description": "백업(04 §8.4 — 넷을 따로): 마지막 성공(전체 · 차등) · 마지막 시도 수준(rules opsBackupLevel) · WAL 마지막 보관(pg_stat_archiver — 10분 넘으면 장애, rules opsWalLevel) · 검증된 복구점 · 마지막 복구 시험 · 백업 저장소 남은 공간. 복구 가능 시점(recoverPoint · recoverWhy)은 rules opsRecoverPoint로만 채운다(§8.10 T-06, 리뷰 TP6102-04): 복구 시험으로 확인된 시각이 있고 WAL 보관이 정상(walLevel ok)일 때만 시각 + verified. WAL 보관이 끊기면(walLevel fail) 과거 복구 시험이 성공했어도 recoverPoint null + wal-fail, WAL 상태를 모르면 null + wal-unk, 복구 시험 기록이 없으면 null + not-tested — 화면은 null이면 ‘확인 안 됨’ + domain OPS_RECOVER_WHY_TIP 툴팁(추정 시각 금지). 아래 allOf가 이 조합 밖의 값을 거절한다.",
         "properties": {
           "lastOkAt": { "type": ["string", "null"], "format": "date-time" }, "lastOkKind": { "type": ["string", "null"], "enum": ["full", "diff", null] },
           "level": { "$ref": "#/components/schemas/OpsLevel" }, "walLastAt": { "type": ["string", "null"], "format": "date-time" }, "walLevel": { "$ref": "#/components/schemas/OpsLevel" },
-          "recoverPoint": { "type": ["string", "null"], "format": "date-time" }, "restoreTestAt": { "type": ["string", "null"], "format": "date-time" },
+          "recoverPoint": { "type": ["string", "null"], "format": "date-time" }, "recoverWhy": { "$ref": "#/components/schemas/OpsRecoverWhy" },
+          "restoreTestAt": { "type": ["string", "null"], "format": "date-time" },
           "repoFreeBytes": { "type": ["integer", "null"], "minimum": 0 }, "repoFreePct": { "type": ["number", "null"], "minimum": 0, "maximum": 100 }
+        },
+        "allOf": [
+          {
+            "if": { "properties": { "recoverWhy": { "const": "verified" } }, "required": ["recoverWhy"] },
+            "then": { "properties": { "recoverPoint": { "type": "string" }, "walLevel": { "const": "ok" } } },
+            "else": { "properties": { "recoverPoint": { "type": "null" } } }
+          },
+          { "if": { "properties": { "walLevel": { "const": "fail" } }, "required": ["walLevel"] }, "then": { "properties": { "recoverWhy": { "const": "wal-fail" } } } },
+          { "if": { "properties": { "walLevel": { "enum": ["warn", "unk"] } }, "required": ["walLevel"] }, "then": { "properties": { "recoverWhy": { "const": "wal-unk" } } } },
+          { "if": { "properties": { "recoverWhy": { "const": "not-tested" } }, "required": ["recoverWhy"] }, "then": { "properties": { "walLevel": { "const": "ok" } } } }
+        ]
+      },
+      "OpsRecoverWhy": {
+        "type": "string", "enum": ["verified", "not-tested", "wal-fail", "wal-unk"],
+        "description": "@neodb/domain OPS_RECOVER_WHYS — 복구 가능 시점을 보여 주는지 · 못 보여 주면 왜: verified 확인됨(시각 표시) · not-tested 복구 시험 기록 없음 · wal-fail WAL 보관 끊김 · wal-unk WAL 보관 상태 모름"
+      },
+      "OpsCardKey": { "type": "string", "enum": ["svc", "backup", "disk", "queue", "jobs", "etc"], "description": "@neodb/domain OPS_CARD_KEYS — 화면 카드(서비스 · 백업 · 저장 공간 · 작업 대기열 · 정기 작업 · 인증서 · 시각 · 버전)" },
+      "OpsCard": {
+        "type": "object", "additionalProperties": false, "required": ["at", "fresh"],
+        "description": "카드 하나의 측정 시각 · 신선도(BH-ops-status-022 — 카드 머리 ‘마지막 확인 {시각}’ + 오래됨 · 측정 안 됨 · 읽기 실패 배지). fresh · stale이면 at 필수, none이면 at null, error는 마지막으로 읽은 시각이 있으면 그 시각(없으면 null)",
+        "properties": { "at": { "type": ["string", "null"], "format": "date-time" }, "fresh": { "$ref": "#/components/schemas/OpsFreshness" } },
+        "allOf": [
+          { "if": { "properties": { "fresh": { "enum": ["fresh", "stale"] } }, "required": ["fresh"] }, "then": { "properties": { "at": { "type": "string" } } } },
+          { "if": { "properties": { "fresh": { "const": "none" } }, "required": ["fresh"] }, "then": { "properties": { "at": { "type": "null" } } } }
+        ]
+      },
+      "OpsCards": {
+        "type": "object", "additionalProperties": false, "required": ["svc", "backup", "disk", "queue", "jobs", "etc"],
+        "description": "카드마다 측정 시각 · 신선도(값의 출처가 다르면 따로 — 저장 공간은 호스트 요약 60분 기준, 그 밖 15분). 상태 API가 요청 때 rules opsFreshness로 판단한다",
+        "properties": {
+          "svc": { "$ref": "#/components/schemas/OpsCard" }, "backup": { "$ref": "#/components/schemas/OpsCard" }, "disk": { "$ref": "#/components/schemas/OpsCard" },
+          "queue": { "$ref": "#/components/schemas/OpsCard" }, "jobs": { "$ref": "#/components/schemas/OpsCard" }, "etc": { "$ref": "#/components/schemas/OpsCard" }
         }
       },
       "OpsBackupRun": {
@@ -182,8 +215,8 @@
       },
       "OpsStatus": {
         "type": "object", "additionalProperties": false,
-        "required": ["at", "fresh", "nextCheckAt", "services", "db", "backup", "runs", "disk", "diskFresh", "queue", "queueFresh", "jobs", "cert", "clock", "version", "bundle", "alerts"],
-        "description": "@neodb/domain OpsStatus — 시스템 상태 화면 한 장. at = 마지막 점검 시각(없으면 null), fresh = 점검 값 신선도, disk · queue는 따로 신선도(값을 못 읽으면 null + ‘측정 안 됨’ · ‘읽기 실패’). 요약 칸 · 배너는 화면이 rules opsTiles · opsBanner로 만든다",
+        "required": ["at", "fresh", "nextCheckAt", "services", "db", "backup", "runs", "disk", "queue", "jobs", "cert", "clock", "version", "bundle", "alerts", "cards"],
+        "description": "@neodb/domain OpsStatus — 시스템 상태 화면 한 장. at = 마지막 점검 시각(없으면 null), fresh = 점검 전체 신선도, cards = 카드마다 측정 시각 · 신선도(disk · queue는 값을 못 읽으면 null + 카드 none · error). 요약 칸 · 배너는 화면이 rules opsTiles · opsBanner로 만든다 — 신선하지 않은 카드의 마지막 값은 정상으로 보이지 않고(오래됨 = 확인 안 됨, 마지막 값이 장애면 장애), 배너는 오래됨 · 측정 안 됨 · 읽기 실패 · 일부 카드 확인 안 됨을 서로 다른 글로 보인다(리뷰 TP6102-02)",
         "properties": {
           "at": { "type": ["string", "null"], "format": "date-time" },
           "fresh": { "$ref": "#/components/schemas/OpsFreshness" },
@@ -193,15 +226,14 @@
           "backup": { "$ref": "#/components/schemas/OpsBackup" },
           "runs": { "type": "array", "maxItems": 5, "items": { "$ref": "#/components/schemas/OpsBackupRun" } },
           "disk": { "oneOf": [{ "type": "array", "items": { "$ref": "#/components/schemas/OpsDisk" } }, { "type": "null" }] },
-          "diskFresh": { "$ref": "#/components/schemas/OpsFreshness" },
           "queue": { "oneOf": [{ "$ref": "#/components/schemas/OpsQueue" }, { "type": "null" }] },
-          "queueFresh": { "$ref": "#/components/schemas/OpsFreshness" },
           "jobs": { "type": "array", "items": { "$ref": "#/components/schemas/OpsJob" } },
           "cert": { "$ref": "#/components/schemas/OpsCert" },
           "clock": { "$ref": "#/components/schemas/OpsClock" },
           "version": { "$ref": "#/components/schemas/OpsVersion" },
           "bundle": { "$ref": "#/components/schemas/OpsBundle" },
-          "alerts": { "type": "array", "items": { "$ref": "#/components/schemas/OpsAlert" } }
+          "alerts": { "type": "array", "items": { "$ref": "#/components/schemas/OpsAlert" } },
+          "cards": { "$ref": "#/components/schemas/OpsCards" }
         }
       }
     }

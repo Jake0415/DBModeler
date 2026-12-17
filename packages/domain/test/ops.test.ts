@@ -3,7 +3,7 @@ import { readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import {
   OPS_ALERT_ACK_ACT, OPS_ALERT_KEYS, OPS_ALERT_LEVELS, OPS_BACKUP_KINDS, OPS_DISKS, OPS_JOB_RESULTS, OPS_RUN_RESULTS, OPS_FRESHNESS, OPS_FRESHNESS_NAME, OPS_FRESHNESS_TIP, OPS_JOBS, OPS_LEVELS, OPS_LEVEL_NAME,
-  OPS_CHECK_KEYS, OPS_KEY_RE, OPS_LIMITS, OPS_SERVICES, OPS_TEXT, OPS_THRESHOLDS, ROLE_NAME, isOpsCheckKey,
+  OPS_CARD_KEYS, OPS_CARD_NAME, OPS_RECOVER_WHYS, OPS_RECOVER_WHY_TIP, OPS_CHECK_KEYS, OPS_KEY_RE, OPS_LIMITS, OPS_SERVICES, OPS_TEXT, OPS_THRESHOLDS, ROLE_NAME, isOpsCheckKey,
   opsAgoText, opsAlertWhat, opsAtText, opsBytesText, opsCertText, opsClockText, opsDaysLeftText, opsDurationText, opsUsageText, opsVersionText,
 } from '../src/index.js';
 
@@ -76,6 +76,14 @@ describe('SC-OPS 문구 — 목업 글자 그대로', () => {
     expect(OPS_TEXT.banner.ok('11-25 14:35')).toEqual({ title: '모든 확인 항목이 정상입니다.', sub: '마지막 확인 11-25 14:35 · 다음 확인 5분 뒤' });
     expect(OPS_TEXT.banner.warn(2)).toEqual({ title: '주의 2건 — 지금 장애는 아니지만 미리 손보세요.', sub: '아래 열린 알림에서 무엇을 해야 하는지 확인하세요.' });
     expect(OPS_TEXT.banner.fail(4)).toEqual({ title: '장애 4건 — 바로 조치가 필요합니다.', sub: 'Admin과 기관 담당자에게 앱 알림을 보냈습니다(메일 설정 시 메일도).' });
+    // 목업에 없는 상태(측정 안 됨 · 읽기 실패 · 일부 확인 안 됨)의 배너 — 계약 문구(리뷰 TP6102-02, BH-ops-status-022). 오래됨(unk)과 글이 다르다
+    expect(OPS_TEXT.banner.none).toEqual({ title: '아직 상태를 한 번도 확인하지 못했습니다.', sub: '확인 작업(neodb-job-worker)이 시작되었는지 서버에서 neodb.sh status로 확인하세요.' });
+    expect(OPS_TEXT.banner.error).toEqual({ title: '상태 확인 결과를 읽지 못했습니다.', sub: '잠시 뒤 새로 고침하세요. 계속되면 서버에서 neodb.sh status로 확인하세요.' });
+    expect(OPS_TEXT.banner.partial(['저장 공간', '작업 대기열'])).toEqual({ title: '일부 항목을 확인하지 못했습니다 — 저장 공간 · 작업 대기열.', sub: '해당 카드 머리의 ‘오래됨’ · ‘측정 안 됨’ · ‘읽기 실패’를 보고, 서버에서 neodb.sh status로 확인하세요.' });
+    expect(OPS_CARD_KEYS).toEqual(['svc', 'backup', 'disk', 'queue', 'jobs', 'etc']);
+    expect(OPS_CARD_NAME).toEqual({ svc: '서비스', backup: '백업', disk: '저장 공간', queue: '작업 대기열', jobs: '정기 작업', etc: '인증서 · 시각 · 버전' });
+    expect(OPS_RECOVER_WHYS).toEqual(['verified', 'not-tested', 'wal-fail', 'wal-unk']);
+    expect(OPS_RECOVER_WHY_TIP).toEqual({ verified: '', 'not-tested': '복구 시험으로 확인된 복구점이 아직 없습니다.', 'wal-fail': 'WAL 보관이 끊겨 복구 시험 뒤 변경분을 되돌릴 수 있는지 확인되지 않습니다.', 'wal-unk': 'WAL 보관 상태를 확인하지 못해 복구 가능 시점을 확인할 수 없습니다.' });
     expect(OPS_TEXT.banner.unk('13:02')).toEqual({ title: '상태 확인이 오래되었습니다 — 아래 값은 13:02 기준입니다.', sub: '확인 작업(neodb-job-worker)이 멈춘 것 같아요. 서버에서 neodb.sh status로 확인하세요.' });
     for (const s of ['모든 확인 항목이 정상입니다.', '지금 장애는 아니지만 미리 손보세요.', '바로 조치가 필요합니다.', '상태 확인이 오래되었습니다 — 아래 값은 ', '확인 작업(neodb-job-worker)이 멈춘 것 같아요.']) expect(MOCKUP).toContain(s);
   });
