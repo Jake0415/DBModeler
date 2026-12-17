@@ -3,7 +3,8 @@
 import { act, cleanup, fireEvent, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { TYPE_CONFLICT_MSG } from '@neodb/domain';
-import { ME_QUERY_KEY, applyIdentity } from '../src/session/sessionIdentity';
+import { ME_QUERY_KEY, applyIdentity, bumpEpoch, identityEpochNow } from '../src/session/sessionIdentity';
+import { pinsFor } from '../src/pages/datatypes/send';
 import { TYPES, dt, fakeTypes, logRow, reqRow } from './datatypesServer';
 import { meOf } from './fixtures';
 import { renderApp } from './render';
@@ -678,6 +679,60 @@ describe('시스템별 매핑', () => {
     await waitFor(() => expect(toasts()).toContain('통합ERP 매핑 1건을 저장했습니다'));
     const [a, b] = s.of('PUT', '/api/v1/systems/ERP/type-map');
     expect(b!.body).toEqual(a!.body);
+  });
+  it('[TP6403-RR2-01] 첫 저장 직전 행위자가 화면의 계정과 달라지면 PUT을 보내지 않는다', async () => {
+    const s = fakeTypes('tda');
+    const { queryClient } = renderApp('/datatypes#map', s.responder, undefined, undefined, { appApi: true });
+    await waitFor(() => expect($<HTMLInputElement>('#tm-D-0-t')?.value).toBe('DATE'));
+    set('tm-D-0-t', 'DATE2');
+    act(() => {
+      queryClient.setQueryData(ME_QUERY_KEY, meOf('tda2'));
+      click('#tm-save');
+    });
+    expect(s.of('PUT', '/api/v1/systems/ERP/type-map')).toHaveLength(0);
+  });
+  it.each(['계정', '행위자만', '세션만'])('[TP6403-RR2-01] 매핑 재시도 GET 대기 중 %s 변경 시 PUT 없이 고정 본문을 버린다', async (change) => {
+    const s = fakeTypes('tda');
+    const { queryClient } = renderApp('/datatypes#map', s.responder, undefined, undefined, { appApi: true });
+    await waitFor(() => expect($<HTMLInputElement>('#tm-D-0-t')?.value).toBe('DATE'));
+    const pins = pinsFor(queryClient, identityEpochNow());
+    const path = '/api/v1/systems/ERP/type-map';
+    set('tm-D-0-t', 'DATE2');
+    s.queue[`PUT ${path}`] = ['network'];
+    click('#tm-save');
+    await waitFor(() => expect(toasts()).toContain('결과를 확인하지 못했습니다'));
+    expect(s.of('PUT', path)[0]!.headers.get('X-NeoDB-Actor')).toBe('tda');
+    let answer!: (x: { status: number; body: unknown }) => void;
+    s.queue[`GET ${path}`] = [new Promise((r) => (answer = r))];
+    click('#tm-save');
+    await waitFor(() => expect(s.queue[`GET ${path}`]).toHaveLength(0));
+    expect(pins.get('map/ERP').busy).toBe(true);
+    act(() => {
+      if (change === '세션만') bumpEpoch();
+      else {
+        s.cat.me = meOf('tda2');
+        if (change === '계정') applyIdentity(queryClient, s.cat.me);
+        queryClient.setQueryData(ME_QUERY_KEY, s.cat.me);
+      }
+    });
+    await act(async () => answer({ status: 200, body: s.cat.maps.ERP }));
+    await waitFor(() => expect(pins.get('map/ERP').busy).toBe(false));
+    expect(s.of('PUT', path).slice(1)).toHaveLength(0);
+    expect(pins.get('map/ERP').sent).toBeNull();
+  });
+  it('[TP6403-RR2-03] 응답의 규칙 속성 순서가 달라도 이미 반영된 매핑은 다시 보내지 않는다', async () => {
+    const s = await open();
+    const path = '/api/v1/systems/ERP/type-map';
+    set('tm-V-1-t', 'NCLOB');
+    s.queue[`PUT ${path}`] = ['network'];
+    click('#tm-save');
+    await waitFor(() => expect(toasts()).toContain('결과를 확인하지 못했습니다'));
+    const m = s.cat.maps.ERP!;
+    s.cat.maps.ERP = { ...m, rev: m.rev + 1, rules: { ...m.rules, V: [{ t: 'VARCHAR2(n)', hi: 4000, lo: 1 }, { t: 'NCLOB', hi: null, lo: 4001 }] } };
+    click('#tm-save');
+    await waitFor(() => expect($<HTMLInputElement>('#tm-V-1-t')!.disabled).toBe(false));
+    expect(s.of('PUT', path)).toHaveLength(1);
+    expect(toasts()).toContain('통합ERP 매핑 1건을 저장했습니다');
   });
   it('TP6403-02 — 결과를 모르는 저장 뒤 다른 화면에 갔다 와도 고정한 본문으로 다시 보낼 수 있다(F-1185)', async () => {
     const s = fakeTypes('tda');
