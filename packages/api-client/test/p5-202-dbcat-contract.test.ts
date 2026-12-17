@@ -149,9 +149,12 @@ describe('dbcat 계약 조각 — operation · x-perm · x-errors', () => {
     for (const id of ['dbcatCreateSource', 'dbcatUpdateSource', 'dbcatStopSource', 'dbcatResumeSource', 'dbcatSaveExclusions', 'dbcatGetExtractSql']) expect(op(id)['x-errors'], id).toContain('DBCAT_WRITE_LOCKED');
     expect(op('dbcatCreateSource')['x-errors']).toEqual(expect.arrayContaining(['CONFLICT_DUPLICATE', 'VALIDATION_FORMAT', 'VALIDATION_REQUIRED_INPUT']));
     for (const id of ['dbcatUpdateSource', 'dbcatStopSource', 'dbcatResumeSource', 'dbcatSaveExclusions']) expect(op(id)['x-errors'], id).toContain('CONFLICT_STALE_REVISION');
-    // 응답 예시 — 409 지문 다름은 detail.fingerprint, 422 막음은 detail.blocks, 잠금은 detail.reason
+    // 응답 예시 — 409 지문 다름은 detail { preview, current }(F-1713 — 구현 · p5-203 통합 시험이 고정한 모양), 422 막음은 detail.blocks, 잠금은 detail.reason
     const ex409 = op('dbcatSaveSnapshot').responses['409']!.content!['application/json']!.examples!;
-    expect(ex409.DBCAT_PREVIEW_CHANGED!.value).toMatchObject({ code: 'DBCAT_PREVIEW_CHANGED', detail: { fingerprint: expect.any(String) } });
+    expect(ex409.DBCAT_PREVIEW_CHANGED!.value).toEqual({ code: 'DBCAT_PREVIEW_CHANGED', message: expect.any(String), detail: { preview: expect.any(String), current: expect.any(String) } });
+    // 다른 원천의 미리보기면 미리보기 쪽 원천을 드러내지 않으려 지금 지문만 싣는다 — 설명에 두 모양을 모두 적는다
+    expect(op('dbcatSaveSnapshot').description).toContain('detail { preview, current }');
+    expect(op('dbcatSaveSnapshot').description).toContain('detail { fingerprint }');
     expect(ex409.DBCAT_WRITE_LOCKED!.value).toMatchObject({ detail: { reason: 'sys_off' } });
     expect(op('dbcatSaveSnapshot').responses['422']!.content!['application/json']!.examples!.DBCAT_BLOCKED!.value).toMatchObject({ detail: { blocks: [expect.any(String)] } });
   });

@@ -184,7 +184,7 @@ export const MODEL_IMPORTS_SCHEMAS = {
           "ddl",
           "dbcat"
         ],
-        "description": "domain INTAKE_BATCH_KINDS — model_def = 엑셀 정의서(.xlsx 올리기), ddl = DDL(T-P5-101 — 붙여넣기 · .sql 파일 본문) · dbcat = DB 카탈로그 판의 DB에만 있는 테이블 가져오기(T-P5-208 C3-5 — dbcat 조각 dbcatImport가 만든다, file_name ‘DB 카탈로그 <판>’)"
+        "description": "domain INTAKE_BATCH_KINDS — model_def = 엑셀 정의서(.xlsx 올리기), ddl = DDL(T-P5-101 — 붙여넣기 · .sql 파일 본문) · dbcat = DB 카탈로그 판의 DB에만 있는 테이블 가져오기(T-P5-208 C3-5 — dbcat 조각 dbcatImportSnapshot이 만든다, file_name ‘DB 카탈로그 <판>’)"
       },
       "systemCode": {
         "type": "string"
@@ -1308,7 +1308,7 @@ export const MODEL_IMPORTS_SCHEMAS = {
           "ddl",
           "dbcat"
         ],
-        "description": "가져오기 종류(목업 import.html 이력 ‘종류’ 열 — 엑셀 정의서 · DDL) · dbcat = DB 카탈로그 판의 DB에만 있는 테이블 가져오기(T-P5-208 C3-5 — dbcat 조각 dbcatImport가 만든다, file_name ‘DB 카탈로그 <판>’)"
+        "description": "가져오기 종류(목업 import.html 이력 ‘종류’ 열 — 엑셀 정의서 · DDL) · dbcat = DB 카탈로그 판의 DB에만 있는 테이블 가져오기(T-P5-208 C3-5 — dbcat 조각 dbcatImportSnapshot이 만든다, file_name ‘DB 카탈로그 <판>’)"
       },
       "fileName": {
         "type": "string"

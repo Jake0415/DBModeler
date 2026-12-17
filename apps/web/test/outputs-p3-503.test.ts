@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 // 산출물 나머지 카드(T-P3-503) — SC-38 나머지 카드 만들기(종류 · 형식은 @neodb/domain EXPORT_KIND_SPECS) · 카드 전환 .on(F-827) ·
 // 범위 ‘선택한 테이블’(F-808 · OUT-R04 — 트리 선택 pickEnt · entityIds) · 개인정보 사유 상자(R-14 · 목업 askReason) · 역할 밖 흐리게 + 이유(secBlocked).
-// 가짜 서버는 501 계약 조각(ExportCreate · Export) 응답 모양 — 업무 검사는 domain checkExportCreate · canExportKind · exportNeedsReason 그대로.
+// 가짜 서버는 501 계약 조각(ExportCreate · Export) 응답 모양 — 업무 검사는 domain checkExportCreate · exportNeedsReason · rules canExportKind(F-1013) 그대로.
 import { act } from 'react';
 import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest';
 import { cleanup, fireEvent, screen, waitFor, within } from '@testing-library/react';

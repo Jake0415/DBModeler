@@ -4,7 +4,8 @@
  * 종류 · 제목 · 형식은 @neodb/domain EXPORT_KIND_SPECS 한 곳(T-P3-503), 카드 설명 문구는 목업 outputs.html 그대로.
  */
 import type { ExportCreate, ModelVersion, ModelVersionSummary } from '@neodb/api-client';
-import { DDL_ENDED_STEP_NAME, ERD_RENDER_DEFAULTS, EXPORT_COVER_DEFAULT, EXPORT_KIND_SPECS, EXPORT_TEMPLATES, EXPORT_TEMPLATE_DEFAULT, EXPORT_TEMPLATE_NAME, EXPORT_PICK_MAX, canExportKind, exportKindSpec, exportNeedsReason, type DdlBasisKind, type ExportFormat, type ExportKind, type ExportTemplate } from '@neodb/domain';
+import { DDL_ENDED_STEP_NAME, ERD_RENDER_DEFAULTS, EXPORT_COVER_DEFAULT, EXPORT_KIND_SPECS, EXPORT_TEMPLATES, EXPORT_TEMPLATE_DEFAULT, EXPORT_TEMPLATE_NAME, EXPORT_PICK_MAX, exportKindSpec, exportNeedsReason, type DdlBasisKind, type ExportFormat, type ExportKind, type ExportTemplate } from '@neodb/domain';
+import { canExportKind } from '@neodb/rules';
 import { confirmedVerOf, dlWhyOf, type ExportAccess } from '../ddl/ddlRules';
 import type { BasisQuery, Compliance, ExportItem } from '../ddl/outputsPort';
 

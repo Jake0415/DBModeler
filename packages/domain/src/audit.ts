@@ -148,3 +148,16 @@ export function auditDiff(
   }
   return changed ? { before: auditRedact(b), after: auditRedact(a) } : null;
 }
+
+/**
+ * 감사 로그 내보내기 한 번의 최대 행 수(F-195 · D-150 — apps/api 상수를 옮김) · 나눠 받기(F-1421 — T-P6-102 계약 자리, 구현은 201 · 401).
+ * 계약: 맞은 행이 상한을 넘고 part가 없으면 422 AUDIT_EXPORT_TOO_MANY detail { total, max, parts } — 화면은 안내 문구 + [n번째 받기]를 보인다.
+ * part = 1 ~ parts(최근 순 — 1번째가 가장 최근 1만 행). parts 밖이면 400 VALIDATION_FORMAT(field part). 각 조각 내보내기는 따로 감사(필터 · 행 수 · 몇 번째).
+ */
+export const AUDIT_EXPORT_MAX = 10_000;
+export interface AuditExportTooManyDetail { total: number; max: number; parts: number }
+export const auditExportParts = (total: number): number => Math.max(1, Math.ceil(total / AUDIT_EXPORT_MAX));
+export function auditExportPartRange(part: number): { offset: number; limit: number } {
+  if (!Number.isInteger(part) || part < 1) throw new RangeError(`part는 1 이상 정수: ${part}`);
+  return { offset: (part - 1) * AUDIT_EXPORT_MAX, limit: AUDIT_EXPORT_MAX };
+}

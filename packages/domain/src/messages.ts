@@ -152,6 +152,7 @@ export const MESSAGES = {
   'error.dbcat.importEmpty': { kind: 'notice', text: '가져올 테이블을 고르세요', mockup: { file: 'db-catalog.html', line: 235 } },
   'error.dbcat.areaMismatch': { kind: 'notice', text: '대상 업무 영역이 판의 시스템에 없습니다 — 같은 시스템의 업무 영역을 고르세요', mockup: { file: 'assets/dbcat.js', line: 832 } },
   'error.dbcat.archiveForbidden': { kind: 'notice', text: '삭제한 시스템의 카탈로그 보관은 Admin · 감리만 봅니다', mockup: { file: 'db-catalog.html', line: 92 } },
+  'error.audit.exportTooMany': { kind: 'failure', text: '내려받지 않았습니다. 맞은 기록 {total}건이 한 번에 받을 수 있는 {max}건을 넘습니다. 기간 · 종류 · 검색으로 좁히거나 {parts}번에 나눠 받으세요' },
   'error.output.gateBlocked': { kind: 'failure', text: '내려받지 않았습니다. 출력 전 점검에 차단 항목 {count}건이 있습니다. 차단 항목을 고친 뒤 다시 내려받으세요' },
   // 모델 확정 신청(T-P2-601)
   'error.model.frozen': { kind: 'failure', text: '확정 신청하지 않았습니다. 이 버전의 다른 확정 신청이 처리 중입니다. 잠시 뒤 결재함에서 확인하세요' },

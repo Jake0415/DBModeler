@@ -63,6 +63,13 @@ describe('[T-P5-404] model-w2 계약 조각 ↔ 앱 OpenAPI 문서(라이브러�
     }
   });
 
+  it('[F-1697] 앱 사본 modelListEntityLibrary 설명에 D-173(서버는 공통 묶음 행을 싣지 않음)이 조각과 같은 글로 있다', () => {
+    const frag = OPS.find((o) => o.op.operationId === 'modelListEntityLibrary')!.op.description as string;
+    const d173 = frag.slice(frag.indexOf('별도 공통 묶음 원천은 없다(D-173'), frag.indexOf('칸은 호환을 위해 남김).') + '칸은 호환을 위해 남김).'.length);
+    expect(d173).toContain('서버는 COMMON_GROUP_AREA(_common) 행을 싣지 않는다');
+    expect(String(got(OPS.find((o) => o.op.operationId === 'modelListEntityLibrary')!)!.description)).toContain(d173);
+  });
+
   it('x-errors 집합이 같다 — 응답 오류 코드가 조각 밖으로 나가지 않는다(LIBRARY_IN_USE는 해제만)', () => {
     for (const o of OPS) expect([...(got(o)!['x-errors'] as string[])].sort(), String(o.op.operationId)).toEqual([...(o.op['x-errors'] as string[])].sort());
   });

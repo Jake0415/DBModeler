@@ -1,7 +1,7 @@
 import { HttpStatus, Injectable } from '@nestjs/common';
 import { and, desc, eq, gte, inArray, lt, or, sql, type SQL } from 'drizzle-orm';
 import { insertAudit, schema } from '@neodb/db';
-import { ATTR_SECURITY_AUDIT, ROLE_NAME, apiError, attrSecurityFrom, type Actor, type AttrSecurity } from '@neodb/domain';
+import { ATTR_SECURITY_AUDIT, AUDIT_EXPORT_MAX, ROLE_NAME, apiError, attrSecurityFrom, type Actor, type AttrSecurity } from '@neodb/domain';
 import { permOf } from '@neodb/rules';
 import { baseCtx } from '../auth/guards.js';
 import { InjectDb, type Db } from '../common/db.provider.js';
@@ -18,7 +18,8 @@ const t = schema.auditEvents;
 
 /** 내보내기 감사 act(kinds.ts 종류 set — 사전 변경 내역 내려받기와 같은 자리) · 한 번에 내보내는 최대 행 수 */
 export const AUDIT_EXPORT_ACT = '내려받기 — 감사 로그';
-export const AUDIT_EXPORT_MAX = 10_000;
+// 한 번 최대 행 수는 @neodb/domain 한 곳(F-1421 계약 자리 — 넘을 때 422 AUDIT_EXPORT_TOO_MANY · part 나눠 받기는 201이 붙인다)
+export { AUDIT_EXPORT_MAX };
 /** 파일 첫 줄 필터 · 칸 이름(목업 audit.html PN · KN) */
 const AUDIT_PERIOD_NAME: Record<AuditPeriod, string> = { '30': '최근 30일', '365': '최근 1년', all: '전체 기간' };
 const AUDIT_KIND_NAME: Record<string, string> = { self: '자기 승인', purge: '영구 삭제', appr: '결재', role: '역할·권한', set: '설정', dict: '사전 반영', model: '모델 확정' };

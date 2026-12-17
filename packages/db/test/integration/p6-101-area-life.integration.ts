@@ -34,7 +34,9 @@ describe('T-P6-101 0047 — 업무 영역 정리 · 시스템 영구 삭제 막�
     owner = createDb(pg.uri('neodb_owner'), 2);
     // 0046까지 올린 뒤 예전 모양 행(삭제했는데 off false · 예정일 없음, 사용 중지인데 시각 없음)을 넣는다
     const all = readMigrationFiles({ migrationsFolder: migrations });
-    expect(all.length).toBe(48);
+    // 0047까지(48개)를 앞에 두고, 뒤 번호(0048 ops 등)는 아래 migrate가 함께 올린다 — 48번째가 0047인지로 고정
+    expect(all.length).toBeGreaterThanOrEqual(48);
+    expect(all[47]!.sql.join('')).toContain('CREATE TRIGGER areas_delete_is_off');
     await owner.pool.query('create schema if not exists drizzle');
     for (const m of all.slice(0, 47)) for (const s of m.sql) if (s.trim()) await owner.pool.query(s);
     await owner.pool.query("insert into iam.users (id, name, mail) values ('tmod', '모델러', 'tmod@example.test'), ('tadm', '관리자', 'tadm@example.test')");
