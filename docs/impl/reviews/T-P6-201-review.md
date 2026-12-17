@@ -122,3 +122,39 @@ TP6201-05는 출처별 신선도와 오래된 WAL의 복구점 숨김을, TP6201
 - RR2-01(RR1-02 미해결) · RR2-02(RR1-03 수정이 만든 회귀 — 요청 풀로 취소 · 연결 재사용 시 다른 요청 질의 취소 위험) · RR2-03(RR1-03 미해결 — 가드 500 · 기한 밖 재조회) → 막는 실패 3 → **수정 3**(T-P6-201-fix3.md, Codex gpt-6.3-astra · high, D-153).
 - RR2-04(중간) → F-1847.
 - 원인 점검(수정 3 진입 — 조정자): 요청 기한 · 취소 장치가 회차마다 커짐(JS 타이머 + statement_timeout + xact_start 대조 + pg_cancel_backend). 사양 · 계약 문제가 아니라 **설계 선택** 문제로 판단 — 다른 연결에서 취소하는 방식을 버리고, 개발 PG 18.7(docker-compose.dev.yml)이 지원하는 `SET LOCAL transaction_timeout`(PG 17+, 트랜잭션 전체 기한 · 그 연결에만 적용) + 남은 시간 기준 `statement_timeout`으로 DB 쪽 기한을 한 곳에서 걸고, 시간 초과 SQLSTATE(57014 · 25P04 등)를 503 SERVER_UNAVAILABLE로 옮기는 단순한 구조로 지시. 수정 3 뒤 다시 원인 점검.
+
+## 재리뷰 3 (gpt-6.3-astra · high, 6bbfc820..062bd765 — D-166)
+
+치명 0 · 높음 0 · 중간 1 · 낮음 1
+
+**T-P6-201 재리뷰 3 — 막는 실패 없음**
+
+`Jake0415/t-p6-201`의 `6bbfc820..062bd765` 변경분 11개 파일을 검토했습니다.
+
+### 이전 지적 해결 여부
+
+- **TP6201-RR2-01 해결** — 큐 ID가 없는 `running` 행을 변경하지 않고 `unk`로 판정합니다. 두 차례 점검 후 알림 미발생과 해당 큐 작업의 `failed` 상태에 따른 알림 생성까지 시험합니다.
+- **TP6201-RR2-02 해결** — `pg_cancel_backend`를 제거했습니다. 풀 대기에도 마감을 적용하며, 늦게 획득한 연결은 SQL 없이 반납합니다. 트랜잭션별 `SET LOCAL transaction_timeout`과 문장별 잔여 `statement_timeout`을 적용하고, 상태 API의 단독 조회도 트랜잭션 안에서 처리합니다.
+- **TP6201-RR2-03 해결** — 가드와 서비스가 공통으로 SQLSTATE `57014`, `25P04`, `25P03`을 `503 SERVER_UNAVAILABLE`로 변환합니다. `retryAfter: 30`과 `Retry-After: 30`을 반환하며 비밀번호 기한은 기존 세션 정책을 재사용합니다.
+
+### 후속 지적
+
+**[TP6201-RR3-01] 중간 · 후속 · `apps/api/test/integration/request-deadline.test.ts:75`**
+
+- 문제 — 연결 재사용 시험의 두 번째 요청도 `runWithDeadline`으로 새 제한을 설정합니다. 첫 요청의 설정이 세션에 남더라도 두 번째 요청에서 덮어쓰면 시험을 통과할 수 있습니다.
+- 근거 — 수정 지시서 §2의 연결 재사용 시 기한 격리 요구사항. 현재 제품 구현은 `SET LOCAL`을 사용하고 있습니다.
+- 고칠 방향 — 첫 트랜잭션 종료 직후 동일 PID의 연결에서 별도 제한을 설정하지 않은 단독 질의로 두 timeout 설정이 원래 값으로 복원됐는지 확인합니다.
+
+**[TP6201-RR3-02] 낮음 · 후속 · `apps/api/test/integration/request-deadline.test.ts:155`**
+
+- 문제 — `dbHits()`는 SQL 실행 횟수가 아니라 풀 연결 획득 횟수를 셉니다. 같은 연결에서 정책을 다시 조회하는 회귀는 검출하지 못합니다.
+- 근거 — 수정 지시서 §3의 만료 세션 추가 질의 금지, `apps/api/test/integration/api.ts:108`.
+- 고칠 방향 — 세션 조회 이후 별도 정책 조회 SQL이 실행되지 않았음을 직접 단언합니다.
+
+### 검증
+
+`git diff --check 6bbfc820 062bd765`는 통과했습니다. 전달받은 RED 증거인 worker ops 1건 실패와 request-deadline 6건 실패 이후 GREEN은 변경된 시험 코드와 대조했습니다. 읽기 전용 지시에 따라 시험을 재실행하지 않았으며 파일 수정과 커밋도 하지 않았습니다.
+### 조정자 판정(2026-12-18)
+- RR2-01 ~ 03 해결 — **통과**. RR3-01(중간) → F-1849, RR3-02(낮음) → F-1850.
+- 원인 점검(수정 3 뒤 — 조정자): 회차가 늘어난 원인은 사양 · 계약이 아니라 요청 기한 · 취소 설계 선택(다른 연결 취소)과 큐 id 없이 소진을 추정한 구조였다. 수정 3에서 transaction_timeout + 남은 statement_timeout + 풀 대기 상한 + 공통 503 변환으로 단순화해 해결. 환경 요인: worktree에서 main 옛 dist 링크로 typecheck · api:verify가 깨져 임시 tsconfig · 별칭으로 검사(커밋 밖) — 병합 뒤 G4(main 빌드)로 확인. 크기 · 의견 충돌 문제 없음.
+- 병합: 201(+103 575e00c5 합침) → main `--no-ff`, G4 통과 뒤 푸시.
