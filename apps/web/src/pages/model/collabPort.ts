@@ -213,6 +213,8 @@ export interface MemoryControl {
   setReadOnly(why: string | null): void;
   /** 다른 사람의 편집(되돌리기 기록에 들어가지 않음) */
   remote(fn: (doc: Y.Doc) => void): void;
+  /** 이 연결이 반영한 서버 저장 순번이 바뀜(collab seq 알림 흉내 — appliedSeq) */
+  setApplied(seq: number | null): void;
   /** ACK 지연을 기다리는 저장을 지금 끝낸다 */
   flush(): void;
   /** 서버가 받은 저장 수 */
@@ -243,6 +245,7 @@ export function memoryPort(opts: MemoryPortOptions = {}): CollabPort & { control
     setOthers: () => {},
     setReadOnly: () => {},
     remote: () => {},
+    setApplied: () => {},
     flush: () => {},
   };
   const port = {
@@ -410,6 +413,7 @@ export function memoryPort(opts: MemoryPortOptions = {}): CollabPort & { control
       };
       control.setReadOnly = (why) => set({ readOnly: why });
       control.remote = (fn) => doc.transact(() => fn(doc), REMOTE);
+      control.setApplied = (seq) => set({ appliedSeq: seq });
       control.flush = () => {
         if (timer) {
           clearTimeout(timer);

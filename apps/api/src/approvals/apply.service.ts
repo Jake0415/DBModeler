@@ -1,8 +1,9 @@
 import { Inject, Injectable } from '@nestjs/common';
 import { and, eq, notInArray, sql } from 'drizzle-orm';
 import { insertAudit, schema, writeOutbox, type DbTx } from '@neodb/db';
-import { DICT_KIND_NAME, type DictCodeValueIn, type DictRef, type OutboxWrite } from '@neodb/domain';
+import { DICT_KIND_NAME, SSE_DICT_ID, type DictCodeValueIn, type DictRef, type OutboxWrite } from '@neodb/domain';
 import { fail } from '../common/errors.js';
+import { sendEventsSignal } from '../notify/signal.js';
 import { rediagOutboxes } from '../dict/rediag-events.js';
 import { loadCheckPolicy } from '../rules-policy/policy-read.js';
 import type { ApplyInput, ApplyItem, ApplyProblem, ApplyRecheck, ApplyResult, ApprApplyPort } from './apply.port.js';
@@ -168,6 +169,8 @@ export class ApplyService implements ApprApplyPort {
     // 다시 진단할 것은 사전 항목만(분류는 진단 대상이 아니다)
     const changed = all.flatMap((x, i): DictRef[] => (isDictItem(x) ? [{ kind: x.kind, id: applied[i]!.itemId }] : []));
     for (const e of rediagEvents(doc.id, changed, body)) await writeOutbox(tx, e);
+    // ⑧ 사전 바뀜 신호(F-1159) — 커밋될 때만 나간다. 내용 없이 종류만: 결재를 볼 수 없는 사람의 열린 모델 화면도 표준 연결 판정을 다시 읽는다
+    if (changed.length) await sendEventsSignal(tx, { t: 'changed', what: 'dict', id: SSE_DICT_ID });
     const ok: ApplyOk = { ok: true, applied, impacts };
     return ok;
   }

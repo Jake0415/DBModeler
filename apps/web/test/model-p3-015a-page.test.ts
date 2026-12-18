@@ -11,6 +11,7 @@ import { installFlowFakes, resetFlowSize, sampleSnapshot, useMemoryPort } from '
 import { LOCAL, type MemoryPortOptions } from '../src/pages/model/collabPort';
 import { physStart } from '../src/pages/model/phys/usePhysSync';
 import { BASIS_CHANGED } from '../src/pages/model/phys/physSync';
+import { PURGE_CHANGED } from '../src/pages/model/trash/purge';
 import { createRecoverStore, installRecoverStore, memoryKv } from '../src/pages/model/recover/store';
 
 beforeAll(() => installFlowFakes());
@@ -477,10 +478,11 @@ describe('처음 기준 — 여는 순간만', () => {
 });
 
 describe('지운 항목 완전히 지우기(BH-model-514 · 516) · 지운 사람(F-530)', () => {
-  async function trash(o: { purge?: (n: number) => Answer } = {}) {
+  async function trash(o: { purge?: (n: number) => Answer; port?: MemoryPortOptions } = {}) {
     let calls = 0;
     const r = await open({
       path: '/model?area=a1',
+      ...(o.port ? { port: o.port } : {}),
       answer: (s) =>
         s.path === 'people' ? { status: 200, body: { items: [{ id: 'u-x', name: '홍길동' }] } } : s.path === 'trash/purge' ? (o.purge?.(++calls) ?? { status: 200, body: { seq: 5, at: '2026-12-01T00:00:00Z', group: {} } }) : undefined,
     });
@@ -563,6 +565,60 @@ describe('지운 항목 완전히 지우기(BH-model-514 · 516) · 지운 사�
     ok();
     await waitFor(() => expect(of('POST', 'trash/purge').length).toBe(2));
     expect((of('POST', 'trash/purge')[1]!.body as { itemKeys: string[] }).itemKeys.slice().sort()).toEqual(['A:e-cust:a-amt', 'E:e-ord', 'E:e-prod']);
+  });
+  /** 409 detail.seq(F-1160) — 서버가 그 묶음을 판정한 저장 순번 */
+  const CHANGED_AT = (itemKeys: string[], E: number, seq: number) => {
+    const r = CHANGED(itemKeys, E);
+    return { ...r, body: { ...r.body, detail: { ...r.body.detail, seq } } };
+  };
+  const delOf = (id: string) => (d: Y.Doc) => void ((d.getMap('entities') as Y.Map<Y.Map<unknown>>).get(id) as Y.Map<unknown>).set('del', { at: '2026-12-01T00:00:00Z', by: 'u-x', grp: 'gx' });
+  const delAmt = (d: Y.Doc) => void (attrsOf(d, 'e-cust')!.get('a-amt') as Y.Map<unknown>).set('del', { at: '2026-12-01T00:00:00Z', by: 'u-x', grp: 'gx' });
+  it('[F-1160] 409 저장 순번(seq) 기준 — 문서가 그 순번에 닿기 전 중간 상태에서는 확인을 유지(다시 보이지 않음 · 보내지 않음), 닿으면 그 확인 그대로 지운다', async () => {
+    const { ok, of, control } = await trash({ port: { appliedSeq: 5 }, purge: (n) => (n === 1 ? CHANGED_AT(['E:e-prod', 'A:e-cust:a-amt', 'E:e-ord'], 2, 7) : undefined) });
+    const dlg = () => screen.getByRole('dialog', { name: '완전히 지우기' });
+    const okBtn = () => within(dlg()).getByRole('button', { name: '완전히 지우기' });
+    const again = () => toasts().filter((t) => t === PURGE_CHANGED).length;
+    ok();
+    await waitFor(() => expect($('#wk-purge-again')).toBeTruthy());
+    expect(dlg().textContent).toContain('엔터티 2 · 속성 1');
+    expect(again()).toBe(1);
+    // 최신 묶음 가운데 하나만 먼저 도착(순번 6 < 7) — 옛 묶음도 최신 묶음도 아니지만 확인은 그대로
+    act(() => {
+      control.remote(delAmt);
+      control.setApplied(6);
+    });
+    expect(okBtn().getAttribute('aria-disabled')).toBe('true');
+    ok();
+    expect(of('POST', 'trash/purge').length).toBe(1);
+    expect(dlg().textContent).toContain('엔터티 2 · 속성 1');
+    expect(again()).toBe(1);
+    // 순번 7에 닿음 — 다시 확인받지 않고 한 번에 지운다(응답의 최신 묶음 키)
+    act(() => {
+      control.remote(delOf('e-ord'));
+      control.setApplied(7);
+    });
+    await waitFor(() => expect(okBtn().getAttribute('aria-disabled')).toBeNull());
+    ok();
+    await waitFor(() => expect(of('POST', 'trash/purge').length).toBe(2));
+    expect((of('POST', 'trash/purge')[1]!.body as { itemKeys: string[] }).itemKeys.slice().sort()).toEqual(['A:e-cust:a-amt', 'E:e-ord', 'E:e-prod']);
+    expect(again()).toBe(1);
+  });
+  it('[F-1160] 409 저장 순번보다 더 새 순번이 들어오면 — 묶음이 같아 보여도 지금 문서의 묶음으로 다시 보이고 다시 확인받는다', async () => {
+    const { ok, of, control } = await trash({ port: { appliedSeq: 5 }, purge: (n) => (n === 1 ? CHANGED_AT(['E:e-prod', 'A:e-cust:a-amt'], 1, 7) : undefined) });
+    const again = () => toasts().filter((t) => t === PURGE_CHANGED).length;
+    ok();
+    await waitFor(() => expect($('#wk-purge-again')).toBeTruthy());
+    expect(again()).toBe(1);
+    act(() => {
+      control.remote(delAmt);
+      control.setApplied(8);
+    });
+    ok();
+    expect(of('POST', 'trash/purge').length).toBe(1);
+    await waitFor(() => expect(again()).toBe(2));
+    ok();
+    await waitFor(() => expect(of('POST', 'trash/purge').length).toBe(2));
+    expect((of('POST', 'trash/purge')[1]!.body as { itemKeys: string[] }).itemKeys.slice().sort()).toEqual(['A:e-cust:a-amt', 'E:e-prod']);
   });
   it('[TP315A-03] 응답보다 더 새 문서를 이미 받았으면 지금 문서의 묶음으로 다시 보여 준다 · 묶음이 사라졌으면 닫는다', async () => {
     const t = await trash({ purge: (n) => (n === 1 ? CHANGED(['E:e-prod', 'E:e-cust'], 2) : undefined) });

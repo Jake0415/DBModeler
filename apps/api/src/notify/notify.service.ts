@@ -5,7 +5,7 @@ import {
   DEFAULT_NOTIFY_PREFS, NOTIFY_CHIPS, NOTIFY_LIMITS, SSE_LIMITS, checkNotifyPrefsBody, checkNotifyReadBody, isNotifyId, notifyChipKinds,
   type Actor, type ApprovalDoc, type NotifyChip, type NotifyPrefs,
 } from '@neodb/domain';
-import { canSeeNotifyTarget, type NotifyLiveArea, type NotifyTarget, type RulesCtx } from '@neodb/rules';
+import { canSeeNotifyTarget, canUser, type NotifyLiveArea, type NotifyTarget, type RulesCtx } from '@neodb/rules';
 import { parseIfMatch } from '../approvals/approvals-input.js';
 import { DOC_COLS, loadHist, loadRulesCtx, toApprovalDoc, type DocRow } from '../approvals/approvals.sql.js';
 import { InjectDb, type Db } from '../common/db.provider.js';
@@ -76,6 +76,11 @@ class Viewer {
     for (const a of await this.q.select({ id: A.id, systemCode: A.systemCode }).from(A).where(and(inArray(A.id, uuids), isNull(A.deletedAt)))) this.areas.set(a.id, { systemCode: a.systemCode });
   }
   can(userId: string, target: NotifyTarget): boolean { return canSeeNotifyTarget(this.ctx, this.users.get(userId), target); }
+  /** 사전을 볼 수 있나 — 받는 사람 판정(org 대상: 멈춤 · 기한 지남 제외)과 dict.view를 함께 */
+  canDict(userId: string): boolean {
+    const u = this.users.get(userId);
+    return !!u && canSeeNotifyTarget(this.ctx, u, { t: 'org' }) && canUser(this.ctx, u, 'dict.view');
+  }
   /** 볼 수 있는 줄만 */
   async visible(rows: readonly Row[]): Promise<Row[]> {
     await this.loadDocs(rows.flatMap((r) => (r.docId ? [r.docId] : [])));
@@ -177,6 +182,8 @@ export class NotifyService {
   /** changed를 받을 사람 — 결재 문서는 볼 수 있는 사람, 작성 상태 · 모델 잠금은 그 영역의 model.view */
   async whoSees(what: ChangedWhat, id: string, userIds: readonly string[]): Promise<string[]> {
     const v = await Viewer.load(this.db);
+    // 사전 바뀜(F-1159) — 사전을 볼 수 있는(dict.view) 지금 쓸 수 있는 사람. 결재 문서 열람과는 상관없다(내용 없이 종류만 가므로)
+    if (what === 'dict') return userIds.filter((u) => v.canDict(u));
     const target: NotifyTarget = what === 'approvals' ? { t: 'doc', doc: await v.doc(id) } : await v.area(id);
     return userIds.filter((u) => v.can(u, target));
   }

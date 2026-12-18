@@ -108,11 +108,20 @@ export function WorkPanel(p: WorkPanelProps) {
     p.toast(`${label} — ${r.restored.length}개 항목을 같은 id로 되살렸습니다${r.kept.length ? ` · ${r.kept.length}개는 되살리지 못했습니다(끝 엔터티가 지워진 관계)` : ''}`, r.kept.length ? 'info' : 'success', p.undoAct ? [p.undoAct()] : undefined);
   };
   /* ----- 완전히 지우기(516 — 목업 trashPurge 2507) ----- */
-  /** 확인 창 — keys = 보여 준 묶음의 항목 키 · again = 그사이 바뀌어 다시 보여 주는 중 · sent = 서버가 ‘바뀜’이라 한 옛 키(이제 보여 주는 것은 응답의 최신 묶음) */
-  const [ask, setAsk] = useState<{ grp: string; label: string; n: string; keys: string[]; again: boolean; sent?: string[] } | null>(null);
+  /**
+   * 확인 창 — keys = 보여 준 묶음의 항목 키 · again = 그사이 바뀌어 다시 보여 주는 중 · sent = 서버가 ‘바뀜’이라 한 옛 키(이제 보여 주는 것은 응답의 최신 묶음) ·
+   * seq = 서버가 그 최신 묶음을 판정한 저장 순번(409 detail.seq — F-1160). 있으면 이것이 확인 기준이다
+   */
+  const [ask, setAsk] = useState<{ grp: string; label: string; n: string; keys: string[]; again: boolean; sent?: string[]; seq?: number } | null>(null);
   const groupNow = (grp: string) => delGroups(p.doc, { me: p.me, names: p.names }).find((x) => x.grp === grp);
-  /** 문서가 아직 옛 묶음 그대로인가(서버의 최신 저장본이 오지 않음) — 그동안 확인을 막는다(TP315A-03) */
+  /** 응답의 저장 순번을 기준으로 잡을 수 있나 — 이 연결의 반영 순번을 알 때만(모르면 예전처럼 묶음 키로 가른다) */
+  const bySeq = (a: typeof ask): a is NonNullable<typeof ask> & { seq: number } => !!a?.sent && a.seq !== undefined && seqNow.current !== null;
+  /**
+   * 문서가 서버의 최신 저장본에 아직 닿지 않았나 — 그동안 확인을 막는다(TP315A-03).
+   * 순번 기준(F-1160): 반영 순번 < 응답 순번이면 중간 상태라도 기다린다(보여 준 확인을 풀지 않음). 순번을 모르면 문서가 아직 옛 묶음 그대로인지로 가른다.
+   */
   const lagging = (a: typeof ask) => {
+    if (bySeq(a)) return seqNow.current! < a.seq;
     const g = a?.sent ? groupNow(a.grp) : undefined;
     return !!g && trashGroupSame(purgeKeys(g), a!.sent!);
   };
@@ -145,7 +154,9 @@ export function WorkPanel(p: WorkPanelProps) {
     if (!a || sending.current) return;
     if (blocked()) return setAsk(null);
     if (lagging(a)) return p.toast(PURGE_WAIT, 'info');
-    // 응답의 최신 묶음을 보여 준 뒤라면, 따라온 문서의 묶음이 보여 준 것과 같을 때 그대로 지운다 — 또 다르면 다시 보여 준다
+    // 응답의 최신 묶음을 보여 준 뒤라면, 따라온 문서의 묶음이 보여 준 것과 같을 때 그대로 지운다 — 또 다르면 다시 보여 준다.
+    // 순번 기준(F-1160): 응답 순번보다 더 새 저장이 들어왔으면 묶음이 같아 보여도 지금 문서의 묶음으로 다시 확인받는다
+    if (bySeq(a) && seqNow.current! > a.seq) return showPurge(a.grp, true);
     const g = a.sent ? groupNow(a.grp) : undefined;
     if (a.sent ? !g || !trashGroupSame(purgeKeys(g), a.keys) : moved.current) return showPurge(a.grp, true);
     sending.current = true;
@@ -153,7 +164,7 @@ export function WorkPanel(p: WorkPanelProps) {
     if (r.kind === 'changed') {
       if (!r.group) return showPurge(a.grp, true);
       p.toast(PURGE_CHANGED, 'info');
-      return setAsk({ grp: a.grp, label: r.group.label, n: countText(r.group.n), keys: r.group.itemKeys, again: true, sent: a.keys });
+      return setAsk({ grp: a.grp, label: r.group.label, n: countText(r.group.n), keys: r.group.itemKeys, again: true, sent: a.keys, ...(r.seq !== undefined ? { seq: r.seq } : {}) });
     }
     setAsk(null);
     if (r.kind === 'done') p.toast(`${a.label} — 지운 항목에서 완전히 지웠습니다 · 감사 로그에 남겼습니다`, 'info');

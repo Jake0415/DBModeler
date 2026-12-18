@@ -92,6 +92,10 @@ describe('collab 편집 RPC 호출', () => {
     expect(of('group_gone')).toEqual([409, 'CONFLICT_STALE_REVISION', { reason: 'gone', group: null }]);
     const now = { ...group, itemKeys: ['E:e1'] };
     expect(of('group_changed', null, now)).toEqual([409, 'CONFLICT_STALE_REVISION', { reason: 'changed', group: now }]);
+    // [F-1160] collab이 판정한 저장 순번이 있으면 detail.seq로 그대로(없으면 칸 없음 — 예전 모양)
+    const withSeq = (reason: 'group_changed' | 'group_gone', g: unknown, seq: number) => (collabRefusalError(reason, { action: '삭제', state: null, group: g as never, seq }).getResponse() as { detail?: unknown }).detail;
+    expect(withSeq('group_changed', now, 7)).toEqual({ reason: 'changed', group: now, seq: 7 });
+    expect(withSeq('group_gone', null, 0)).toEqual({ reason: 'gone', group: null, seq: 0 });
     expect(of('basis_changed')).toEqual([409, 'CONFLICT_STALE_REVISION', { reason: 'basis_changed' }]);
   });
 });

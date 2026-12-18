@@ -9127,10 +9127,10 @@ export type SseBye = {
 
 export type SseChanged = {
     /**
-     * approvals = 신청번호, work · model = 업무 영역 id
+     * approvals = 신청번호, work · model = 업무 영역 id, dict = '*'(식별자 없음 — 사전 항목이 결재로 확정됨. 무엇이 바뀌었는지는 싣지 않고, dict.view가 있는 지금 쓸 수 있는 사람 모두에게 간다. 모델 화면은 표준 연결 판정을 다시 읽는다)
      */
     id: string;
-    what: 'approvals' | 'work' | 'model';
+    what: 'approvals' | 'work' | 'model' | 'dict';
 };
 
 export type SseNotification = {
@@ -10041,6 +10041,10 @@ export type TrashStaleConflict = {
     detail: {
         group: TrashGroup | null;
         reason: 'changed' | 'gone';
+        /**
+         * 바뀜 · 없음을 판정한 작업본의 저장 순번(선택 — F-1160). 화면은 이 순번을 확인 기준으로 잡는다: 문서가 이 순번에 닿기 전(중간 상태)에는 보여 준 확인을 유지하고, 닿으면 group 그대로 지우며, 더 새 순번이 들어오면 지금 문서의 묶음으로 다시 보이고 다시 확인받는다.
+         */
+        seq?: number;
     };
     message: string;
     requestId?: string;

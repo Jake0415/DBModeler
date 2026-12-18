@@ -97,6 +97,10 @@ describe('collab 편집 RPC — 완전히 지우기 · 물리에 반영', () => 
     expect(parseCollabPurgeReply({ ok: false, reason: 'key_reused' })).toEqual({ ok: false, reason: 'key_reused', group: null });
     expect(parseCollabPurgeReply({ ok: false, reason: 'group_changed', group: purged })).toBeNull(); // 다시 보여 줄 항목 키가 없음
     expect(parseCollabPurgeReply({ ok: false, reason: 'nope' })).toBeNull();
+    // [F-1160] 바뀜 · 없음 거부는 그 판정을 한 저장 순번(seq)을 함께 줄 수 있다(선택 — 없으면 예전 모양)
+    expect(parseCollabPurgeReply({ ok: false, reason: 'group_changed', group, seq: 7 })).toEqual({ ok: false, reason: 'group_changed', group, seq: 7 });
+    expect(parseCollabPurgeReply({ ok: false, reason: 'group_gone', seq: 0 })).toEqual({ ok: false, reason: 'group_gone', group: null, seq: 0 });
+    for (const seq of [-1, 1.5, '7', null]) expect(parseCollabPurgeReply({ ok: false, reason: 'group_changed', group, seq }), String(seq)).toBeNull();
     expect(parseCollabPurgeReply({ ...ok, seq: -1 })).toBeNull();
     expect(parseCollabPurgeReply({ ...ok, group: { ...group, n: { E: -1 } } })).toBeNull();
   });

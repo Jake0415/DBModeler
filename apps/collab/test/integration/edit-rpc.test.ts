@@ -118,7 +118,7 @@ describe('통합: 완전히 지우기 · 물리에 반영(T-P3-013)', () => {
     const keys = await w.sql<{ k: string }>('select item_key as k from model.item_changes where area_id = $1 and seq = $2', [areaId, seq + 1]);
     expect(keys.map((k) => k.k)).toEqual(expect.arrayContaining(['p', 'r']));
     // 홀로 남는 속성 묶음도 사라졌다 · 뒤 편집이 이어진다
-    expect(await purge(await purgeReq(areaId, 'ga', [A('p', 'x')]))).toEqual({ ok: false, reason: 'group_gone', group: null });
+    expect(await purge(await purgeReq(areaId, 'ga', [A('p', 'x')]))).toEqual({ ok: false, reason: 'group_gone', group: null, seq: seq + 1 }); // F-1160 — 판정한 저장 순번(지움 뒤)
     await edit(c, (d) => { addEntity(d, { id: 'z', name: '뒤' }); });
     expect(await lastSeq(areaId)).toBe(seq + 2);
   });
@@ -142,9 +142,10 @@ describe('통합: 완전히 지우기 · 물리에 반영(T-P3-013)', () => {
     await edit(c, (d) => { attrsOf(d, 'c').get('y')!.set('del', del('gp')); });
     const seq = await lastSeq(areaId);
     const r = await purge(await purgeReq(areaId, 'gp', [E('p'), R('r')]));
-    expect(r).toMatchObject({ ok: false, reason: 'group_changed', group: { n: { E: 1, A: 1, R: 1 } } });
+    // [F-1160] 판정한 문서의 저장 순번(seq)을 함께 — 화면이 이 순번까지 따라오면 같은 묶음
+    expect(r).toMatchObject({ ok: false, reason: 'group_changed', group: { n: { E: 1, A: 1, R: 1 } }, seq });
     expect((r as { group: { itemKeys: string[] } }).group.itemKeys.sort()).toEqual([A('c', 'y'), E('p'), R('r')].sort());
-    expect(await purge(await purgeReq(areaId, '없는묶음', [E('p')]))).toEqual({ ok: false, reason: 'group_gone', group: null });
+    expect(await purge(await purgeReq(areaId, '없는묶음', [E('p')]))).toEqual({ ok: false, reason: 'group_gone', group: null, seq });
     expect(await lastSeq(areaId)).toBe(seq);
     expect(await count('model.change_batches', 'area_id = $1', [areaId])).toBe(0);
     expect(entitiesMap(c.doc).has('p')).toBe(true);
@@ -183,7 +184,7 @@ describe('통합: 완전히 지우기 · 물리에 반영(T-P3-013)', () => {
     const s = await scene('동시');
     const rs = await Promise.all([purge(await purgeReq(s.areaId, 'gp', [E('p'), R('r')])), purge(await purgeReq(s.areaId, 'gp', [E('p'), R('r')], { who: 'mod2' }))]);
     expect(rs.filter((r) => r.ok)).toHaveLength(1);
-    expect(rs.find((r) => !r.ok)).toEqual({ ok: false, reason: 'group_gone', group: null });
+    expect(rs.find((r) => !r.ok)).toEqual({ ok: false, reason: 'group_gone', group: null, seq: expect.any(Number) }); // F-1160 — 판정한 저장 순번
     expect(await count('model.change_batches', `area_id = $1 and kind = 'purge'`, [s.areaId])).toBe(1);
     const t = await scene('동시같은키');
     const req = await purgeReq(t.areaId, 'gp', [E('p'), R('r')]);

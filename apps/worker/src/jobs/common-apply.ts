@@ -7,12 +7,13 @@
 import { sql, type SQL } from 'drizzle-orm';
 import { insertAudit, writeOutbox, type Db, type DbTx } from '@neodb/db';
 import {
-  APPR_REVIEW_STEPS, COMMON_ID, DICT_REDIAG_MAX, dictRediagOutbox, type CheckClass, type CheckDictEntry, type CheckGroup, type CheckItem, type CheckOpenItem, type CheckType,
+  APPR_REVIEW_STEPS, COMMON_ID, DICT_REDIAG_MAX, dictRediagOutbox, SSE_DICT_ID, type CheckClass, type CheckDictEntry, type CheckGroup, type CheckItem, type CheckOpenItem, type CheckType,
   type CommonKind, type DictCodeValueIn,
 } from '@neodb/domain';
 import { checkCtxNarrower, checkItem, chosungOf, codeValuesFrom, openForKind, reserveNorm, splitWords, type CheckCtxInput } from '@neodb/rules';
 import { OUTBOX_WAKE_CHANNEL } from '../intake/wake.js';
 import { loadCheckPolicy } from '../judge/policy.js';
+import { signalChanged } from '../notify/signal.js';
 import { loadEditionBasis } from './common-read.js';
 import { defineJob, sendJob, type JobDefinition, type JobSender } from './registry.js';
 
@@ -139,6 +140,8 @@ export async function runCommonApply(deps: CommonApplyDeps, id: string, o: { run
       if (!b || Number(b.apply_run) !== o.run || !['queued', 'running'].includes(b.apply_state)) throw new NotMine();
       tp = Date.now();
       const total = await applyAll(tx, id, b, o.signal, progress, mark);
+      // 사전 바뀜 신호(F-1159 · TP6G7A1-01) — api 사전 반영과 같다: 커밋될 때만 나가고 되돌리면 함께 사라진다. 내용 없이 종류만(id 고정 *)
+      await signalChanged(tx, 'dict', SSE_DICT_ID);
       await deps.beforeCommit?.();
       const ended = await tx.execute(sql`update intake.common_batches set apply_state = 'done', applied_at = now(), apply_done = ${total}, apply_error = null, updated_at = now()
         where id = ${id} and apply_run = ${o.run} and apply_state in ('queued', 'running') returning id`);

@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { SSE_LIMITS } from '@neodb/domain';
+import { SSE_DICT_ID, SSE_LIMITS } from '@neodb/domain';
 import { EventsHub, type SseSink } from '../../src/notify/events.hub.js';
 import { decodeEventsSignal } from '../../src/notify/signal.js';
 
@@ -245,6 +245,9 @@ describe('신호 해석 — 채널에는 누구나 쓸 수 있다', () => {
   it('모양이 맞는 것만', () => {
     expect(decodeEventsSignal('{"t":"changed","what":"approvals","id":"REQ-1"}')).toEqual({ t: 'changed', what: 'approvals', id: 'REQ-1' });
     expect(decodeEventsSignal('{"t":"read","userId":"u","x":1}')).toEqual({ t: 'read', userId: 'u' });
+    // [F-1159] 사전 바뀜은 고정 id만 — 항목 id를 실어 보내는 신호는 모양이 틀린 것으로 버린다(내용 없이 종류만)
+    expect(decodeEventsSignal(`{"t":"changed","what":"dict","id":"${SSE_DICT_ID}"}`)).toEqual({ t: 'changed', what: 'dict', id: SSE_DICT_ID });
+    for (const bad of ['{"t":"changed","what":"dict","id":"T-00001"}', '{"t":"changed","what":"dict"}']) expect(decodeEventsSignal(bad), bad).toBeNull();
     for (const bad of ['', 'null', '[]', '{"t":"changed","what":"x","id":"1"}', '{"t":"changed","what":"work","id":""}', '{"t":"read"}', '{"t":"session","userId":7}']) expect(decodeEventsSignal(bad), bad).toBeNull();
   });
 });
