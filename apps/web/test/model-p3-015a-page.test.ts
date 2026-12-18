@@ -295,30 +295,41 @@ describe('처음 기준 — 기준을 잡는 동안 편집 보류(TP6R06-03 · �
     physStart.ms = 200;
     restores.push(() => void (physStart.ms = was));
     let outcome = '기한 초과';
+    // 실패를 낼 요청 — 새 기준 요청(POST)만 또는 저장된 기준 확인(GET)만(TP6G6R1-RR1-02)
+    let target: 'POST' | 'GET' = 'POST';
     const r = await open({
       work: 'doing',
       path: '/model?area=a1',
       answer: (s) => {
         if (s.path !== 'phys-basis') return undefined;
-        if (outcome === '기한 초과') return new Promise(() => {}) as never;
-        if (outcome === '500') return { status: 500, body: { code: 'SERVER_AUDIT_FAILED', message: 'x' } };
-        if (outcome === '503') return { status: 503, body: { code: 'SERVER_UNAVAILABLE', message: 'x' } };
-        if (outcome === '전송 오류') throw new TypeError('Failed to fetch');
-        // 저장된 기준 확인(TP6G6R1-01)이 실패해도 새 요청으로 이어지고, 성공이면 아직 기준 없음
+        if (s.method === target) {
+          if (outcome === '기한 초과') return new Promise(() => {}) as never;
+          if (outcome === '500') return { status: 500, body: { code: 'SERVER_AUDIT_FAILED', message: 'x' } };
+          if (outcome === '503') return { status: 503, body: { code: 'SERVER_UNAVAILABLE', message: 'x' } };
+          if (outcome === '전송 오류') throw new TypeError('Failed to fetch');
+        }
+        // 저장된 기준 확인(TP6G6R1-01)이 성공이면 아직 기준 없음
         if (s.method === 'GET') return { status: 200, body: { basis: null, model: null } };
         return { status: 200, body: { seq: 1, basis: { n: 1, hash: H2, at: '', by: 'tmod' }, same: false } };
       },
     });
     const retry = () => screen.getByRole('button', { name: '다시 불러오기' });
     await screen.findByText('물리 기준을 잡지 못했습니다');
-    for (const failure of ['500', '503', '전송 오류', '기한 초과']) {
-      outcome = failure;
-      await act(async () => { fireEvent.click(retry()); });
-      if (failure === '기한 초과') await waitFor(() => expect(r.of('POST', 'phys-basis').at(-1)?.signal?.aborted).toBe(true));
-      fireEvent.click($('#n-e-cust')!);
-      fireEvent.keyDown($('#cv')!, { key: 'Delete' });
-      expect(screen.queryByRole('dialog'), failure).toBeNull();
-      expect(screen.getByText('물리 기준을 잡지 못했습니다')).toBeTruthy();
+    for (const t of ['POST', 'GET'] as const) {
+      target = t;
+      for (const failure of ['500', '503', '전송 오류', '기한 초과']) {
+        outcome = failure;
+        const posts = r.of('POST', 'phys-basis').length;
+        await act(async () => { fireEvent.click(retry()); });
+        if (failure === '기한 초과') await waitFor(() => expect(r.of(t, 'phys-basis').at(-1)?.signal?.aborted).toBe(true));
+        // 저장된 기준을 읽지 못하면(기준 없음이 확인되지 않음) 새 기준 요청을 보내지 않는다(TP6G6R1-RR1-02 · D-183 결정 3)
+        if (t === 'GET') await waitFor(() => expect(screen.getByText('물리 기준을 잡지 못했습니다')).toBeTruthy());
+        expect(r.of('POST', 'phys-basis'), `${t} ${failure}`).toHaveLength(t === 'GET' ? posts : posts + 1);
+        fireEvent.click($('#n-e-cust')!);
+        fireEvent.keyDown($('#cv')!, { key: 'Delete' });
+        expect(screen.queryByRole('dialog'), `${t} ${failure}`).toBeNull();
+        expect(screen.getByText('물리 기준을 잡지 못했습니다')).toBeTruthy();
+      }
     }
     outcome = '성공';
     await act(async () => { fireEvent.click(retry()); });
@@ -376,6 +387,73 @@ describe('처음 기준 — 기준을 잡는 동안 편집 보류(TP6R06-03 · �
     fireEvent.click($('#n-e-cust')!);
     fireEvent.keyDown($('#cv')!, { key: 'Delete' });
     await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeNull());
+  });
+  it('[TP6G6R1-RR1-01] [다시 불러오기]가 읽은 저장 기준이 지금 문서와 다르면 보류를 유지하고, 문서가 그 변경과 기준(pm)을 받으면 풀린다', async () => {
+    const was = physStart.ms;
+    physStart.ms = 200;
+    restores.push(() => void (physStart.ms = was));
+    // 서버: 첫 POST는 다른 탭의 편집(길이 99)이 저장된 뒤의 저장본으로 기준을 만든다 — 응답 · 문서 갱신은 아직 이 탭에 오지 않음
+    let saved: Snapshot | null = null;
+    const r = await open({
+      work: 'doing',
+      path: '/model?area=a1',
+      answer: (s, doc) => {
+        if (s.path !== 'phys-basis') return undefined;
+        if (s.method === 'GET') return { status: 200, body: { basis: saved ? { n: 1, hash: H1, at: '', by: 'tmod' } : null, model: saved } };
+        if (!saved) {
+          const other = new Y.Doc();
+          Y.applyUpdate(other, Y.encodeStateAsUpdate(doc()));
+          longer(other);
+          saved = toSnapshot(other);
+          return new Promise(() => {}) as never;
+        }
+        return { status: 409, body: { code: 'CONFLICT_STALE_REVISION', message: 'basis_changed' } };
+      },
+    });
+    await screen.findByText('물리 기준을 잡지 못했습니다');
+    await act(async () => { fireEvent.click(screen.getByRole('button', { name: '다시 불러오기' })); });
+    await waitFor(() => expect(r.of('GET', 'phys-basis').length).toBeGreaterThan(0));
+    await new Promise((f) => setTimeout(f, 50));
+    // 기준이 지금 문서와 달라 보류 — 편집이 막히고 새 기준 요청(409)도 보내지 않는다
+    expect(r.of('POST', 'phys-basis')).toHaveLength(1);
+    fireEvent.click($('#n-e-cust')!);
+    fireEvent.keyDown($('#cv')!, { key: 'Delete' });
+    expect(screen.queryByRole('dialog')).toBeNull();
+    await waitFor(() => expect(toasts()).toContain('물리 기준을 잡는 중입니다 — 잠시 뒤 다시 하세요'));
+    // 공동 편집 문서가 그 변경과 기준을 받으면 풀린다
+    act(() => r.control.remote((d) => {
+      longer(d);
+      metaMap(d).set('pm', { n: 1, hash: H1, at: '2026-12-01T00:00:00Z', by: 'tmod' });
+    }));
+    fireEvent.click($('#n-e-cust')!);
+    fireEvent.keyDown($('#cv')!, { key: 'Delete' });
+    await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeNull());
+    expect(r.of('POST', 'phys-basis')).toHaveLength(1);
+  });
+  it('[TP6G6R1-RR1-02] 저장된 기준을 읽는 도중 화면을 닫으면 새 기준 요청을 보내지 않는다', async () => {
+    const was = physStart.ms;
+    physStart.ms = 200;
+    restores.push(() => void (physStart.ms = was));
+    let answerGet!: () => void;
+    const gate = new Promise<void>((f) => (answerGet = f));
+    let r0 = 0;
+    const r = await open({
+      work: 'doing',
+      path: '/model?area=a1',
+      answer: (s) => {
+        if (s.path !== 'phys-basis') return undefined;
+        if (s.method === 'GET') return gate.then(() => ({ status: 200, body: { basis: null, model: null } })) as never;
+        if (r0 === 0) return (r0++, new Promise(() => {})) as never;
+        return { status: 200, body: { seq: 1, basis: { n: 1, hash: H2, at: '', by: 'tmod' }, same: false } };
+      },
+    });
+    await screen.findByText('물리 기준을 잡지 못했습니다');
+    await act(async () => { fireEvent.click(screen.getByRole('button', { name: '다시 불러오기' })); });
+    await waitFor(() => expect(r.of('GET', 'phys-basis').length).toBe(1));
+    cleanup();
+    await act(async () => answerGet());
+    await new Promise((f) => setTimeout(f, 50));
+    expect(r.of('POST', 'phys-basis')).toHaveLength(1);
   });
   it('기준 요청이 실패해도 보류는 풀린다', async () => {
     const r = await open({ work: 'doing', path: '/model?area=a1', answer: (s) => (s.path === 'phys-basis' ? { status: 500, body: { code: 'X', message: 'x' } } : undefined) });
