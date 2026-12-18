@@ -41,6 +41,17 @@ describe('영역 정리 상태 · 행위 · 막는 이유', () => {
     expect(areaLifeDenyMsg('not_found')).toBe('업무 영역을 찾지 못했습니다 — 다른 곳에서 지웠을 수 있습니다');
   });
 
+  it('F-1904 · D-196 시스템 사용 중지 · 삭제 — 문구 = 목업 areaSysOffWhy(동사는 영역 상태: 다시 사용 · 되살리기)', () => {
+    expect(AREA_LIFE_DENY_REASONS).toContain('system_off');
+    expect(AREA_LIFE_DENY_REASONS).toContain('system_deleted');
+    expect(areaLifeDenyMsg('system_off', { system: '주문관리', act: 'restore' })).toBe('시스템 ‘주문관리’이(가) 사용 중지돼 있어 이 영역을 다시 사용할 수 없습니다 — 설정 › 시스템에서 시스템을 먼저 다시 사용하세요');
+    expect(areaLifeDenyMsg('system_off', { system: '주문관리', act: 'revive' })).toBe('시스템 ‘주문관리’이(가) 사용 중지돼 있어 이 영역을 되살릴 수 없습니다 — 설정 › 시스템에서 시스템을 먼저 다시 사용하세요');
+    expect(areaLifeDenyMsg('system_deleted', { system: '주문관리', act: 'restore' })).toBe('시스템 ‘주문관리’이(가) 삭제(30일 보관)돼 있어 이 영역을 다시 사용할 수 없습니다 — 설정 › 시스템에서 시스템을 먼저 되살리세요');
+    expect(areaLifeDenyMsg('system_deleted', { system: '주문관리', act: 'revive' })).toBe('시스템 ‘주문관리’이(가) 삭제(30일 보관)돼 있어 이 영역을 되살릴 수 없습니다 — 설정 › 시스템에서 시스템을 먼저 되살리세요');
+    expect([AREA_LIFE_DENY.system_off.code, httpStatusOf(AREA_LIFE_DENY.system_off.code)]).toEqual(['CONFLICT_STATE', 409]);
+    expect([AREA_LIFE_DENY.system_deleted.code, httpStatusOf(AREA_LIFE_DENY.system_deleted.code)]).toEqual(['CONFLICT_STATE', 409]);
+  });
+
   it('HTTP 상태 — 권한 403 · 결재 중 409 LOCK_HELD · 이름 409 CONFLICT_DUPLICATE · 입력 400 · 없음 404', () => {
     const st = (r: (typeof AREA_LIFE_DENY_REASONS)[number]) => [AREA_LIFE_DENY[r].code, httpStatusOf(AREA_LIFE_DENY[r].code)];
     expect(st('no_perm')).toEqual(['FORBIDDEN', 403]);

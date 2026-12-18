@@ -1029,3 +1029,90 @@ test.describe('삭제 · 사용 중지한 시스템의 시스템 홈', () => {
     await outOfScope(browser, baseURL, OFF);
   });
 });
+
+test.describe('[F-1904 · D-196] 사용 중지된 시스템 아래 보관함', () => {
+  test('[BH-system-055][BH-system-069] 열어 둔 사이 시스템이 사용 중지됨 — [다시 사용] → 409 문구 알림 · 두 버튼 흐리게 + 이유(title · 낭독) · [되살리기]도 같은 이유 · 영역 그대로', async ({ browser, baseURL }) => {
+    const a = await admin(baseURL!);
+    const SO: SysDef = { code: `SO${S}`, name: `중지보관${S}`, dbms: 'Oracle', ver: '19c', schema: `SO${S}` };
+    await mkSystem(a, SO);
+    const offId = await mkArea(a, SO.code, { name: `보관중지${S}` });
+    const delId = await mkArea(a, SO.code, { name: `보관삭제${S}` });
+    const cleanup = async (id: string, kind: 'off' | 'delete') => {
+      const rev = ((await (await a.get(`/api/v1/areas/${id}`)).json()) as { rev: number }).rev;
+      const r = await a.post(`/api/v1/areas/${id}/cleanup`, { headers: { 'If-Match': String(rev) }, data: { kind, why: kind === 'off' ? `F1904 정리 ${S}` : '' } });
+      expect(r.ok(), `영역 ${kind} — ${await r.text()}`).toBe(true);
+    };
+    await cleanup(offId, 'off');
+    await cleanup(delId, 'delete');
+    const p = await as(browser, baseURL, 'tadm');
+    await home(p, SO.code);
+    await archive(p).locator('summary').click();
+    const restoreBtn = archRow(p, `보관중지${S}`).getByRole('button', { name: '다시 사용' });
+    const reviveBtn = archRow(p, `보관삭제${S}`).getByRole('button', { name: /되살리기/ });
+    await expect(restoreBtn).not.toHaveAttribute('aria-disabled', 'true');
+    // 화면을 열어 둔 채 시스템 사용 중지(사용 중 영역이 없어 멈출 수 있음 — API로 준비)
+    const srev = String(((await (await a.get(`/api/v1/systems/${SO.code}`)).json()) as { rev: number }).rev);
+    const st = await a.post(`/api/v1/systems/${SO.code}/stop`, { headers: { 'if-match': srev } });
+    expect(st.status(), `시스템 사용 중지 — ${await st.text()}`).toBeLessThan(300);
+    const R = `시스템 ‘${SO.name}’이(가) 사용 중지돼 있어 이 영역을 다시 사용할 수 없습니다 — 설정 › 시스템에서 시스템을 먼저 다시 사용하세요`;
+    const V = `시스템 ‘${SO.name}’이(가) 사용 중지돼 있어 이 영역을 되살릴 수 없습니다 — 설정 › 시스템에서 시스템을 먼저 다시 사용하세요`;
+    await restoreBtn.click();
+    await expect(toasts(p)).toContainText(R);
+    // 보관함을 다시 읽어 흐리게 + 이유(목업 sysDim: class disabled · aria-disabled · title · aria-describedby)
+    for (const [b, why] of [[restoreBtn, R], [reviveBtn, V]] as const) {
+      await expect(b).toHaveAttribute('aria-disabled', 'true');
+      await expect(b).toHaveClass(/\bdisabled\b/);
+      await expect(b).toHaveAttribute('title', why);
+      await expect(b).toHaveAccessibleDescription(why);
+    }
+    const posts: string[] = [];
+    p.on('request', (q) => { if (q.method() === 'POST' && /\/areas\/[^/]+\/revive$/.test(q.url())) posts.push(q.url()); });
+    // 흐린 버튼(aria-disabled)도 누를 수 있다(목업 — 누르면 이유 알림). Playwright는 aria-disabled를 비활성으로 보고 기다리므로 force
+    await reviveBtn.click({ force: true });
+    await expect(toasts(p)).toContainText(V);
+    expect(posts, '흐린 [되살리기]는 요청하지 않음').toEqual([]);
+    const sys = (await (await a.get(`/api/v1/systems/${SO.code}/areas/archive`)).json()) as { system: { state: string }; off: Array<{ id: string }>; deleted: Array<{ id: string }> };
+    expect(sys.system.state, '시스템 그대로 사용 중지').toBe('off');
+    expect(sys.off.map((x) => x.id), '영역 그대로 사용 중지').toContain(offId);
+    expect(sys.deleted.map((x) => x.id), '삭제 영역 그대로 보관').toContain(delId);
+  });
+  test('[BH-system-055][BH-system-069][TP6410-01] 이미 사용 중지된 시스템 홈을 새로 열면 — 안내 배너와 보관함 · [다시 사용] · [되살리기] 흐리게 + 이유(title · 낭독) · 누르면 같은 이유 알림 · 요청 없음', async ({ browser, baseURL }) => {
+    const a = await admin(baseURL!);
+    const SF: SysDef = { code: `SF${S}`, name: `먼저중지${S}`, dbms: 'Oracle', ver: '19c', schema: `SF${S}` };
+    await mkSystem(a, SF);
+    const offId = await mkArea(a, SF.code, { name: `먼저중지영역${S}` });
+    const delId = await mkArea(a, SF.code, { name: `먼저삭제영역${S}` });
+    for (const [id, kind] of [[offId, 'off'], [delId, 'delete']] as const) {
+      const rev = ((await (await a.get(`/api/v1/areas/${id}`)).json()) as { rev: number }).rev;
+      const r = await a.post(`/api/v1/areas/${id}/cleanup`, { headers: { 'If-Match': String(rev) }, data: { kind, why: kind === 'off' ? `TP6410 정리 ${S}` : '' } });
+      expect(r.ok(), `영역 ${kind} — ${await r.text()}`).toBe(true);
+    }
+    // 페이지에 들어가기 전에 시스템 사용 중지(API로 준비 — 사용 중 영역이 없어 멈출 수 있음)
+    const srev = String(((await (await a.get(`/api/v1/systems/${SF.code}`)).json()) as { rev: number }).rev);
+    const st = await a.post(`/api/v1/systems/${SF.code}/stop`, { headers: { 'if-match': srev } });
+    expect(st.status(), `시스템 사용 중지 — ${await st.text()}`).toBeLessThan(300);
+    const p = await as(browser, baseURL, 'tadm');
+    await p.goto(`/system?system=${SF.code}`);
+    await expect(p.getByRole('heading', { level: 1 })).toHaveText(SF.name);
+    await expect(p.getByRole('note')).toContainText('사용 중지한 시스템입니다');
+    await archive(p).locator('summary').click();
+    const R = `시스템 ‘${SF.name}’이(가) 사용 중지돼 있어 이 영역을 다시 사용할 수 없습니다 — 설정 › 시스템에서 시스템을 먼저 다시 사용하세요`;
+    const V = `시스템 ‘${SF.name}’이(가) 사용 중지돼 있어 이 영역을 되살릴 수 없습니다 — 설정 › 시스템에서 시스템을 먼저 다시 사용하세요`;
+    const restoreBtn = archRow(p, `먼저중지영역${S}`).getByRole('button', { name: '다시 사용' });
+    const reviveBtn = archRow(p, `먼저삭제영역${S}`).getByRole('button', { name: /되살리기/ });
+    for (const [b, why] of [[restoreBtn, R], [reviveBtn, V]] as const) {
+      await expect(b).toHaveAttribute('aria-disabled', 'true');
+      await expect(b).toHaveClass(/\bdisabled\b/);
+      await expect(b).toHaveAttribute('title', why);
+      await expect(b).toHaveAccessibleDescription(why);
+    }
+    const posts: string[] = [];
+    p.on('request', (q) => { if (q.method() === 'POST' && /\/areas\/[^/]+\/(restore|revive)$/.test(q.url())) posts.push(q.url()); });
+    // 흐린 버튼(aria-disabled)도 누를 수 있다(목업 — 누르면 이유 알림). Playwright는 aria-disabled를 비활성으로 보고 기다리므로 force
+    await restoreBtn.click({ force: true });
+    await expect(toasts(p)).toContainText(R);
+    await reviveBtn.click({ force: true });
+    await expect(toasts(p)).toContainText(V);
+    expect(posts, '흐린 버튼은 요청하지 않음').toEqual([]);
+  });
+});

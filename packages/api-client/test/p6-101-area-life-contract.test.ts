@@ -54,8 +54,8 @@ const OPS: Array<{ id: string; route: string; perm: string; params: string[]; re
   { id: 'areasPurgeExpired', route: 'POST /api/v1/systems/{code}/areas/purge-expired', perm: 'model.view', params: ['SystemCode', 'ActorId'], reasons: [] },
   { id: 'areasCleanupPreview', route: 'GET /api/v1/areas/{areaId}/cleanup', perm: 'area.manage', params: ['AreaId'], reasons: ['not_found'] },
   { id: 'areasCleanup', route: 'POST /api/v1/areas/{areaId}/cleanup', perm: 'area.manage', params: ['AreaId', 'IfMatch', 'ActorId'], reasons: ['not_found', 'role_changed', 'no_perm', 'review', 'is_off', 'is_deleted', 'why_required', 'why_too_long', 'has_history'] },
-  { id: 'areasRestore', route: 'POST /api/v1/areas/{areaId}/restore', perm: 'area.manage', params: ['AreaId', 'IfMatch', 'ActorId'], reasons: ['not_found', 'role_changed', 'no_perm', 'not_off', 'name_taken_restore'] },
-  { id: 'areasRevive', route: 'POST /api/v1/areas/{areaId}/revive', perm: 'area.manage', params: ['AreaId', 'IfMatch', 'ActorId'], reasons: ['not_found', 'role_changed', 'no_perm', 'not_deleted', 'expired', 'name_taken_revive'] },
+  { id: 'areasRestore', route: 'POST /api/v1/areas/{areaId}/restore', perm: 'area.manage', params: ['AreaId', 'IfMatch', 'ActorId'], reasons: ['not_found', 'role_changed', 'no_perm', 'not_off', 'name_taken_restore', 'system_off', 'system_deleted'] },
+  { id: 'areasRevive', route: 'POST /api/v1/areas/{areaId}/revive', perm: 'area.manage', params: ['AreaId', 'IfMatch', 'ActorId'], reasons: ['not_found', 'role_changed', 'no_perm', 'not_deleted', 'expired', 'name_taken_revive', 'system_off', 'system_deleted'] },
   { id: 'areasPurge', route: 'POST /api/v1/areas/{areaId}/purge', perm: 'area.manage', params: ['AreaId', 'IfMatch', 'ActorId'], reasons: ['not_found', 'role_changed', 'no_perm', 'review', 'not_deleted', 'has_history', 'confirm_required'] },
   { id: 'areasMovePreview', route: 'GET /api/v1/areas/{areaId}/move-preview', perm: 'area.manage', params: ['AreaId', 'query:target'], reasons: ['not_found'] },
   { id: 'areasMove', route: 'POST /api/v1/areas/{areaId}/move', perm: 'area.manage', params: ['AreaId', 'IfMatch', 'ActorId'], reasons: ['not_found', 'role_changed', 'no_perm', 'review', 'is_off', 'is_deleted', 'no_target', 'same_system', 'target_inactive', 'needs_clone', 'name_taken_move'] },
@@ -106,6 +106,25 @@ describe('T-P6-101 업무 영역 정리 조각 — 계약 검사 · operation ·
         }
       }
     }
+  });
+
+  it('[F-1904 · D-196 · BH-system-055 · 069] 다시 사용 · 되살리기 409 예시에 시스템 사용 중지(system_off) — 문구 = 목업 areaSysOffWhy', () => {
+    for (const [id, act] of [['areasRestore', 'restore'], ['areasRevive', 'revive']] as const) {
+      const o = opOf(id);
+      const ex = Object.values(o.responses['409']?.content?.['application/json']?.examples ?? {}).map((x) => x.value);
+      const sys = ex.find((v) => (v.detail as { reason?: string } | undefined)?.reason === 'system_off');
+      expect(sys, id).toBeDefined();
+      expect(sys!.message, id).toBe(areaLifeDenyMsg('system_off', { system: '인사관리', act }));
+      expect(o.description, id).toContain('system_off');
+    }
+  });
+
+  it('[F-1904 · D-196] 보관함 응답에 영역 시스템 이름 · 상태(화면이 [다시 사용] · [되살리기]를 흐리게 + 이유)', () => {
+    const s = doc.components.schemas.AreaArchive as { required?: string[]; properties?: Record<string, unknown> };
+    expect(s.required).toContain('system');
+    expect(valid('AreaArchive', { off: [], deleted: [], holdDays: 30, system: { name: '인사관리', state: 'off' } })).toBe(true);
+    expect(valid('AreaArchive', { off: [], deleted: [], holdDays: 30 })).not.toBe(true);
+    expect(valid('AreaArchive', { off: [], deleted: [], holdDays: 30, system: { name: '인사관리', state: 'stopped' } })).not.toBe(true);
   });
 
   it('쓰기는 409 CONFLICT_STALE_REVISION(If-Match) · SESSION_ACTOR_MISMATCH · SERVER_AUDIT_FAILED를 x-errors에 둔다', () => {
@@ -196,6 +215,7 @@ describe('T-P6-101 스키마 = domain · rules 출력', () => {
       off: [{ id: '0b6d2d5e-0000-4000-8000-000000000001', name: '정산', description: '', systemCode: 'ERP', state: 'off', ver: 2, verState: 'confirmed', why: '업무 종료', at: NOW.toISOString(), byName: '관리자', purgeDate: null, leftText: null, expired: false, rev: 4 }],
       deleted: [{ id: '0b6d2d5e-0000-4000-8000-000000000002', name: '임시', description: '', systemCode: 'ERP', state: 'deleted', ver: 1, verState: 'edit', why: '', at: NOW.toISOString(), byName: null, purgeDate: holdPurgeDate(purgeAt), leftText: holdLeftText(purgeAt, NOW), expired: false, rev: 2 }],
       holdDays: 30,
+      system: { name: '통합ERP', state: 'live' },
     };
     expect(valid('AreaArchive', archive)).toBe(true);
     expect(valid('AreaCleanupPreview', { areaId: archive.deleted[0]!.id, name: '임시', rev: 2, kind: 'delete', use: NO_HIST, purgeDate: '2027-01-16', deny: null })).toBe(true);

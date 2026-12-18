@@ -95,6 +95,34 @@ describe('areaLifeGate — 실행 직전 판정(X-04)', () => {
     expect(reason(areaLifeGate('revive', base({ state: 'deleted', purgeAt, nameTaken: true })))).toBe('name_taken_revive');
   });
 
+  it('F-1904 · D-196 다시 사용 · 되살리기: 영역의 시스템이 사용 중지 · 삭제면 권한 판정 뒤 막음(system_off · system_deleted) — 시스템 정보가 없거나 켜져 있으면 지금 동작', () => {
+    const purgeAt = holdPurgeAt(NOW, 30);
+    const off = { name: '주문관리', state: 'off' as const };
+    const del = { name: '주문관리', state: 'deleted' as const };
+    const r1 = areaLifeGate('restore', base({ state: 'off', system: off }))!;
+    expect(r1.reason).toBe('system_off');
+    expect(r1.code).toBe('CONFLICT_STATE');
+    expect(r1.msg).toBe('시스템 ‘주문관리’이(가) 사용 중지돼 있어 이 영역을 다시 사용할 수 없습니다 — 설정 › 시스템에서 시스템을 먼저 다시 사용하세요');
+    const r2 = areaLifeGate('revive', base({ state: 'deleted', purgeAt, system: off }))!;
+    expect(r2.reason).toBe('system_off');
+    expect(r2.msg).toBe('시스템 ‘주문관리’이(가) 사용 중지돼 있어 이 영역을 되살릴 수 없습니다 — 설정 › 시스템에서 시스템을 먼저 다시 사용하세요');
+    expect(areaLifeGate('restore', base({ state: 'off', system: del }))!.msg).toBe('시스템 ‘주문관리’이(가) 삭제(30일 보관)돼 있어 이 영역을 다시 사용할 수 없습니다 — 설정 › 시스템에서 시스템을 먼저 되살리세요');
+    const r4 = areaLifeGate('revive', base({ state: 'deleted', purgeAt, system: del }))!;
+    expect(r4.reason).toBe('system_deleted');
+    expect(r4.msg).toBe('시스템 ‘주문관리’이(가) 삭제(30일 보관)돼 있어 이 영역을 되살릴 수 없습니다 — 설정 › 시스템에서 시스템을 먼저 되살리세요');
+    // 권한이 먼저(숨김 · 403 그대로 — BH-system-056)
+    expect(reason(areaLifeGate('restore', base({ state: 'off', system: off, canManage: false })))).toBe('no_perm');
+    expect(reason(areaLifeGate('revive', base({ state: 'deleted', purgeAt, system: off, roleChanged: true })))).toBe('role_changed');
+    // 켜진 시스템 · 정보 없음 = 지금 동작
+    expect(areaLifeGate('restore', base({ state: 'off', system: { name: '주문관리', state: 'live' } }))).toBeNull();
+    expect(areaLifeGate('revive', base({ state: 'deleted', purgeAt, system: { name: '주문관리', state: 'live' } }))).toBeNull();
+    expect(areaLifeGate('restore', base({ state: 'off' }))).toBeNull();
+    // 미리보기도 같은 판정
+    expect(reason(areaLifePreviewGate('restore', base({ state: 'off', system: off })))).toBe('system_off');
+    // 다른 행위는 시스템 상태를 보지 않는다(옮기기 · 사용 중지 등은 기존 판정)
+    expect(reason(areaLifeGate('purge', base({ state: 'deleted', purgeAt, system: off })))).toBe('confirm_required');
+  });
+
   it('영구 삭제: 삭제 상태 · 이력 없음 · 결재 중 아님 · 되돌릴 수 없음 확인', () => {
     const purgeAt = holdPurgeAt(NOW, 30);
     expect(reason(areaLifeGate('purge', base({ state: 'deleted', purgeAt })))).toBe('confirm_required');

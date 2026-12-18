@@ -1280,7 +1280,7 @@ describe('통합: 업무 영역 정리 · 30일 보관 만료 영구 삭제(T-P6
     });
   });
 
-  it('[F-1899][T-P6-408][D-195 ③] 확인만 — 사용 중지된 시스템 아래 영역의 다시 사용 · 되살리기를 API가 허용하는지(지금 동작 기록 · 바꾸지 않음)', async () => {
+  it('[F-1904][T-P6-410][D-196][BH-system-055 · 069] 사용 중지된 시스템 아래 영역의 다시 사용 · 되살리기 = 409 CONFLICT_STATE system_off(목업 문구) · 영역 · 시스템 그대로 · 감사 없음, 시스템을 다시 사용하면 200', async () => {
     const SYS = schema.systems;
     const sysRev = async (code: string) => (await pg.db.select({ rev: SYS.rev }).from(SYS).where(eq(SYS.code, code)))[0]!.rev;
     await createSystem('SOFFX', '중지시스템확인');
@@ -1291,13 +1291,36 @@ describe('통합: 업무 영역 정리 · 30일 보관 만료 영구 삭제(T-P6
     const stop = await req('POST', '/systems/SOFFX/stop', { who: 'tadm', ifMatch: await sysRev('SOFFX') });
     expect(stop.status, JSON.stringify(stop.body)).toBe(200);
     expect((await pg.db.select({ off: SYS.off }).from(SYS).where(eq(SYS.code, 'SOFFX')))[0]!.off).toBe(true);
-    // 지금 동작: 둘 다 200으로 허용된다(시스템 상태를 보지 않음 — area-life.service restore · revive는 시스템을 잠그지도 확인하지도 않는다).
-    // collab은 T-P6-408로 이 영역 문서를 조회 전용으로 연다. API에서 막을지는 화면 · 목업 판단(D-195 ③ — followups)
+    // 보관함 응답이 시스템 이름 · 상태를 준다(화면 흐리게 + 이유)
+    expect((await req('GET', '/systems/SOFFX/areas/archive', { who: 'tadm' })).body.system).toEqual({ name: '중지시스템확인', state: 'off' });
+    // D-196: 408이 기록한 지금 동작(둘 다 200)을 바꾼다 — 시스템을 함께 켜지 않고 409로 막는다(목업 areaActWhy → areaSysOffWhy)
+    const beforeA = await row(a), beforeD = await row(d), auditsA = await audits(a), auditsD = await audits(d);
     const restored = await req('POST', `/areas/${a}/restore`, { who: 'tadm', ifMatch: await rev(a) });
     const revived = await req('POST', `/areas/${d}/revive`, { who: 'tadm', ifMatch: await rev(d) });
-    expect([restored.status, revived.status], JSON.stringify([restored.body, revived.body])).toEqual([200, 200]);
+    expect([restored.status, revived.status], JSON.stringify([restored.body, revived.body])).toEqual([409, 409]);
+    expect(restored.body).toMatchObject({
+      code: 'CONFLICT_STATE', detail: { reason: 'system_off' },
+      message: '시스템 ‘중지시스템확인’이(가) 사용 중지돼 있어 이 영역을 다시 사용할 수 없습니다 — 설정 › 시스템에서 시스템을 먼저 다시 사용하세요',
+    });
+    expect(revived.body).toMatchObject({
+      code: 'CONFLICT_STATE', detail: { reason: 'system_off' },
+      message: '시스템 ‘중지시스템확인’이(가) 사용 중지돼 있어 이 영역을 되살릴 수 없습니다 — 설정 › 시스템에서 시스템을 먼저 다시 사용하세요',
+    });
+    expect(await row(a)).toEqual(beforeA);
+    expect(await row(d)).toEqual(beforeD);
+    expect(await audits(a)).toEqual(auditsA);
+    expect(await audits(d)).toEqual(auditsD);
+    expect((await pg.db.select({ off: SYS.off }).from(SYS).where(eq(SYS.code, 'SOFFX')))[0]!.off).toBe(true);
+    // 권한 없는 사용자는 시스템 상태보다 권한이 먼저(403 — BH-system-056 숨김과 같은 판정)
+    const noPerm = await req('POST', `/areas/${a}/restore`, { who: 'tmod', ifMatch: await rev(a) });
+    expect(noPerm.status, JSON.stringify(noPerm.body)).toBe(403);
+    // 시스템을 다시 사용하면(설정 › 시스템 — 별도 동작) 그대로 200
+    const resume = await req('POST', '/systems/SOFFX/resume', { who: 'tadm', ifMatch: await sysRev('SOFFX') });
+    expect(resume.status, JSON.stringify(resume.body)).toBe(200);
+    expect((await req('GET', '/systems/SOFFX/areas/archive', { who: 'tadm' })).body.system).toEqual({ name: '중지시스템확인', state: 'live' });
+    expect((await req('POST', `/areas/${a}/restore`, { who: 'tadm', ifMatch: await rev(a) })).status).toBe(200);
+    expect((await req('POST', `/areas/${d}/revive`, { who: 'tadm', ifMatch: await rev(d) })).status).toBe(200);
     expect(await row(a)).toMatchObject({ off: false, deletedAt: null });
     expect(await row(d)).toMatchObject({ off: false, deletedAt: null });
-    expect((await pg.db.select({ off: SYS.off }).from(SYS).where(eq(SYS.code, 'SOFFX')))[0]!.off).toBe(true);
   });
 });

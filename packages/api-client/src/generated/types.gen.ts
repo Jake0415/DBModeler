@@ -933,6 +933,13 @@ export type AreaArchive = {
     deleted: Array<AreaArchiveItem>;
     holdDays: number;
     off: Array<AreaArchiveItem>;
+    /**
+     * F-1904 · D-196: 영역이 속한 시스템 — state가 off · deleted면 [다시 사용] · [되살리기]를 흐리게 + 이유(AREA_LIFE_DENY system_off · system_deleted)
+     */
+    system: {
+        name: string;
+        state: AreaLifeState;
+    };
 };
 
 export type AreaArchiveItem = {
@@ -1049,7 +1056,7 @@ export type AreaLifeDeny = {
 /**
  * @neodb/domain AREA_LIFE_DENY_REASONS — 오류 코드 · 문구는 AREA_LIFE_DENY
  */
-export type AreaLifeDenyReason = 'not_found' | 'role_changed' | 'no_perm' | 'not_scope' | 'review' | 'review_request' | 'is_off' | 'is_deleted' | 'not_off' | 'not_deleted' | 'has_history' | 'needs_clone' | 'expired' | 'not_expired' | 'name_taken_restore' | 'name_taken_revive' | 'name_taken_move' | 'name_taken_clone' | 'why_required' | 'why_too_long' | 'name_required' | 'name_too_long' | 'confirm_required' | 'no_target' | 'same_system' | 'target_inactive' | 'no_admin' | 'not_modeler' | 'admin_direct';
+export type AreaLifeDenyReason = 'not_found' | 'role_changed' | 'no_perm' | 'not_scope' | 'review' | 'review_request' | 'is_off' | 'is_deleted' | 'not_off' | 'not_deleted' | 'has_history' | 'needs_clone' | 'expired' | 'not_expired' | 'name_taken_restore' | 'name_taken_revive' | 'name_taken_move' | 'name_taken_clone' | 'why_required' | 'why_too_long' | 'name_required' | 'name_too_long' | 'confirm_required' | 'no_target' | 'same_system' | 'target_inactive' | 'no_admin' | 'not_modeler' | 'admin_direct' | 'system_off' | 'system_deleted';
 
 export type AreaLifeResult = {
     areaId: string;

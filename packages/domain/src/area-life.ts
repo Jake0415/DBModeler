@@ -39,11 +39,20 @@ export const AREA_LIFE_DENY_REASONS = [
   'not_found', 'role_changed', 'no_perm', 'not_scope', 'review', 'review_request', 'is_off', 'is_deleted', 'not_off', 'not_deleted', 'has_history', 'needs_clone',
   'expired', 'not_expired', 'name_taken_restore', 'name_taken_revive', 'name_taken_move', 'name_taken_clone', 'why_required', 'why_too_long', 'name_required', 'name_too_long',
   'confirm_required', 'no_target', 'same_system', 'target_inactive', 'no_admin', 'not_modeler', 'admin_direct',
+  'system_off', 'system_deleted',
 ] as const;
 /** 막는 이유 — 오류 응답 detail.reason · 화면 흐리게 이유 */
 export type AreaLifeDenyReason = (typeof AREA_LIFE_DENY_REASONS)[number];
 /** 문구 자리표시 값 — name 영역 이름 · system 대상 시스템 이름 · purgeDate 예정일(YYYY-MM-DD) */
-export interface AreaLifeMsgParams { name?: string; system?: string; purgeDate?: string | null }
+export interface AreaLifeMsgParams { name?: string; system?: string; purgeDate?: string | null; act?: AreaLifeAct }
+
+/** F-1904 · D-196: 영역이 속한 시스템이 사용 중지 · 삭제(30일 보관)면 다시 사용 · 되살리기 이유(목업 app.js areaSysOffWhy — 동사는 영역 행위: revive = 되살릴, 그 밖 = 다시 사용할) */
+const sysOffMsg = (deleted: boolean) => (p: AreaLifeMsgParams): string => {
+  const can0 = p.act === 'revive' ? '되살릴' : '다시 사용할';
+  return deleted
+    ? `시스템 ‘${p.system ?? ''}’이(가) 삭제(30일 보관)돼 있어 이 영역을 ${can0} 수 없습니다 — 설정 › 시스템에서 시스템을 먼저 되살리세요`
+    : `시스템 ‘${p.system ?? ''}’이(가) 사용 중지돼 있어 이 영역을 ${can0} 수 없습니다 — 설정 › 시스템에서 시스템을 먼저 다시 사용하세요`;
+};
 
 type DenyDef = { code: ErrorCode; msg: (p: AreaLifeMsgParams) => string };
 const fixed = (code: ErrorCode, s: string): DenyDef => ({ code, msg: () => s });
@@ -79,6 +88,8 @@ export const AREA_LIFE_DENY: Readonly<Record<AreaLifeDenyReason, DenyDef>> = Obj
   /** 정리 요청(W-7)은 Admin이 아닌 모델러만(목업 system.html reqRole = !admin && modeler) — biz 단독은 model.edit가 있어도 못 보낸다 */
   not_modeler: fixed('FORBIDDEN', '업무 영역 정리 요청은 담당 시스템 모델러만 보낼 수 있습니다'),
   admin_direct: fixed('FORBIDDEN', 'Admin은 요청하지 않고 ⋯ 메뉴에서 직접 정리합니다'),
+  system_off: { code: 'CONFLICT_STATE', msg: sysOffMsg(false) },
+  system_deleted: { code: 'CONFLICT_STATE', msg: sysOffMsg(true) },
 });
 export const areaLifeDenyMsg = (r: AreaLifeDenyReason, p: AreaLifeMsgParams = {}): string => AREA_LIFE_DENY[r].msg(p);
 /** 막힘 한 건 — 서버 오류 응답은 { code, message: msg, detail: { reason } } */
@@ -202,7 +213,8 @@ export interface AreaArchiveItem {
   expired: boolean;
   rev: number;
 }
-export interface AreaArchive { off: AreaArchiveItem[]; deleted: AreaArchiveItem[]; holdDays: number }
+/** system = 영역이 속한 시스템(F-1904 · D-196 — off · deleted면 화면이 [다시 사용] · [되살리기]를 흐리게 + 이유) */
+export interface AreaArchive { off: AreaArchiveItem[]; deleted: AreaArchiveItem[]; holdDays: number; system: { name: string; state: AreaLifeState } }
 
 /** 정리 창을 열 때의 미리보기(BH-system-045 · 046 · 050 · 067) — kind는 이력으로 정한다(rules areaCleanupKind) */
 export interface AreaCleanupPreview {
