@@ -66,6 +66,20 @@ describe('헤더 매핑 공용(T-P2-301 mapHeaders 재사용)', () => {
     const nameOf = (x: DictRowInput, policy?: typeof under) => classifyDictRow(x, { dict: [], ...(policy ? { policy } : {}) }).values.name;
     expect([nameOf(row), nameOf(row, under), nameOf({ ...row, itemId: 'D-9', cur }, under)]).toEqual(['금액N18,2', '금액N18_2', '금액N18,2']);
   });
+  it('[MD-38] F-1140 자릿수 구분자 _ 정책으로 만든 이름은 쉼표 정책으로 되돌린 뒤 다시 검증해도 이름 변경이 아니다 — 실제로 다른 이름이면 여전히 변경', () => {
+    const base = defaultCheckPolicy(), under = { ...base, naming: { ...base.naming, scaleSep: '_' as const } };
+    const values = { dg: '금액', type: 'N', len: '15', scale: '2' };
+    const row: DictRowInput = { n: 1, r: 2, kind: 'domain', values };
+    const nameOf = (x: DictRowInput, policy: typeof base) => classifyDictRow(x, { dict: [], policy }).values.name;
+    // '_' 정책에서 만든 항목(금액N15_2) → 정책을 쉼표로 되돌림 → 다시 검증: 이름 그대로
+    const made = { id: 'D-15', ver: 1, values: { ...values, name: '금액N15_2' } };
+    expect(nameOf({ ...row, itemId: 'D-15', cur: made }, base)).toBe('금액N15_2');
+    expect(nameOf({ ...row, itemId: 'D-15', cur: made }, under)).toBe('금액N15_2');
+    // 실제로 다른 이름(길이가 바뀜)이면 지금 정책 기호로 새 이름 — 이름 변경
+    const other = { id: 'D-16', ver: 1, values: { ...values, len: '13', name: '금액N13_2' } };
+    expect(nameOf({ ...row, itemId: 'D-16', cur: other }, base)).toBe('금액N15,2');
+    expect(nameOf({ ...row, itemId: 'D-16', cur: other }, under)).toBe('금액N15_2');
+  });
 });
 
 describe('규칙 ID(목업 RULE_OF · RULE_FIELD)', () => {

@@ -42,6 +42,18 @@ describe('[OUT-R04] 테이블 정의서 시트 구성(목업 outputs.html 167줄
     expect(TABLE_DEF_HEADERS.slice(8)).toEqual([...EXPORT_PRIVACY_HEADERS]);
   });
 
+  it('[OUT-R04] F-1907 기본값 열은 속성 defaultValue가 먼저 — 같은 속성 id가 두 엔터티에 있어도 각 엔터티 기본값(extra def는 없을 때만)', () => {
+    const at = (id: string, phys: string, defaultValue?: string) => ({ id, name: phys, phys, type: 'N', len: 1, scale: null, pk: false, nn: false, desc: '', ...(defaultValue !== undefined ? { defaultValue } : {}) });
+    const m: TableDefModel = {
+      entities: [
+        { id: 'e1', name: '갑', phys: 'A_T', desc: '', attrs: [at('x1', 'C1', '1'), at('x2', 'C2')] },
+        { id: 'e2', name: '을', phys: 'B_T', desc: '', attrs: [at('x1', 'C1', '2'), at('x2', 'C2')] },
+      ],
+      extra: { attrs: { x1: { def: '9' }, x2: { def: '7' } } },
+    };
+    const s = tableDefSheets(m, ctx);
+    expect(s.map((x) => x.rows.map((r) => r[5]))).toEqual([['1', '7'], ['2', '7']]);
+  });
   it('[OUT-R04] 시트 이름 — 엑셀 금지 글자는 _, 31자, 같은 이름은 (2)', () => {
     const taken = new Set<string>();
     expect(sheetName('A/B', '[x]', taken)).toBe('A_B _x_');
