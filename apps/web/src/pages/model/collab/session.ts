@@ -374,8 +374,10 @@ export function createSession(init: SessionInit): { session: ModelSession; feed:
   /** 송신 차단 — 쓰기 메시지를 소켓으로 내보내지 않는다(03) */
   /** 지금 연결의 state(쓰기 허용)를 받기 전에도 막는다(R1-01) */
   const blocked = () => ended || lost || parked || rateWait || saveFailed || state.lock !== null || serverRO !== false;
+  /** 저장 미룸(deferSave — 중복 속성 해소 창, F-1770) — 편집은 받되 wire로 넘기지 않는다. 막힘(blocked)과 달리 2단계 응답 · 연결은 그대로 */
+  let deferred = false;
   /** 지금 내 편집을 wire로 넘겨 보낼 수 있나 */
-  const canForward = () => online && step2Done && !blocked();
+  const canForward = () => online && step2Done && !blocked() && !deferred;
 
   /* ---------- 연결(wire) ---------- */
   let gen = 0;
@@ -832,6 +834,13 @@ export function createSession(init: SessionInit): { session: ModelSession; feed:
       keptOn = kept && unsaved > 0;
       keepFail = !kept && (unsaved > 0 || !!state.held) && (failed === true || keepFail);
       set({});
+    },
+    deferSave(on) {
+      if (closed || deferred === on) return;
+      deferred = on;
+      // 풀면 미루는 동안 쌓인 편집(unsent)을 서버 상태 벡터 기준 갱신 하나로 보낸다(끊김 뒤 보내기와 같은 길)
+      if (!on) flushUnsent();
+      refresh();
     },
     close() {
       if (closed) return;

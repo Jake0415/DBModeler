@@ -72,7 +72,7 @@ import {
 import { NEED_MODEL, editAccessOf, lockToast, parseModelSearch, runtimeBlock } from './modelRules';
 import { makePerfSnapshot } from './perfModel';
 import { RightPanel } from './panel/RightPanel';
-import { arrangeBanners, bannerItems, holdNow, waitHold, hooks, keyHandlers, overlays, toolbarItems, type ModelActions, type ModelCtx, type Tool } from './registry';
+import { arrangeBanners, bannerItems, holdNow, waitHold, hooks, keyHandlers, overlays, toolbarItems, useSaveDefer, type ModelActions, type ModelCtx, type Tool } from './registry';
 import { ConfirmDialog } from '../../shell/ConfirmDialog';
 import { CheckPanel } from '../model-confirm/CheckPanel';
 import { ConfirmPanel } from '../model-confirm/ConfirmPanel';
@@ -333,6 +333,13 @@ function ModelEditor({ open, area, system, focus, focusAttr, perf, checkSeen }: 
   const doc = session.doc;
   const items = useStore(view.subscribe, view.get);
   const state = useStore(session.subscribe, session.getState);
+  // 중복 속성 해소 창이 열린 동안 저장만 미룬다 — 쓰기는 막지 않고, 닫히면(확정 · 취소) 쌓인 편집을 한 번에 보낸다(F-1770 · 목업 417 · 977)
+  const saveDefer = useSaveDefer();
+  useEffect(() => {
+    if (!saveDefer || open.closed) return;
+    session.deferSave?.(true);
+    return () => session.deferSave?.(false);
+  }, [saveDefer, session, open]);
   const [, bump] = useState(0);
   useEffect(() => {
     const f = () => bump((n) => n + 1);

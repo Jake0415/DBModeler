@@ -133,6 +133,11 @@ export interface ModelSession {
    * failed = 쓰기가 실패로 확인됨(keepFailed). false만 오고 failed가 없으면(새 편집으로 보관본이 낡음 — 다시 쓰는 중) 실패 표지는 그대로 둔다.
    */
   markKept?(kept: boolean, failed?: boolean): void;
+  /**
+   * 저장 미룸(F-1770 · 목업 model.html 417 holdSave) — 켜면 편집은 문서에 그대로 반영되지만 서버로 보내지 않고(저장 중으로 남음),
+   * 끄면 쌓인 편집을 한 번에 보낸다. 중복 속성 해소 창이 열린 동안 켠다(쓰기는 막지 않음).
+   */
+  deferSave?(on: boolean): void;
   close(): void;
 }
 export interface CollabPort {
@@ -266,6 +271,8 @@ export function memoryPort(opts: MemoryPortOptions = {}): CollabPort & { control
         subs.forEach((f) => f(state));
       };
       let failNext = false;
+      /** 저장 미룸(deferSave) — 편집은 받되 저장하지 않고 저장 중으로 둔다 */
+      let deferred = false;
       let timer: ReturnType<typeof setTimeout> | null = null;
       let hiddenOthers: Participant[] = state.others;
       /** 서버가 확인한 상태(복구 사본의 기준 — 406r keepSource) */
@@ -296,6 +303,7 @@ export function memoryPort(opts: MemoryPortOptions = {}): CollabPort & { control
         if (state.lock) return hold(LOCK_WHY[state.lock.reason], false);
         if (state.conn !== 'online') return hold('연결 끊김', false);
         set({ save: { kind: 'run', at: state.save.at, why: null, retry: false } });
+        if (deferred) return;
         if (timer) clearTimeout(timer);
         timer = null;
         if (!opts.ackDelay) land();
@@ -357,6 +365,12 @@ export function memoryPort(opts: MemoryPortOptions = {}): CollabPort & { control
           keptOn = kept && state.unsaved > 0;
           const k = state.save.kind;
           set({ kept: keptOn, keepFailed: !kept && state.unsaved > 0 && (failed === true || !!state.keepFailed), save: keptOn && k === 'err' ? { ...state.save, kind: 'kept' } : !keptOn && k === 'kept' ? { ...state.save, kind: 'err' } : state.save });
+        },
+        deferSave(on) {
+          if (closed || deferred === on) return;
+          deferred = on;
+          // 풀면 미루는 동안 쌓인 편집을 한 번에 저장(목업 977 close — savePending이면 dirty)
+          if (!on && state.unsaved > 0) save();
         },
         close() {
           if (closed) return;

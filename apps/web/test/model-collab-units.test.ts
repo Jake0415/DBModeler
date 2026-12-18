@@ -135,6 +135,22 @@ describe('접속 · 저장 ACK(BH-model-029 · TP2406w-01)', () => {
     expect(t.st().ackSeq).toBe(t.srv.seq);
     expect(t.srvDesc()).toBe('c');
   });
+  it('[F-1770][BH-model-036] 저장 미룸(deferSave) — 미루는 동안 편집은 문서에 반영되지만 서버로 보내지 않음(저장 중) · 풀면 쌓인 편집을 한 번에 보내 저장됨(서버)', () => {
+    const t = setup();
+    t.srv.accept();
+    expect(t.st().save.kind).toBe('ok');
+    t.session.deferSave!(true);
+    t.edit('a');
+    t.edit('b');
+    expect(t.ui.getMap('entities').get('e-cust')).toBeTruthy();
+    expect((entitiesMap(t.ui).get('e-cust') as Y.Map<unknown>).get('desc')).toBe('b');
+    expect(t.srvDesc()).not.toBe('b');
+    expect(t.st().unsaved).toBe(2);
+    expect(t.st().save.kind).toBe('run');
+    t.session.deferSave!(false);
+    expect(t.srvDesc()).toBe('b');
+    expect(t.st()).toMatchObject({ unsaved: 0, save: { kind: 'ok' } });
+  });
   it('[BH-model-029] 다른 사람 편집은 미저장 · 보낸 수에 세지 않고 화면에 반영', () => {
     const t = setup();
     t.srv.accept();

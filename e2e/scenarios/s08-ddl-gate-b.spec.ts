@@ -30,7 +30,7 @@ import { expect, test, type APIRequestContext, type APIResponse, type Browser, t
 import { startImportWorker, stopImportWorker } from '../fixtures/import-worker';
 import { XLSX_MIME, defXlsx, type DefRow } from '../fixtures/model-def-data';
 import { resetScenarioBeforeAll, restoreSeed } from '../fixtures/scenario-db';
-import { expect403Screen, loginWith, noteGap, testPassword } from './support';
+import { loginWith, noteGap, testPassword } from './support';
 
 test.use({ trace: 'off', screenshot: 'off', video: 'off' });
 // F-512: 종료 정리 순서 — Playwright는 afterAll을 선언 순서대로 돈다. 그래서 worker 끄기 · 컨텍스트 닫기를 resetScenarioBeforeAll()보다 먼저 선언해
@@ -410,10 +410,23 @@ test.describe.serial('흐름 — 차단 → 고친 뒤 → 조회만 → 범위 
     const what403 = new URL(p.url()).searchParams.get('what');
     const whatOk = what403 === `${SCM.name} DDL` ? what403 : 'DDL';
     if (what403 !== `${SCM.name} DDL`) note(`[계약 없음] BH-ddl-001 what 시스템 이름 — 기대 ‘${SCM.name} DDL’ · 실제 ‘${what403}’(범위 밖 영역 읽기 403에 시스템 이름 없음)`);
-    await gap('4 공통 403 화면(BH-001 — ‘이 시스템 조회 범위’ · what ‘공급망 DDL’ 또는 계약 없음 ‘DDL’)', () => expect403Screen(p, whatOk, '이 시스템 조회 범위', ['modeler']));
-    await gap('4 403 주소 need · what', async () => {
+    // 범위 밖 영역 = 빈 &scope=(목업 ddl.html 87 · F-502 · F-1769) — 역할 문구가 아니라 범위 문구 + [마이페이지] · [홈으로](error.html 48 ~ 50)
+    await gap('4 공통 403 화면(BH-001 — 범위 문구 · what ‘공급망 DDL’ 또는 계약 없음 ‘DDL’ · [마이페이지] · [홈으로])', async () => {
+      await expect(p).toHaveURL(/\/error\?code=403/);
+      const box = p.locator('#err');
+      await expect(box.locator('.code')).toHaveText('403 · 권한 없음');
+      await expect(box.getByRole('heading', { level: 1 })).toHaveText('이 화면을 볼 권한이 없습니다');
+      await expect(box.locator('p')).toHaveText(new RegExp(`^${whatOk}(은|는) 내 조회 범위 밖이라 볼 수 없습니다\\. 조회 범위: 내 담당 시스템\\(.+\\)\\.$`));
+      const acts = box.locator('.acts a');
+      await expect(acts).toHaveText(['마이페이지', '홈으로']);
+      await expect(acts.nth(0)).toHaveAttribute('href', '/mypage#profile');
+      await expect(box.getByRole('link', { name: '역할 변경 요청', exact: true })).toHaveCount(0);
+      await expect(box.getByRole('link', { name: '담당 시스템 추가 요청', exact: true })).toHaveCount(0);
+      await expect(box).not.toContainText(SCM.code);
+    });
+    await gap('4 403 주소 need · what · 빈 scope', async () => {
       const u = new URL(p.url());
-      expect({ need: u.searchParams.get('need'), what: u.searchParams.get('what') }).toEqual({ need: '이 시스템 조회 범위', what: whatOk });
+      expect({ need: u.searchParams.get('need'), what: u.searchParams.get('what'), scope: u.searchParams.get('scope') }).toEqual({ need: '이 시스템 조회 범위', what: whatOk, scope: '' });
     });
     note(`4 403 주소 = ${new URL(p.url()).pathname}${new URL(p.url()).search}`);
     if (await p.locator('#err').isVisible().catch(() => false)) note(`4 403 화면 문구 = ${(await p.locator('#err').innerText()).replace(/\s+/g, ' ').trim()}`);

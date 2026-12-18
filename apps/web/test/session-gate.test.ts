@@ -78,6 +78,37 @@ describe('세션 없음 · 만료 · 회수 → 로그인', () => {
     await waitFor(() => expect(location()).toBe('/login?from=%2F&revoked=1'));
   });
 
+  it('[F-1771][TP6403-RR2-04] 확인된 세션의 /auth/me가 401 — epoch를 올리는 같은 흐름에서 이전 계정 보호 데이터 캐시(나 밖 조회 · 변경)를 비운다(로그인 화면 마운트 전에)', async () => {
+    const f = fakeAuth(meOf('tda'));
+    const v = renderApp('/', f.responder);
+    await screen.findByRole('button', { name: /^사용자 메뉴/ });
+    // 앞 계정의 보호 데이터(화면들이 읽어 둔 조회) — 시스템 목록 · 임의 화면 데이터
+    v.queryClient.setQueryData(['catalog', 'systems'], [{ code: 'ERP', name: '통합ERP' }]);
+    v.queryClient.setQueryData(['dict', 'rows', 'secret'], { rows: ['앞 계정 행'] });
+    v.queryClient.getMutationCache().build(v.queryClient, { mutationKey: ['dict', 'request'], mutationFn: async () => 1 });
+    expect(v.queryClient.getMutationCache().getAll()).toHaveLength(1);
+    const isMe = (k: readonly unknown[]) => k[0] === 'auth' && k[1] === 'me';
+    const { identityEpochNow } = await import('../src/session/sessionIdentity');
+    const epoch0 = identityEpochNow();
+    // 나 조회가 401로 끝나는 그 순간(캐시 사건 — React가 다시 그리기 전) 캐시 · epoch · 화면을 기록한다
+    const seen: Array<{ others: unknown[]; epoch: number; login: boolean }> = [];
+    const off = v.queryClient.getQueryCache().subscribe((e) => {
+      if (e.type === 'updated' && e.action.type === 'error' && isMe(e.query.queryKey))
+        seen.push({
+          others: v.queryClient.getQueryCache().getAll().filter((q) => !isMe(q.queryKey) && q.state.data !== undefined).map((q) => q.queryKey),
+          epoch: identityEpochNow(),
+          login: !!document.querySelector('#lg-id') || (location() ?? '').startsWith('/login'),
+        });
+    });
+    f.state.meError = { status: 401, body: { code: 'SESSION_EXPIRED', message: 'x' } };
+    await act(async () => void v.go('/mypage'));
+    await waitFor(() => expect(seen).toHaveLength(1));
+    off();
+    expect(seen[0]).toEqual({ others: [], epoch: epoch0 + 1, login: false });
+    expect(v.queryClient.getMutationCache().getAll()).toEqual([]);
+    await waitFor(() => expect(location()).toBe('/login?from=%2Fmypage&expired=1'));
+  });
+
   it('지금 서버의 401 unauthenticated(소문자)는 돌아갈 주소만 — 만료 배너 없음(F-138 뒤에 나온다)', async () => {
     renderApp('/dict-history', fakeAuth(null).responder);
     await waitFor(() => expect(location()).toBe('/login?from=%2Fdict-history'));

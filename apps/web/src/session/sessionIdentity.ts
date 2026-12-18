@@ -52,8 +52,19 @@ export function endSession(qc: QueryClient): void {
 }
 
 /**
- * 세션 끝이 확인된 곳에서 epoch만 올린다 — 캐시를 그 자리에서 지울 수 없는 곳(나 조회 함수 안의 401)이 부른다(TP6403-RR1-01).
- * 로그아웃 · 유휴 만료 · 다른 탭 로그아웃은 endSession(캐시 + epoch)을 부른다.
+ * 확인된 세션의 나 조회가 401 — 그 조회 함수 안에서(같은 흐름) 이전 계정 보호 데이터를 비우고 epoch를 올린다(F-1771 · TP6403-RR2-04).
+ * 나(me) 조회는 지금 진행 중인 자기 자신이라 지우지 않는다(지우면 401 결과 · 로그인 갈래를 잃는다) — 나 밖 조회 · 변경 캐시만 지운다.
+ * 되돌리기(resetQueries)가 아니라 지우기 — 열린 조회를 끝난 세션으로 다시 묻지 않는다. 남은 나는 로그인 화면이 endSession으로 비운다.
+ */
+export function dropSessionData(qc: QueryClient): void {
+  qc.removeQueries({ predicate: (q) => !isMeKey(q.queryKey) });
+  qc.getMutationCache().clear();
+  bumpEpoch();
+}
+
+/**
+ * 세션 끝이 확인된 곳에서 epoch만 올린다(TP6403-RR1-01).
+ * 로그아웃 · 유휴 만료 · 다른 탭 로그아웃은 endSession(캐시 + epoch), 나 조회 401은 dropSessionData(나 밖 캐시 + epoch)를 부른다.
  */
 export function bumpEpoch(): void {
   epoch += 1;

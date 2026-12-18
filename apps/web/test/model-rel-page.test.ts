@@ -848,12 +848,14 @@ describe('[TP2406c-04][TP2406c-07] 쓰기 멈춤 — 시스템 전체 · 해소 
     fireEvent.click($('#b-sys')!);
     await waitFor(() => expect($('#b-undo')!.getAttribute('aria-disabled')).toBeNull());
   });
-  it('[BH-model-036][BH-model-201][TP2406c-07] 팝오버가 열린 동안 — 머리 ‘저장 대기 · 중복 속성 확인 중’ · [되돌리기] 막음 · 취소 뒤 문서 · 저장 상태 그대로', async () => {
+  it('[BH-model-036][BH-model-201][TP2406c-07][F-1770] 팝오버가 열린 동안 — 머리 ‘저장 대기 · 중복 속성 확인 중’ · 쓰기는 막지 않음([되돌리기] 반영 · 쓰기 막음 토스트 없음) · 저장만 미룸 → 취소하면 미룬 편집을 저장', async () => {
     const o = await open('/model?area=a1');
     fireEvent.click(node('e-cust'));
+    const moved0 = JSON.stringify(items(o));
     key('ArrowRight', { shiftKey: true });
+    await waitFor(() => expect(JSON.stringify(items(o))).not.toBe(moved0));
+    await waitFor(() => expect($('#savest')!.textContent).toMatch(/저장됨/));
     const save0 = $('#savest')!.textContent;
-    const before = JSON.stringify(items(o));
     let n = 0;
     o.doc().on('update', () => n++);
     fireEvent.click($('#relbtn')!);
@@ -861,14 +863,26 @@ describe('[TP2406c-04][TP2406c-07] 쓰기 멈춤 — 시스템 전체 · 해소 
     fireEvent.click(node('e-ord'));
     await waitFor(() => expect($('#dw')).toBeTruthy());
     expect($('#savest')!.textContent).toBe('저장 대기 · 중복 속성 확인 중');
+    const saves1 = o.control.saves;
+    const toasts0 = toasts().length;
+    // [되돌리기] 단추는 흐리지 않고 눌리면 문서에 반영 — 목업에 없는 ‘쓰기 막음’ 토스트를 띄우지 않는다(F-517 판정 ‘목업 그대로’)
+    expect($('#b-undo')!.getAttribute('aria-disabled')).toBeNull();
     fireEvent.click($('#b-undo')!);
-    expect(lastToast()).toBe('중복 속성 확인 중입니다 — 창에서 확정하거나 취소한 뒤 하세요');
+    await waitFor(() => expect(n).toBeGreaterThan(0));
+    expect(JSON.stringify(items(o))).toBe(moved0);
+    expect(toasts().slice(toasts0)).not.toContain('중복 속성 확인 중입니다 — 창에서 확정하거나 취소한 뒤 하세요');
+    expect(toasts().join('|')).not.toMatch(/창에서 확정하거나 취소한 뒤/);
     expect($('#dw')).toBeTruthy();
-    expect(n).toBe(0);
+    // 저장은 미룬다 — 창이 열린 동안 서버로 나가지 않고 머리도 그대로(목업 model.html 417 holdSave · savePending)
+    await new Promise((r) => setTimeout(r, 50));
+    expect(o.control.saves).toBe(saves1);
+    expect(o.control.session!.getState().unsaved).toBeGreaterThan(0);
+    expect($('#savest')!.textContent).toBe('저장 대기 · 중복 속성 확인 중');
     fireEvent.keyDown(within($('#dw')!).getByRole('textbox'), { key: 'Escape' });
     expect($('#dw')).toBeNull();
-    expect(n).toBe(0);
-    expect(JSON.stringify(items(o))).toBe(before);
+    // 창이 닫히면 미룬 편집을 저장(목업 977 close — savePending이면 dirty) · 관계는 만들지 않음
+    await waitFor(() => expect(o.control.saves).toBeGreaterThan(saves1));
+    expect(JSON.stringify(items(o))).toBe(moved0);
     await waitFor(() => expect($('#savest')!.textContent).toBe(save0));
   });
   it('[BH-model-112][TP2406c-04 수정 2] 해소 팝오버를 연 채 시스템 전체로 바꾸면 [확정]해도 조회 전용 — 문서 그대로', async () => {

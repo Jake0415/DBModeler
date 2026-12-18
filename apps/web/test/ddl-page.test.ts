@@ -370,7 +370,8 @@ describe('영역 읽기 실패', () => {
     const f = fakeOutputs(meOf('tmod'));
     f.queue.area = [{ status: 403, body: { code: 'FORBIDDEN_SCOPE', message: 'x' } }];
     renderApp('/ddl?area=a1', f.responder);
-    await waitFor(() => expect(loc()).toBe(`/error?code=403&need=${encodeURIComponent('이 시스템 조회 범위').replace(/%20/g, '+')}&what=DDL`));
+    // 영역 거부는 시스템 코드가 없다 — 빈 &scope=로 범위 문구 분기(F-1769 · 목업 ddl.html 87)
+    await waitFor(() => expect(loc()).toBe(`/error?code=403&need=${encodeURIComponent('이 시스템 조회 범위').replace(/%20/g, '+')}&what=DDL&scope=`));
     cleanup();
     const g = fakeOutputs(meOf('tmodin'));
     g.queue.area = [{ status: 500, body: { code: 'SERVER_INTERNAL', message: 'x' } }];
@@ -397,11 +398,23 @@ describe('범위 거부의 시스템 코드(F-1260 · D-123 ⑤ · TP4203-01)', 
     renderApp('/ddl?area=a1', g.responder);
     await waitFor(() => expect(loc()).toBe(`/error?code=403&need=${need}&what=DDL&scope=SCM`));
   });
-  it('[TP4203-01] 코드가 없거나(영역 거부) 꼴이 틀리면 · FORBIDDEN이면 scope를 싣지 않는다(존재 숨김)', async () => {
+  it('[TP4203-01][F-1769] 코드가 없거나(영역 거부) 꼴이 틀리면 코드를 싣지 않고 빈 &scope=(존재 숨김 + 범위 문구 — 목업 ddl.html 87 · outputs.html 101)', async () => {
     const f = fakeOutputs(meOf('tmod'));
     f.queue.area = [{ status: 403, body: { code: 'FORBIDDEN_SCOPE', message: 'x', detail: { systemCode: 'a b<' } } }];
     renderApp('/ddl?area=a1', f.responder);
-    await waitFor(() => expect(loc()).toBe(`/error?code=403&need=${need}&what=DDL`));
+    await waitFor(() => expect(loc()).toBe(`/error?code=403&need=${need}&what=DDL&scope=`));
+    cleanup();
+    const g = fakeOutputs(meOf('tmod'));
+    g.queue.area = [{ status: 403, body: { code: 'FORBIDDEN_SCOPE', message: 'x' } }];
+    renderApp('/outputs?area=a1', g.responder);
+    await waitFor(() => expect(loc()).toBe(`/error?${new URLSearchParams({ code: '403', need: '이 시스템 조회 범위', what: '산출물', scope: '' }).toString()}`));
+  });
+  it('[F-1769] FORBIDDEN(역할 거부)은 범위 분기가 아니다 — scope 없이 역할 문구 갈래', async () => {
+    const f = fakeOutputs(meOf('tmod'));
+    f.queue.area = [{ status: 403, body: { code: 'FORBIDDEN', message: 'x' } }];
+    renderApp('/ddl?area=a1', f.responder);
+    await waitFor(() => expect(loc()).toMatch(/^\/error\?code=403/));
+    expect(loc()).not.toContain('scope=');
   });
 });
 
