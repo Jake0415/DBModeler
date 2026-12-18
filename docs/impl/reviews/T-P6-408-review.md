@@ -21,3 +21,4 @@
 
 ## 재리뷰 1(Sol medium — 1aea0dfc..dfeac6ed) — 치명 0 · 높음 0 · 중간 0 · 낮음 0 — 통과
 - TP6408-01 · 02 해결. 판정: 통과 → 병합(409 목업과 함께 G4).
+- G4(main f0cc490c + 409 병합 ed39b14a) 통과 — 797 파일 · 13380 · push. 병합 확인 E2E는 T-P6-410 병합 확인(M05)에 합침(p6-bypass · system-p3cov · model-p3cov — 408 공동 편집 · 410 시스템 홈 함께).
