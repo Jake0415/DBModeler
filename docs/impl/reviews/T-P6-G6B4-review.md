@@ -7,3 +7,5 @@
 - 판정: 수정 2(opus medium, t-p3-105) — RR1-01.
 - 수정 2(opus medium — 8760229a RED · 467308bc): RR1-01 조회 결과에 요청 시작 차례 · structuralSharing에서 그 뒤 SSE 줄을 첫 쪽에 id로 합침(첫 쪽 · 다음 쪽 공통). notify.test 32 통과 · useNotify.ts 줄 98.7%. 재리뷰 2(Sol medium) 진행.
 - 재리뷰 2(Sol medium): 치명 0 · 높음 1(TP6G6B4-RR2-01 — 수정 2 회귀: SSE 줄을 첫 쪽에만 합쳐 다음 쪽 같은 id가 두 건 · 읽음 상태 잃음). RR1-01 고쳐짐. 판정: 수정 3(Codex gpt-6.3-astra high, t-p3-105) — 수정 3 뒤 원인 점검.
+- 수정 3(Codex gpt-6.3-astra high — f92623f2 RED · ba4012a9): RR2-01 응답 전체 쪽 id 확인 · 없는 SSE 줄만 첫 쪽에 · 겹치면 readAt 보존. notify.test 33 통과 · useNotify.ts 줄 98.9%.
+- 수정 3 뒤 원인 점검(회차 규칙): 사양 · 계약 · 크기 · 환경 · 의견 충돌 아님 — 알림 목록 캐시 보정(F-1121)의 경계 사례가 수정마다 한 겹씩 드러난 것(04 상한 → RR1-01 다음 쪽 → RR2-01 쪽 사이 중복). 계속 진행, 재리뷰 3은 Astra 6.3 high(D-166).
