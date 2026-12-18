@@ -181,11 +181,115 @@ async function assertMatchesTemplate(l: DbLock): Promise<void> {
   assertSeed('종료 정리(다시 만든 DB) — TEMPLATE 과 비교', await readSeedUnder(l, url, hookOpts.read), tpl);
 }
 
-/** 잠금 아래 초기화 — 끝까지 돌았는지 dbWhole 에 적는다 */
+/** 잠금 아래 초기화 — 끝까지 돌았는지 dbWhole 에 적는다. 실제 초기화(대체 명령 없음)면 API 회수 표가 복원된 DB 를 다시 읽을 때까지 기다린다(T-P6-G6R3) */
 async function resetTracked(l: DbLock): Promise<void> {
   dbWhole = false;
   await resetDbUnder(l, { url: targetUrl(), ...hookOpts.reset });
   dbWhole = true;
+  if (!hookOpts.reset) await waitSessRevResync(targetUrl());
+}
+
+/** API 회수 알림 수신 연결의 접속 이름(apps/api/src/common/sess-rev.listener.ts SESS_REV_APP_NAME — 명시 이름이라 PGAPPNAME 이 덮지 않는다) */
+export const SESS_REV_APP_NAME = 'neodb-api:sess-rev';
+/**
+ * 복원 뒤 기다리는 상한 — 수신 연결 다시 붙기 백오프 상한 5초(sess-rev.listener.ts DEFAULTS.retryMaxMs) + 연결 상한 10초(connectTimeoutMs)
+ * + 다시 읽기 질의 상한 5초(queryTimeoutMs) = 20초에 여유를 더한다. 넘으면 분명한 오류로 실패한다(다음 시험이 옛 회수 표로 401 을 받지 않게).
+ */
+export const SESS_REV_RESYNC_MS = 30_000;
+
+/** 확인 하나에 남은 시간 · 중단 신호 — 남은 시간이 지나면 signal 이 중단되고 기다림은 그 확인을 밝혀 실패한다(TP6G6R3-01) */
+export interface SessRevProbe {
+  /** 대상 DB 에 붙은 API 수신 연결 수(pg_stat_activity — 복원으로 새로 만든 DB 라 여기 있는 연결은 모두 복원 뒤에 붙었다) */
+  listeners(url: string, signal: AbortSignal, ms: number): Promise<number>;
+  /** API /readyz 의 sessRev 상태 — API 가 없으면(연결 거부) null, 그 밖의 실패는 'unknown' */
+  ready(signal: AbortSignal, ms: number): Promise<string | null>;
+}
+
+const apiOrigin = (): string => {
+  const port = process.env.API_PORT ?? (() => { try { return parseEnv(readFileSync(join(ROOT, '.env'), 'utf8')).API_PORT; } catch { return undefined; } })();
+  return `http://localhost:${Number(port || 4310)}`;
+};
+
+const realProbe: SessRevProbe = {
+  async listeners(url, signal, ms) {
+    // 연결 · 질의 각각 남은 시간으로 끊고, 중단 신호면 연결을 닫아 멈춘 연결 · 질의를 끝낸다
+    const t = Math.max(1, Math.ceil(ms));
+    const c = new pg.Client({ connectionString: url, connectionTimeoutMillis: t, query_timeout: t });
+    const stop = () => void c.end().catch(() => {});
+    signal.addEventListener('abort', stop, { once: true });
+    try {
+      await c.connect();
+      const r = await c.query<{ n: number }>('select count(*)::int as n from pg_stat_activity where datname = current_database() and application_name = $1', [SESS_REV_APP_NAME]);
+      return r.rows[0].n;
+    } finally {
+      signal.removeEventListener('abort', stop);
+      await c.end().catch(() => {});
+    }
+  },
+  async ready(signal) {
+    try {
+      const r = await fetch(`${apiOrigin()}/readyz`, { signal });
+      if (!r.ok) return 'unknown';
+      return String(((await r.json()) as { sessRev?: unknown }).sessRev ?? 'unknown');
+    } catch (e) {
+      const code = (e as { cause?: { code?: string } }).cause?.code;
+      return code === 'ECONNREFUSED' ? null : 'unknown';
+    }
+  },
+};
+
+/**
+ * DB 복원(DROP … WITH (FORCE) → TEMPLATE 복제) 뒤 API 회수 표가 **복원된 DB** 를 다시 읽을 때까지 기다린다(T-P6-G6R3 — G6 1회차 401 SESSION_REVOKED).
+ * 복원은 DB 의 sess_rev 를 시드 값으로 되돌리지만 API 메모리 표에는 앞 파일이 올린 rev 가 남는다. 수신 연결이 다시 붙어 다시 읽기(resync —
+ * 표를 DB 값으로 낮춤)를 끝내기 전에 로그인하면 두 번째 요청부터 옛 값으로 빠른 거부된다(설계상 허용 — sess-rev.listener.ts 상태 표 S).
+ * 끝난 판정(순서대로): ① 복원된 DB 에 수신 연결이 붙어 있다 — 수신기는 앞 연결을 정리(상태 reconnecting)한 뒤에만 새로 붙는다
+ *   ② 그 뒤 읽은 readyz 가 listening — listening 은 새 연결에서 LISTEN · 다시 읽기를 끝낸 뒤에만 된다. 둘 다면 표 = 복원된 DB.
+ * API 가 떠 있지 않으면(연결 거부) 기다릴 표가 없다 — 'no-api'.
+ */
+export async function waitSessRevResync(url: string, o: { probe?: SessRevProbe; timeoutMs?: number; pollMs?: number } = {}): Promise<'synced' | 'no-api'> {
+  const probe = o.probe ?? realProbe, timeoutMs = o.timeoutMs ?? SESS_REV_RESYNC_MS, pollMs = o.pollMs ?? 200;
+  const deadline = Date.now() + timeoutMs;
+  let last = '아직 확인 전';
+  /** waiting = 상한에서 끊긴 확인(없으면 확인은 다 돌았고 판정만 안 맞음) */
+  const fail = (waiting?: string): Error =>
+    new Error(`DB 복원 뒤 API 회수 표 다시 읽기를 ${timeoutMs}ms 안에 확인하지 못했습니다(${waiting ? `기다리던 것: ${waiting} · ` : ''}마지막: ${last}) — API 가 이 DB(${dbName(url)})에 붙어 있는지 확인하세요`);
+  /** 확인 하나를 남은 시간 안에서만 기다린다 — 넘으면 중단 신호를 보내고 무엇을 기다렸는지 밝혀 던진다(TP6G6R3-01: 멈춘 확인이 Playwright 훅 시간 초과로 번지지 않게) */
+  const within = async <T>(what: string, run: (signal: AbortSignal, ms: number) => Promise<T>): Promise<T> => {
+    const ms = deadline - Date.now();
+    if (ms <= 0) throw fail(); // 앞 확인 · 쉼에서 상한이 지났다 — 끊긴 확인은 없다
+    const ac = new AbortController();
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const late = new Promise<never>((_, reject) => {
+      timer = setTimeout(() => {
+        ac.abort();
+        reject(fail(`${what} — 응답 없음`));
+      }, ms);
+    });
+    const work = run(ac.signal, ms);
+    work.catch(() => {}); // 상한에서 끊긴 뒤의 실패는 버린다(위 fail 이 보고)
+    try {
+      return await Promise.race([work, late]);
+    } finally {
+      clearTimeout(timer);
+    }
+  };
+  for (;;) {
+    let n = 0, err = '';
+    try {
+      n = await within('복원된 DB 의 pg_stat_activity 수신 연결 읽기', (s, ms) => probe.listeners(url, s, ms));
+    } catch (e) {
+      if (Date.now() >= deadline) throw e;
+      err = ` · pg_stat_activity 읽기 실패: ${e instanceof Error ? e.message : String(e)}`;
+    }
+    const state = await within('API /readyz 응답', (s, ms) => probe.ready(s, ms));
+    if (state === null) return 'no-api';
+    last = `복원된 DB 의 수신 연결 ${n}개 · readyz sessRev=${state}${err}`;
+    // 성공도 상한 안에서만 — 상한 뒤에 본 listening 은 그 사이 다시 바뀌었을 수 있다
+    if (Date.now() > deadline) throw fail('상한 안에 확인을 끝내기');
+    if (n > 0 && state === 'listening') return 'synced';
+    if (Date.now() + pollMs >= deadline) throw fail();
+    await new Promise((r) => setTimeout(r, pollMs));
+  }
 }
 
 // 시나리오 파일 맨 위에서 한 번 등록한다. 시작 · 끝 모두 DB를 다시 만든다(같은 DB를 쓰는 묶음은 workers 1 프로젝트에서 차례로).
