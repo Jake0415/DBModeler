@@ -73,6 +73,13 @@ export function SaveDialog(p: SaveDialogProps) {
         idem.settle(r, key);
         return r;
       };
+      // [다시 시도] — 같은 키면 서버가 앞 판의 응답을 재생할 수 있으니, 보내기 전에 지금 기준 판을 확인한다
+      if (round > 0) {
+        const now = await getPolicy(api, ctl.signal);
+        if (ctl.signal.aborted) return;
+        if (!now.ok) return bad(now);
+        if (now.data.ver !== base.ver) return props.current.onStale('그사이 다른 사람이 검수 기준을 저장했습니다');
+      }
       let started = await send();
       // 앞 요청을 서버가 아직 처리 중 — 같은 키로 이어 받는다
       for (let i = 1; i < START_TRIES && idemInProgress(started); i++) {
