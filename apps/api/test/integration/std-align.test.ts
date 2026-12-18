@@ -1075,6 +1075,18 @@ describe('통합: 표준 맞추기(T-P2-503b)', () => {
     }
   });
 
+  it('[F-950][MD-52] 엔터티 행(E-NAME)의 용어 신청 — 목록 처리에 request_term이 있으면 미리보기도 건너뛰지 않는다(not_allowed 아님)', async () => {
+    expect((await writeProjection(eHr)).written).toBeGreaterThan(0);
+    const l = await list('tmod', eHr);
+    expect((l.body.items as Array<Record<string, unknown>>).find((x) => x.itemId === 'e1')).toMatchObject({ kind: 'entity', actions: ['request_term', 'keep_ex'] });
+    const p = await preview('tmod', eHr, [{ itemId: 'e1', kind: 'entity', action: 'request_term', proposal: { name: '고객', phys: 'CUST' } }]);
+    expect(p.status, p.raw).toBe(200);
+    const c = (p.body.changes as Array<Record<string, unknown>>)[0]!;
+    expect(c, p.raw).toMatchObject({ itemId: 'e1', kind: 'entity', action: 'request_term' });
+    expect(c.skip, p.raw).toBeUndefined();
+    expect((p.body.summary as { dictRequests: number }).dictRequests).toBe(1);
+  });
+
   it('[F-711][MD-54] 테이블명이 있는 엔터티 행 — 미리보기 · 적용이 예외로 표시를 처리한다(건너뛰지 않음)', async () => {
     const pick = { itemId: 'e2', kind: 'entity', action: 'keep_ex', why: '외부 연계 테이블' };
     const p = await preview('tmod', eHr, [pick]);
