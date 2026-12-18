@@ -121,7 +121,7 @@ let rowSeq = 0;
 export const newRowKey = () => `b${Date.now().toString(36)}${TAB}${(rowSeq++).toString(36)}`;
 
 /** 같은 항목 — 같은 id(도메인분류와 사전 항목은 id 체계가 따로다), 신규끼리는 같은 종류 + 이름(목업 addToBasket) */
-const sameRow = (a: BasketRow, b: BasketRow) => (a.kind === 'class') === (b.kind === 'class') && (a.id ? a.id === b.id : !b.id && a.kind === b.kind && a.name === b.name);
+export const sameRow = (a: BasketRow, b: BasketRow) => (a.kind === 'class') === (b.kind === 'class') && (a.id ? a.id === b.id : !b.id && a.kind === b.kind && a.name === b.name);
 
 /**
  * 도메인그룹 id(vals.gid — after.groupId)를 새 변경(src)에 맞춘다 — src가 도메인그룹을 바꾸면 src의 gid로(없으면 이전 id를 버린다),
