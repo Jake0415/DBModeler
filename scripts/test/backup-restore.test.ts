@@ -255,9 +255,11 @@ const FAKE_RSYNC = [
 const FAKE_SHA_FAIL = '#!/bin/sh\necho "sha256sum: read error: Input/output error" >&2\nexit 1\n';
 
 /** neodb-backup.sh 전체를 명령 하나로(저장소 · 파일 폴더는 임시 폴더) — 가짜 명령을 PATH 앞에 */
-function backupCmd(cmd: string, { snaps = {}, files = {}, bins = {}, env = {}, stdin = null }: {
+function backupCmd(cmd: string, { snaps = {}, files = {}, bins = {}, env = {}, stdin = null, setup = '' }: {
   snaps?: Record<string, { data: Record<string, string>; manifest?: string[] | null }>; files?: Record<string, string>;
   bins?: Record<string, string>; env?: Record<string, string>; stdin?: string | null;
+  /** 실행 전 셸 줄(NEODB_FILES · NEODB_BACKUP_REPO 사용 가능) — 노드로 못 만드는 이름(줄바꿈)을 셸로 만든다 */
+  setup?: string;
 }) {
   const dir = mkdtempSync(join(tmpdir(), 'neodb-bk-'));
   const put = (base: string, m: Record<string, string>) => { mkdirSync(base, { recursive: true }); for (const [k, v] of Object.entries(m)) { mkdirSync(join(base, k, '..'), { recursive: true }); writeFileSync(join(base, k), v); } };
@@ -272,7 +274,7 @@ function backupCmd(cmd: string, { snaps = {}, files = {}, bins = {}, env = {}, s
     const bin = fakeBin(dir, { rsync: FAKE_RSYNC, ...bins });
     const log = join(dir, 'tool.log');
     if (stdin !== null) writeFileSync(join(dir, 'in.jsonl'), stdin);
-    const r = run(`PATH="${bin}:$PATH"\nFAKE_LOG='${posix(log)}'; export FAKE_LOG\n${stdin !== null ? `exec < '${posix(join(dir, 'in.jsonl'))}'\n` : ''}set -- ${cmd}\n${read(BACKUP_SH)}`,
+    const r = run(`${setup}\nPATH="${bin}:$PATH"\nFAKE_LOG='${posix(log)}'; export FAKE_LOG\n${stdin !== null ? `exec < '${posix(join(dir, 'in.jsonl'))}'\n` : ''}set -- ${cmd}\n${read(BACKUP_SH)}`,
       { NEODB_BACKUP_REPO: posix(repo), NEODB_FILES: posix(join(dir, 'files')), ...env });
     const ls = readdirSync(join(repo, 'files')).sort();
     const pub = ls.filter((n) => /^\d{8}T\d{6}Z$/.test(n));
@@ -404,29 +406,72 @@ describe('[T-P1-15b][I-06] 파일 스냅샷 — manifest를 완성 · 검증한 
     expect(r.code).not.toBe(0);
     expect(r.pub).toEqual(['20240101T000000Z', '20240201T000000Z']);
   });
-  // 목록 가공(sed — 앞의 ./ 떼기)만 가짜로: 일부만 내고 실패(fail) · 한 줄을 빠뜨리고 성공(drop). 다른 sed 호출은 진짜로 넘긴다
-  const FAKE_SED = [
-    '#!/bin/sh',
-    "if [ \"$1\" = 's|^\\./||' ]; then",
-    '  case "${FAKE_SED:-fail}" in',
-    "    fail) /usr/bin/sed -n '1s|^\\./||p' \"$2\"; echo \"sed: couldn't write items: No space left on device\" >&2; exit 4 ;;",
-    "    drop) /usr/bin/sed '1d; s|^\\./||' \"$2\"; exit 0 ;;",
-    '  esac',
-    'fi',
-    'exec /usr/bin/sed "$@"',
+  // 목록 가공(NUL 구분 목록 → 16진 바이트 od → 한 줄에 하나)의 od만 가짜로: 일부만 내고 실패(fail) · 첫 이름 하나를 빠뜨리고 성공(drop). 그 밖은 진짜 od로 넘긴다(F-1872)
+  const FAKE_OD = [
+    '#!/bin/bash',
+    'f="${@: -1}"',
+    'case "${FAKE_OD:-pass}" in',
+    '  fail) /usr/bin/od "$@" | head -n 1; echo "od: read error: Input/output error" >&2; exit 1 ;;',
+    "  drop) { IFS= read -r -d '' _; cat; } < \"$f\" | /usr/bin/od -An -v -tx1; exit 0 ;;",
+    'esac',
+    'exec /usr/bin/od "$@"',
   ].join('\n') + '\n';
-  it('목록 가공(sed)이 일부만 내고 실패 → 종료 ≠ 0 · 게시 · 보관 정리 없음 · 작업 폴더 치움(TP6703-RR1-02)', () => {
-    const r = backupCmd('files-snapshot', { snaps: OLD, files: FILES, bins: { sed: FAKE_SED }, env: { FAKE_SED: 'fail' } });
+  it('목록 가공(od)이 일부만 내고 실패 → 종료 ≠ 0 · 게시 · 보관 정리 없음 · 작업 폴더 치움(TP6703-RR1-02)', () => {
+    const r = backupCmd('files-snapshot', { snaps: OLD, files: FILES, bins: { od: FAKE_OD }, env: { FAKE_OD: 'fail' } });
     expect(r.code).not.toBe(0);
     expect(r.err).toMatch(/manifest/);
     expect(r.pub).toEqual(['20240101T000000Z', '20240201T000000Z']);
     expect(r.ls.filter((n) => n.startsWith('.partial-'))).toEqual([]);
   });
-  it('목록 가공이 성공 종료하면서 한 줄을 빠뜨림 → 원본 파일 수(가공과 따로 센 값)와 달라 게시 · 정리 없음(TP6703-RR1-02)', () => {
-    const r = backupCmd('files-snapshot', { snaps: OLD, files: FILES, bins: { sed: FAKE_SED }, env: { FAKE_SED: 'drop' } });
+  it('목록 가공이 성공 종료하면서 한 이름을 빠뜨림 → 원본 파일 수(가공과 따로 센 값)와 달라 게시 · 정리 없음(TP6703-RR1-02)', () => {
+    const r = backupCmd('files-snapshot', { snaps: OLD, files: FILES, bins: { od: FAKE_OD }, env: { FAKE_OD: 'drop' } });
     expect(r.code).not.toBe(0);
     expect(r.err).toMatch(/파일 2개/);
     expect(r.pub).toEqual(['20240101T000000Z', '20240201T000000Z']);
+    expect(r.ls.filter((n) => n.startsWith('.partial-'))).toEqual([]);
+  });
+});
+
+// ───── T-P6-704 F-1872(TP6703-RR2-01) — 허용 글자 밖 이름(공백 · 줄바꿈)도 건너뛰지 않는다. 행 수 = 원본 수일 때만 게시 ─────
+/** 허용 글자(영문 · 숫자 · . _ / -) 밖 이름의 manifest 행 — 이름 바이트를 16진으로(keyhex) */
+const hline = (key: string, body: string) => JSON.stringify({ keyhex: Buffer.from(key, 'utf8').toString('hex'), bytes: Buffer.byteLength(body), sha256: sha(body) });
+/** sha256sum 가짜 — 내용이 BADHASH인 파일 하나만 실패, 나머지는 진짜로 */
+const FAKE_SHA_ONE = ['#!/bin/sh', 't=$(mktemp)', 'cat > "$t"', 'if [ "$(cat "$t")" = BADHASH ]; then rm -f "$t"; echo "sha256sum: read error: Input/output error" >&2; exit 1; fi',
+  '/usr/bin/sha256sum < "$t"; r=$?; rm -f "$t"; exit $r'].join('\n') + '\n';
+describe('[T-P1-15b][I-06] 파일 스냅샷 manifest — 공백 · 줄바꿈 이름도 모두 담고, 행 수 = 원본 수일 때만 게시(F-1872 · TP6703-RR2-01)', () => {
+  const OLD = { '20240101T000000Z': { data: { 'o.txt': 'O' }, manifest: [mline('o.txt', 'O')] }, '20240201T000000Z': { data: { 'o.txt': 'O' }, manifest: [mline('o.txt', 'O')] } };
+  const NL_NAME = 'exports/c\nd.txt';
+  const MK_NL = 'mkdir -p "$NEODB_FILES/exports" && printf NL > "$NEODB_FILES/exports/$(printf \'c\\nd\').txt"';
+  it('공백 · 줄바꿈 이름 파일이 있는 원본 → manifest에 모두 있음(허용 글자 밖은 keyhex) · 게시 · 건너뜀 경고 없음 · 보관 정리', () => {
+    const r = backupCmd('files-snapshot', { snaps: OLD, files: { 'uploads/a b.xlsx': 'SP', 'exports/plain.sql': 'PL' }, setup: MK_NL });
+    expect(r.code, r.err).toBe(0);
+    expect(r.pub).toHaveLength(1);
+    const rows = (r.manifests[r.pub[0] as string] ?? '').trim().split('\n');
+    expect(rows.sort()).toEqual([mline('exports/plain.sql', 'PL'), hline(NL_NAME, 'NL'), hline('uploads/a b.xlsx', 'SP')].sort());
+    expect(`${r.out}\n${r.err}`).not.toMatch(/넣지 못한|건너/);
+    expect(r.out).toMatch(/파일 3개/);
+  });
+  it('한 파일(공백 이름) 해시 실패 → 종료 ≠ 0 · 게시 없음 · 보관 정리 없음 · 작업 폴더 치움', () => {
+    const r = backupCmd('files-snapshot', { snaps: OLD, files: { 'uploads/a b.xlsx': 'BADHASH', 'exports/b.sql': 'BB' }, bins: { sha256sum: FAKE_SHA_ONE } });
+    expect(r.code).not.toBe(0);
+    expect(r.err).toMatch(/manifest/);
+    expect(r.pub).toEqual(['20240101T000000Z', '20240201T000000Z']);
+    expect(r.ls.filter((n) => n.startsWith('.partial-'))).toEqual([]);
+  });
+  it('복원 대조(restore-files)도 같은 형식으로 읽는다 — keyhex 행(공백 · 줄바꿈 이름) 맞으면 종료 0', () => {
+    const SNAP = '20261216T000000Z';
+    const setup = `mkdir -p "$NEODB_BACKUP_REPO/files/${SNAP}/data/exports" && printf NL > "$NEODB_BACKUP_REPO/files/${SNAP}/data/exports/$(printf 'c\\nd').txt"`;
+    const r = backupCmd('restore-files latest', { snaps: { [SNAP]: { data: { 'a b.txt': 'X', 'p.txt': 'P' }, manifest: [hline('a b.txt', 'X'), mline('p.txt', 'P'), hline(NL_NAME, 'NL')] } }, setup });
+    expect(r.code, r.err).toBe(0);
+    expect(r.out).toMatch(/SUMMARY ok=3 missing=0 changed=0 bad=0/);
+  });
+  it('복원 대조: keyhex 파일이 없으면 MISSING hex:<16진>(종료 3) · 00 바이트 · 뿌리 밖(..) · 홀수 길이 keyhex는 BAD', () => {
+    const SNAP = '20261216T000000Z';
+    const hx = (s: string) => Buffer.from(s).toString('hex');
+    const bad = (h: string) => JSON.stringify({ keyhex: h, bytes: 1, sha256: sha('X') });
+    const r = backupCmd('restore-files latest', { snaps: { [SNAP]: { data: { 'p.txt': 'P' }, manifest: [mline('p.txt', 'P'), hline('gone file.txt', 'G'), bad(`${hx('a')}00${hx('b')}`), bad(hx('../x y')), bad('616')] } } });
+    expect(r.code).toBe(3);
+    expect(r.out.split('\n').filter((l) => /^(MISSING|CHANGED|BAD|SUMMARY) /.test(l))).toEqual([`MISSING hex:${hx('gone file.txt')}`, 'BAD 3', 'BAD 4', 'BAD 5', 'SUMMARY ok=1 missing=1 changed=0 bad=3']);
   });
 });
 

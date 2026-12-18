@@ -666,6 +666,10 @@ export function checkNginxConf(files) {
   const find = (list, name) => (list ?? []).filter((d) => d.name === name);
   const one = (list, name) => find(list, name)[0];
   const argsOf = (list, name) => one(list, name)?.args ?? null;
+  /** 한 블록의 limit_req 칸 이름들(zone=이름) */
+  const reqZones = (children) => find(children, 'limit_req').map((d) => String(d.args.find((x) => x.startsWith('zone=')) ?? '').slice(5));
+  /** 모든 server 안의 match 위치(이름이 같은 위치가 여러 server에 있을 수 있다) */
+  const locsNamed = (list, match) => find(list, 'server').flatMap((s) => find(s.children, 'location').filter((l) => l.args.join(' ') === match));
   const http = one(tree, 'http');
 
   // 실행 — 비루트 · 읽기 전용 루트
@@ -705,8 +709,10 @@ export function checkNginxConf(files) {
   const zones = Object.fromEntries(find(h, 'limit_req_zone').map((d) => [String(d.args.find((x) => x.startsWith('zone=')) ?? '').replace(/^zone=/, '').split(':')[0],
     { key: d.args[0], rate: String(d.args.find((x) => x.startsWith('rate=')) ?? '').replace(/^rate=/, '') }]));
   const apiZone = Object.entries(zones).find(([, z]) => z.rate === '50r/s')?.[0];
-  // 로그인 칸 = API 전체 칸이 아닌 것(로그인 위치에서 어느 칸을 쓰는지는 아래에서 본다)
-  const loginZone = Object.keys(zones).find((z) => z !== apiZone) ?? null;
+  // 로그인 칸 = 로그인 위치가 쓰는 API 전체 칸 아닌 칸. 없으면 API 칸 · 문서 칸(index.html 위치가 쓰는 칸, TP6704-RR1-02)이 아닌 것
+  const docZones = new Set(locsNamed(h, '= /index.html').flatMap((l) => reqZones(l.children)));
+  const loginZone = locsNamed(h, '= /api/v1/auth/login').flatMap((l) => reqZones(l.children)).find((z) => z !== apiZone && z in zones)
+    ?? Object.keys(zones).find((z) => z !== apiZone && !docZones.has(z)) ?? null;
   if (!loginZone) bad('로그인 속도 제한', 'API 전체 칸 말고 로그인 limit_req_zone이 없습니다(출처 IP당 60초에 10회)');
   if (!apiZone) bad('API 속도 제한', 'rate=50r/s인 limit_req_zone이 없습니다(초당 50회)');
   for (const [name, z] of Object.entries(zones)) if (z.key !== '$binary_remote_addr') bad(`속도 제한 ${name}`, `키가 $binary_remote_addr(출처 IP)가 아닙니다(지금 ${z.key})`);
@@ -826,6 +832,64 @@ export function checkNginxConf(files) {
   checkHeaders('443 server', headersOf([]));
   for (const l of locations) if (find(l.children, 'add_header').length) checkHeaders(`위치 ${l.match}`, headersOf(l.children));
 
+  // 점검 페이지(T-P6-704 · BH-ops-status-034 ~ 036) — api에 닿지 못하면(502 · 503 · 504) 상태 코드 그대로 정적 한 파일. 오류 처리로만 닿고(internal) · 앱 번들과 다른 폴더 · 캐시 안 함
+  {
+    const w = '점검 페이지';
+    // TP6704-01 · 04 §8.3: 문서 요청(index.html)만 준비 확인(auth_request → 내부 /readyz) → 실패면 503 점검 페이지. API는 HTML이 아니라 503 JSON
+    if (find(sv, 'error_page').some((d) => d.args.at(-1) === '/maintenance.html')) bad(w, 'server에 error_page …/maintenance.html이 있습니다 — /api/ 응답(연결 실패 502 · 504)이 HTML이 됩니다. API는 503 JSON(@api_unavailable)을 유지하고 점검 페이지는 location = /index.html에만 둡니다');
+    const sep = find(sv, 'error_page').find((d) => d.args.at(-1) === '@api_unavailable');
+    if (!sep || !['502', '503', '504'].every((c) => sep.args.includes(c))) bad(w, 'server에 error_page 502 503 504 = @api_unavailable이 없습니다 — api에 닿지 못할 때 API 요청이 503 JSON(SERVER_UNAVAILABLE)을 받지 못합니다');
+    if (!loc((m) => m === '@api_unavailable')) bad(w, 'location @api_unavailable(503 JSON SERVER_UNAVAILABLE · Retry-After)이 없습니다');
+    const idx = loc((m) => m === '= /index.html');
+    if (!idx) bad(w, 'location = /index.html이 없습니다 — 문서 요청의 준비 확인 · 점검 페이지를 둘 곳');
+    else {
+      const ar = argsOf(idx.children, 'auth_request')?.[0];
+      if (ar !== '/_neodb_ready') bad(w, `location = /index.html에 auth_request /_neodb_ready가 없습니다(지금 ${ar ?? '없음'}) — api가 내려가도 화면이 200으로 열려 점검 페이지가 나오지 않습니다`);
+      const iep = find(idx.children, 'error_page').find((d) => d.args.at(-1) === '/maintenance.html');
+      if (!iep || !['500', '502', '503', '504'].every((c) => iep.args.includes(c)) || !iep.args.includes('=503')) bad(w, `location = /index.html의 error_page가 500 502 503 504 =503 /maintenance.html이 아닙니다(지금 ${iep?.args.join(' ') ?? '없음'}) — 준비 확인 실패(500)를 503 점검 페이지로 내보냅니다`);
+      // TP6704-RR1-02: 문서 요청은 API · 로그인 칸이 아닌 따로 된 칸으로 센다(auth_request 앞 단계) · 넘치면 429 JSON(이 위치의 error_page가 server 것을 가리므로 다시 적는다)
+      const dz = reqZones(idx.children);
+      if (!dz.some((z) => z in zones && z !== apiZone && z !== loginZone) || dz.some((z) => z === apiZone || z === loginZone)) bad(w, `location = /index.html에 문서 전용 limit_req(API · 로그인 칸이 아닌 limit_req_zone)가 없습니다(지금 ${dz.join(' ') || '없음'}) — 화면 열기가 몰리면 /readyz DB 확인이 그대로 늘거나 /api/ · /collab 한도를 먹습니다`);
+      const e429 = find(idx.children, 'error_page').find((d) => d.args.includes('429'));
+      if (!e429 || e429.args.at(-1) !== '@rate_limited') bad(w, `location = /index.html에 error_page 429 = @rate_limited가 없습니다(지금 ${e429?.args.join(' ') ?? '없음'}) — 문서 한도 초과가 429 JSON이 아니라 nginx 기본 HTML이 됩니다`);
+    }
+    const rl = loc((m) => m === '= /_neodb_ready');
+    if (!rl) bad(w, 'location = /_neodb_ready(준비 확인 내부 위치)가 없습니다');
+    else {
+      if (!one(rl.children, 'internal')) bad(w, 'location = /_neodb_ready에 internal이 없습니다 — 바깥에서 준비 상태(/readyz)를 부를 수 있습니다');
+      if (argsOf(rl.children, 'proxy_pass')?.[0] !== 'http://neodb_api/readyz') bad(w, `location = /_neodb_ready가 api /readyz를 확인하지 않습니다(지금 ${argsOf(rl.children, 'proxy_pass')?.[0] ?? '없음'})`);
+      if (argsOf(rl.children, 'proxy_pass_request_body')?.[0] !== 'off') bad(w, 'location = /_neodb_ready에 proxy_pass_request_body off가 없습니다 — 준비 확인에 요청 본문을 보내지 않습니다');
+      for (const [k, max] of [['proxy_connect_timeout', 2], ['proxy_read_timeout', 3]]) {
+        const v = argsOf(rl.children, k)?.[0];
+        const sec = v && /^\d+s?$/.test(v) ? Number.parseInt(v, 10) : NaN;
+        if (!(sec > 0 && sec <= max)) bad(w, `location = /_neodb_ready의 ${k}가 ${max}s 이하가 아닙니다(지금 ${v ?? '없음 — nginx 기본 60s'}) — api가 멈추면 화면 열기가 오래 멈춥니다`);
+      }
+      // TP6704-RR1-02: 준비 확인에는 한도를 걸지 않는다(문서 칸은 index.html에서) — API 칸이면 /api/ · /collab 한도를 먹고, 하위 요청의 429는 503 점검 화면이 된다
+      if (find(rl.children, 'limit_req').length) bad(w, `location = /_neodb_ready에 limit_req(${reqZones(rl.children).join(' ')})가 있습니다 — 하위 요청의 429가 503 점검 화면이 되고 API 칸이면 /api/ · /collab 한도를 먹습니다. 문서 한도는 location = /index.html에 둡니다`);
+      // TP6704-RR1-01 · 04 §8.3: 한 대가 준비 안 됨(503) · 502 · 504 · 연결 오류 · 시간 초과면 다른 api로 — 기본(error timeout)만이면 api-1 503 · api-2 200인데 점검 페이지
+      const nu = argsOf(rl.children, 'proxy_next_upstream') ?? [];
+      if (nu.includes('off') || !['error', 'timeout', 'http_502', 'http_503', 'http_504'].every((c) => nu.includes(c))) bad(w, `location = /_neodb_ready의 proxy_next_upstream이 error timeout http_502 http_503 http_504가 아닙니다(지금 ${nu.join(' ') || '없음 — nginx 기본 error timeout'}) — 한 api가 준비 안 됨(503)이면 다른 api가 준비돼도 점검 페이지가 나옵니다`);
+      const tries = argsOf(rl.children, 'proxy_next_upstream_tries')?.[0];
+      if (!(tries && /^\d+$/.test(tries) && Number(tries) >= 2)) bad(w, `location = /_neodb_ready의 proxy_next_upstream_tries가 2 이상이 아닙니다(지금 ${tries ?? '없음'}) — api 두 대를 모두 확인합니다`);
+      const nto = argsOf(rl.children, 'proxy_next_upstream_timeout')?.[0];
+      const ntoSec = nto && /^\d+s?$/.test(nto) ? Number.parseInt(nto, 10) : NaN;
+      if (!(ntoSec > 0 && ntoSec <= 6)) bad(w, `location = /_neodb_ready의 proxy_next_upstream_timeout이 6s 이하가 아닙니다(지금 ${nto ?? '없음 — 제한 없음'}) — 두 대가 모두 멈추면 화면 열기가 오래 멈춥니다`);
+    }
+    for (const l of locations) {
+      if (l.match === '= /index.html') continue;
+      if (one(l.children, 'auth_request')) bad(w, `위치 ${l.match}에 auth_request가 있습니다 — 준비 확인은 문서 요청(location = /index.html)만 합니다(/api/ · /assets/ · /collab은 그대로)`);
+    }
+    const ml = loc((m) => m === '= /maintenance.html');
+    if (!ml) bad(w, 'location = /maintenance.html이 없습니다 — error_page가 가리킬 정적 파일 위치');
+    else {
+      if (!one(ml.children, 'internal')) bad(w, 'location = /maintenance.html에 internal이 없습니다 — 오류 처리로만 닿아야 합니다(바깥에서 직접 부르면 404)');
+      const mroot = argsOf(ml.children, 'root')?.[0];
+      if (mroot !== '/usr/share/nginx/maintenance') bad(w, `root가 /usr/share/nginx/maintenance가 아닙니다(지금 ${mroot ?? '없음'}) — 화면 빌드(앱 번들)와 다른 폴더에 둡니다(web.Dockerfile)`);
+      const cc = headersOf(ml.children)['cache-control'];
+      if (!(cc && /\bno-store\b/.test(cc.value) && cc.always)) bad(w, 'Cache-Control "no-store" always가 없습니다 — 오류 상태의 안내를 브라우저 · 프록시가 저장하지 않게 합니다');
+    }
+  }
+
   // 본문 상한 — 기본 2MB 이하, 업로드 위치만 25MB
   const maxBody = toBytes(argsOf(sv, 'client_max_body_size')?.[0] ?? argsOf(h, 'client_max_body_size')?.[0] ?? '1m');
   if (!(maxBody > 0 && maxBody <= 2 * MIB)) bad('443', `기본 client_max_body_size가 2m 이하가 아닙니다(지금 ${argsOf(sv, 'client_max_body_size')?.[0] ?? '없음'})`);
@@ -856,6 +920,8 @@ export function checkNginxConf(files) {
     if (ph['x-forwarded-for'] !== '$remote_addr') bad(`위치 ${l.match}`, `X-Forwarded-For를 $remote_addr로 덮어쓰지 않습니다(지금 ${ph['x-forwarded-for'] ?? '없음'}) — 사용자가 위조한 값이 api에 닿습니다(03 §17.4)`);
     if (ph['x-request-id'] !== '$request_id') bad(`위치 ${l.match}`, `X-Request-Id를 $request_id로 넘기지 않습니다(지금 ${ph['x-request-id'] ?? '없음'})`);
     if (!/^\$http_host$|^\$host$/.test(String(ph.host ?? ''))) bad(`위치 ${l.match}`, 'Host를 브라우저 값으로 넘기지 않습니다(api 가드가 Origin host와 견준다)');
+    // 준비 확인 내부 위치는 API 칸을 쓰지 않는다(TP6704-RR1-02 — 위 점검 페이지 검사가 한도가 없는지 본다)
+    if (l.match === '= /_neodb_ready') continue;
     if (apiZone && !limits(l.children).some((z) => z.zone === apiZone && z.burst === 100 && z.nodelay)) bad(`위치 ${l.match}`, `API 전체 limit_req(zone=${apiZone} burst=100 nodelay)가 없습니다`);
   }
   const api = loc((m) => m === '/api/');

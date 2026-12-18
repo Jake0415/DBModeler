@@ -190,7 +190,8 @@ describe('[T-P1-19] IPv4 서브넷 — neodb-web 고정 주소가 net-app 안인
 type Check = { name: string; ok: boolean; detail: string };
 const R = (stdout = '', code = 0, stderr = '') => ({ code, stdout, stderr });
 const nginxDump = (patch: (t: string) => string = (t) => t) => ['nginx: the configuration file /etc/nginx/nginx.conf syntax is ok',
-  ...[['/etc/nginx/nginx.conf', 'infra/nginx/nginx.conf'], ['/etc/nginx/neodb/proxy-api.conf', 'infra/nginx/neodb/proxy-api.conf'], ['/etc/nginx/neodb/security-headers.conf', 'infra/nginx/neodb/security-headers.conf']]
+  ...[['/etc/nginx/nginx.conf', 'infra/nginx/nginx.conf'], ['/etc/nginx/neodb/proxy-api.conf', 'infra/nginx/neodb/proxy-api.conf'], ['/etc/nginx/neodb/security-headers.conf', 'infra/nginx/neodb/security-headers.conf'],
+    ['/etc/nginx/neodb/maintenance-headers.conf', 'infra/nginx/neodb/maintenance-headers.conf']]
     .map(([to, from]) => `# configuration file ${to}:\n${(to === MAIN ? patch : (t: string) => t)(readFileSync(join(ROOT, from!), 'utf8').replace(/\r\n/g, '\n'))}\n`)].join('\n');
 
 function edgeRun(o: { over?: (r: any, i: number) => any; browser?: (s: any) => any; d?: (args: string[]) => any; psql?: (sql: string) => string | undefined; logs?: (calls: any[]) => string;

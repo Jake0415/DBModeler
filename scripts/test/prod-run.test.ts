@@ -607,7 +607,8 @@ function stackWorld(over: Over = [], { mount = '400 1000\n400 999' }: { mount?: 
 
 /** 컨테이너 안 `nginx -T` 흉내 — 저장소 infra/nginx 파일을 그대로 싣는다 */
 const nginxDump = () => ['nginx: the configuration file /etc/nginx/nginx.conf syntax is ok',
-  ...[['/etc/nginx/nginx.conf', 'infra/nginx/nginx.conf'], ['/etc/nginx/neodb/proxy-api.conf', 'infra/nginx/neodb/proxy-api.conf'], ['/etc/nginx/neodb/security-headers.conf', 'infra/nginx/neodb/security-headers.conf']]
+  ...[['/etc/nginx/nginx.conf', 'infra/nginx/nginx.conf'], ['/etc/nginx/neodb/proxy-api.conf', 'infra/nginx/neodb/proxy-api.conf'], ['/etc/nginx/neodb/security-headers.conf', 'infra/nginx/neodb/security-headers.conf'],
+    ['/etc/nginx/neodb/maintenance-headers.conf', 'infra/nginx/neodb/maintenance-headers.conf']]
     .map(([to, from]) => `# configuration file ${to}:\n${readFileSync(join(ROOT, from!), 'utf8').replace(/\r\n/g, '\n')}\n`)].join('\n');
 
 type Run = { ok: boolean; interrupted?: string | null; results: Step[]; info: any; tmpRoot: string; logs: string[]; failed: string[] };

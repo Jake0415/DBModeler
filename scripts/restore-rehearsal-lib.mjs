@@ -32,7 +32,9 @@ export function parseSummary(text) {
  * $NEODB_HOME/restore-dbref.out), okKeys = 정상 복구돼야 할 참조 파일 키 목록, missingKey = 지운(스냅샷에 없는) 참조 파일 키.
  * 기대 키마다 본다: match(체크섬 일치) = okKeys 각각이 `OK`로 정확히 하나만 있고 MISSING · CHANGED에 없음(결과에 없으면 실패 — 다른 참조가 맞아도 대신하지 않음).
  * missing(누락 보고) = missingKey가 `MISSING`으로 있고 OK · CHANGED에 없음. 기대 키 목록이 비면 fail.
- * 요약이 없으면 둘 다 fail(대조 안 됨), 참조 0개면 둘 다 todo(‘확인 안 됨’ — 통과 아님), 꼴이 아닌 줄(BAD)이 있으면 둘 다 fail
+ * 요약이 없으면 둘 다 fail(대조 안 됨), 꼴이 아닌 줄(BAD)이 있으면 둘 다 fail.
+ * 참조 0개도 둘 다 fail — 리허설은 기대 키(refOk · refGone)를 넣어 두므로 0건은 기대 키가 대조에서 빠진 것(F-1873 · TP6703-RR2-02, 예전 todo는 시점 복원 경로에서 통과로 새었다).
+ * 그래서 이 함수는 todo를 내지 않는다(pass · fail만)
  */
 export function dbRefCheck(text, { okKeys, missingKey }) {
   const s = parseSummary(text);
@@ -51,10 +53,27 @@ export function dbRefCheck(text, { okKeys, missingKey }) {
   const perKey = [...keys.map((k) => `${k} ${state(k)}`), `${missingKey} ${state(missingKey)}`].join(' · ');
   const detail = `참조 ${refs}개 — 맞음 ${s.ok} · 없음 ${s.missing} · 다름 ${s.changed} · 꼴 ${s.bad} · 키별: ${perKey}`;
   if (s.bad > 0) return { match: 'fail', missing: 'fail', detail };
-  if (refs === 0) return { match: 'todo', missing: 'todo', detail: `${detail} — 확인 안 됨(참조 파일 없음)` };
+  if (refs === 0) return { match: 'fail', missing: 'fail', detail: `${detail} — 대조 결과 0건(기대 키가 대조에 없음)` };
   const match = keys.length > 0 && keys.every((k) => state(k) === 'OK') ? 'pass' : 'fail';
   const missing = state(missingKey) === 'MISSING' ? 'pass' : 'fail';
   return { match, missing, detail };
+}
+
+/**
+ * 시점 복원 경로의 단계 4 두 행(F-1873) — r = dbRefCheck 결과 · missingKey = refGone 키 · suffix = 첫 행 근거 뒤에 붙일 말.
+ * --latest 경로는 dbRefPass(r)로 같은 두 판정을 한 행에 묶는다
+ */
+export function dbRefRows(r, { missingKey, suffix = '' }) {
+  return [
+    { step: '4', name: 'DB가 가리키는 파일 대조 ① 정상 복구 — refOk 체크섬 일치(file_key · file_sha256 열의 모든 표)', status: r.match, detail: `${r.detail}${suffix}` },
+    { step: '4', name: 'DB가 가리키는 파일 대조 ② 누락 보고 — 복원본에 없는 refGone을 MISSING(복구 확인 필요)으로 보고', status: r.missing,
+      detail: `${r.detail} · MISSING ${missingKey} ${r.missing === 'pass' ? '보고됨' : '보고 안 됨'}` },
+  ];
+}
+
+/** --latest 경로의 DB 참조 대조 판정 — 시점 복원 경로의 두 행(dbRefRows)이 모두 통과일 때만 참(두 경로 같은 판정, F-1873) */
+export function dbRefPass(r) {
+  return dbRefRows(r, { missingKey: '' }).every((x) => x.status === 'pass');
 }
 
 /** 전체 판정 — 실패가 하나라도 있으면 실패. 아직 없음(todo)은 통과로 세지 않고 따로 센다 */

@@ -27,6 +27,9 @@ export const INSTALL_FILES = [
   ['infra/nginx/nginx.conf', 'install/nginx/nginx.conf'],
   ['infra/nginx/neodb/proxy-api.conf', 'install/nginx/neodb/proxy-api.conf'],
   ['infra/nginx/neodb/security-headers.conf', 'install/nginx/neodb/security-headers.conf'],
+  // T-P6-704 — 점검 페이지(이미지 /usr/share/nginx/maintenance)와 그 응답 헤더 조각의 참고 사본
+  ['infra/nginx/neodb/maintenance-headers.conf', 'install/nginx/neodb/maintenance-headers.conf'],
+  ['infra/nginx/maintenance/maintenance.html', 'install/nginx/maintenance/maintenance.html'],
   ['infra/postgres/postgresql.conf', 'install/postgres/postgresql.conf'],
   // T-P6-703 — 이미지 안 설정(neodb/postgres · neodb/backup)과 같은 참고 사본(SHA256SUMS 대상). 고치려면 이미지를 다시 만든다
   ['infra/docker/backup/pgbackrest.conf', 'install/backup/pgbackrest.conf'],
