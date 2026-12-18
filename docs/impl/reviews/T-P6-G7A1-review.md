@@ -31,3 +31,18 @@ F-1160은 collab이 판정에 사용한 `lastSeq`를 409로 전달한다. WorkPa
 
 치명 0 · 높음 1 · 중간 4 · 낮음 0
 - 조정자 판정: 막는 실패 = 01(높음) → 수정 1(opus medium). 02 ~ 05 → F-1928 ~ F-1931(중간).
+
+## 재리뷰 1 (gpt-6.2-sol · medium, 2026-12-19) — 수정 1 커밋 d991ab57 · 551b0f53
+
+치명 0 · 높음 0 · 중간 0 · 낮음 0 — 통과
+
+**TP6G7A1-01 해결.** 공통표준 반영은 `applyAll` 성공 직후 같은 트랜잭션에서 `pg_notify`로 `dict(*)` 신호를 등록한다. 커밋 때만 전달되며 `beforeCommit` 예외나 최종 상태 갱신 실패로 롤백되면 신호도 사라진다. 재검사 실패는 신호 등록 전에 기존 `markFailed` 경로로 처리된다. 반영 실패와 재시도 처리에서 이번 수정으로 생긴 회귀는 확인되지 않았다. [common-apply.ts](C:/Users/ysh/orca/workspaces/DBModeler/t-p3-104/apps/worker/src/jobs/common-apply.ts:137)
+
+worker에서 사전 항목을 바꾸는 다른 경로는 확인되지 않았다. `dict-rediag`는 `dict.item_diags` 진단 캐시를 갱신하고, `dict-batch-ctx`·`common-read`·`code-lookup`은 사전을 조회한다.
+
+**F-1159 통합시험**은 별도 PostgreSQL `LISTEN` 연결에서 `beforeCommit` 예외로 롤백한 뒤 0건, 병렬·중복 실행을 포함한 성공 커밋 뒤 정확히 1건과 `{t:"changed",what:"dict",id:"*"}`를 확인한다. 재검사 실패 0건과 새 회차 성공 1건도 검사한다. [common-editions.test.ts](C:/Users/ysh/orca/workspaces/DBModeler/t-p3-104/apps/worker/test/integration/common-editions.test.ts:132)
+
+지정된 diff를 정적으로 검토했고 `git diff --check`를 통과했다. 작업자 보고에는 RED에서 신호 누락으로 실패, GREEN에서 통합시험 16/16 통과로 기록되어 있다. 이 재리뷰에서는 시험을 재실행하지 않았다.
+
+치명 0 · 높음 0 · 중간 0 · 낮음 0
+- 조정자 판정: 통과 → 병합.

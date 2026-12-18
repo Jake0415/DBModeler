@@ -1936,3 +1936,6 @@
 | F-1935 | T-P6-G7C2 리뷰 1 | TP6G7C2-03 | 중간 | apps/api/test/integration/dict-batch.test.ts:762 | F-1131 RED가 원래 틈(확인 뒤 커밋 전)을 재현 못함 — 확인 직후 멈추고 pg_blocking_pids로 실제 대기 확인 | 열림 · [속도] 처리 시점 G7 전 |
 | F-1936 | T-P6-G7C2 리뷰 1 | TP6G7C2-04 | 중간 | apps/api/test/integration/dict-batch.test.ts:777 | [F-1131] 반려 시험 제목(보류를 푼다)과 단언 불일치 — 이력으로 남는지 또는 다시 검증 묶음 재판정 단언 | 열림 · [속도] 처리 시점 G7 전 |
 | F-1937 | T-P6-G7C2 리뷰 1 | TP6G7C2-05 | 중간 | e2e/behaviors/std-import-g6b14-a.spec.ts:212 | 도우미가 제품이 만들지 않을 복원 표지를 기다림(30일 · 공통표준 제외 조건) · BH-068 원인 구분(수정 1에서 우회를 걷어냈으면 닫음) | 열림 · [속도] 처리 시점 G7 전 |
+| F-1938 | T-P6-G7E 리뷰 1 | TP6G7E-03 | 중간 | apps/worker/src/outputs/erd-render.ts:20 | worker가 띄우는 ERD 렌더 Chromium이 env를 상속해 OPS_DATABASE_URL이 자식 프로세스로 넘어감 — 필요한 환경 변수만 전달 · 상속 안 됨 시험 | 열림 · [속도] 처리 시점 P6 G7 |
+| F-1939 | T-P6-G7E 리뷰 1 | TP6G7E-04 | 중간 | scripts/nginx-upload-check.mjs:193 | 통과 뒤 compose down 실패해도 종료 0 · 임시 compose 파일 삭제 · 고정 프로젝트 이름(동시 실행 충돌) — 고유 이름 · 정리 실패 반영 · 정리 명령 출력 | 열림 · [속도] 처리 시점 P6 G7 |
+| F-1940 | T-P6-G7E 리뷰 1 | TP6G7E-05 | 중간 | infra/postgres/postgresql.conf:4 | 연결 예산이 collab을 10으로 잡지만 업무 풀 8 + 잠금 풀 8 = 최대 16 — 서비스별 최대 연결 · 여유 다시 계산 · 설정 주석 · docs/arch 맞춤 | 열림 · [속도] 처리 시점 P6 G7 |
