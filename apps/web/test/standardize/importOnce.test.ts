@@ -2,7 +2,7 @@
 // [BH-standardize-006] 가져오기 요약 한 번만(목업 standardize.html 118 ~ 123 · F-017) — 소비 기록
 import { locks } from 'node:worker_threads';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { claimImport, importUsed, markImportUsed } from '../../src/pages/standardize/importOnce';
+import { claimImport, importUsed, markImportUsed, normImportId } from '../../src/pages/standardize/importOnce';
 
 const KEY = 'neodb-std-imp-used';
 afterEach(() => {
@@ -17,15 +17,17 @@ describe('importOnce', () => {
     markImportUsed('a');
     markImportUsed('a');
     expect(importUsed('a')).toBe(true);
-    expect(JSON.parse(localStorage.getItem(KEY)!)).toEqual(['a']);
+    expect(Object.keys(JSON.parse(localStorage.getItem(KEY)!))).toEqual(['a']);
   });
-  it('[BH-standardize-006] 최근 50개만 남긴다 · 깨진 저장값은 빈 목록', () => {
+  it('[BH-standardize-006][F-1774] 기간 안 기록은 50개를 넘어도 남긴다 · 깨진 저장값은 빈 목록', () => {
     for (let i = 0; i < 55; i++) markImportUsed(`i${i}`);
-    expect(importUsed('i0')).toBe(false);
+    expect(importUsed('i0')).toBe(true);
     expect(importUsed('i54')).toBe(true);
     localStorage.setItem(KEY, '{bad');
     expect(importUsed('i54')).toBe(false);
-    localStorage.setItem(KEY, '{"x":1}');
+    localStorage.setItem(KEY, '{"x":"1"}');
+    expect(importUsed('x')).toBe(false);
+    localStorage.setItem(KEY, '7');
     expect(importUsed('x')).toBe(false);
   });
   it('[BH-standardize-006] 표시 권한 — 그 자리에서(기다림 없이) 확인 · 소비 · 두 번째부터 거절 · 표지를 남기지 않음(TP6R06-RR1-01)', () => {
@@ -64,7 +66,7 @@ describe('importOnce', () => {
       expect(localStorage.getItem(KEY)).toBeNull();
     });
     expect((await claims).sort()).toEqual([false, true]);
-    expect(JSON.parse(localStorage.getItem(KEY)!)).toEqual(['T2']);
+    expect(Object.keys(JSON.parse(localStorage.getItem(KEY)!))).toEqual(['t2']);
   });
   it('[BH-standardize-006][TP6R06-RR2-02] 기록 직후 재확인만 실패하면 기록한 탭만 표시한다', async () => {
     const set = Storage.prototype.setItem;
@@ -81,6 +83,39 @@ describe('importOnce', () => {
     vi.spyOn(Storage.prototype, 'getItem').mockImplementationOnce(() => { throw new Error('denied'); });
     expect(await claimImport('T4')).toBe(false);
     expect(localStorage.getItem(KEY)).toBe('["old"]');
+  });
+  it('[BH-standardize-006][F-1774] 보관 기간(30일) 안의 소비 기록은 개수와 상관없이 남는다 — 51번째 가져오기 뒤에도 첫 링크는 요약을 다시 띄우지 않음', () => {
+    expect(claimImport('first')).toBe(true);
+    for (let i = 0; i < 60; i++) expect(claimImport(`n${i}`)).toBe(true);
+    expect(importUsed('first')).toBe(true);
+    expect(claimImport('first')).toBe(false);
+    expect(importUsed('n59')).toBe(true);
+  });
+  it('[BH-standardize-006][F-1774] 보관 기간이 지난 기록부터 정리한다 · 기간 안 기록은 그대로', () => {
+    const now = Date.UTC(2026, 11, 18);
+    const day = 24 * 60 * 60 * 1000;
+    vi.spyOn(Date, 'now').mockReturnValue(now);
+    localStorage.setItem(KEY, JSON.stringify({ old: now - 31 * day, keep: now - 29 * day }));
+    expect(importUsed('old')).toBe(false);
+    expect(importUsed('keep')).toBe(true);
+    expect(markImportUsed('new')).toBe(true);
+    expect(Object.keys(JSON.parse(localStorage.getItem(KEY)!)).sort()).toEqual(['keep', 'new']);
+    expect(JSON.parse(localStorage.getItem(KEY)!).new).toBe(now);
+  });
+  it('[BH-standardize-006][F-1774] 이전 형식(배열) 기록도 소비로 읽고 다음 기록 때 새 형식으로 옮긴다', () => {
+    localStorage.setItem(KEY, '["legacy"]');
+    expect(importUsed('legacy')).toBe(true);
+    expect(claimImport('legacy')).toBe(false);
+    expect(markImportUsed('next')).toBe(true);
+    expect(Object.keys(JSON.parse(localStorage.getItem(KEY)!)).sort()).toEqual(['legacy', 'next']);
+  });
+  it('[BH-standardize-006][F-1775] 가져오기 ID는 소문자로 정규화해 조회 · 소비 판정 · 기록한다(API std-align-input.ts와 같음)', () => {
+    expect(normImportId('3E9F5D41-9A4C-4C6D-8D84-5CA04F2A7E43')).toBe('3e9f5d41-9a4c-4c6d-8d84-5ca04f2a7e43');
+    expect(claimImport('AbC-1')).toBe(true);
+    expect(importUsed('abc-1')).toBe(true);
+    expect(importUsed('ABC-1')).toBe(true);
+    expect(claimImport('ABC-1')).toBe(false);
+    expect(Object.keys(JSON.parse(localStorage.getItem(KEY)!))).toEqual(['abc-1']);
   });
   it('[BH-standardize-006] 저장 실패는 넘어간다', () => {
     vi.spyOn(Storage.prototype, 'setItem').mockImplementation(() => { throw new Error('full'); });

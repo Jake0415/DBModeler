@@ -139,9 +139,13 @@ export function layoutErd(x: PrintErdInput): ErdLayout {
 /** 오류 문구(worker는 window.__erdError로 감지 — 화면 문구는 사람이 열었을 때) */
 export interface ErdPrintError {
   status: number;
-  reason: ErdRenderTokenReject | 'network' | 'invalid' | null;
+  reason: ErdRenderTokenReject | 'network' | 'invalid' | typeof RESPONSE_TOO_LARGE | null;
 }
+/** 렌더 입력 크기 초과(API json-gzip.ts F-1747 — 500 detail.reason). 토큰은 이미 소비돼 다시 불러도 409 consumed */
+export const RESPONSE_TOO_LARGE = 'response_too_large';
 export function errorText(e: ErdPrintError): string {
+  // F-1785 — 같은 사본이면 다시 만들어도 넘는다: 범위를 줄이라는 안내(목업에 문구 없음 — 기존 크기 상한 안내 문구와 같은 표현)
+  if (e.reason === RESPONSE_TOO_LARGE) return '렌더 입력이 크기 상한을 넘었습니다 — 같은 모델로 다시 만들어도 넘으므로 산출물 화면에서 범위(엔터티)를 줄여 다시 만드세요';
   if (e.status === 401) return '인쇄 토큰이 없거나 맞지 않거나 만료되었습니다 — 산출물 화면에서 다시 만드세요';
   if (e.status === 404) return '이 산출물이 없습니다';
   if (e.status === 409) return '이미 그렸거나 만드는 중이 아닌 산출물입니다 — 산출물 화면에서 다시 만드세요';
@@ -182,7 +186,7 @@ export async function fetchRenderInput(exportId: string, rt: string, f: typeof f
   const body: unknown = await r.json().catch(() => null);
   if (!r.ok) {
     const reason = (body as { detail?: { reason?: unknown } } | null)?.detail?.reason;
-    return { ok: false, error: { status: r.status, reason: typeof reason === 'string' ? (reason as ErdRenderTokenReject) : null } };
+    return { ok: false, error: { status: r.status, reason: typeof reason === 'string' ? (reason as ErdPrintError['reason']) : null } };
   }
   return isPrintInput(body) ? { ok: true, data: body } : { ok: false, error: { status: r.status, reason: 'invalid' } };
 }

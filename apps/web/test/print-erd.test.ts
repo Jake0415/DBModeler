@@ -7,7 +7,7 @@ import { vi } from 'vitest';
 import { ERD_RENDERER_VER, erdPageMm, type ErdRenderMeta } from '@neodb/domain';
 import { renderApp } from './render';
 import { fakeOutputs, installFetch, sentOf, uuidOf, type FakeOutputs } from './outputsServer';
-import { PX_PER_MM, clearRenderInputCache, isPrintInput, layoutErd, type PrintErdInput, type PrintErdModel } from '../src/pages/print-erd/erdPrint';
+import { PX_PER_MM, clearRenderInputCache, errorText, isPrintInput, layoutErd, type PrintErdInput, type PrintErdModel } from '../src/pages/print-erd/erdPrint';
 
 type W = Window & { __erdReady?: ErdRenderMeta; __erdError?: { status: number; reason: string | null } };
 const w = () => window as W;
@@ -197,6 +197,24 @@ describe('공식 ERD 인쇄 — 화면(/print/erd/:exportId?rt=)', () => {
     delete w().__erdError;
     renderApp(`/print/erd/${uuidOf(7)}?rt=${RT}`, f.responder);
     await waitFor(() => expect(w().__erdError).toEqual({ status: 409, reason: 'notRunning' }));
+  });
+  it('[F-1785] 렌더 입력 크기 초과(500 response_too_large — F-1747) → 초과 전용 문구 · 그리지 않음 · 다시 부르지 않음', async () => {
+    const f = serve((g) => {
+      g.renders[uuidOf(5)] = { rt: RT, input: inputOf(), state: 'running' };
+      // 실제 라우트처럼 크기 초과는 직렬화 뒤 500(json-gzip.ts maybeGzipJson) — 토큰은 이미 소비됐다
+      g.queue.renderInput = [{ status: 500, body: { code: 'SERVER_INTERNAL', message: '처리하지 못했습니다', detail: { reason: 'response_too_large', bytes: 67108865, maxBytes: 67108864 } } }];
+    });
+    renderApp(PATH, f.responder);
+    await waitFor(() => expect(w().__erdError).toEqual({ status: 500, reason: 'response_too_large' }));
+    expect(screen.getByRole('alert').textContent).toBe('렌더 입력이 크기 상한을 넘었습니다 — 같은 모델로 다시 만들어도 넘으므로 산출물 화면에서 범위(엔터티)를 줄여 다시 만드세요');
+    expect(w().__erdReady).toBeUndefined();
+    expect(document.querySelector('svg#erd')).toBeNull();
+    expect(f.sent.filter((s) => s.url.includes('/render-input'))).toHaveLength(1);
+  });
+  it('[F-1785] 크기 초과 문구는 그 이유일 때만 — 다른 500은 종전 불러오기 실패 문구', () => {
+    expect(errorText({ status: 500, reason: 'response_too_large' })).toBe('렌더 입력이 크기 상한을 넘었습니다 — 같은 모델로 다시 만들어도 넘으므로 산출물 화면에서 범위(엔터티)를 줄여 다시 만드세요');
+    expect(errorText({ status: 500, reason: null })).toBe('렌더 입력을 불러오지 못했습니다');
+    expect(errorText({ status: 409, reason: 'consumed' })).toBe('이미 그렸거나 만드는 중이 아닌 산출물입니다 — 산출물 화면에서 다시 만드세요');
   });
   it('모델 본문이 없는 응답(계약 밖)은 그리지 않고 오류', async () => {
     const f = serve((g) => {

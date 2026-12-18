@@ -25,7 +25,7 @@ import { confirmRow, docIdsOf, dropStaleKeys, excludedOf, livePicks, markGone, n
 import { actorRefused } from '../../session/actor';
 import { checkpointPort } from '../model/history/checkpointPort';
 import { UNDO_LABEL, undoStdApply } from './undo';
-import { claimImport, importUsed } from './importOnce';
+import { claimImport, importUsed, normImportId } from './importOnce';
 import { pinExWhy, pinGate, pinPicks, pinRows, type Pin, type PinInput, type PinNow } from './pin';
 import { ME_QUERY_KEY } from '../../session/sessionIdentity';
 import { CATALOG_KEY, CatalogError, useAreas, useSystems } from '../system/useCatalog';
@@ -243,7 +243,8 @@ function StdScreen({ forced }: { forced: ForcedRO }) {
   /** 다시 읽기 횟수 기준점 — building · stale을 처음 본 때의 dataUpdateCount(F-606: refetchInterval은 한 번 읽을 때 여러 번 불려 부른 횟수로 세면 10회 전에 멈춤) */
   const polls = useRef<number | null>(null);
   // F-017(목업 118 ~ 123): 가져오기 요약은 한 번만 — 띠를 그리는 방문(from=import)만 요약을 묻는다. 이 화면을 연 때 이미 소비된 imp면 묻지 않는다(새로 고침 = 중립 문구)
-  const impReq = search.from === 'import' && search.imp ? search.imp : '';
+  // 조회 · 소비 판정 · 기록 모두 정규화 ID(소문자 — API와 같음 · F-1775)
+  const impReq = search.from === 'import' && search.imp ? normImportId(search.imp) : '';
   const impFresh = useRef(new Map<string, boolean>());
   if (impReq && !impFresh.current.has(impReq)) impFresh.current.set(impReq, importUsed(impReq) === false);
   const impArg = impReq && impFresh.current.get(impReq) ? impReq : '';
