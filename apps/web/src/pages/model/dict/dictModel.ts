@@ -2,7 +2,7 @@
  * 사전 칸(PN-32 · T-P2-406g) 순수 판정 — 목업 model.html renderDict 217 · 바구니 231 · 용어 자동분석 229.
  * - 보안(개인정보) · 신청 중 문서는 사전 검색 결과(DictSearchItem)에 칸이 없다 — 배지는 출처만.
  */
-import type { AttrInput } from '@neodb/model-doc';
+import { isTermSig, type AttrInput, type TermSig } from '@neodb/model-doc';
 import type { DictCheckContext, DictSearchItem } from '@neodb/api-client';
 import { decomposeName } from '@neodb/rules';
 import type { BasketRow } from '../../dictionary/request/basket';
@@ -20,10 +20,17 @@ export const dictMoreText = (total: number, shown: number, capped = false): stri
 export const dictNoneText = (q: string): string => `‘${q}’에 맞는 표준 용어가 없습니다 — 아래 [후보 등록]으로 후보 큐에 올리세요.`;
 export const srcBadge = (t: DictSearchItem): { text: string; cls: string } => (t.src === 'common' ? { text: '공통', cls: 'b-info' } : { text: '기관', cls: 'b-neutral' });
 
+/**
+ * 연결 당시 참조 서명(T-P6-302d · D-188 4항 · F-696) — API가 계산해 준 DictSearchItem.sig를 그대로(화면에서 해시를 만들지 않는다).
+ * 없거나 형식이 틀리면 null(문서 쓰기가 던지지 않게 — sig 없이 기록, 판정은 옛 연결처럼 추정 D-112)
+ */
+export const dictSig = (t: DictSearchItem): TermSig | null => (isTermSig(t.sig) ? t.sig : null);
+
 /** 용어 → 속성(이름 · 물리명 · 도메인 · 타입 — MD-50). 도메인 타입을 못 읽었으면 타입 칸은 넣지 않는다 */
 export function termAttrInput(t: DictSearchItem, dt: { type: string | null; len: number | null; scale: number | null } | null): AttrInput {
+  const sig = dictSig(t);
   // 사전 용어로 넣은 속성 = 표준(목업 model.html 1678 fromTerm s · 속성 입력 commitAttr와 같은 s ok + term — 준수율 집계 BH-model-064)
-  return { name: t.name, phys: t.abbr, dom: t.domainName, ...(dt ? { type: dt.type, len: dt.len, scale: dt.scale } : {}), pk: false, nn: false, s: 'ok', term: t.id };
+  return { name: t.name, phys: t.abbr, dom: t.domainName, ...(dt ? { type: dt.type, len: dt.len, scale: dt.scale } : {}), pk: false, nn: false, s: 'ok', term: t.id, ...(sig ? { sig } : {}) };
 }
 
 /** 분류어(끝 단어) → 기본 도메인(목업 model.html 234 — 모르면 명V100) */

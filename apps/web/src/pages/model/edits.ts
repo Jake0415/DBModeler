@@ -135,6 +135,8 @@ export type AttrPatch = Partial<Pick<Required<AttrInput>, 'name' | 'phys' | 'typ
   /** T-P3-803 개인정보 직접 지정 · 코드 그룹 연결 — null이면 칸을 지운다 */
   sec?: DocAttrPatch['sec'];
   codeId?: DocAttrPatch['codeId'];
+  /** T-P6-302d 연결 당시 참조 서명(D-188 4항 — term과 함께) — null이면 칸을 지운다 */
+  sig?: DocAttrPatch['sig'];
 };
 
 /** 속성 추가 — 끝 순번(lastOrd + 1) */

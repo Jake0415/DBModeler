@@ -507,6 +507,48 @@ describe('사전 탭(PN-32)', () => {
     fireEvent.drop($('#cv')!, { dataTransfer: data });
     expect(toasts()).toContain('엔터티 위에 놓으세요');
   });
+  describe('T-P6-302d — 참조 서명 기록(F-696 · D-188 4항)', () => {
+    const S1 = { term: 't1', words: ['w-cust', 'w-grd'], dom: 'd-code2', h: '1'.repeat(64) };
+    const S5 = { term: 't5', words: ['w-sbmt', 'w-dt'], cls: 'c-dt', h: '5'.repeat(64) };
+    const prodAttrs = (c: Parameters<typeof itemsOf>[0]) => itemsOf(c).entities.find((e) => e.id === 'e-prod')!.attrs;
+    const dropTerm = (t: unknown) => {
+      const data = dt({ [TERM_MIME]: JSON.stringify(t) });
+      fireEvent.dragOver($('#n-e-prod')!, { dataTransfer: data });
+      fireEvent.drop($('#n-e-prod')!, { dataTransfer: data });
+    };
+    it('끌어 놓기 — sig 있는 용어 = 속성 sig · 없음 · 틀린 형식 = sig 칸 없음', async () => {
+      const { control } = await openC('/model?area=a1');
+      fireEvent.click($('#lt-d')!);
+      dropTerm({ ...TERMS[0], sig: S1 });
+      await waitFor(() => expect(prodAttrs(control)).toHaveLength(1));
+      expect(prodAttrs(control)[0]).toMatchObject({ name: '고객등급', term: 't1', s: 'ok', sig: S1 });
+      dropTerm(TERMS[0]);
+      await waitFor(() => expect(prodAttrs(control)).toHaveLength(2));
+      dropTerm({ ...TERMS[0], sig: { term: 't1', h: '' } });
+      await waitFor(() => expect(prodAttrs(control)).toHaveLength(3));
+      expect(prodAttrs(control).slice(1).map((a) => [a.term, a.sig])).toEqual([['t1', undefined], ['t1', undefined]]);
+    });
+    it('사전 탭 고르기(Enter) — 검색 결과의 sig = 속성 sig · sig 없는 결과 = 칸 없음', async () => {
+      const t5 = TERMS[2] as { sig?: unknown };
+      t5.sig = S5;
+      restores.push(() => void delete t5.sig);
+      const { control } = await openC('/model?area=a1');
+      fireEvent.click($('#lt-d')!);
+      fireEvent.click(row('e:e-prod'));
+      fireEvent.change($('#dict-q')!, { target: { value: '제출' } });
+      await waitFor(() => expect($$('#dict .dict-item').length).toBe(1));
+      fireEvent.keyDown($$('#dict .dict-item')[0]!, { key: 'Enter' });
+      await waitFor(() => expect(prodAttrs(control)).toHaveLength(1));
+      expect(prodAttrs(control)[0]).toMatchObject({ name: '제출일자', term: 't5', sig: S5 });
+      delete t5.sig;
+      fireEvent.change($('#dict-q')!, { target: { value: '고객등급명' } });
+      await waitFor(() => expect($$('#dict .dict-item').length).toBe(1));
+      fireEvent.keyDown($$('#dict .dict-item')[0]!, { key: 'Enter' });
+      await waitFor(() => expect(prodAttrs(control)).toHaveLength(2));
+      expect(prodAttrs(control)[1]).toMatchObject({ name: '고객등급명', term: 't2' });
+      expect(prodAttrs(control)[1]!.sig).toBeUndefined();
+    });
+  });
   it('[BH-model-076][PN-32] 키보드 대안 — 용어에서 Enter = 선택한 엔터티에 추가 · 선택 없으면 안내', async () => {
     const { control } = await openC('/model?area=a1');
     fireEvent.click($('#lt-d')!);

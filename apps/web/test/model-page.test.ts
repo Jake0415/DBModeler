@@ -1813,3 +1813,54 @@ describe('G6F08 — 속성 상세 · 제약 탭 · 영역 요약', () => {
     fireEvent.keyDown(document.body, { key: 'Escape' });
   });
 });
+
+describe('T-P6-302d — 자동완성 확정 때 참조 서명 기록(F-696 · D-188 4항)', () => {
+  const S1 = { term: 't1', words: ['w-cust', 'w-grd'], dom: 'd-code2', h: '1'.repeat(64) };
+  const S2 = { term: 't2', words: ['w-cust', 'w-grd', 'w-nm'], dom: 'd-name100', cls: 'c-nm', grp: 'g-1', h: '2'.repeat(64) };
+  /** 이 시험 동안만 검색 결과 용어에 sig를 싣는다(틀린 형식도 — 끝나면 되돌림) */
+  const withSig = (id: string, sig: unknown) => {
+    const t = TERMS.find((x) => x.id === id)! as { sig?: unknown };
+    t.sig = sig;
+    restores.push(() => void delete t.sig);
+  };
+  const attrOf = (c: Parameters<typeof docOf>[0], eid: string, aid: string) => liveItems(docOf(c)).entities.find((e) => e.id === eid)!.attrs.find((a) => a.id === aid)!;
+  const pick = async (inp: HTMLElement, q: string, abbr: string) => {
+    fireEvent.change(inp, { target: { value: q } });
+    await waitFor(() => expect(within(screen.getByRole('listbox', { name: '용어 제안' })).getAllByRole('option')[0]!.textContent).toContain(abbr));
+    fireEvent.keyDown(inp, { key: 'Enter' });
+  };
+
+  it('기존 속성 — 용어 연결 = 그 sig · 다른 용어로 다시 연결 = 새 sig · 틀린 형식 sig 용어 = sig 지움', async () => {
+    withSig('t1', S1);
+    withSig('t2', S2);
+    withSig('t4', { term: 't4' }); // h 없음 — 형식 틀림
+    const { control } = await open('/model?area=a1');
+    await ready();
+    const edit = () => {
+      fireEvent.doubleClick(node('e-cust').querySelector('[data-a="a-amt"]')!);
+      return screen.getByRole('combobox', { name: '속성 이름' });
+    };
+    await pick(edit(), '고객등급명', 'CUST_GRD_NM');
+    await waitFor(() => expect(attrOf(control, 'e-cust', 'a-amt')).toMatchObject({ term: 't2', s: 'ok', sig: S2 }));
+    await pick(edit(), '고객등급', 'CUST_GRD');
+    await waitFor(() => expect(attrOf(control, 'e-cust', 'a-amt')).toMatchObject({ term: 't1', phys: 'CUST_GRD', sig: S1 }));
+    await pick(edit(), '거래코드', 'TRD_CD');
+    await waitFor(() => expect(attrOf(control, 'e-cust', 'a-amt')).toMatchObject({ term: 't4', phys: 'TRD_CD' }));
+    expect(attrOf(control, 'e-cust', 'a-amt').sig).toBeUndefined();
+  });
+
+  it('새 속성 — sig 있는 용어 = 그 sig · sig 없는 용어 = sig 칸 없음', async () => {
+    withSig('t1', S1);
+    const { control } = await open('/model?area=a1');
+    await ready();
+    fireEvent.click(node('e-ord'));
+    key('Enter');
+    const ord = () => liveItems(docOf(control)).entities.find((e) => e.id === 'e-ord')!;
+    await pick(screen.getByRole('combobox', { name: '속성 이름' }), '고객등급', 'CUST_GRD');
+    await waitFor(() => expect(ord().attrs.at(-1)).toMatchObject({ name: '고객등급', term: 't1', sig: S1 }));
+    await pick(screen.getByRole('combobox', { name: '속성 이름' }), '거래구분', 'TRD_SE');
+    await waitFor(() => expect(ord().attrs.at(-1)).toMatchObject({ name: '거래구분', term: 't3', s: 'ok' }));
+    expect(ord().attrs.at(-1)!.sig).toBeUndefined();
+    fireEvent.keyDown(screen.getByRole('combobox', { name: '속성 이름' }), { key: 'Escape' });
+  });
+});
