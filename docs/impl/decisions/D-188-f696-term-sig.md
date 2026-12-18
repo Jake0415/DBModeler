@@ -11,3 +11,7 @@
 5. **비교**: worker judge rows.ts — 저장 sig가 있으면 `compareTermSig(saved, now)`가 changed · relinked면 `link_basis_changed`(OK 행만이 아니라 연결된 모든 행 — T-DONE 포함). 저장 sig가 없으면(옛 연결) 지금 추정 그대로(D-112). 판정 지문 `attrJudgeSig`에 저장 sig.h 포함(다시 연결하면 재판정).
 6. **분류 · 그룹 변경 재판정 계기**(JUDGE_ITEM_REF_KINDS에 없음): 이번 범위 밖 → followups(분류 ver가 서명에 들어가므로 다음 판정 때는 반영됨).
 7. **작업 나눔**: T-P6-302b 계약(packages — 하나씩) → T-P6-302c BE(api 검색 sig · collab 일괄 기록 · worker 비교) ‖ T-P6-302d FE(sig 기록).
+
+## 보정(2026-12-18 · T-P6-302c 지시서 작성 때 — 조정자)
+- 4항 보정: 표준화 일괄(apply_term · relink)의 sig는 **API가 std-align apply 트랜잭션 안에서 계산**(readTermSigSources + termSigHash)해 일괄 요청 항목(BulkAlignItem.set.sig)에 싣고, collab bulk.ts는 받은 값을 setAttrStd/setEntityStd로 쓰기만 한다(collab에 DB 읽기를 더하지 않음 — 계획 · 적용이 같은 트랜잭션). 되돌리기: collab에서 계산하려면 bulk.ts가 readTermSigSources를 부르게.
+- 가져오기 경로(import-build attrInput · fitColumns — packages, ddl-upload stdPickOf)의 sig 기록은 범위 밖 → F-1870(sig 없으면 D-112 추정으로 떨어져 해 없음). FE '용어 없음' 변경 때 기존 term이 남는 문제 → F-1871.

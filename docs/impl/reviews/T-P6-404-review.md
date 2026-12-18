@@ -24,3 +24,25 @@ T-P6-404 리뷰 1 · `26a78746`
 ### 조정자 판정(2026-12-18)
 - 높음 01 · 02 → **수정 1**(T-P6-404-fix1.md, opus-5-5 medium). 03(중간)은 같은 원인(저장 미룸 구조)이라 수정 1에 함께. 구조를 지시서에 정함: 창 연 뒤 새 편집만 원래 갱신 단위로 보류 · 닫을 때 하나씩 순서대로 기존 송신 길 · rateHeld/unsent/inflight 복구는 미룸과 무관.
 - 04 → F-1861, 05 → F-1862, 06 → F-1863. s07 · s08 · BH-model-036 E2E는 수정 1에서 실행.
+
+## 재리뷰 1 (gpt-6.2-sol · medium, 26a78746..282e7f92)
+
+치명 2 · 높음 2 · 중간 0 · 낮음 0
+
+**[TP6404-RR1-01] 치명 · `session.ts:453`**  
+창을 열기 전 `unsent`가 2건 이상이면, 그 송신의 `afterSent`가 같은 Yjs 정리 단계에서 보류 갱신을 이어 보냅니다. 바깥 `Y.applyUpdate`가 반환되기 전까지 `nextK`가 `unsent` 건수로 남아, 보류 갱신 1건의 ACK가 여러 건을 차감합니다. 마지막 갱신이 서버에 닿기 전에 끊기면 미저장이 0으로 표시될 수 있고, 이때 화면을 떠나면 복구 사본에서도 빠집니다. 수정 방향은 ACK 차감 건수를 프레임마다 확정하고, 보류 갱신마다 1건만 차감하는 것입니다. [송신 건수 설정](/C:/Users/ysh/orca/workspaces/DBModeler/t-p3-107/apps/web/src/pages/model/collab/session.ts:453) · [복구 사본 생성 조건](/C:/Users/ysh/orca/workspaces/DBModeler/t-p3-107/apps/web/src/pages/model/collab/session.ts:864)
+
+**[TP6404-RR1-02] 치명 · `session.ts:684`**  
+창을 열기 전 송신한 편집의 `rate-limited` 응답이 창 안에서 새 편집을 한 뒤 도착하면, `pre`에서 만든 재시도 갱신이 `state.held`에도 들어갑니다. 재시도 ACK 전에 세션이 만료되거나 이탈하면 `keepSource()`가 그 값을 우선 반환합니다. 복구 사본은 반환된 갱신으로 비교 대상을 고르므로, 별도 항목에 한 창 안 편집은 복구 비교에서 빠집니다. 수정 방향은 재전송 범위에는 `pre`를 쓰고, 복구 사본에는 UI 문서와 서버 확인본의 차이 전체를 쓰는 것입니다. [빈도 제한 처리](/C:/Users/ysh/orca/workspaces/DBModeler/t-p3-107/apps/web/src/pages/model/collab/session.ts:684) · [복구 비교 대상 계산](/C:/Users/ysh/orca/workspaces/DBModeler/t-p3-107/apps/web/src/pages/model/recover/keep.ts:144) · [수정 지시서](<D:/project/DBModeler/docs/impl/specs/T-P6-404-fix1.md>)
+
+**[TP6404-RR1-03] 높음 · `session.ts:474`**  
+보류 갱신을 `waitList`에 남겨 두는 방식은 아직 전송을 시작하지 않은 항목의 순서와 크기를 보존합니다. 이미 소켓에 넘겼지만 서버에 닿지 않은 항목은 다음 연결의 `SyncStep2`에서 합쳐집니다. 예를 들어 각각 600 KiB인 갱신 두 건이 서버에 닿기 전에 끊기면, 재접속 응답이 기본 1 MiB 상한을 넘어 `update-too-large`로 거부됩니다. 수정 방향은 미확인 보류 갱신의 원래 단위를 재접속까지 유지하고, 서버에서 확인된 범위를 제외한 뒤 순서대로 재전송하는 것입니다. [보류 갱신 전송](/C:/Users/ysh/orca/workspaces/DBModeler/t-p3-107/apps/web/src/pages/model/collab/session.ts:474) · [서버 크기 제한](/C:/Users/ysh/orca/workspaces/DBModeler/t-p3-107/apps/collab/src/server.ts:574) · [BH-model-036](/C:/Users/ysh/orca/workspaces/DBModeler/t-p3-107/docs/impl/trace/behaviors/model.json:507)
+
+**[TP6404-RR1-04] 높음 · `session.ts:457`**  
+창을 열기 전 오프라인에서 삭제한 항목을 다른 사용자가 먼저 서버에서 삭제하면, 재접속 뒤 그 삭제를 적용해도 Yjs가 `update` 이벤트를 내지 않습니다. 이 경로는 `unsent`를 비운 뒤 `afterSent`를 기다리므로, 창을 닫아도 연결이 정상인 상태에서 보류 목록이 멈출 수 있습니다. 수정 방향은 보낼 변경이 없는 경우에도 앞선 편집의 확인 상태를 정리하고 보류 목록 처리를 재개하는 것입니다. [오프라인 편집 전송](/C:/Users/ysh/orca/workspaces/DBModeler/t-p3-107/apps/web/src/pages/model/collab/session.ts:450) · [BH-model-036](/C:/Users/ysh/orca/workspaces/DBModeler/t-p3-107/docs/impl/trace/behaviors/model.json:507)
+
+**기존 지적과 시험 보강.** TP6404-01은 창을 열기 전 편집과 이후 편집을 분리했으나 위 복구 경로가 남았습니다. TP6404-02는 정상 연결에서 갱신별 전송을 확인했고 재접속 시 크기 문제가 남았습니다. TP6404-03은 메모리 포트가 예약 시점의 갱신과 건수만 ACK 처리하도록 수정됐습니다. `collabFake`와 단위 시험은 합산 상한 초과, 개별 프레임 상한 준수, 순서, 최종 저장을 단언합니다. BH-model-036 E2E는 창이 열린 동안 서버본이 이동 상태를 유지하고, 확정 후 되돌리기와 관계·FK가 저장되는지 확인합니다. 끊김 단위 시험은 첫 보류 갱신을 보내기 전에 연결을 닫는 경우를 다룹니다. [단위 시험](/C:/Users/ysh/orca/workspaces/DBModeler/t-p3-107/apps/web/test/model-collab-units.test.ts:198) · [BH-model-036 E2E](/C:/Users/ysh/orca/workspaces/DBModeler/t-p3-107/e2e/behaviors/model-p3cov.spec.ts:391)
+
+`26a78746..282e7f92`를 읽기 전용으로 검토했습니다. 시험은 실행하지 않았습니다. s07·s08 22건과 BH-model-036 1건 통과는 작업자 보고입니다.
+### 조정자 판정(2026-12-18)
+- 치명 2(RR1-01 ACK 차감 · RR1-02 복구 사본) → 막는 실패. RR1-03(TP6404-02 부분 해결 — 재접속 step2 합침) · RR1-04(수정 1의 afterSent 연쇄가 만든 멈춤 — 회귀) → 막는 실패 → **수정 2**(지시서 T-P6-404-fix2.md — 설계 하위 에이전트가 지금 코드에서 잡은 구조: 송신 장부 · pump · rewire · 복구 사본 = ui와 확인본 차이 전체).
