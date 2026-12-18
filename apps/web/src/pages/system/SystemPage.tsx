@@ -867,7 +867,8 @@ function GoneSystemHome({ sa, system }: { sa: SystemAdmin; system?: System }) {
               {del ? '시스템 설정에서 되살리기' : '시스템 설정에서 다시 사용'}
             </Link>
           </div>
-          {!del && system ? <GoneArchive system={system} /> : null}
+          {/* 시스템이 바뀌면 보관함 상태 · 영구 삭제 확인창을 새로(TP6410-RR1-01 — 이전 시스템 영역 id로 삭제하지 않게, 켜진 홈의 SystemHome key와 같은 방식) */}
+          {!del && system ? <GoneArchive key={system.code} system={system} /> : null}
         </div>
       </div>
     </>
