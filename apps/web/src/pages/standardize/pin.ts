@@ -49,7 +49,8 @@ const usesExWhy = (i: PinInput): boolean => i.action === 'keep_ex' && !i.why;
 /** 보낼 picks — 보내는 본문은 언제나 고정 사본에서 만든다(최신 목록 · 지금 입력에서 다시 만들지 않음) */
 export function pinPicks(pin: Pin): StdAlignPick[] {
   return [...pin.rows].map(([id, { row: r, input: i, docId }]) => {
-    const pk: StdAlignPick = { itemId: id, kind: r.kind, action: i.action };
+    // F-1212 — 대상 엔터티를 늘 싣는다(속성 id는 엔터티 안에서만 고유 — 서버는 (entityId, itemId) 쌍으로 찾는다). 엔터티 행은 자기 id
+    const pk: StdAlignPick = { itemId: id, kind: r.kind, entityId: r.kind === 'entity' ? id : r.entityId, action: i.action };
     if (i.action === 'apply_term' && r.proposal?.termId) pk.termId = r.proposal.termId;
     if (i.action === 'relink' && i.link) pk.termId = i.link.id;
     if (i.action === 'wait_term' && docId) pk.docId = docId;

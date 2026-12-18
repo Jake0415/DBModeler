@@ -342,7 +342,7 @@ export async function runApply(
   const picks = live.flatMap((p): StdAlignPick[] => {
     if (!isRequest(p.action)) return [p];
     const doc = st.docs.get(p.itemId);
-    return doc ? [{ itemId: p.itemId, kind: p.kind, action: 'wait_term', docId: doc, ...(p.proposal ? { proposal: p.proposal } : {}) }] : [];
+    return doc ? [{ itemId: p.itemId, kind: p.kind, ...(p.entityId !== undefined ? { entityId: p.entityId } : {}), action: 'wait_term', docId: doc, ...(p.proposal ? { proposal: p.proposal } : {}) }] : [];
   });
   if (!picks.length) return { kind: 'nothing', kept: input.picks.length };
   const pr = await deps.preview(picks);

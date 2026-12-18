@@ -197,6 +197,8 @@ describe('[TP3501-01] 렌더 일회 토큰 — 서명 내용 { exportId, nonce, 
 
   it('거절 → 응답 — 토큰 없음 · 모양 · 서명 · 불일치 · 만료 = 401 AUTH_REQUIRED, 없는 export = 404, running 아님 · 이미 소비 = 409 CONFLICT_STATE', () => {
     expect(ERD_RENDER_TOKEN_REJECTS).toEqual({
+      // F-1054 — 쿼리에 실린 토큰(요청 줄에 드러남)은 쓰지 않는다
+      tokenInQuery: { status: 400, code: 'VALIDATION_MALFORMED' },
       missing: { status: 401, code: 'AUTH_REQUIRED' }, malformed: { status: 401, code: 'AUTH_REQUIRED' }, signature: { status: 401, code: 'AUTH_REQUIRED' },
       mismatch: { status: 401, code: 'AUTH_REQUIRED' }, expired: { status: 401, code: 'AUTH_REQUIRED' },
       notFound: { status: 404, code: 'NOT_FOUND' }, notRunning: { status: 409, code: 'CONFLICT_STATE' }, consumed: { status: 409, code: 'CONFLICT_STATE' },

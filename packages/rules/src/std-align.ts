@@ -41,9 +41,21 @@ const isDel = (x: { del?: unknown }): boolean => x.del != null;
 const norm = (v: StdAlignValue | undefined): StdAlignValue => (v === undefined || v === '' || v === false ? null : v);
 const liveTerm = (t: StdAlignTerm): boolean => t.ver > 0 && t.status === 'active';
 
-/** 항목의 지금 값(STD_ALIGN_FIELDS) — 안정 id로만 찾는다. 없음 · 지움 · 참조 엔터티 · 지운 엔터티 아래 속성이면 null(재검토 gone) */
-export function alignItemNow(model: ModelCheckModel, kind: StdAlignItemKind, itemId: string): StdAlignValues | null {
+/**
+ * 그 속성 id를 가진 엔터티 id(모델 차례 — 지운 엔터티 · 참조 엔터티는 뺀다). 속성 id는 엔터티 안에서만 고유하다(D-057) —
+ * entityId 없는 옛 고름은 이것이 하나일 때만 그 엔터티로 처리한다(F-1212)
+ */
+export function alignAttrOwners(model: ModelCheckModel, itemId: string): string[] {
+  return model.entities.filter((e) => !isDel(e) && !e.ref && e.attrs.some((a) => a.id === itemId)).map((e) => e.id);
+}
+
+/**
+ * 항목의 지금 값(STD_ALIGN_FIELDS) — 안정 id로만 찾는다. 없음 · 지움 · 참조 엔터티 · 지운 엔터티 아래 속성이면 null(재검토 gone).
+ * entityId를 주면 속성은 그 엔터티의 것만(F-1212 — alignAttrNow). 주지 않으면 처음 찾은 것(옛 호출)
+ */
+export function alignItemNow(model: ModelCheckModel, kind: StdAlignItemKind, itemId: string, entityId?: string): StdAlignValues | null {
   const ex = model.extra ?? {};
+  if (kind === 'attr' && entityId !== undefined) return alignAttrNow(model, { entityId, itemId });
   if (kind === 'entity') {
     const e = model.entities.find((x) => x.id === itemId);
     if (!e || isDel(e) || e.ref) return null;
@@ -105,8 +117,9 @@ export function alignActions(row: StdJudgeRow, model: ModelCheckModel): StdAlign
   return out;
 }
 
-const findRow = (rows: readonly StdJudgeRow[], kind: StdAlignItemKind, itemId: string) =>
-  rows.find((r) => (kind === 'entity' ? r.entRow === true && r.e === itemId : !r.entRow && r.ai === itemId));
+/** 판정 행 — 속성은 entityId를 주면 그 엔터티의 행만(F-1212) */
+const findRow = (rows: readonly StdJudgeRow[], kind: StdAlignItemKind, itemId: string, entityId?: string) =>
+  rows.find((r) => (kind === 'entity' ? r.entRow === true && r.e === itemId : !r.entRow && r.ai === itemId && (entityId === undefined || r.e === entityId)));
 
 const entityOf = (model: ModelCheckModel, kind: StdAlignItemKind, itemId: string): string =>
   kind === 'entity' ? itemId : (model.entities.find((e) => e.attrs.some((a) => a.id === itemId))?.id ?? '');
@@ -191,11 +204,13 @@ function changesOf<P extends StdAlignWizardPick>(
   allow: (row: StdJudgeRow, p: P) => boolean, need: (p: P) => StdAlignSkip | null = () => null,
 ): Array<Omit<StdAlignChange, 'action'> & { action: P['action'] }> {
   return picks.map((p) => {
-    const base = { itemId: p.itemId, kind: p.kind, entityId: entityOf(model, p.kind, p.itemId), action: p.action };
-    const now = alignItemNow(model, p.kind, p.itemId);
+    // F-1212 — 속성은 고름의 entityId(있으면)로만 찾는다(엔터티는 자기 id)
+    const ent = p.kind === 'attr' ? p.entityId : undefined;
+    const base = { itemId: p.itemId, kind: p.kind, entityId: ent ?? entityOf(model, p.kind, p.itemId), action: p.action };
+    const now = alignItemNow(model, p.kind, p.itemId, ent);
     if (!now) return { ...base, fields: {}, was: {}, skip: 'gone' as const };
     const was = Object.fromEntries(alignWatch(p.kind, p.action).map((k) => [k, now[k] ?? null])) as StdAlignValues;
-    const row = findRow(rows, p.kind, p.itemId);
+    const row = findRow(rows, p.kind, p.itemId, ent);
     if (!row || !allow(row, p)) return { ...base, fields: {}, was, skip: 'not_allowed' as const };
     const after = need(p) ?? afterOf(p, now, dict);
     if (typeof after === 'string') return { ...base, fields: {}, was, skip: after };

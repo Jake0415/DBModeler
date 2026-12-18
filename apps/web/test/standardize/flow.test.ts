@@ -124,12 +124,12 @@ describe('적용 순서', () => {
   });
 
   it('[BH-standardize-065] 사라진 대상(gone)은 확인할 수 없고 재검토로 남김 — 모두 빠지면 적용하지 않음(nothing)', async () => {
-    const first = pv([ch('at1', 'apply_term', { name: 'a' }, { skip: 'gone' })], [{ itemId: 'at1', kind: 'attr', why: 'gone' }]);
+    const first = pv([ch('at1', 'apply_term', { name: 'a' }, { skip: 'gone' })], [{ itemId: 'at1', kind: 'attr', entityId: 'E1', why: 'gone' }]);
     const st = newFlowState();
     seedReview(st, first);
     expect(st.review.get('at1')?.why).toBe('gone');
     confirmRow(st, 'at1', true);
-    const { d, log } = deps({ previews: [pv([ch('at1', 'apply_term', { name: 'a' }, { skip: 'gone' })], [{ itemId: 'at1', kind: 'attr', why: 'gone' }])] });
+    const { d, log } = deps({ previews: [pv([ch('at1', 'apply_term', { name: 'a' }, { skip: 'gone' })], [{ itemId: 'at1', kind: 'attr', entityId: 'E1', why: 'gone' }])] });
     const out = await runApply(d, st, { ...base, picks: [{ itemId: 'at1', kind: 'attr', action: 'apply_term' }], first });
     expect(out).toEqual({ kind: 'nothing', kept: 1 });
     expect(log.apply).toHaveLength(0);
@@ -187,7 +187,7 @@ describe('수정 1(TP2504-02 ~ 05)', () => {
       { itemId: 'E3', kind: 'entity', action: 'request_term', proposal: { name: '주문기본', phys: 'ORD_M' } },
     ];
     const first = pv([ch('E2', 'request_term', { name: '배송기본' }), ch('E3', 'request_term', { name: '주문기본' })]);
-    const pre = pv([ch('E2', 'request_term', { name: '배송기본' }), ch('E3', 'request_term', { name: '주문기본' }, { skip: 'gone' })], [{ itemId: 'E3', kind: 'entity', why: 'gone' }]);
+    const pre = pv([ch('E2', 'request_term', { name: '배송기본' }), ch('E3', 'request_term', { name: '주문기본' }, { skip: 'gone' })], [{ itemId: 'E3', kind: 'entity', entityId: 'E3', why: 'gone' }]);
     const post = pv([ch('E2', 'wait_term', { name: '배송기본' })]);
     const { d, log } = deps({ previews: [pre, post] });
     const st = newFlowState();

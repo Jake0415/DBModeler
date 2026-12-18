@@ -4,14 +4,14 @@
  */
 import { createHash } from 'node:crypto';
 import {
-  STD_ALIGN_MODEL_ACTIONS, STD_JUDGE_STATES, STD_REASON_LABEL,
+  STD_ALIGN_AMBIGUOUS, STD_ALIGN_MODEL_ACTIONS, STD_JUDGE_STATES, STD_REASON_LABEL,
   type AlignBasisPart, type CheckPolicy, type Dbms, type JudgeBasis, type JudgeGens, type JudgeHeadState, type StdAlignField, type StdAlignItemKind,
   type StdAlignReviewItem, type StdAlignSummary, type StdAlignWizardAction, type StdAlignWizardChange, type StdAlignWizardPick, type StdAlignValue, type StdAlignValues, type StdJudgeCode, type StdJudgeCounts, type StdJudgeState, type StdReason,
   type StdStatus,
 } from '@neodb/domain';
 import { toDdlExtra, type BatchFailure, type BatchRequest, type BatchReviewItem, type EntitySnap, type RelationSnap, type TermSig } from '@neodb/model-doc';
 import {
-  alignActions, attrRuleProblems, firstBlock, stdJudge, stdNaMatch, type AlignAttrRef,type CheckCtxInput, type JudgeDictInput, type ModelCheckModel, type StdAlignTerm, type StdAlignType, type StdJudgeRow,
+  alignActions, alignAttrOwners, attrRuleProblems, firstBlock, stdJudge, stdNaMatch, type AlignAttrRef,type CheckCtxInput, type JudgeDictInput, type ModelCheckModel, type StdAlignTerm, type StdAlignType, type StdJudgeRow,
 } from '@neodb/rules';
 import type { AppError } from '../common/errors.js';
 import { fail } from '../common/errors.js';
@@ -211,12 +211,13 @@ export const modelChangesOf = (changes: readonly StdAlignWizardChange[]): StdAli
  * candidates = 후보 등록 · physChanges = 물리명이 바뀌는 항목 · left = 적용 뒤 다시 판정한 남는 미준수(부르는 쪽이 계산해 넘긴다).
  */
 export function summaryOf(changes: readonly StdAlignWizardChange[], picks: readonly StdAlignWizardPick[], left: number): StdAlignSummary {
-  const pickOf = new Map(picks.map((p) => [`${p.kind}:${p.itemId}:${p.action}`, p]));
+  // F-1212 — 고름은 (엔터티, 속성)으로 찾는다. entityId 없는 고름(단위 시험 · 옛 호출)은 속성 id로
+  const pickOf = new Map(picks.map((p) => [`${p.kind}:${p.entityId ?? '*'}:${p.itemId}:${p.action}`, p]));
   const req = new Set<string>();
   let candidates = 0;
   for (const c of changes) {
     if (c.skip) continue;
-    const p = pickOf.get(`${c.kind}:${c.itemId}:${c.action}`);
+    const p = pickOf.get(`${c.kind}:${c.entityId}:${c.itemId}:${c.action}`) ?? pickOf.get(`${c.kind}:*:${c.itemId}:${c.action}`);
     if (c.action === 'request_term' || c.action === 'decompose_request') {
       const name = p?.proposal?.name ?? String(c.was.name ?? '');
       const phys = p?.proposal?.phys ?? '';
@@ -228,19 +229,44 @@ export function summaryOf(changes: readonly StdAlignWizardChange[], picks: reado
   return { modelChanges: mc.length, dictRequests: req.size, candidates, left, physChanges: mc.filter((c) => c.fields.phys !== undefined).length };
 }
 
-/** API 재검토 + collab 재검토(같은 대상은 하나 — API 것이 먼저, 필드 전후가 있음). collab 항목 id → itemId */
-export function mergeReview(api: readonly StdAlignReviewItem[], collab: readonly BatchReviewItem[] = []): StdAlignReviewItem[] {
+/**
+ * API 재검토 + collab 재검토(같은 대상은 하나 — API 것이 먼저, 필드 전후가 있음). collab 항목 id → itemId.
+ * F-1212 — collab 항목은 속성 id만 준다: entsOf(종류, id) = 그 id로 보낸 항목의 엔터티들(엔터티는 자기 id). 같은 속성 id를 두 엔터티에 보냈으면
+ * 어느 쪽인지 가릴 수 없어 둘 다 재검토로 둔다(적용됐다고 하지 않는다). 엔터티를 모르면 ''
+ */
+export function mergeReview(
+  api: readonly StdAlignReviewItem[], collab: readonly BatchReviewItem[] = [], entsOf: (kind: StdAlignItemKind, id: string) => readonly string[] = () => [],
+): StdAlignReviewItem[] {
   const out = [...api];
-  const seen = new Set(api.map((r) => `${r.kind}:${r.itemId}`));
+  const key = (kind: string, entityId: string, id: string) => `${kind}:${entityId}:${id}`;
+  const seen = new Set(api.map((r) => key(r.kind, r.entityId, r.itemId)));
   for (const r of collab) {
     // 표준 맞추기 대상은 엔터티 · 속성만(503 공통 설계 — bulk payload items.kind = entity | attr). 관계 · 메모 · 보기(406kc)는 bulk가 바꾸지 않으므로 버린다
     if ((r.kind !== 'entity' && r.kind !== 'attr') || (r.why !== 'changed' && r.why !== 'gone')) continue;
-    const k = `${r.kind}:${r.id}`;
-    if (seen.has(k)) continue;
-    seen.add(k);
-    out.push({ itemId: r.id, kind: r.kind, why: r.why });
+    const ents = r.kind === 'entity' ? [r.id] : entsOf(r.kind, r.id);
+    for (const entityId of ents.length ? ents : ['']) {
+      const k = key(r.kind, entityId, r.id);
+      if (seen.has(k)) continue;
+      seen.add(k);
+      out.push({ itemId: r.id, kind: r.kind, entityId, why: r.why });
+    }
   }
   return out;
+}
+
+/**
+ * 고름의 대상 엔터티를 정한다(F-1212) — entityId가 있으면 그대로, 엔터티 행은 자기 id. 없는 속성 고름(옛 web)은 그 속성 id를 가진 엔터티가
+ * 하나면 그 엔터티 · 없으면 ''(뒤에서 gone) · 둘 이상이면 409 CONFLICT_STATE(field picks[i].entityId · detail { reason ambiguousItem, itemId, entityIds }) —
+ * 조용히 첫 번째를 고르지 않는다.
+ */
+export function resolvePicks<P extends StdAlignWizardPick>(model: ModelCheckModel, picks: readonly P[], action = '표준 맞추기'): Array<P & { entityId: string }> {
+  return picks.map((p, i) => {
+    if (p.entityId !== undefined) return { ...p, entityId: p.entityId };
+    if (p.kind === 'entity') return { ...p, entityId: p.itemId };
+    const owners = alignAttrOwners(model, p.itemId);
+    if (owners.length > 1) throw fail('CONFLICT_STATE', { action }, { field: `picks[${i}].entityId`, detail: { reason: STD_ALIGN_AMBIGUOUS, itemId: p.itemId, entityIds: owners } });
+    return { ...p, entityId: owners[0] ?? '' };
+  });
 }
 
 /** 멱등 근거 키 — `bulk:<areaId>:<ver>:<sha256(actorId:Idempotency-Key) 앞 32자>`(300자 이내 — 406k checkpointRestoreRequestKey와 같은 꼴) */

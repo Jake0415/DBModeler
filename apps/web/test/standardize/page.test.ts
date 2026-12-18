@@ -262,9 +262,10 @@ describe('미리보기 → 적용', () => {
     fireEvent.click($('#sd-apply'));
     await waitFor(() => expect(document.querySelector('#mo-apply')).not.toBeNull());
     expect(sentBody(f, 'preview').picks).toEqual([
-      { itemId: 'at1', kind: 'attr', action: 'apply_term', termId: 'T-000123' },
-      { itemId: 'at2', kind: 'attr', action: 'apply_term', termId: 'T-000124' },
-      { itemId: 'at7', kind: 'attr', action: 'wait_term', docId: 'REQ-2026-0007', proposal: { name: '주문일자', phys: 'ORD_DT', domainId: 'D-0002' } },
+      // [F-1212] 요청에 행의 entityId
+      { itemId: 'at1', kind: 'attr', entityId: 'E1', action: 'apply_term', termId: 'T-000123' },
+      { itemId: 'at2', kind: 'attr', entityId: 'E1', action: 'apply_term', termId: 'T-000124' },
+      { itemId: 'at7', kind: 'attr', entityId: 'E3', action: 'wait_term', docId: 'REQ-2026-0007', proposal: { name: '주문일자', phys: 'ORD_DT', domainId: 'D-0002' } },
     ]);
     const sum = $('#ap-sum').textContent!;
     expect(sum).toContain('모델 변경 3건');
@@ -954,7 +955,7 @@ describe('수정 1(TP2504-01 · 02 · 05 · 06 · 07)', () => {
     fireEvent.click(box('g1'));
     fireEvent.click($('#sd-apply'));
     await waitFor(() => expect(stdSentOf(f, 'preview')).toHaveLength(1));
-    expect(sentBody(f, 'preview').picks).toEqual([{ itemId: 'g1', kind: 'attr', action: 'relink', termId: 'T-500' }]);
+    expect(sentBody(f, 'preview').picks).toEqual([{ itemId: 'g1', kind: 'attr', entityId: 'E1', action: 'relink', termId: 'T-500' }]);
   });
   it('[TP2504-01][F-610] 신청 중 용어로 맞춤 — 행의 doc(진행 중 신청 문서)을 docId로 미리보기 · 결재함은 읽지 않음', async () => {
     const { f } = await open('/standardize?area=a1');
@@ -1038,7 +1039,7 @@ describe('수정 1(TP2504-01 · 02 · 05 · 06 · 07)', () => {
     fireEvent.click($('#done-apply'));
     await waitFor(() => expect(stdSentOf(f, 'apply')).toHaveLength(1));
     // 클릭 뒤 첫 미리보기(보관용 아님)의 대상 = 승인 행만
-    expect(sentBody(f, 'preview', n0).picks).toEqual([{ itemId: 'd1', kind: 'attr', action: 'apply_term', termId: 'T-9' }]);
+    expect(sentBody(f, 'preview', n0).picks).toEqual([{ itemId: 'd1', kind: 'attr', entityId: 'E1', action: 'apply_term', termId: 'T-9' }]);
     expect((stdSentOf(f, 'apply')[0]!.body as { picks: Array<{ itemId: string }> }).picks.map((p) => p.itemId)).toEqual(['d1']);
     expect(stdSentOf(f, 'preview')).toHaveLength(3); // 목록 당시 원본 값(TP3018-R1-01) + 첫 미리보기 + 적용 직전
     await waitFor(() => expect(loc()).toBe('/mypage'));
@@ -1075,7 +1076,7 @@ describe('수정 2(TP2504-01 · 06 · R1-02)', () => {
     await act(async () => new Promise((r) => setTimeout(r, 20)));
     fireEvent.click($('#sd-apply'));
     await waitFor(() => expect(stdSentOf(f, 'preview')).toHaveLength(1));
-    expect(sentBody(f, 'preview').picks).toEqual([{ itemId: 'g1', kind: 'attr', action: 'relink', termId: 'T-502' }]);
+    expect(sentBody(f, 'preview').picks).toEqual([{ itemId: 'g1', kind: 'attr', entityId: 'E1', action: 'relink', termId: 'T-502' }]);
   });
   it('[TP2504-06][BH-standardize-043] [새로고침] 재조회가 하나라도 실패하면 조회 전용 유지 + 다시 시도 안내', async () => {
     const { f } = await open('/standardize?area=a1');
@@ -1101,7 +1102,7 @@ describe('수정 2(TP2504-01 · 06 · R1-02)', () => {
     queueChangedBand(f, ['d1'], 'd1');
     fireEvent.click($('#done-apply'));
     await waitFor(() => expect(document.querySelector('#mo-apply')).not.toBeNull());
-    expect(sentBody(f, 'preview').picks).toEqual([{ itemId: 'd1', kind: 'attr', action: 'apply_term', termId: 'T-9' }]);
+    expect(sentBody(f, 'preview').picks).toEqual([{ itemId: 'd1', kind: 'attr', entityId: 'E1', action: 'apply_term', termId: 'T-9' }]);
     // TP3018-01: 유일한 승인 행 d1이 목록 뒤 바뀌어 재검토(확인 전 기본으로 뺌 — 목업 standardize.html 476 ~ 490) → 모델 변경 0건
     expect(document.querySelector<HTMLInputElement>('[data-wc="d1"]')!.checked).toBe(false);
     expect($('#ap-sum').textContent).toContain('모델 변경 0건');
@@ -1138,7 +1139,7 @@ describe('수정 3(불변식 — TP2504-01 · 03 · 06 · R2-01)', () => {
     await pickRelink('고객식별번호');
     fireEvent.click($('#sd-apply'));
     await waitFor(() => expect(document.querySelector('#mo-apply')).not.toBeNull());
-    expect(sentBody(f, 'preview').picks).toEqual([{ itemId: 'g1', kind: 'attr', action: 'relink', termId: 'T-500' }]);
+    expect(sentBody(f, 'preview').picks).toEqual([{ itemId: 'g1', kind: 'attr', entityId: 'E1', action: 'relink', termId: 'T-500' }]);
     await pickRelink('고객번호식별');
     fireEvent.click($('#ap-go'));
     expect(await screen.findByText(NOPICK)).toBeTruthy();

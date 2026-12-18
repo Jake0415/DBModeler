@@ -9174,11 +9174,15 @@ export type StdAlignAction = 'apply_term' | 'wait_term' | 'relink' | 'keep_ex' |
 export type StdAlignApplyConflict = AlignBasisChangedError | IdempotencyKeyConflict | StdAlignStateConflict | SessionActorMismatchError;
 
 /**
- * StdAlignPick + was 필수 — 미리보기 응답 change.was 그대로(§13.1 316줄 ‘미리보기 당시 값’). was는 항목 종류 · 처리 방법별 비교 필드(@neodb/domain alignWatch) **전체**를 담아야 한다(값 null 허용 · 키 누락 = 400 VALIDATION_REQUIRED_INPUT, field picks[i].was — domain alignWasMissing). 빈 객체 · 일부 필드만이면 동료 편집을 견줄 수 없다(TP2501-07). 엔터티 apply_term은 doc(신청 연결)도 비교 필드다 — 승인 완료(T-DONE) 행 반영이 신청 연결을 지우므로(D-082 덧붙임 2 · 목업 model.html 2750)
+ * StdAlignPick + was 필수 — 미리보기 응답 change.was 그대로(§13.1 316줄 ‘미리보기 당시 값’). was는 항목 종류 · 처리 방법별 비교 필드(@neodb/domain alignWatch) **전체**를 담아야 한다(값 null 허용 · 키 누락 = 400 VALIDATION_REQUIRED_INPUT, field picks[i].was — domain alignWasMissing). 빈 객체 · 일부 필드만이면 동료 편집을 견줄 수 없다(TP2501-07). 엔터티 apply_term은 doc(신청 연결)도 비교 필드다 — 승인 완료(T-DONE) 행 반영이 신청 연결을 지우므로(D-082 덧붙임 2 · 목업 model.html 2750). entityId는 StdAlignPick과 같다(F-1212)
  */
 export type StdAlignApplyPick = unknown & {
     action: StdAlignWizardAction;
     docId?: string;
+    /**
+     * 대상 엔터티 id(F-1212) — 속성이면 소속 엔터티, 엔터티면 itemId
+     */
+    entityId?: string;
     itemId: string;
     kind: StdAlignItemKind;
     proposal?: StdAlignPickProposal;
@@ -9302,11 +9306,15 @@ export type StdAlignList = {
 };
 
 /**
- * 고른 행(@neodb/domain StdAlignPick) — 대상은 안정 id로만 찾는다(이름으로 찾지 않음). termId = 용어 적용 · 다른 용어로 연결(relink 필수), docId = 신청 중 용어로 맞춤(필수 — approvalsCreate 결과 · 진행 중 문서), why = 예외로 유지 · 비대상 지정(필수)
+ * 고른 행(@neodb/domain StdAlignPick) — 대상은 안정 id로만 찾는다(이름으로 찾지 않음). termId = 용어 적용 · 다른 용어로 연결(relink 필수), docId = 신청 중 용어로 맞춤(필수 — approvalsCreate 결과 · 진행 중 문서), why = 예외로 유지 · 비대상 지정(필수). entityId(F-1212) = 대상의 엔터티(속성이면 소속 엔터티, 엔터티면 itemId와 같음 — 다르면 400) — 속성 id는 엔터티 안에서만 고유하므로 (entityId, itemId) 쌍으로 찾는다. web은 늘 보낸다. 없으면(옛 web) 그 속성 id가 문서에서 한 엔터티에만 있을 때만 그 엔터티로 처리하고, 둘 이상이면 409 CONFLICT_STATE(field picks[i].entityId · detail { reason: ambiguousItem, itemId, entityIds }) — 첫 번째를 고르지 않는다
  */
 export type StdAlignPick = {
     action: StdAlignWizardAction;
     docId?: string;
+    /**
+     * 대상 엔터티 id(F-1212) — 속성이면 소속 엔터티, 엔터티면 itemId
+     */
+    entityId?: string;
     itemId: string;
     kind: StdAlignItemKind;
     proposal?: StdAlignPickProposal;
@@ -9368,9 +9376,13 @@ export type StdAlignResult = {
 };
 
 /**
- * 재검토로 남긴 대상(목업 drawRev) — changed 그사이 비교 필드가 바뀜(fields = 미리보기 → 지금) · gone 지워짐. why 값은 403b BatchReviewItem과 같은 이름
+ * 재검토로 남긴 대상(목업 drawRev) — changed 그사이 비교 필드가 바뀜(fields = 미리보기 → 지금) · gone 지워짐. why 값은 403b BatchReviewItem과 같은 이름. entityId(F-1212 — 늘 채움) = 대상의 엔터티(속성 id는 엔터티 안에서만 고유)
  */
 export type StdAlignReviewItem = {
+    /**
+     * 대상 엔터티 id — 속성이면 소속 엔터티, 엔터티면 itemId. entityId 없는 옛 요청에서 사라진 속성처럼 엔터티를 알 수 없으면 빈 문자열
+     */
+    entityId: string;
     fields?: StdAlignFieldChanges;
     itemId: string;
     kind: StdAlignItemKind;
@@ -9441,8 +9453,18 @@ export type StdAlignRow = {
 export type StdAlignStateConflict = {
     code: 'LOCK_HELD' | 'CONFLICT_STATE' | 'CONFLICT_FROZEN';
     detail?: {
+        entityIds?: Array<string>;
+        itemId?: string;
+        /**
+         * ambiguousItem(F-1212 — entityId 없는 고름의 속성 id가 둘 이상의 엔터티에 있음) 등
+         */
+        reason?: string;
         state?: string;
     };
+    /**
+     * F-1212 — ambiguousItem이면 picks[i].entityId(entityId를 넣어야 하는 고름)
+     */
+    field?: string;
     message: string;
     requestId?: string;
 };

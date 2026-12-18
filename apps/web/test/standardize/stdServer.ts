@@ -112,7 +112,7 @@ export function defaultPreview(f: FakeStd, picks: Array<{ itemId: string; kind: 
     basis: BASIS,
     changes: changes as StdAlignPreview['changes'],
     summary: { modelChanges: mod, dictRequests: req, candidates: cand, left: 2, physChanges: phys },
-    review: changes.filter((c) => 'skip' in c).map((c) => ({ itemId: c.itemId, kind: c.kind, why: 'gone' as const })),
+    review: changes.filter((c) => 'skip' in c).map((c) => ({ itemId: c.itemId, kind: c.kind, entityId: c.entityId, why: 'gone' as const })),
   };
 }
 

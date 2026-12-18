@@ -10,11 +10,11 @@ import { and, asc, desc, eq, inArray, sql } from 'drizzle-orm';
 import { insertAudit, markJudgeHead, readTermSigSources, schema, type DbTx } from '@neodb/db';
 import {
   JUDGE_RULES_VER, STD_JUDGE_TODO, alignBasisChanged, checkpointIdOf, freezeStateOf, stdReasonOf,
-  type Actor, type JudgeBasis, type StdAlignChange, type StdAlignPick, type StdAlignResult, type StdAlignWizardChange, type StdAlignWizardPick, type StdAlignReviewItem, type StdJudgeCounts,
+  type Actor, type JudgeBasis, type StdAlignChange, type StdAlignItemKind, type StdAlignPick, type StdAlignResult, type StdAlignWizardChange, type StdAlignWizardPick, type StdAlignReviewItem, type StdJudgeCounts,
 } from '@neodb/domain';
 import type { BatchReviewItem } from '@neodb/model-doc';
 import {
-  alignAttrKey, alignAttrNow, alignChanges, alignFkPlan, alignItemNow, alignStale, alignStaleFields, canUser, dbmsKey, judgeCounts, lookupDenyCode, stdJudge, termSigHash, wizardChanges,
+  alignAttrKey, alignAttrNow, alignAttrOwners, alignChanges, alignFkPlan, alignItemNow, alignStale, alignStaleFields, canUser, dbmsKey, judgeCounts, lookupDenyCode, stdJudge, termSigHash, wizardChanges,
   type AlignAttrRef, type AlignFkPlan, type ModelCheckModel, type PermId, type StdJudgeRow,
 } from '@neodb/rules';
 import type { CheckPolicy, Dbms } from '@neodb/domain';
@@ -35,7 +35,7 @@ import {
 } from './context.js';
 import {
   ALIGN_ACTS, DOM_BY_LAST_NAMES, JUDGE_WAKE_CHANNEL, alignFailureError, alignInputPicks, alignFingerprint, alignRequestKey, applyChanges, domainEstimator, basisChangedError, bulkRequest, headOf, judgeRowsNow, listRowOf, ruleOf, mergeReview, modelChangesOf,
-  candOverlayName, candStOf, overlayCand, proposalOf, summaryOf, wakePayload, type HeadRow, type ProjRow,
+  candOverlayName, candStOf, overlayCand, proposalOf, resolvePicks, summaryOf, wakePayload, type HeadRow, type ProjRow,
 } from './std-align-calc.js';
 import { areaIdOf, encodeCursor, parseApply, parseJudgeNames, parseListQuery, parsePreview, parseRebuild, parseVer, type AlignSource, type ApplyPick } from './std-align-input.js';
 
@@ -276,8 +276,10 @@ export class StdAlignService {
       this.stateGate(await this.version(tx, actor, area.id, ver), '미리보기', false);
       const { model, seq } = await loadWorkModel(tx, area.id, ver);
       const basis = await basisNow(tx, seq);
+      // F-1212 — 대상 엔터티를 먼저 정한다(entityId 없는 옛 고름의 속성 id가 겹치면 409 — 첫 번째를 고르지 않음)
+      const resolved = resolvePicks(model, picks, '표준 맞추기 미리보기');
       const rows = await this.judge(tx, model, await this.inputFor(source, tx, model, area), dbms);
-      const checked = await this.checkPicks(tx, actor, model, picks, area);
+      const checked = await this.checkPicks(tx, actor, model, resolved, area);
       const picked = changesOf(source, rows, model, await loadAlignDict(tx, model, checked, area.systemCode, dbms, source === 'wizard'), alignInputPicks(checked));
       // F-052 — 다시 연결로 타입 · 도메인이 바뀌는 키의 자식 FK도 영향 목록에 함께(고른 행 뒤에 붙는다). 부모끼리 목표가 갈리는 자식은 바꾸지 않고 재검토로
       const fk = alignFkPlan(model, forFk(picked));
@@ -285,9 +287,9 @@ export class StdAlignService {
       const after = applyChanges(model, changes);
       const ja = await this.inputFor(source, tx, after, area);
       const left = judgeCounts(await this.judge(tx, after, ja, dbms)).left;
-      const review: StdAlignReviewItem[] = changes.filter((c) => c.skip === 'gone').map((c) => ({ itemId: c.itemId, kind: c.kind, why: 'gone' as const }));
-      for (const r of fk.review) review.push({ itemId: r.itemId, kind: 'attr', why: 'changed' });
-      return { basis, changes, summary: summaryOf(changes, picks, left), review };
+      const review: StdAlignReviewItem[] = changes.filter((c) => c.skip === 'gone').map((c) => ({ itemId: c.itemId, kind: c.kind, entityId: c.entityId, why: 'gone' as const }));
+      for (const r of fk.review) review.push({ itemId: r.itemId, kind: 'attr', entityId: r.entityId, why: 'changed' });
+      return { basis, changes, summary: summaryOf(changes, resolved, left), review };
     }, RR);
   }
 
@@ -315,7 +317,8 @@ export class StdAlignService {
       const now = await basisNow(tx, seq);
       const changed = alignBasisChanged(was, now);
       if (changed.length) throw basisChangedError(changed, now);
-      const { review, keep: kept } = reviewPicks(model, picks);
+      // F-1212 — 대상 엔터티를 먼저 정한다(겹치는 옛 고름은 409 — collab에 보내지 않음)
+      const { review, keep: kept } = reviewPicks(model, resolvePicks(model, picks, '표준 맞추기 적용'));
       const keep = await this.checkPicks(tx, actor, model, kept, area);
       const ji = await this.inputFor(source, tx, model, area);
       const rows = await this.judge(tx, model, ji, dbms);
@@ -325,17 +328,17 @@ export class StdAlignService {
       if (!mc.length) return { kind: 'done', result: { changeBatchId: null, seqFrom: null, seqTo: null, checkpointId: null, applied: 0, review, counts: judgeCounts(rows) } };
       // 자식 FK 변경은 요청 pick이 없다 — 방금 읽은 최신본의 값(c.was)을 collab이 다시 견준다
       const fkSet = new Set<StdAlignWizardChange>(fk.changes);
-      const wasBy = new Map(keep.map((p) => [`${p.kind}:${p.itemId}`, p.was]));
+      const wasBy = new Map(keep.map((p) => [`${p.kind}:${p.entityId ?? ''}:${p.itemId}`, p.was]));
       // T-P6-302c · D-188 4항 보정 — 용어를 쓰는 항목의 참조 서명을 같은 트랜잭션에서 한 번에 계산(collab은 받은 값을 쓴다)
       // 수정 1(TP6302c-02): 같은 용어를 다시 적용하면 term 칸이 바뀌지 않아 fields에 없다 — apply_term · relink는 지금 연결 용어로 서명을 다시 만든다
       const termOf = (c: StdAlignWizardChange): string | null => {
         if ((c.action !== 'apply_term' && c.action !== 'relink') || 'term' in c.fields) return null;
-        const t = alignItemNow(model, c.kind, c.itemId)?.term;
+        const t = alignItemNow(model, c.kind, c.itemId, c.kind === 'attr' ? c.entityId : undefined)?.term;
         return typeof t === 'string' && t ? t : null;
       };
       const termIds = mc.flatMap((c) => { const t = 'term' in c.fields ? c.fields.term?.after : termOf(c); return typeof t === 'string' && t ? [t] : []; });
       const sigs = new Map((await readTermSigSources(tx, termIds)).map((s) => [s.term.id, termSigHash(s)]));
-      const req = bulkRequest({ areaId: area.id, ver, areaName: area.name, sysCode: area.systemCode, idemKey, actor, origin, basis: was, changes: mc, wasOf: (c) => (fkSet.has(c) ? c.was : wasBy.get(`${c.kind}:${c.itemId}`) ?? {}), needs: fk.needs, fp, review, source, sigs, termOf });
+      const req = bulkRequest({ areaId: area.id, ver, areaName: area.name, sysCode: area.systemCode, idemKey, actor, origin, basis: was, changes: mc, wasOf: (c) => (fkSet.has(c) ? c.was : wasBy.get(`${c.kind}:${c.entityId}:${c.itemId}`) ?? {}), needs: fk.needs, fp, review, source, sigs, termOf });
       return { kind: 'send', review, n: mc.length, req };
     }, RR);
     if (out.kind === 'done') return out.result;
@@ -355,7 +358,7 @@ export class StdAlignService {
     } else {
       throw await this.failure(o.status, o.failure, was, area.id, ver);
     }
-    return this.resultOf(res, out.review, out.n, area, ver, dbms);
+    return this.resultOf(res, out.review, out.n, area, ver, dbms, out.req.payload.items);
   }
 
   /**
@@ -371,17 +374,19 @@ export class StdAlignService {
     const first = alignFkPlan(model, all);
     if (!first.groups.size) return { picked: [...all], changes: [], needs: first.needs };
     const then = srcSeq === null || srcSeq >= seq ? model : await loadWorkModelAt(tx, areaId, ver, srcSeq);
-    // F-1207 — 보류는 (엔터티, 속성) 짝으로 본다(속성 id는 엔터티 안에서만 고유 — D-057). 요청 재검토(pick)는 엔터티 id가 없어(계약) 그 속성 id 전부를 보류한다.
-    // 응답 재검토 목록은 계약대로 속성 id 하나에 한 줄
-    const heldIds = new Set(review.map((r) => r.itemId));
-    const heldAt = new Set<string>();
-    const listed = new Set(heldIds);
+    // F-1207 · F-1212 — 보류 · 재검토 목록은 (엔터티, 속성) 짝으로 본다(속성 id는 엔터티 안에서만 고유 — D-057). 요청 재검토 항목은 entityId를 갖는다 —
+    // 엔터티를 모르는 항목('' — entityId 없는 옛 고름의 사라진 속성)만 그 속성 id 전부를 보류한다
+    const attrs = review.filter((r) => r.kind === 'attr');
+    const heldIds = new Set(attrs.filter((r) => !r.entityId).map((r) => r.itemId));
+    const heldAt = new Set(attrs.filter((r) => r.entityId).map((r) => alignAttrKey(r)));
+    const listed = new Set(heldAt);
     const isHeld = (r: AlignAttrRef) => heldIds.has(r.itemId) || heldAt.has(alignAttrKey(r));
     const leave = (r: AlignAttrRef, fields?: StdAlignReviewItem['fields']) => {
-      heldAt.add(alignAttrKey(r));
-      if (listed.has(r.itemId)) return;
-      listed.add(r.itemId);
-      review.push({ itemId: r.itemId, kind: 'attr', why: 'changed', ...(fields ? { fields } : {}) });
+      const k = alignAttrKey(r);
+      heldAt.add(k);
+      if (listed.has(k)) return;
+      listed.add(k);
+      review.push({ itemId: r.itemId, kind: 'attr', entityId: r.entityId, why: 'changed', ...(fields ? { fields } : {}) });
     };
     const before = alignFkPlan(then, all).groups;
     const moved = new Set([...first.groups].filter(([k, x]) => before.get(k)?.sig !== x.sig).map(([k]) => k));
@@ -426,9 +431,24 @@ export class StdAlignService {
   }
 
   /** 적용 응답 — API 재검토 + collab 재검토 · 적용 수(collab 값, 없으면 보낸 수 - collab 재검토) · 다시 판정한 counts */
-  private async resultOf(res: Committed, apiReview: readonly StdAlignReviewItem[], n: number, area: AreaRow, ver: number, dbms: Dbms): Promise<StdAlignResult> {
+  private async resultOf(
+    res: Committed, apiReview: readonly StdAlignReviewItem[], n: number, area: AreaRow, ver: number, dbms: Dbms, sent?: readonly { kind: string; itemId: string; entityId: string }[],
+  ): Promise<StdAlignResult> {
     await this.markApplied(area.id, ver, res.seqTo);
-    const review = mergeReview(apiReview, res.review);
+    // F-1212 — collab 재검토 항목(속성 id만)의 엔터티: 이번에 보낸 항목에서(같은 id를 두 엔터티에 보냈으면 둘 다). 보낸 목록이 없는 재응답(멱등 · 결과 불명 뒤)은
+    // 지금 작업본에서 그 속성 id를 가진 엔터티들
+    let entsOf: (kind: StdAlignItemKind, id: string) => readonly string[] = () => [];
+    if (res.review.some((r) => r.kind === 'attr')) {
+      if (sent) {
+        const by = new Map<string, string[]>();
+        for (const x of sent) by.set(`${x.kind}:${x.itemId}`, [...new Set([...(by.get(`${x.kind}:${x.itemId}`) ?? []), x.entityId])]);
+        entsOf = (kind, id) => by.get(`${kind}:${id}`) ?? [];
+      } else {
+        const { model } = await loadWorkModel(this.db, area.id, ver);
+        entsOf = (_kind, id) => alignAttrOwners(model, id);
+      }
+    }
+    const review = mergeReview(apiReview, res.review, entsOf);
     const applied = res.applied ?? Math.max(0, n - (review.length - apiReview.length));
     // TPCB1-02 — 최종 적용 0건(collab이 모두 재검토로 돌림)이면 되돌릴 것이 없다: collab이 before_bulk를 남겨도 null(계약 StdAlignResult)
     return {
@@ -585,10 +605,13 @@ export function reviewPicks(model: ModelCheckModel, picks: readonly ApplyPick[])
   const review: StdAlignReviewItem[] = [];
   const keep: ApplyPick[] = [];
   for (const p of picks) {
-    const cur = alignItemNow(model, p.kind, p.itemId);
+    // F-1212 — (entityId, itemId) 쌍으로 견준다. entityId 없는 고름(서비스는 resolvePicks로 먼저 채운다)은 그 속성 id가 하나일 때만 그 엔터티, 아니면 ''(gone)
+    const owners = p.kind === 'attr' && p.entityId === undefined ? alignAttrOwners(model, p.itemId) : [];
+    const entityId = p.kind === 'entity' ? p.itemId : (p.entityId ?? (owners.length === 1 ? owners[0]! : ''));
+    const cur = alignItemNow(model, p.kind, p.itemId, p.kind === 'attr' ? entityId : undefined);
     const s = alignStale(p, cur);
-    if (s === 'gone') review.push({ itemId: p.itemId, kind: p.kind, why: 'gone' });
-    else if (s === 'changed') review.push({ itemId: p.itemId, kind: p.kind, why: 'changed', fields: alignStaleFields(p.was, cur!) });
+    if (s === 'gone') review.push({ itemId: p.itemId, kind: p.kind, entityId, why: 'gone' });
+    else if (s === 'changed') review.push({ itemId: p.itemId, kind: p.kind, entityId, why: 'changed', fields: alignStaleFields(p.was, cur!) });
     else keep.push(p);
   }
   return { review, keep };
