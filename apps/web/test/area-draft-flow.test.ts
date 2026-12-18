@@ -6,6 +6,7 @@ import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { renderApp } from './render';
 import { area, fakeCatalog, sentOf, sys } from './catalogServer';
 import { meOf } from './fixtures';
+import { fakeAuth } from './authServer';
 import { AREA_DRAFT_PREFIX, DRAFT_RESTORED, areaDraftKey } from '../src/pages/system/areaDraft';
 import { ME_QUERY_KEY } from '../src/session/SessionGate';
 import { clearSessionExpired } from '../src/session/sessionExpiry';
@@ -177,5 +178,78 @@ describe('[TP6G7D-04] 다른 계정의 보관 값은 로그인 방식과 상관�
     renderApp('/import', f.responder);
     await waitFor(() => expect(loc().split('?')[0]).toBe('/import'));
     await waitFor(() => expect(keys()).toEqual([mine]));
+  });
+});
+
+describe('[TP6G7D-RR1-01] 세션 확인(SessionGate) 밖 화면(ERD 인쇄)으로 복귀하는 로그인도 다른 계정 키를 지운다', () => {
+  const PRINT = '/print/erd/x1';
+  const now = Date.now();
+  const other = areaDraftKey('tadm', 'ERP', { kind: 'new' });
+  const mine = areaDraftKey('tmod', 'RQMS', { kind: 'new' });
+  const put = (...ks: string[]) => {
+    for (const k of ks) sessionStorage.setItem(k, JSON.stringify({ at: now, draft: { kind: 'new', name: '입력' } }));
+  };
+  const pwLogin = async (id: string) => {
+    const f = fakeAuth(null);
+    f.login.push({ status: 200, body: { ok: true, pwChangeRequired: false }, me: meOf(id) });
+    renderApp(`/login?from=${encodeURIComponent(PRINT)}`, f.responder);
+    fireEvent.change(await screen.findByLabelText<HTMLInputElement>('ID'), { target: { value: id } });
+    fireEvent.change(screen.getByLabelText<HTMLInputElement>('비밀번호'), { target: { value: 'Login!pw1x' } });
+    fireEvent.click(screen.getByRole('button', { name: '로그인' }));
+    await waitFor(() => expect(loc().split('?')[0]).toBe(PRINT));
+    return f;
+  };
+
+  it('비밀번호 로그인 → 인쇄 화면 복귀: 다른 계정 키는 지우고 내 키는 남긴다', async () => {
+    put(other, mine);
+    await pwLogin('tmod');
+    await waitFor(() => expect(keys()).toEqual([mine]));
+  });
+
+  it('비밀번호 로그인 → 인쇄 화면 복귀: 같은 계정이면 키를 지우지 않는다', async () => {
+    put(mine);
+    await pwLogin('tmod');
+    await act(async () => {
+      await new Promise((r) => setTimeout(r, 50));
+    });
+    expect(keys()).toEqual([mine]);
+  });
+
+  it('SSO 로그인(서버가 인쇄 주소로 바로 보냄 — 전체 페이지 착지): 나 확인 뒤 다른 계정 키를 지우고 내 키는 남긴다', async () => {
+    put(other, mine);
+    const f = fakeAuth(meOf('tmod'));
+    renderApp(PRINT, f.responder);
+    await waitFor(() => expect(keys()).toEqual([mine]));
+    expect(f.sent.some((s) => s.url.endsWith('/api/v1/auth/me'))).toBe(true);
+  });
+
+  it('SSO 착지 · 같은 계정이면 키를 남기고, 세션이 없으면(401) 지우지도 · 로그인으로 보내지도 않는다', async () => {
+    put(mine);
+    const same = fakeAuth(meOf('tmod'));
+    renderApp(PRINT, same.responder);
+    await waitFor(() => expect(same.sent.some((s) => s.url.endsWith('/api/v1/auth/me'))).toBe(true));
+    await act(async () => {
+      await new Promise((r) => setTimeout(r, 50));
+    });
+    expect(keys()).toEqual([mine]);
+    cleanup();
+    put(other);
+    const none = fakeAuth(null);
+    renderApp(PRINT, none.responder);
+    await waitFor(() => expect(none.sent.some((s) => s.url.endsWith('/api/v1/auth/me'))).toBe(true));
+    await act(async () => {
+      await new Promise((r) => setTimeout(r, 50));
+    });
+    expect(keys().sort()).toEqual([other, mine].sort());
+    expect(loc().split('?')[0]).toBe(PRINT);
+  });
+
+  it('보관 키가 없으면 인쇄 화면에서 나 확인을 보내지 않는다(인쇄 렌더러 · 일회 토큰 화면)', async () => {
+    const f = fakeAuth(null);
+    renderApp(PRINT, f.responder);
+    await act(async () => {
+      await new Promise((r) => setTimeout(r, 50));
+    });
+    expect(f.sent.some((s) => s.url.endsWith('/api/v1/auth/me'))).toBe(false);
   });
 });

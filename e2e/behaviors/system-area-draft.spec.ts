@@ -192,4 +192,32 @@ test.describe('세션 끝 뒤 영역 창 입력 되살림(F-1203 · D-200)', () 
       await p.context().close();
     }
   });
+
+  test('[F-1203] 세션 확인 밖 화면(ERD 인쇄)으로 복귀하는 다른 계정 로그인도 지운다 — 비밀번호 · SSO 착지(TP6G7D-RR1-01)', async ({ browser, baseURL }) => {
+    const p = await openAsTmod(browser, baseURL);
+    const PRINT = `/print/erd/${randomUUID()}`;
+    try {
+      await p.getByRole('button', { name: '업무 영역', exact: true }).click();
+      await newDlg(p).getByLabel('이름').fill(`인쇄복귀${S}`);
+      await endBrowserSessions(baseURL);
+      await press(p, newDlg(p).getByRole('button', { name: '만들기', exact: true }));
+      await expectExpiredLogin(p);
+      expect((await draftKeys(p)).length, '보관됨').toBe(1);
+      // 비밀번호 로그인 — 돌아갈 곳이 SessionGate 밖(인쇄)
+      await p.goto(`/login?from=${encodeURIComponent(PRINT)}`);
+      expect((await draftKeys(p)).length, '세션이 없는 로그인 화면은 지우지 않음').toBe(1);
+      await p.getByLabel('ID', { exact: true }).fill('tadm');
+      await fillSecret(p, '비밀번호', testPassword());
+      await p.getByRole('button', { name: '로그인', exact: true }).click();
+      await expect(p).toHaveURL((u) => u.pathname === PRINT);
+      await expect.poll(() => draftKeys(p), { message: '비밀번호 로그인 → 인쇄 복귀 뒤 지움' }).toEqual([]);
+      // SSO 착지(서버가 인쇄 주소로 바로 보냄) — 다른 계정 보관 값을 다시 두고 새 세션으로 인쇄 주소를 연다
+      await p.evaluate((k) => sessionStorage.setItem(k, JSON.stringify({ at: Date.now(), draft: { kind: 'new', name: 'x' } })), `neodb.areaDraft:tmod:ERP:new`);
+      expect((await loginWith(p, 'tadm', testPassword())).status()).toBe(200);
+      await p.goto(PRINT);
+      await expect.poll(() => draftKeys(p), { message: 'SSO 착지(전체 페이지) 뒤 지움' }).toEqual([]);
+    } finally {
+      await p.context().close();
+    }
+  });
 });
