@@ -1589,9 +1589,10 @@ test('[BH-model-527] 삭제(30일 보관)된 업무 영역을 열 때 — 조회
 });
 
 /* ═════════════ 11. 저장 때 영역이 정리됨 ═════════════ */
-test('[BH-model-035] 저장 시 — 영역이 다른 곳에서 사용 중지됐으면 서버에 쓰지 않고 브라우저 복구 사본 · 상태 ‘영역 정리됨’ · 토스트', async ({ browser }) => {
-  // 화면 쪽 복구 사본(dbm-recover:<사용자>:<영역>:v<버전>) · 문구는 단위 시험(model-collab-* [BH-model-035])이 본다. collab이 정리된 영역 저장을 area_retired로 거절하는 경로가 아직 없다
-  test.fixme(true, 'F-1837 collab area_retired 거절 경로 없음(T-P6-402 조정자 답)');
+test('[BH-model-035][F-1837] 저장 시 — 영역이 다른 곳에서 사용 중지됐으면 서버에 쓰지 않고 브라우저 복구 사본 · 상태 ‘영역 정리됨’ · 토스트', async ({ browser }) => {
+  // 화면 쪽 복구 사본(dbm-recover:<사용자>:<영역>:v<버전>) · 문구는 단위 시험(model-collab-* [BH-model-035])이 본다.
+  // T-P6-G6B2 확인(F-1837 ③): collab은 정리를 저장 거절이 아니라 즉시 조회 전용 state 알림으로 따른다(T-P6-407 · D-194) — 알림에 이유가 없어 화면이 ‘영역 정리됨’으로 가지 못한다(켜면 ‘조회 전용’만 보이고 실패)
+  test.fixme(true, 'F-1837 ③ — state 알림에 영역 정리 이유 없음(packages/model-doc protocol) · 화면 area-gone 경로는 연결 끊김(not-found)뿐');
   const area = await mkArea('정리저장');
   const p = await newPage(browser, 'tmod');
   await openModel(p, area);
