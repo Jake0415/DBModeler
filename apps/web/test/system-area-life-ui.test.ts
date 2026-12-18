@@ -12,6 +12,7 @@ import {
   CONFIRM_REQUIRED,
   DOC_NOT_STARTED_MSG,
   LIFE_FAIL,
+  LIFE_ROLE_CHANGED,
   deleteDoneText,
   docPendingText,
   docUnsettledText,
@@ -308,9 +309,11 @@ const OFF_ITEM = archItem({ id: 'x-off', name: '옛인사', state: 'off', why: '
 const DEL_ITEM = archItem({ id: 'x-del', name: '옛회계', state: 'deleted', verState: 'edit', purgeDate: '2027-01-01', leftText: '14일 남음' });
 function setupLife(
   who: string,
-  o: { kind?: 'off' | 'delete'; cleanup?: () => Ans; path?: string; bulkRun?: () => Ans; archSys?: () => { name: string; state: 'live' | 'off' | 'deleted' }; lifePost?: (act: string) => Ans | null } = {},
+  o: { kind?: 'off' | 'delete'; cleanup?: () => Ans; path?: string; bulkRun?: () => Ans; archSys?: () => { name: string; state: 'live' | 'off' | 'deleted' }; lifePost?: (act: string) => Ans | null; sysOff?: boolean } = {},
 ) {
   const f = fakeCatalog(meOf(who), [ERP, RQMS, NOMO], [area({ id: 'a1', name: '인사관리', owner: 'tmod', ownerName: '시험 모델러(외주)' })]);
+  // 이미 사용 중지된 시스템(상단 목록에서 빠짐 · 설정 › 시스템 상태 off)으로 시작
+  if (o.sysOff) f.life.ERP = { state: 'off', deletedAt: null, deletedByName: null, purgeAt: null };
   const kind = o.kind ?? 'off';
   const responder: Responder = (url, init) => {
     const u = new URL(url, 'http://x');
@@ -471,6 +474,26 @@ describe('보관함 — 다시 사용 · 되살리기 · 영구 삭제', () => {
       await waitFor(() => dimmed(btnOf('arch-x-off', /다시 사용/), OFF_R));
       dimmed(btnOf('arch-x-del', /되살리기/), OFF_V);
     });
+    it('[TP6410-01] 이미 사용 중지된 시스템 홈을 새로 열면 — 안내 배너와 보관함을 함께 그리고 두 버튼 흐리게 + 이유(목업 SYS_OFF여도 보관함 그대로)', async () => {
+      setupLife('tadm', { path: '/system?system=ERP', sysOff: true, archSys: () => ({ name: '통합ERP', state: 'off' }) });
+      expect((await screen.findByRole('note')).textContent).toContain('사용 중지한 시스템입니다');
+      await waitFor(() => expect(document.getElementById('arch-x-off')).not.toBeNull());
+      dimmed(btnOf('arch-x-off', /다시 사용/), OFF_R);
+      dimmed(btnOf('arch-x-del', /되살리기/), OFF_V);
+      expect(screen.getByRole('link', { name: '시스템 설정에서 다시 사용' })).toBeTruthy();
+      fireEvent.click(btnOf('arch-x-off', /다시 사용/));
+      expect(await toastText(OFF_R)).toBeTruthy();
+    });
+    for (const [act, name, why] of [['restore', /다시 사용/, OFF_R], ['revive', /되살리기/, OFF_V]] as const) {
+      it(`[TP6410-02] 권한 판정이 먼저(${act}) — 같은 계정의 역할이 바뀌어 area.manage가 없으면 흐린 버튼을 눌러도 권한 변경 안내(시스템 이유 아님) · 요청 없음`, async () => {
+        const f = await open('off');
+        f.me = { ...meOf('tmod'), id: 'tadm', name: meOf('tadm').name };
+        fireEvent.click(btnOf(act === 'restore' ? 'arch-x-off' : 'arch-x-del', name));
+        expect(await toastText(LIFE_ROLE_CHANGED)).toBeTruthy();
+        expect(screen.queryByText(why, { selector: '.toast *' })).toBeNull();
+        expect(sentOf(f, 'POST', `/api/v1/areas/${act === 'restore' ? 'x-off' : 'x-del'}/${act}`)).toHaveLength(0);
+      });
+    }
   });
   it('[BH-system-069] [되살리기] → 완료 알림', async () => {
     await openArch();
