@@ -1896,3 +1896,5 @@
 | F-1895 | [T-P6-705 리뷰 1 TP6705-02 참고] scripts/prod-lib.mjs:724 — checkNginxConf가 api:4310을 가진 첫 upstream을 /api/용으로 간주 → neodb_api_ready 선언을 앞에 두면 실제 proxy_pass가 맞아도 위반 2건. /api/ proxy_pass가 가리키는 upstream을 찾아 비교 | 중간 | P6 G6 | 열림 |
 | F-1896 | [T-P6-951 P6A-1] 편집 연결이 열린 채 영역 삭제(30일 보관)되면 다음 쓰기 저장 — collab doc-ctl.ts:46 · 260 적재 때만 deleted, area-life.service.ts:187 정리가 collab에 알리지 않음(F-1837 재현) — D-194 | 높음 | T-P6-407(P6) | 작업 중 |
 | F-1897 | [T-P6-951 P6A-2] 사용 중지(off) 영역을 담당 모델러가 공동 편집으로 고침 — collab store.ts:52 · doc-ctl.ts:260 deleted만 readOnly(areaOpenNotice off = 조회 전용) — D-194 | 높음 | T-P6-407(P6) | 작업 중 |
+| F-1898 | [T-P6-407 자진 보고] 영역 상태 알림 RPC 형(/internal/v1/area-docs/state)을 apps/collab area-state.ts · apps/api area-doc.port.ts 두 곳에 둠(worktree node_modules가 main packages dist를 가리켜 packages/model-doc 추가를 되돌림) — 병합 뒤 packages로 옮기기 | 낮음 | P6 G6 | 열림 |
+| F-1899 | [T-P6-407 범위 밖 보고] collab은 시스템 행 상태(사용 중지 · 삭제 30일 보관)를 보지 않음 — 시스템을 정리해도 그 시스템 영역 문서가 편집 가능할 수 있음(P6A-1 · 2와 같은 꼴, 미확인). 407 병합 뒤 재현 확인 → 맞으면 후속 작업(readTarget에 시스템 상태 · system-life 알림) | 높음(후보) | T-P6-407 병합 뒤(P6) | 열림 |
