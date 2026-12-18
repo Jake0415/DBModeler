@@ -34,11 +34,14 @@ beforeAll(async () => {
 afterAll(async () => { await browser?.close(); fs.rmSync(dir, { recursive: true, force: true }); });
 
 describe('[OUT-R04] T-P3-502 공식 ERD 렌더(헤드리스 Chromium)', () => {
-  it('[OUT-R04] 실행 파일 = CHROMIUM_PATH(있으면), 없으면 playwright-core 기본 위치 · 인쇄 주소 = ERD_PRINT_ORIGIN + /print/erd/:id?rt=', () => {
+  it('[OUT-R04][F-1054] 실행 파일 = CHROMIUM_PATH(있으면), 없으면 playwright-core 기본 위치 · 인쇄 주소 = ERD_PRINT_ORIGIN + /print/erd/:id#rt=(fragment — 서버 · 접근 로그로 가지 않음)', () => {
     expect(chromiumLaunchOptions({ CHROMIUM_PATH: 'C:/x/chrome.exe' })).toMatchObject({ headless: true, executablePath: 'C:/x/chrome.exe' });
     expect(chromiumLaunchOptions({}).executablePath).toBeUndefined();
-    expect(erdPrintUrl({ ERD_PRINT_ORIGIN: 'http://web:8080/' }, 'abc', 'a.b.c.d')).toBe('http://web:8080/print/erd/abc?rt=a.b.c.d');
-    expect(erdPrintUrl({ WEB_PORT: '5419' }, 'abc', 't')).toBe('http://localhost:5419/print/erd/abc?rt=t');
+    expect(erdPrintUrl({ ERD_PRINT_ORIGIN: 'http://web:8080/' }, 'abc', 'a.b.c.d')).toBe('http://web:8080/print/erd/abc#rt=a.b.c.d');
+    expect(erdPrintUrl({ WEB_PORT: '5419' }, 'abc', 't')).toBe('http://localhost:5419/print/erd/abc#rt=t');
+    // 요청 줄(경로 + 쿼리)에는 토큰이 없다
+    const u = new URL(erdPrintUrl({ WEB_PORT: '5419' }, 'abc', 'tok.en'));
+    expect([u.search, u.hash]).toEqual(['', '#rt=tok.en']);
     expect(() => erdPrintUrl({ NODE_ENV: 'production' }, 'abc', 't')).toThrow(/ERD_PRINT_ORIGIN/);
   });
 

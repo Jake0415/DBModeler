@@ -4,7 +4,7 @@
 import { vi } from 'vitest';
 import type { Area, DdlBasis, DdlView, Export, Me, System } from '@neodb/api-client';
 import { EXPORT_APPENDIX_KINDS, EXPORT_COVER_DEFAULT, EXPORT_TEMPLATES, EXPORT_TEMPLATE_DEFAULT, type ExportAppendix, type ExportTemplate } from '@neodb/domain';
-import { DDL_ENDED_STEP_NAME, DDL_PRESETS, DDL_SCOPES, DEFAULT_LOGICAL_TYPES, DEFAULT_NAMING_TEMPLATE, ERD_RENDER_TOKEN_REJECTS, EXPORT_FORMATS, EXPORT_KINDS, EXPORT_SCOPES, checkExportCreate, ddlFileName, defaultCheckPolicy, exportFileName, exportKindSpec, exportNeedsReason, type DdlBasisKind, type DdlPreset, type DdlScope, type ExportCreateInput, type ExportFormat, type ExportKind, type ExportScope } from '@neodb/domain';
+import { DDL_ENDED_STEP_NAME, DDL_PRESETS, DDL_SCOPES, DEFAULT_LOGICAL_TYPES, DEFAULT_NAMING_TEMPLATE, ERD_RENDER_TOKEN_HEADER, ERD_RENDER_TOKEN_REJECTS, EXPORT_FORMATS, EXPORT_KINDS, EXPORT_SCOPES, checkExportCreate, ddlFileName, defaultCheckPolicy, exportFileName, exportKindSpec, exportNeedsReason, type DdlBasisKind, type DdlPreset, type DdlScope, type ExportCreateInput, type ExportFormat, type ExportKind, type ExportScope } from '@neodb/domain';
 import { canExportKind, complianceOf, ddl, denyCodeOf, exportAppendixEffective, type CompliancePolicy, type DdlModel } from '@neodb/rules';
 import { meToActor, rulesCtxFor } from '../src/session/access';
 import type { Responder } from './render';
@@ -83,7 +83,7 @@ export interface FakeOutputs {
   /** 열린 버전에 연결된 사본 ID(702 model_versions.snapshot_id — FakeCopy.snapshotId, 없으면 해시와 대조) — null이면 연결 없음(결재 중 사본을 고르지 않는다, F-496) */
   openSnap: string | null;
   sent: Array<{ url: string; method: string; body: unknown; headers: Headers }>;
-  /** 렌더 입력(501 계약 GET /exports/{id}/render-input?rt= — 세션 없음 · 일회 토큰). running이면 첫 사용에 consumed */
+  /** 렌더 입력(501 계약 GET /exports/{id}/render-input — 세션 없음 · 일회 토큰은 헤더 X-NeoDB-Render-Token, F-1054). running이면 첫 사용에 consumed */
   renders: Record<string, { rt: string; input: unknown; state: 'running' | 'consumed' | 'queued' }>;
 }
 
@@ -550,11 +550,13 @@ export function fakeOutputs(me: Me | null, o: { copies?: Record<string, FakeCopy
         const r = take('renderInput');
         if (r) return r;
         const id = decodeURIComponent(m[1]!);
-        const rt = q.get('rt');
+        // F-1054 — 토큰은 헤더 X-NeoDB-Render-Token으로만. 쿼리 rt는 400 tokenInQuery
+        const rt = headers.get(ERD_RENDER_TOKEN_HEADER);
         const deny = (reason: keyof typeof ERD_RENDER_TOKEN_REJECTS) => {
           const d = ERD_RENDER_TOKEN_REJECTS[reason];
           return err(d.status, d.code, '렌더 입력을 줄 수 없습니다', { detail: { reason } });
         };
+        if (q.has('rt')) return deny('tokenInQuery');
         if (!rt) return deny('missing');
         const x = f.renders[id];
         if (x && x.rt !== rt) return deny('signature');
