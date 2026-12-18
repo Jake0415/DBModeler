@@ -1059,7 +1059,7 @@
 | F-1051 | dict-batch 계약 보강 — 행에 기준본 범위 밖 정보(BH-excel-import-052) · DictBatchEdit itemId · 행 dupOf(BH-087 · 088) · 수정 제안(fix · auto) 칸 · 기준본/현재 버전 · 처음 오류 수 | 중간 | P3 묶음 ① 끝(계약) | T-P3-105 |
 | F-1052 | 미사용 코드값 판정을 worker(102)도 API(103)와 같게 · domain에 CV-RETIRED 전용 규칙 ID(지금 X-CHECK) | 중간 | P3 묶음 ① 끝(102 · 계약) | T-P3-103 수정 2 |
 | F-1053 | T-P3-502 재리뷰 R1-01: erd-render 시험의 두 소스(사본 · 렌더 입력) 쪽 수가 같아, 어느 소스를 그렸는지 구분하지 못한다 — 쪽 수가 다른 자료로 단언한다 | 낮음 | P3 묶음 ⑤ 다음 회차 | T-P3-502 재리뷰 1 |
-| F-1054 | [속도] 인쇄 경로 rt를 `#rt=`(fragment)로 바꿔 nginx 접근 로그(요청 줄 · Referer)에 토큰이 남지 않게 한다. worker erdUrl · 계약 설명 · 인쇄 화면을 함께 바꾼다(D-098) | 높음(원래) | P6 | T-P3-503 재리뷰 1 R1-01 — T-P6-701 리뷰 1(TP6701-04): 접근 로그 형식만으로는 닫을 근거 부족(Referer · fragment 전환 미확인) → 열림 유지 |
+| F-1054 | [속도] 인쇄 경로 rt를 `#rt=`(fragment)로 바꿔 nginx 접근 로그(요청 줄 · Referer)에 토큰이 남지 않게 한다. worker erdUrl · 계약 설명 · 인쇄 화면을 함께 바꾼다(D-098) | 높음(원래) | P6 | T-P3-503 재리뷰 1 R1-01 — T-P6-701 리뷰 1(TP6701-04): 접근 로그 형식만으로는 닫을 근거 부족(Referer · fragment 전환 미확인) → 열림 유지  · **남은 부분 처리 시점 G7 전(D-198 덧붙임)** |
 | F-1055 | T-P3-006 TP3006-04: 같은 밀리초에 바구니 저장이 실패하면 복원 표지가 남고, 행 수가 같은 병합도 F-702 알림에서 성공으로 집계된다 — 실제 쓰기 성공 여부로 판정한다 | 중간 | P3 묶음 ⓪ 다음 회차 | T-P3-006 리뷰 1 |
 | F-1056 | T-P3-006 TP3006-05: 바구니 복원이 첫 진입에 상세를 최대 200번 차례로 조회하고, 30일이 지났거나 첫 페이지 뒤에 있는 반려는 빠뜨린다 — 방문당 조회량을 제한하고 다음 방문에 이어서 확인한다(F-782 · D-072) | 중간 | P3 묶음 ⓪ 다음 회차 | T-P3-006 리뷰 1 |
 | F-1057 | T-P3-006 TP3006-06: 도메인 그룹 변경의 groupId · classId가 한글 칸 이름으로 표시되지 않는다(F-820, app.js:1101 ~ 1104) | 낮음 | P3 묶음 ⓪ 다음 회차 | T-P3-006 리뷰 1 |
@@ -1578,7 +1578,7 @@
 | F-1577 | [TP5009-03] docs/ux/mockups/assets/app.js:1454 — 옛 업무 영역별 finalModel 키 · 대기 요청이 남아 저장된 끄기가 켜기로 읽히고 옛 요청 승인이 시스템 정책에 반영되지 않음. 전환 기준 · 옛 요청 재요청 처리 | 중간 | UX | P5 G6 |
 | F-1578 | [TP5009-04] docs/ux/mockups/settings.html:274 — 시스템 체크를 처음 한 번만 만들어 새 시스템 · 이름 바뀐 시스템이 다시 열기 전까지 반영 안 됨 | 중간 | UX | P5 G6 |
 | F-1579 | [TP5009-05] apps/web/test/mypage-profile.test.ts:51 — BH-mypage-013 단위 시험이 목업에서 뺀 임시 비밀번호 배지를 요구. ProfileTab:134 닿지 않는 배지 정리와 함께(F-1446 FE 후속) · 결재 정책 설명 칸 ‘업무 영역별’ 문구(F-1430 FE 후속) · 메일 링크 줄(F-1432 BE 후속 apps/worker notify mail-send) | 낮음 | FE · BE | P5 G6 |
-| F-1580 | [TP5203-02] infra/nginx/nginx.conf:128 — dbcat 미리보기 올리기 경로가 기본 2MB 제한에 걸려 F-1556의 100MB 파일이 413. 그 경로에 멀티파트 여유 · 스트리밍 설정 + 프록시 거친 시험 | 높음 | 운영(infra) | P5 G6 |
+| F-1580 | [TP5203-02] infra/nginx/nginx.conf:128 — dbcat 미리보기 올리기 경로가 기본 2MB 제한에 걸려 F-1556의 100MB 파일이 413. 그 경로에 멀티파트 여유 · 스트리밍 설정 + 프록시 거친 시험 | 높음 | 운영(infra) | P5 G6  · **남은 부분 처리 시점 G7 전(D-198 덧붙임)** |
 | F-1581 | [TP5203-07] apps/worker/src/dbcat/read-preview.ts:41 — XLSX 읽기 시간 초과 · 파일 열기 실패가 검증 메시지로 바뀌어 ready로 끝날 수 있음. 입력 검증 실패와 작업 실패 구분 · 재시도 · 최종 failed 단언 | 중간 | BE | P5 G6 |
 | F-1582 | [TP5203-08] apps/api/src/dbcat/dbcat-collect.service.ts:209 — F-1554 폐기가 최신 권한을 다시 읽지 않음, 조회 · 폐기 409가 계약 설명 · x-errors와 다름. 계약 담당과 응답 확정 + 실제 HTTP 시험 | 중간 | 계약 · BE | T-P5-204 |
 | F-1583 | [TP5203-09] apps/api/src/dbcat/dbcat.controller.ts:55 — 원천 등록 · 변경 · 중지 · 재개 성공 응답의 ETag가 생성 OpenAPI에 없음. 헤더 선언 · 계약 비교 시험 | 중간 | 계약 · BE | T-P5-204 |
@@ -1913,3 +1913,5 @@
 | F-1912 | T-P6-G6B3 재리뷰 1 | TP6G6B3-RR1-01 | 중간 | apps/collab/src/server.ts:651 | F-1148 추가 세션 조회의 DB 오류가 그대로 전파 — Hocuspocus가 4205 Reset Connection으로 처리해 인접 원본 조회의 4500 load-failed와 다른 닫기 코드 | P6 | 열림 |
 | F-1913 | T-P6-G6B3 재리뷰 1 | TP6G6B3-RR1-02 | 중간 | apps/collab/test/integration/p3-041.test.ts:346 | F-1148 시험에서 주기 세션 검사가 먼저 연결을 닫으면 새 재확인 경로를 거치지 않고도 통과할 수 있음(주기 검사 끄거나 순서 고정) | P6 | 열림 |
 | F-1914 | T-P6-G6B7 수정 1 | 작업자 보고 | 낮음 | apps/worker · apps/api 사전 묶음 판정 | 묶음 안 중복 검사 키가 packages/rules rowDomainName을 export 없이 복제 — 규칙이 바뀌면 세 곳이 어긋날 수 있음. 공용 패키지 작업 때 export 하고 복제를 지운다 | 열림 · [속도] 처리 시점 P6 다음 packages 작업 |
+| F-1915 | T-P6-G6B4 재리뷰 1 | TP6G6B4-RR1-02 | 중간 | apps/web/src/notify/useNotify.ts:139 | 상한에서 첫 페이지 응답 대기 중 알림이 100건 넘게 오면 보정 버퍼(최근 100건)에서 먼저 온 줄이 빠짐 — 진행 중 조회가 반영할 이벤트를 응답 처리까지 ID별로 보관 | 열림 · [속도] 처리 시점 G7 전 |
+| F-1916 | T-P6-G6B5 리뷰 1 | TP6G6B5-06 | 중간 | apps/web/src/pages/model/cand/useModelCands.tsx:72 | 승인 후보가 캐시에 있으면 StrictMode에서 정리 성공 토스트가 두 번(기준 커밋에서도 재현) — 실제로 바뀐 속성이 있을 때만 알림 | 열림 · [속도] 처리 시점 G7 전 |
