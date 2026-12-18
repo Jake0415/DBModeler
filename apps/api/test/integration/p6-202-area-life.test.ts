@@ -1279,4 +1279,25 @@ describe('통합: 업무 영역 정리 · 30일 보관 만료 영구 삭제(T-P6
       });
     });
   });
+
+  it('[F-1899][T-P6-408][D-195 ③] 확인만 — 사용 중지된 시스템 아래 영역의 다시 사용 · 되살리기를 API가 허용하는지(지금 동작 기록 · 바꾸지 않음)', async () => {
+    const SYS = schema.systems;
+    const sysRev = async (code: string) => (await pg.db.select({ rev: SYS.rev }).from(SYS).where(eq(SYS.code, code)))[0]!.rev;
+    await createSystem('SOFFX', '중지시스템확인');
+    const a = await newArea('중지확인', 'SOFFX');
+    const d = await newArea('삭제확인', 'SOFFX');
+    expect((await cleanup(a, 'off', '안 씀', 'tadm', await rev(a))).status).toBe(200);
+    expect((await cleanup(d, 'delete', '', 'tadm', await rev(d))).status).toBe(200);
+    const stop = await req('POST', '/systems/SOFFX/stop', { who: 'tadm', ifMatch: await sysRev('SOFFX') });
+    expect(stop.status, JSON.stringify(stop.body)).toBe(200);
+    expect((await pg.db.select({ off: SYS.off }).from(SYS).where(eq(SYS.code, 'SOFFX')))[0]!.off).toBe(true);
+    // 지금 동작: 둘 다 200으로 허용된다(시스템 상태를 보지 않음 — area-life.service restore · revive는 시스템을 잠그지도 확인하지도 않는다).
+    // collab은 T-P6-408로 이 영역 문서를 조회 전용으로 연다. API에서 막을지는 화면 · 목업 판단(D-195 ③ — followups)
+    const restored = await req('POST', `/areas/${a}/restore`, { who: 'tadm', ifMatch: await rev(a) });
+    const revived = await req('POST', `/areas/${d}/revive`, { who: 'tadm', ifMatch: await rev(d) });
+    expect([restored.status, revived.status], JSON.stringify([restored.body, revived.body])).toEqual([200, 200]);
+    expect(await row(a)).toMatchObject({ off: false, deletedAt: null });
+    expect(await row(d)).toMatchObject({ off: false, deletedAt: null });
+    expect((await pg.db.select({ off: SYS.off }).from(SYS).where(eq(SYS.code, 'SOFFX')))[0]!.off).toBe(true);
+  });
 });
