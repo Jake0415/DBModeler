@@ -269,7 +269,8 @@ export function syncSig(model: ModelCheckModel): Record<string, string> {
     out[`E:${e.id}`] = JSON.stringify([e.name || '', e.phys || '—', uk]);
     for (const a of e.attrs) {
       const fk = fks.get(a.id);
-      const def = m.extra.attrs?.[a.id]?.def;
+      // F-1137 — 속성 자신의 기본값이 먼저(ddl defOf와 같은 규칙). extra는 속성 id 열쇠라 두 엔터티가 같은 id면 한 값만 담는다
+      const def = a.defaultValue ?? m.extra.attrs?.[a.id]?.def;
       out[`A:${e.id}:${a.id}`] = JSON.stringify([
         a.name || '', typeStr(a) || '', a.pk ? 1 : 0, a.nn || a.pk ? 1 : 0, fk ? 1 : 0, fk?.rel ?? '', fk ? physOf.get(fk.parent) ?? '—' : '', e.name || '', a.phys || '—', def == null ? '' : String(def),
       ]);
