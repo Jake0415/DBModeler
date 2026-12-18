@@ -27,3 +27,4 @@
 - GoneArchive에 key={system.code}(리뷰 제안 그대로, SystemPage.tsx +2 −1). 켜진 시스템 홈은 SystemHome key가 이미 있어 같은 문제 없음(시험 처음부터 통과). vitest system* 4파일 153/0/0(순차), SystemPage 줄 91.66%, lint 0. typecheck는 앞 회차와 같은 우회로 0건.
 - 판정: **조정자 통과**(재리뷰 2 생략 — 리뷰어가 제시한 고칠 방향 한 줄 그대로 + RED → GREEN 시험, 속도 규칙 1). → 병합 · G4 · 병합 확인 E2E M05(408 + 410).
 - G4(main 85f5f175) 통과 — 797 파일 · 13394 · push. 병합 확인 E2E M05(408 + 410) 시작.
+- **병합 확인 E2E M05**(main 52c4db51, t-p3-107 · opus medium, 기본 설정 workers=1): p6-bypass 11/0/0 · p6-matrix 16/0/0 · system-p3cov 41/0/1(410 보관함 2건 통과, 건너뜀 = 기존 fixme F-1838) · model-p3cov 52/0/3(기존 fixme D-070 · F-1837) — **통과**, 재실행 없음. F-1902 접합 4개를 시험 동안만 떼고 같은 대상으로 복구(작업자 보고).

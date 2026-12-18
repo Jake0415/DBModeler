@@ -22,3 +22,4 @@
 ## 재리뷰 1(Sol medium — 1aea0dfc..dfeac6ed) — 치명 0 · 높음 0 · 중간 0 · 낮음 0 — 통과
 - TP6408-01 · 02 해결. 판정: 통과 → 병합(409 목업과 함께 G4).
 - G4(main f0cc490c + 409 병합 ed39b14a) 통과 — 797 파일 · 13380 · push. 병합 확인 E2E는 T-P6-410 병합 확인(M05)에 합침(p6-bypass · system-p3cov · model-p3cov — 408 공동 편집 · 410 시스템 홈 함께).
+- **병합 확인 E2E M05**(main 52c4db51, t-p3-107 · opus medium, 기본 설정 workers=1): p6-bypass 11/0/0 · p6-matrix 16/0/0 · system-p3cov 41/0/1(410 보관함 2건 통과, 건너뜀 = 기존 fixme F-1838) · model-p3cov 52/0/3(기존 fixme D-070 · F-1837) — **통과**, 재실행 없음. F-1902 접합 4개를 시험 동안만 떼고 같은 대상으로 복구(작업자 보고).
