@@ -645,6 +645,38 @@ describe('접속 · 저장 ACK(BH-model-029 · TP2406w-01)', () => {
     expect(liveItems(t.srv.persisted).entities.find((e) => e.id === id)).toMatchObject({ name: '배송', desc: '창 밖 배송 설명' });
     expect(t.st()).toMatchObject({ unsaved: 0, save: { kind: 'ok' } });
   });
+  it('[TP6406-RR1-01][BH-model-036] 빈 창을 닫은 뒤 첫 일반 편집은 선행 복원과 별도 프레임 — 각각 상한 이하면 둘 다 저장된다', () => {
+    const { t, a, b } = validatedPair();
+    t.srv.accept(a);
+    // B가 큰 설명(≈540 KB)을 단 엔터티를 만들고 A가 받는다 — 아직 영구 저장 전
+    const id = ed.createEntity(b.doc, { name: '배송', x: 10, y: 20 });
+    (entitiesMap(b.doc).get(id) as Y.Map<unknown>).set('desc', '가'.repeat(180_000));
+    expect(liveItems(t.ui).entities.some((e) => e.id === id)).toBe(true);
+    // 빈 해소 창을 연 채 서버 재시작 → A 재접속(새 연결에는 B 엔터티가 없다)
+    t.session.deferSave!(true);
+    b.close();
+    t.srv.restart();
+    t.srv.close(a, '');
+    vi.advanceTimersByTime(BACKOFF[0]!);
+    expect(t.srv.last).not.toBe(a);
+    t.srv.accept();
+    expect(t.srv.rejects).toEqual([]);
+    expect(liveItems(t.srv.doc).entities.some((e) => e.id === id)).toBe(false);
+    // 빈 창을 닫고 기존 엔터티에 새 설명(≈540 KB) — 합치면 상한(1 MiB) 초과
+    t.session.deferSave!(false);
+    (entitiesMap(t.ui).get('e-cust') as Y.Map<unknown>).set('desc', '나'.repeat(180_000));
+    expect(t.srv.rejects).toEqual([]);
+    // 선행 복원 프레임과 일반 편집 프레임이 따로 — 각각 상한 이하
+    const frames = t.conn().delivered.filter((f) => f.kind === 'update');
+    expect(frames).toHaveLength(2);
+    expect(frames.every((f) => f.payload.byteLength <= (1 << 20))).toBe(true);
+    t.srv.flush();
+    expect(t.srv.persisted.store.pendingStructs).toBeNull();
+    const items = liveItems(t.srv.persisted).entities;
+    expect(items.find((e) => e.id === id)).toMatchObject({ name: '배송', desc: '가'.repeat(180_000) });
+    expect(items.find((e) => e.id === 'e-cust')).toMatchObject({ desc: '나'.repeat(180_000) });
+    expect(t.st()).toMatchObject({ unsaved: 0, save: { kind: 'ok' } });
+  });
   it('[TP6404-RR3-01][BH-model-036] 서버 재시작 뒤 새 엔터티 생성 전체가 한 번에 검증되고 보류한 설명까지 저장된다', () => {
     const { t, a, b, restart } = validatedPair();
     t.srv.accept(a);
