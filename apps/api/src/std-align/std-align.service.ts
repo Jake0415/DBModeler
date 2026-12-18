@@ -15,7 +15,7 @@ import {
 import type { BatchReviewItem } from '@neodb/model-doc';
 import {
   alignAttrKey, alignAttrNow, alignChanges, alignFkPlan, alignItemNow, alignStale, alignStaleFields, canUser, dbmsKey, judgeCounts, lookupDenyCode, stdJudge, termSigHash, wizardChanges,
-  type AlignFkPlan, type ModelCheckModel, type PermId, type StdJudgeRow,
+  type AlignAttrRef, type AlignFkPlan, type ModelCheckModel, type PermId, type StdJudgeRow,
 } from '@neodb/rules';
 import type { CheckPolicy, Dbms } from '@neodb/domain';
 import { InjectDb, type Db } from '../common/db.provider.js';
@@ -371,29 +371,35 @@ export class StdAlignService {
     const first = alignFkPlan(model, all);
     if (!first.groups.size) return { picked: [...all], changes: [], needs: first.needs };
     const then = srcSeq === null || srcSeq >= seq ? model : await loadWorkModelAt(tx, areaId, ver, srcSeq);
-    const held = new Set(review.map((r) => r.itemId));
-    const leave = (itemId: string, fields?: StdAlignReviewItem['fields']) => {
-      if (held.has(itemId)) return;
-      held.add(itemId);
-      review.push({ itemId, kind: 'attr', why: 'changed', ...(fields ? { fields } : {}) });
+    // F-1207 — 보류는 (엔터티, 속성) 짝으로 본다(속성 id는 엔터티 안에서만 고유 — D-057). 요청 재검토(pick)는 엔터티 id가 없어(계약) 그 속성 id 전부를 보류한다.
+    // 응답 재검토 목록은 계약대로 속성 id 하나에 한 줄
+    const heldIds = new Set(review.map((r) => r.itemId));
+    const heldAt = new Set<string>();
+    const listed = new Set(heldIds);
+    const isHeld = (r: AlignAttrRef) => heldIds.has(r.itemId) || heldAt.has(alignAttrKey(r));
+    const leave = (r: AlignAttrRef, fields?: StdAlignReviewItem['fields']) => {
+      heldAt.add(alignAttrKey(r));
+      if (listed.has(r.itemId)) return;
+      listed.add(r.itemId);
+      review.push({ itemId: r.itemId, kind: 'attr', why: 'changed', ...(fields ? { fields } : {}) });
     };
     const before = alignFkPlan(then, all).groups;
     const moved = new Set([...first.groups].filter(([k, x]) => before.get(k)?.sig !== x.sig).map(([k]) => k));
     const picked = all.filter((c) => !(c.kind === 'attr' && moved.has(alignAttrKey(c))));
     for (const c of all) {
       if (c.kind !== 'attr' || !moved.has(alignAttrKey(c))) continue;
-      leave(c.itemId);
+      leave(c);
       // 지금 경로 + 미리보기 경로의 자식 모두(그사이 지운 것은 뺀다)
       const k = alignAttrKey(c);
-      for (const m of [...first.groups.get(k)!.members, ...(before.get(k)?.members ?? [])]) if (alignAttrNow(model, m)) leave(m.itemId);
+      for (const m of [...first.groups.get(k)!.members, ...(before.get(k)?.members ?? [])]) if (alignAttrNow(model, m)) leave(m);
     }
     for (const c of alignFkPlan(model, picked).changes) {
       const seen = alignAttrNow(then, c);
       const fields = seen ? alignStaleFields(Object.fromEntries(Object.keys(c.was).map((k) => [k, seen[k as keyof typeof seen] ?? null])), c.was) : undefined;
-      if (!fields || Object.keys(fields).length) leave(c.itemId, fields);
+      if (!fields || Object.keys(fields).length) leave(c, fields);
     }
-    const plan = alignFkPlan(model, picked, (r) => held.has(r.itemId));
-    for (const r of plan.review) leave(r.itemId);
+    const plan = alignFkPlan(model, picked, isHeld);
+    for (const r of plan.review) leave(r);
     return { picked, changes: plan.changes, needs: plan.needs };
   }
 
