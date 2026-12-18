@@ -253,10 +253,10 @@ describe('파일 단위 판정(classifyDictRows)', () => {
     const code = (n: number, grp: string, v: string, nm: string): DictRowInput => ({ kind: 'code', n, r: n + 1, values: { grp, v, nm, ord: String(n) } });
     const why = '도메인도 자체 규격도 없는 코드입니다 — 사전 화면의 변경 폼에서 도메인이나 자체 규격(타입 · 길이)을 먼저 정하세요';
     const ctx: DictBatchCtx = { ...CTX, codes: {
-      무규격: { id: 'C-8', len: null, ownType: null, ownLength: null, vals: [{ v: 'A', nm: '가', ord: 1 }] },
+      무규격: { id: 'C-8', len: null, ownType: null, ownLength: null, vals: [{ v: 'A', nm: '가', ord: 1 }, { v: 'C', nm: '다', ord: 3 }] },
       요구사항상태: { id: 'C-0006', len: 1, vals: [{ v: 'R', nm: '접수', ord: 1 }] },
     } };
-    const out = classifyDictRows([code(1, '무규격', 'A', '가'), code(2, '무규격', 'B', '나'), code(3, '무규격', 'A', '에이'), code(4, '요구사항상태', 'A', '승인')], ctx);
+    const out = classifyDictRows([code(1, '무규격', 'A', '가'), code(2, '무규격', 'B', '나'), code(3, '무규격', 'C', '씨'), code(4, '요구사항상태', 'A', '승인')], ctx);
     expect(out.map((x) => x.st)).toEqual(['same', 'err', 'err', 'new']);
     expect(out[1]).toMatchObject({ rule: 'X-CHECK', bad: 'grp', why });
     expect(out[2]).toMatchObject({ rule: 'X-CHECK', bad: 'grp', why });
