@@ -128,6 +128,36 @@ describe('[T-P1-19] infra/nginx 설정 — 03 §4 요점 그대로(I-02)', () =>
   });
 });
 
+// [F-1580] dbcat 미리보기 올리기(POST /api/v1/dbcat/sources/{id}/previews) — 파일 합계 100MB(domain DBCAT_LIMIT.bytes) +
+// multipart 머리 여유 1MB(api dbcatUploadLimits.headroom)를 nginx 기본 2MB가 413으로 막지 않게. 본문은 nginx에 쌓지 않고 흘린다
+describe('[F-1580] nginx dbcat 미리보기 올리기 본문 상한', () => {
+  const DBCAT = '~ ^/api/v1/dbcat/sources/[^/]+/previews$';
+  const block = () => {
+    const text = files()[MAIN]!;
+    const at = text.indexOf(`location ${DBCAT} {`);
+    expect(at, 'dbcat 미리보기 올리기 위치').toBeGreaterThan(0);
+    return text.slice(at, text.indexOf('}', at));
+  };
+  it('[F-1580] 저장소 설정: 그 경로만 101m(100MB + 머리 여유 1MB) · 본문 흘리기(proxy_request_buffering off) · API 속도 제한 · api로', () => {
+    const b = block();
+    expect(b).toContain('client_max_body_size 101m;');
+    expect(b).toContain('proxy_request_buffering off;');
+    expect(b).toContain('limit_req zone=neodb_api burst=100 nodelay;');
+    expect(b).toContain('include /etc/nginx/neodb/proxy-api.conf;');
+    expect(b).toContain('proxy_pass http://neodb_api;');
+    expect(check(files())).toEqual([]);
+  });
+  const cases: Array<[string, () => Record<string, string>, RegExp]> = [
+    ['dbcat 올리기 위치 없음(기본 2MB → 100MB 파일 413)', () => mutate(MAIN, `location ${DBCAT} {`, 'location ~ ^/api/v1/dbcat/x$ {'), /dbcat 미리보기 올리기/],
+    ['dbcat 올리기 상한이 100m(머리 여유 없음)', () => mutate(MAIN, 'client_max_body_size 101m;', 'client_max_body_size 100m;'), /101m/],
+    ['dbcat 올리기 본문을 nginx에 쌓음', () => mutate(MAIN, /(client_max_body_size 101m;\n\s+)proxy_request_buffering off;/, '$1'), /proxy_request_buffering off/],
+    ['다른 /api 경로가 101m', () => mutate(MAIN, /(location \/api\/ \{\n)/, '$1            client_max_body_size 101m;\n'), /업로드 위치가 아닌데/],
+  ];
+  it.each(cases)('[F-1580] %s → 위반으로 잡힌다', (_title, make, expected) => {
+    expect(check(make()).join('\n')).toMatch(expected);
+  });
+});
+
 // [T-P6-701] 공식 ERD 인쇄 전용 입구(8082) — job-worker Chromium만(F-1038) · rt가 로그에 남지 않음(F-1054)
 describe('[T-P6-701] nginx 인쇄 입구(8082) 정적 검사', () => {
   const NG = '/etc/nginx/nginx.conf';
