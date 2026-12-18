@@ -77,4 +77,33 @@ describe('[F-696][D-188] bulk sig 기록', () => {
     bulkKind.build(d, req([item(d, 'attr', 'a-nm', 'keep_ex', { s: 'ex', why: '외부' }, SIG('t-x'))]), CTX);
     expect(attrSig(d, 'a-nm')).toEqual(OLD);
   });
+
+  // 수정 1 [TP6302c-02] — 같은 용어를 다시 적용(set에 term 없음)해도 지금 연결 용어의 새 서명이면 기록, 다른 용어 · 형식 틀림이면 그대로
+  it('[TP6302c-02] 속성 apply_term · set에 term 없음 — 같은 용어 새 sig면 기록 · 다른 용어 sig면 옛 sig 그대로', () => {
+    const d = doc0();
+    setAttrStd(d, 'e-cust', 'a-nm', { term: 't-nm', sig: SIG('t-nm', 'c'.repeat(64)) });
+    setAttrStd(d, 'e-cust', 'a-tel', { term: 't-tel', sig: SIG('t-tel', 'c'.repeat(64)) });
+    bulkKind.build(d, req([
+      item(d, 'attr', 'a-nm', 'apply_term', { phys: 'CUST_NM', s: 'ok' }, SIG('t-nm')),
+      item(d, 'attr', 'a-tel', 'apply_term', { phys: 'TEL_NO', s: 'ok' }, SIG('t-other')),
+    ]), CTX);
+    expect(attrSig(d, 'a-nm')).toEqual(SIG('t-nm'));
+    expect(attrSig(d, 'a-tel')).toEqual(SIG('t-tel', 'c'.repeat(64)));
+  });
+  it('[TP6302c-02] 속성 relink · set에 term 없음 · 형식 틀린 sig는 쓰지도 지우지도 않는다', () => {
+    const d = doc0();
+    setAttrStd(d, 'e-cust', 'a-nm', { term: 't-nm', sig: SIG('t-nm', 'c'.repeat(64)) });
+    bulkKind.build(d, req([item(d, 'attr', 'a-nm', 'relink', { phys: 'CUST_NM' }, { term: 't-nm', h: 7 })]), CTX);
+    expect(attrSig(d, 'a-nm')).toEqual(SIG('t-nm', 'c'.repeat(64)));
+  });
+  it('[TP6302c-02] 엔터티 apply_term · set에 term 없음 — 같은 용어 새 sig면 기록 · 다른 용어 sig면 옛 sig 그대로', () => {
+    const d = doc0();
+    setEntityStd(d, 'e-cust', { term: 'et-cust', sig: SIG('et-cust', 'c'.repeat(64)) });
+    bulkKind.build(d, req([item(d, 'entity', 'e-cust', 'apply_term', { phys: 'TB_CUST2' }, SIG('et-cust'))]), CTX);
+    expect(entSig(d)).toEqual(SIG('et-cust'));
+    const d2 = doc0();
+    setEntityStd(d2, 'e-cust', { term: 'et-cust', sig: SIG('et-cust', 'c'.repeat(64)) });
+    bulkKind.build(d2, req([item(d2, 'entity', 'e-cust', 'apply_term', { phys: 'TB_CUST2' }, SIG('et-other'))]), CTX);
+    expect(entSig(d2)).toEqual(SIG('et-cust', 'c'.repeat(64)));
+  });
 });

@@ -278,12 +278,14 @@ export type AlignNeeds = ReadonlyMap<StdAlignWizardChange, AlignAttrRef[]>;
 /** bulk payload — 바꿀 항목마다 was(pick 그대로) · set(after만) */
 export function bulkPayload(
   basis: JudgeBasis, changes: readonly StdAlignWizardChange[], wasOf: (c: StdAlignWizardChange) => StdAlignValues, needs: AlignNeeds = new Map(), source: AlignSource = 'align',
-  sigs: ReadonlyMap<string, TermSig> = new Map(),
+  sigs: ReadonlyMap<string, TermSig> = new Map(), termOf: (c: StdAlignWizardChange) => string | null = () => null,
 ): BulkAlignPayload {
   const items: BulkAlignItem[] = changes.map((c) => {
     const set = Object.fromEntries(Object.entries(c.fields).map(([k, v]) => [k, v!.after])) as Partial<Record<StdAlignField, StdAlignValue>>;
-    // T-P6-302c · D-188 4항 보정 — 용어를 쓰는 항목(apply_term · relink 등)엔 그 용어의 참조 서명(적용 트랜잭션 안에서 읽은 판)
-    const sig = typeof set.term === 'string' ? sigs.get(set.term) : undefined;
+    // T-P6-302c · D-188 4항 보정 — 용어를 쓰는 항목(apply_term · relink 등)엔 그 용어의 참조 서명(적용 트랜잭션 안에서 읽은 판).
+    // 수정 1(TP6302c-02): 같은 용어를 다시 적용해 term이 set에 없으면 termOf(지금 연결 용어)의 서명 — term을 지우는(null) 항목엔 없음
+    const tid = typeof set.term === 'string' ? set.term : 'term' in set ? null : termOf(c);
+    const sig = tid ? sigs.get(tid) : undefined;
     return {
       itemId: c.itemId, kind: c.kind, entityId: c.entityId, action: c.action, was: wasOf(c), set,
       ...(needs.get(c)?.length ? { needs: needs.get(c)! } : {}),
@@ -302,6 +304,8 @@ export interface BulkRequestInput {
   needs?: AlignNeeds;
   /** (T-P6-302c) 용어 id → 참조 서명 — 적용 트랜잭션 안에서 readTermSigSources + termSigHash로 만든 것 */
   sigs?: ReadonlyMap<string, TermSig>;
+  /** (T-P6-302c 수정 1) set에 term이 없는 항목의 서명 용어 id — apply_term · relink면 지금 연결 용어, 아니면 null */
+  termOf?: (c: StdAlignWizardChange) => string | null;
   /** 요청 지문 · API 재검토 — 감사 after에 함께 남겨 결과 불명 뒤 재응답(지문 대조 · 같은 review)에 쓴다 */
   fp: string; review: readonly StdAlignReviewItem[];
 }
@@ -309,7 +313,7 @@ export interface BulkRequestInput {
 /** collab 묶음 요청(kind bulk) — 기준 순번 = 미리보기 기준 순번, 업무 상태 기대값 없음, 감사 문구 · requestKey는 API가 만든다 */
 export function bulkRequest(o: BulkRequestInput): BatchRequest<BulkAlignPayload> {
   const requestKey = alignRequestKey(o.areaId, o.ver, o.actor.id, o.idemKey);
-  const payload = bulkPayload(o.basis, o.changes, o.wasOf, o.needs, o.source, o.sigs);
+  const payload = bulkPayload(o.basis, o.changes, o.wasOf, o.needs, o.source, o.sigs, o.termOf);
   return {
     kind: 'bulk', requestKey, baseSeq: o.basis.srcSeq ?? 0,
     expect: { importBatchId: null, importBatchRev: null },

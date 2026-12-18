@@ -15,6 +15,7 @@ import { attrCodeRefs } from './code-lookup.js';
 import { lockJudgeDictShared } from './lock.js';
 import { headDirty, needsFull, type JudgeBuildMode, type ScanHead } from './plan.js';
 import { projectRows, type ProjectedRows } from './rows.js';
+import { linkSigRefs } from './sig-refs.js';
 
 export const JUDGE_BUILD = 'judge.build';
 export interface JudgeBuildData { areaId: string; ver: number; mode: JudgeBuildMode }
@@ -119,7 +120,9 @@ export function computeJudge(r: JudgeRead): JudgeComputed {
   // 건수 = 판정 행 — 테이블명 있는 엔터티 행(MD-54)도 stdJudge가 낸다(F-711)
   const refs = judgeRefs(rows, model, r.input.dict, r.input.terms);
   // 속성에 직접 연결한 코드 그룹(T-P3-902) — 용어를 거치지 않아 rules judgeRefs에는 없다
-  return { rows: projected, refs: [...refs, ...attrCodeRefs(model, refs)], counts: { ...judgeCounts(rows) } };
+  const base = [...refs, ...attrCodeRefs(model, refs)];
+  // 연결 용어의 구성 단어 · 도메인(지금 서명 ∪ 저장 서명 — TP6302c-01): 이름 분해에 없는 단어가 바뀌어도 그 항목을 다시 판정한다
+  return { rows: projected, refs: [...base, ...linkSigRefs(projected, model, r.sigNow, base)], counts: { ...judgeCounts(rows) } };
 }
 
 export const basisOf = (s: Pick<JudgeSource, 'srcKind' | 'srcSeq' | 'snapHash'>, gens: JudgeGensNow, rulesVer: number = JUDGE_RULES_VER): JudgeBasisInput => ({ srcKind: s.srcKind, srcSeq: s.srcSeq, snapHash: s.snapHash, gens, rulesVer });

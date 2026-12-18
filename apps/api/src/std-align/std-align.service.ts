@@ -327,9 +327,15 @@ export class StdAlignService {
       const fkSet = new Set<StdAlignWizardChange>(fk.changes);
       const wasBy = new Map(keep.map((p) => [`${p.kind}:${p.itemId}`, p.was]));
       // T-P6-302c · D-188 4항 보정 — 용어를 쓰는 항목의 참조 서명을 같은 트랜잭션에서 한 번에 계산(collab은 받은 값을 쓴다)
-      const termIds = mc.flatMap((c) => { const t = c.fields.term?.after; return typeof t === 'string' && t ? [t] : []; });
+      // 수정 1(TP6302c-02): 같은 용어를 다시 적용하면 term 칸이 바뀌지 않아 fields에 없다 — apply_term · relink는 지금 연결 용어로 서명을 다시 만든다
+      const termOf = (c: StdAlignWizardChange): string | null => {
+        if ((c.action !== 'apply_term' && c.action !== 'relink') || 'term' in c.fields) return null;
+        const t = alignItemNow(model, c.kind, c.itemId)?.term;
+        return typeof t === 'string' && t ? t : null;
+      };
+      const termIds = mc.flatMap((c) => { const t = 'term' in c.fields ? c.fields.term?.after : termOf(c); return typeof t === 'string' && t ? [t] : []; });
       const sigs = new Map((await readTermSigSources(tx, termIds)).map((s) => [s.term.id, termSigHash(s)]));
-      const req = bulkRequest({ areaId: area.id, ver, areaName: area.name, sysCode: area.systemCode, idemKey, actor, origin, basis: was, changes: mc, wasOf: (c) => (fkSet.has(c) ? c.was : wasBy.get(`${c.kind}:${c.itemId}`) ?? {}), needs: fk.needs, fp, review, source, sigs });
+      const req = bulkRequest({ areaId: area.id, ver, areaName: area.name, sysCode: area.systemCode, idemKey, actor, origin, basis: was, changes: mc, wasOf: (c) => (fkSet.has(c) ? c.was : wasBy.get(`${c.kind}:${c.itemId}`) ?? {}), needs: fk.needs, fp, review, source, sigs, termOf });
       return { kind: 'send', review, n: mc.length, req };
     }, RR);
     if (out.kind === 'done') return out.result;

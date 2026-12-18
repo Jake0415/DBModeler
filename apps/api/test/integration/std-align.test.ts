@@ -1016,6 +1016,36 @@ describe('통합: 표준 맞추기(T-P2-503b)', () => {
     }
   });
 
+  it('[F-696][TP6302c-02] 이미 T-DLV로 연결된 속성에 apply_term T-DLV — 바뀌지 않는 term은 set에 없어도 지금 용어의 참조 서명을 싣는다', async () => {
+    const a = await stdArea();
+    await pg.owner.db.transaction(async (tx) => {
+      await tx.insert(schema.documents).values({ id: 'DOC-LINKED', type: 'dict', step: 'done', line: ['da'], req: 'tmod', key: 'DOC-LINKED', why: '용어 신청', doneAt: new Date() } as never);
+      await tx.insert(schema.docItems).values({ docId: 'DOC-LINKED', key: 'DOC-LINKED-1', seq: 1, kind: 'term', op: 'add', name: '배송고객', abbr: 'DLV_CUST' } as never);
+      await tx.insert(schema.terms).values({ id: 'T-DLV', src: 'org', name: '배송고객', abbr: 'DLV_CUST', chosung: '', domainId: 'D-2' } as never);
+    });
+    await edit(a, (doc) => setAttrStd(doc, 'f1', 'm5', { term: 'T-DLV' }));
+    try {
+      const pick = { itemId: 'm5', kind: 'attr', action: 'apply_term', termId: 'T-DLV' };
+      const p = await preview('tmod', a, [pick]);
+      expect(p.status, p.raw).toBe(200);
+      const c = (p.body.changes as Array<Record<string, unknown>>)[0]!;
+      expect(c.skip, p.raw).toBeUndefined();
+      expect(c.fields).not.toHaveProperty('term');
+      const n = calls.length;
+      const r = await apply('tmod', a, applyBody(p, [pick]));
+      expect(r.status, r.raw).toBe(200);
+      expect(calls.length).toBe(n + 1);
+      const item = calls[calls.length - 1]!.payload.items[0]!;
+      expect(item.set).not.toHaveProperty('term');
+      expect(item.sig).toEqual(termSigHash({ term: { id: 'T-DLV', ver: 1 }, words: [], dom: { id: 'D-2', ver: 1 } }));
+    } finally {
+      await edit(a, (doc) => setAttrStd(doc, 'f1', 'm5', { term: null }));
+      await pg.owner.db.delete(schema.docItems).where(eq(schema.docItems.docId, 'DOC-LINKED'));
+      await pg.owner.db.delete(schema.documents).where(eq(schema.documents.id, 'DOC-LINKED'));
+      await pg.owner.db.delete(schema.terms).where(eq(schema.terms.id, 'T-DLV'));
+    }
+  });
+
   it('[BH-standardize-068][TPG6F19-04] 엔터티 T-DONE 행 apply_term — 미리보기가 물리명 · 용어와 함께 연결 문서(doc)를 지운다(목업 model.html 2750) · 반영 뒤 다시 판정하면 승인 완료(T-DONE)에서 빠진다', async () => {
     const a = await stdArea();
     await pg.owner.db.transaction(async (tx) => {

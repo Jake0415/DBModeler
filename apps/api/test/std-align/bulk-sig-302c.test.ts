@@ -20,6 +20,16 @@ describe('[F-696] bulkPayload sig', () => {
     expect(p.items[0]!.sig).toEqual(SIG);
     for (const it of p.items.slice(1)) expect(it, it.itemId).not.toHaveProperty('sig');
   });
+  it('[TP6302c-02] set에 term이 없으면 termOf(지금 연결 용어)의 서명 · term null이면 termOf를 보지 않는다', () => {
+    const termOf = (c: StdAlignWizardChange) => (c.action === 'apply_term' || c.action === 'relink' ? 'T-1' : null);
+    const p = bulkPayload(BASIS, [
+      ch('a1', 'apply_term', { phys: { before: 'X', after: 'CUST_NO' } }),
+      ch('a2', 'relink', { s: { before: null, after: 'ok' } }),
+      ch('a3', 'keep_ex', { s: { before: null, after: 'ex' } }),
+      ch('a4', 'apply_term', { term: { before: 'T-1', after: null } }),
+    ], () => ({}), new Map(), 'align', new Map([['T-1', SIG]]), termOf);
+    expect(p.items.map((x) => x.sig ?? null)).toEqual([SIG, SIG, null, null]);
+  });
   it('서명 맵을 주지 않으면(기본) 칸 없음', () => {
     const p = bulkPayload(BASIS, [ch('a1', 'apply_term', { term: { before: null, after: 'T-1' } })], () => ({}));
     expect(p.items[0]).not.toHaveProperty('sig');

@@ -55,7 +55,14 @@ const sigFor = (it: BulkAlignItem, term: string | null): TermSig | null => (term
  * TP2503c-04: 사유를 가진 상태(ex · na)로 바뀌며 사유 칸이 달라지는데 why가 없으면(rules alignChanges는 전후 문자열이 같으면 why를 뺀다)
  * 지금 사유(nowWhy — 옛 칸 값)를 새 칸에 쓴다(목업 model.html 2784 · 2785 — 상태와 사유를 함께 저장). 옛 칸은 그대로 둔다(목업도 지우지 않음).
  */
-function writeAttr(doc: Y.Doc, it: BulkAlignItem, a: Y.Map<unknown>, nowS: unknown, nowWhy: unknown): void {
+/**
+ * 수정 1(TP6302c-02): 같은 용어를 다시 적용하면 term이 set에 없다 — 용어를 쓰는 처리(apply_term · relink)이고 받은 sig가 지금 연결 용어(nowTerm)의 것이면 새 서명을 쓴다.
+ * 형식 틀림 · 다른 용어 서명 · 칸 없음이면 쓰지도 지우지도 않는다(연결이 그대로라 저장 서명도 그대로 — keep 원칙).
+ */
+const keepTermSig = (it: BulkAlignItem, nowTerm: string | null): TermSig | null =>
+  (it.action === 'apply_term' || it.action === 'relink') && it.sig !== undefined ? sigFor(it, nowTerm) : null;
+
+function writeAttr(doc: Y.Doc, it: BulkAlignItem, a: Y.Map<unknown>, nowS: unknown, nowWhy: unknown, nowTerm: string | null): void {
   const s = it.set;
   const base: Array<[string, unknown]> = [];
   if (has(s, 'name')) base.push(['name', strOf(it, 'name', s.name!)]);
@@ -68,6 +75,9 @@ function writeAttr(doc: Y.Doc, it: BulkAlignItem, a: Y.Map<unknown>, nowS: unkno
   if (has(s, 'term')) {
     marks.term = strOrNull(it, 'term', s.term!);
     marks.sig = sigFor(it, marks.term);
+  } else {
+    const g = keepTermSig(it, nowTerm);
+    if (g) marks.sig = g;
   }
   if (has(s, 's')) marks.s = strOrNull(it, 's', s.s!) as DocStdStatus | null;
   if (has(s, 'doc')) marks.reqDoc = strOrNull(it, 'doc', s.doc!);
@@ -81,7 +91,7 @@ function writeAttr(doc: Y.Doc, it: BulkAlignItem, a: Y.Map<unknown>, nowS: unkno
 }
 
 /** 엔터티 한 항목 쓰기 — name · phys = 엔터티 맵 칸, term · doc(→ reqDoc) · s('ex' ↔ ex: true · null = 지움) · why(→ exReason) = setEntityStd */
-function writeEntity(doc: Y.Doc, it: BulkAlignItem, e: Y.Map<unknown>): void {
+function writeEntity(doc: Y.Doc, it: BulkAlignItem, e: Y.Map<unknown>, nowTerm: string | null): void {
   const s = it.set;
   const base: Array<[string, unknown]> = [];
   if (has(s, 'name')) base.push(['name', strOf(it, 'name', s.name!)]);
@@ -90,6 +100,9 @@ function writeEntity(doc: Y.Doc, it: BulkAlignItem, e: Y.Map<unknown>): void {
   if (has(s, 'term')) {
     marks.term = strOrNull(it, 'term', s.term!);
     marks.sig = sigFor(it, marks.term);
+  } else {
+    const g = keepTermSig(it, nowTerm);
+    if (g) marks.sig = g;
   }
   if (has(s, 'doc')) marks.reqDoc = strOrNull(it, 'doc', s.doc!);
   if (has(s, 's')) marks.ex = s.s === 'ex' ? true : s.s === null ? null : bad(it, 's', s.s);
@@ -149,7 +162,7 @@ export const bulkKind: BatchKindHandler = {
       return m ? alignItemNow(m, 'attr', it.itemId) : null;
     };
     const skipped = new Map<string, BatchReviewItem>();
-    const todo: Array<{ it: BulkAlignItem; target: Y.Map<unknown>; nowS: unknown; nowWhy: unknown }> = [];
+    const todo: Array<{ it: BulkAlignItem; target: Y.Map<unknown>; nowS: unknown; nowWhy: unknown; nowTerm: string | null }> = [];
     for (const it of p.items) {
       // 그 처리가 쓰지 않는 필드는 받지 않는다(rules alignChanges는 alignWrites 안에서만 set을 만든다)
       const writes = new Set<string>(alignWrites(it.kind, it.action));
@@ -161,7 +174,8 @@ export const bulkKind: BatchKindHandler = {
         if (!skipped.has(it.itemId)) skipped.set(it.itemId, { id: it.itemId, kind: it.kind, why: verdict });
         continue;
       }
-      todo.push({ it, target: target!, nowS: now!.s ?? null, nowWhy: now!.why ?? null });
+      const nowTerm = now!.term;
+      todo.push({ it, target: target!, nowS: now!.s ?? null, nowWhy: now!.why ?? null, nowTerm: typeof nowTerm === 'string' && nowTerm ? nowTerm : null });
     }
     // F-052 — 묶음 단위: 재검토로 남은 속성에 기대는 항목(자식 FK)은 함께 남긴다. 더 남길 것이 없을 때까지(항목 순서와 무관)
     const keyOf = (x: { entityId: string; itemId: string }) => JSON.stringify([x.entityId, x.itemId]);
@@ -185,8 +199,8 @@ export const bulkKind: BatchKindHandler = {
     if (todo.length) {
       doc.transact(() => {
         for (const t of todo) {
-          if (t.it.kind === 'entity') writeEntity(doc, t.it, t.target);
-          else writeAttr(doc, t.it, t.target, t.nowS, t.nowWhy);
+          if (t.it.kind === 'entity') writeEntity(doc, t.it, t.target, t.nowTerm);
+          else writeAttr(doc, t.it, t.target, t.nowS, t.nowWhy, t.nowTerm);
         }
       });
     }

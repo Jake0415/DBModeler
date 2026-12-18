@@ -5,7 +5,7 @@ import { migrate } from 'drizzle-orm/node-postgres/migrator';
 import { fileURLToPath } from 'node:url';
 import pg from 'pg';
 import * as Y from 'yjs';
-import { appendYdocUpdates, createDb, type Db } from '@neodb/db';
+import { appendYdocUpdates, createDb, readTermSigSources, type Db } from '@neodb/db';
 import { addEntity, createDoc, setAttrStd, type AttrInput } from '@neodb/model-doc';
 import { termSigHash } from '@neodb/rules';
 import { startRolePg, type RolePg } from '../../../api/test/integration/pg.js';
@@ -61,5 +61,52 @@ describe('[F-696][MD-51] 판정 작업 — 저장 참조 서명 비교', () => {
     const after = await reasons(a);
     expect(after.s1!.reason).toBe('link_basis_changed');
     expect(after.s2!.reason).not.toBe('link_basis_changed');
+  });
+
+  // 수정 1 [TP6302c-01]: 연결 용어의 구성 단어 · 도메인(지금 서명 ∪ 저장 서명)이 영향 항목(judge_refs)에 있어야 items 짓기가 그 항목을 다시 판정한다
+  const refsOf = async (area: string, item: string) => (await app.pool.query<{ ref_kind: string; ref_key: string }>(
+    'select ref_kind, ref_key from model.judge_refs where area_id = $1 and item_id = $2', [area, item])).rows.map((r) => `${r.ref_kind}|${r.ref_key}`);
+  const linkedDoc = async (term: string, sig: Awaited<ReturnType<typeof sigOf>>) => {
+    const a = await ensureArea(app.pool, { system: 'SG' });
+    const doc = createDoc({ systemCode: 'SG', area: a, ver: 1 });
+    addEntity(doc, { id: 'e1', name: '서명', phys: 'TB_SIG', attrs: [at('s1', '서명순번', 'SIG_SEQ')] });
+    setAttrStd(doc, 'e1', 's1', { s: 'ok', term, sig });
+    await appendYdocUpdates(app.db, [{ areaId: a, ver: 1, seq: 1, update: Buffer.from(Y.encodeStateAsUpdate(doc)) }]);
+    return a;
+  };
+  const sigOf = async (term: string) => termSigHash((await readTermSigSources(app.db, [term]))[0]!);
+  const seedWords = async () => {
+    await app.pool.query("insert into dict.words (id, src, name, abbr, chosung) values ('W-S1', 'org', '서명', 'SIG', 'ㅅ'), ('W-S2', 'org', '순번', 'SEQ', 'ㅅ') on conflict do nothing");
+    await app.pool.query("insert into dict.domains (id, src, name, chosung, data_type, length) values ('D-S1', 'org', '순번V20', 'ㅅ', 'VARCHAR', 20) on conflict do nothing");
+  };
+
+  it('[TP6302c-01] 이름 분해에 없는 연결 용어 단어(W-X) → judge_refs 행 · W-X 판 오름 → link_basis_changed', async () => {
+    await seedWords();
+    await app.pool.query("insert into dict.words (id, src, name, abbr, chosung) values ('W-X', 'org', '별도', 'SEP', 'ㅂ')");
+    await app.pool.query("insert into dict.terms (id, src, name, abbr, chosung, domain_id, word_ids) values ('T-X', 'org', '서명순번', 'SIG_SEQ', 'ㅅ', 'D-S1', '{W-S1,W-X}')");
+    const a = await linkedDoc('T-X', await sigOf('T-X'));
+    await scan();
+    const refs = await refsOf(a, 's1');
+    expect(refs).toContain('word|id:W-X');
+    expect(refs).toContain('domain|id:D-S1');
+    expect((await reasons(a)).s1!.reason).not.toBe('link_basis_changed');
+
+    await app.pool.query("update dict.words set ver = ver + 1, abbr = 'SEP2' where id = 'W-X'");
+    await scan();
+    expect((await reasons(a)).s1!.reason).toBe('link_basis_changed');
+  });
+
+  it('[TP6302c-01] 연결 용어 도메인 판만 오름 → judge_refs domain 행으로 다시 판정 → link_basis_changed', async () => {
+    await seedWords();
+    await app.pool.query("insert into dict.domains (id, src, name, chosung, data_type, length) values ('D-Y', 'org', '순번V10', 'ㅅ', 'VARCHAR', 10)");
+    await app.pool.query("insert into dict.terms (id, src, name, abbr, chosung, domain_id, word_ids) values ('T-Y', 'org', '서명순번', 'SIG_SEQ', 'ㅅ', 'D-Y', '{W-S1,W-S2}')");
+    const a = await linkedDoc('T-Y', await sigOf('T-Y'));
+    await scan();
+    expect(await refsOf(a, 's1')).toContain('domain|id:D-Y');
+    expect((await reasons(a)).s1!.reason).not.toBe('link_basis_changed');
+
+    await app.pool.query("update dict.domains set ver = ver + 1, length = 12 where id = 'D-Y'");
+    await scan();
+    expect((await reasons(a)).s1!.reason).toBe('link_basis_changed');
   });
 });
