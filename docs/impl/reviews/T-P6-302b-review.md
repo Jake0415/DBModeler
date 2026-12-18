@@ -20,3 +20,21 @@ API 계약은 `words: [""]`, `dom: ""`, `cls: ""`, `grp: ""`를 허용하고 문
 ### 조정자 판정(2026-12-18)
 - 높음 1(TP6302b-01 — 바꾼 파일 커버리지 80% 증거 없음: judge-sig.ts 70.8% · term-sig-sources.ts 미측정) → **수정 1**(지시서 T-P6-302b-fix1.md).
 - TP6302b-02(중간 — rules가 model-doc 진입점을 런타임으로 가져와 Yjs까지 이어짐) → F-1864. 03(중간 — DictSearchItem.sig 빈 문자열 허용 vs isTermSig 거부) → F-1865. 04(중간 — readTermSigSources 시드가 그룹 우선순위 · 폐기 · 다른 범위 용어를 시험 안 함) → F-1866.
+
+## 재리뷰 1 (gpt-6.2-sol · medium, 9775d76f..24e93b95)
+
+치명 0 · 높음 1 · 중간 0 · 낮음 0
+
+**[TP6302b-RR1-01] 높음 · [packages/db/src/index.ts:220](/C:/Users/ysh/orca/workspaces/DBModeler/t-p3-102/packages/db/src/index.ts:220) · TP6302b-01 미해결**
+
+- **문제** — 최초 변경에서 `readTermSigSources` 재내보내기를 추가한 `packages/db/src/index.ts`의 파일별 측정값이 빠졌습니다. 수정 보고서의 `index.ts` 100%는 `packages/rules/src/index.ts` 값입니다. 보고된 8개 파일은 모두 줄 커버리지 80%를 넘겼으며, 기존 지적의 두 파일인 `judge-sig.ts`와 `term-sig-sources.ts`는 각각 100%로 보고됐습니다. [수정 지시서](/D:/project/DBModeler/docs/impl/specs/T-P6-302b-fix1.md)
+- **고칠 방향** — DB 통합 커버리지에 `packages/db/src/index.ts`를 포함하고, 패키지 경로와 함께 줄·분기 측정값을 제출해 줄 커버리지 80% 충족을 확인하세요.
+
+추가 시험 5건은 실제 반환값을 단언합니다. 단위 시험 4건은 빈 입력, 문서만 있는 입력, 필드 단위 병합과 `sig` 보존, 빈 결과의 `undefined` 반환을 확인합니다. DB 통합 시험은 도메인 그룹이 없을 때 분류의 그룹 ID를 반환하고, 분류와 그룹이 모두 없을 때 `cls`와 `grp`가 `null`인지 확인합니다.
+
+정상 스키마에서 `terms.domain_id`는 `NOT NULL`이고 `domains.id`를 참조하는 외래 키이므로 `dom: null` 분기에 도달하지 않습니다. 앱 변경은 `DictSearchItem.sig`의 선택적 응답 스키마와 생성 OpenAPI 정의에 한정됩니다. 수정 커밋은 테스트 파일 두 개만 바꿨습니다.
+
+커버리지는 작업자 보고값을 대조했으며, 이번 재리뷰에서 시험은 실행하지 않았습니다.
+### 조정자 판정(2026-12-18)
+- TP6302b-01: judge-sig.ts 70.8 → 100 · term-sig-sources.ts 100 · 그 밖 바꾼 src 8개 모두 줄 80% 이상(측정) — 해결. 더한 시험 5건은 실제 반환값 단언(리뷰어 확인).
+- RR1-01(높음 — packages/db/src/index.ts 측정값 없음): 이 파일의 변경은 `export * from './term-sig-sources.js'` **한 줄 재내보내기**(논리 없음 — typecheck와 302c의 @neodb/db import가 확인). 조정자 판정 = **막는 실패 아님, 통과 · main 병합**. 측정은 G6 전체 커버리지에서 확인 → F-1869([속도] 원래 심각도 높음). 되돌릴 때: 302b 수정 2로 db 통합 커버리지에 index.ts 포함.
