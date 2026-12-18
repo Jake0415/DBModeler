@@ -38,6 +38,7 @@ import { DeleteEntityDialog } from './DeleteEntityDialog';
 import { createAttrQueue, type AttrJob } from './attrQueue';
 import { activeTerm, domainOfTerm, pendingEntityTerm, searchDict, searchTermsForAttr, termAppliedText, type DomainType } from './dictPort';
 import { PhysPreviewOn } from './dict/physPreview';
+import { dictSig } from './dict/dictModel';
 import { PrivacyContext, useDomainSecurity } from './privacy/domainSecurity';
 import { createDocView, type DocView } from './docView';
 import * as ed from './edits';
@@ -1077,7 +1078,8 @@ function ModelEditor({ open, area, system, focus, focusAttr, perf, checkSeen }: 
           // 최신 문서 기준(TPG6F08-04) — 화면 값(L().items)은 그 사이 원격 편집을 아직 못 받았을 수 있다
           const cur = liveItems(doc);
           const isFk = aid !== null && cur.relations.some((r) => r.to === eid && r.fk.some((f) => f.child === aid));
-          const mark: ed.AttrPatch = t ? { s: 'ok', term: t.id } : { s: 'unreg', ...(o.cand ? { cand: true as const } : {}) };
+          // 참조 서명(T-P6-302d · D-188 4항) = API가 준 sig 그대로 — 없거나 틀리면 null(새 속성은 칸 없음 · 다시 연결하면 이전 용어의 sig를 지운다)
+          const mark: ed.AttrPatch = t ? { s: 'ok', term: t.id, sig: dictSig(t) } :{ s: 'unreg', ...(o.cand ? { cand: true as const } : {}) };
           const typed: ed.AttrPatch = t ? { phys: t.abbr, ...(isFk ? {} : { dom: t.domainName ?? undefined, ...dtv }) } : {};
           const old = aid === null ? null : (cur.entities.find((x) => x.id === eid)?.attrs.find((x) => x.id === aid) ?? null);
           let kids = 0, kidPhys = '';
