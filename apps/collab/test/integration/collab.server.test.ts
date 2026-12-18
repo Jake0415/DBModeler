@@ -36,14 +36,24 @@ async function connectSynced(who: string, name: string) {
   await waitFor(() => c.of('ack').length > 0, 5000, `첫 동기화 ACK(${name})`);
   return c;
 }
-/** 편집 저장 확인(TP6408-01) — 누적 ACK 수가 아니라 편집 전 순번(before)보다 큰 순번의 ACK를 기다리고, 그 순번까지의 DB 갱신을 재생해 그 엔터티가 들어 있는지 본다 */
-async function savedEdit(c: TestClient, area: string, before: number, id: string, label: string) {
-  await waitFor(() => c.of('ack').some((a) => a.seq > before), 5000, label);
-  const seq = c.of('ack').find((a) => a.seq > before)!.seq;
-  const doc = new Y.Doc();
-  const ups = await w.sql<{ update: Buffer }>(`select update from model.ydoc_updates where area_id = $1 and ver = 1 and seq <= $2 order by seq`, [area, seq]);
-  for (const u of ups) Y.applyUpdate(doc, new Uint8Array(u.update));
-  expect(entitiesMap(doc).has(id), `${label} — 순번 ${seq}까지의 갱신에 ${id} 없음 · 알림 ${JSON.stringify(c.notices)}`).toBe(true);
+/**
+ * 편집 저장 확인(TP6408-01) — 누적 ACK 수가 아니라 편집 전 순번(before)보다 큰 순번의 ACK를 기다리고, 받은 마지막 순번까지의 DB 갱신을 재생해
+ * 그 엔터티 · 관계(ids)가 모두 들어 있을 때까지 본다(편집 여러 건이 갱신 여러 개로 나뉘어 저장될 수 있다)
+ */
+async function savedEdit(c: TestClient, area: string, before: number, ids: string | string[], label: string) {
+  const want = typeof ids === 'string' ? [ids] : ids;
+  const end = Date.now() + 5000;
+  let seq = before;
+  let missing = want;
+  while (missing.length > 0 && Date.now() < end) {
+    await waitFor(() => c.of('ack').some((a) => a.seq > seq), Math.max(1, end - Date.now()), label);
+    seq = Math.max(...c.of('ack').map((a) => a.seq));
+    const doc = new Y.Doc();
+    const ups = await w.sql<{ update: Buffer }>(`select update from model.ydoc_updates where area_id = $1 and ver = 1 and seq <= $2 order by seq`, [area, seq]);
+    for (const u of ups) Y.applyUpdate(doc, new Uint8Array(u.update));
+    missing = want.filter((id) => !entitiesMap(doc).has(id) && !relationsMap(doc).has(id));
+  }
+  expect(missing, `${label} — 순번 ${seq}까지의 갱신에 없음 · 알림 ${JSON.stringify(c.notices)}`).toEqual([]);
 }
 
 beforeAll(async () => {
@@ -446,11 +456,12 @@ describe('쓰기 판정(권한 영향 ③) · 검증 거부', () => {
   it('[RP-R02][ARCH-13.1] 참조 손상(없는 엔터티를 가리키는 관계) · 참조 사본 수정은 거부 — 저장 · 방송 · ACK 없음, 이름 중복 · 미완성 FK는 저장', async () => {
     const area = await w.newArea('HR', '검증');
     const name = docName(area, 1);
-    const a = (await connect('mod', name)).client;
+    const a = await connectSynced('mod', name);
     const b = (await connect('mod2', name)).client;
     addEntity(a.doc, { id: 'e-1', name: '고객' });
     addEntity(a.doc, { id: 'e-ref', name: '참조', ref: { area: w.areas.hr2, id: 'e-x' } }); // D-175 같은 시스템(HR) 영역
-    await waitFor(() => a.acked >= 2 && b.doc.getMap('entities').has('e-ref'), 5000, '첫 쓰기');
+    await savedEdit(a, area, 0, ['e-1', 'e-ref'], '첫 쓰기'); // TP6408-01 — 두 편집이 모두 저장된 뒤 기준값(행 수 · ACK)을 잡는다
+    await waitFor(() => b.doc.getMap('entities').has('e-ref'), 5000, '첫 쓰기 방송');
     const before = await rows(area);
     const acked = a.acked;
     addRelation(a.doc, { id: 'r-bad', from: 'e-1', to: 'e-none', kind: 'nonid' });
@@ -458,14 +469,14 @@ describe('쓰기 판정(권한 영향 ③) · 검증 거부', () => {
     expect(a.of('reject')[0]).toMatchObject({ reason: 'dangling-relation', issues: [{ code: 'dangling-relation', path: 'relations.r-bad.to' }] });
     // 거부 알림을 받은 클라이언트는 복구 사본으로 떼어 내고 문서를 다시 받는다(§13.1 ‘거부’ 2) — 시험은 새 연결로 대신한다
     a.destroy();
-    const a2 = (await connect('mod', name)).client;
+    const a2 = await connectSynced('mod', name);
     (b.doc.getMap('entities').get('e-ref') as Y.Map<unknown>).set('name', '고침');
     await waitFor(() => b.of('reject').length >= 1, 5000, '참조 사본 거부');
     expect(b.of('reject')[0]).toMatchObject({ reason: 'ref-modified' });
     b.destroy();
     addEntity(a2.doc, { id: 'e-dup', name: '고객' }); // 이름 중복
     addRelation(a2.doc, { id: 'r-nofk', from: 'e-1', to: 'e-dup', kind: 'nonid' }); // 미완성 FK(짝 없음)
-    await waitFor(() => a2.acked >= 3, 5000, '중복 · 미완성 FK 저장'); // 첫 동기화 ACK 1 + 쓰기 2
+    await savedEdit(a2, area, before, ['e-dup', 'r-nofk'], '중복 · 미완성 FK 저장'); // TP6408-01 — 누적 ACK 수(첫 동기화 ACK 포함) 대신 순번 ACK + DB 재생
     expect(await rows(area)).toBe(before + 2);
     expect(a.acked).toBe(acked);
     const c = (await connect('mod3', name)).client;
