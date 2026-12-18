@@ -1,0 +1,36 @@
+# T-P6-703 리뷰 기록
+
+## 리뷰 1 (gpt-6.2-sol · medium, f7d451b0..e7d73e4a)
+
+치명 1 · 높음 4 · 중간 2 · 낮음 0
+
+**[TP6703-01] 치명 · [infra/neodb.sh:933](/C:/Users/ysh/orca/workspaces/DBModeler/t-p3-104/infra/neodb.sh:933)**  
+복원 대상 검사에서 `find` 오류가 `head`의 성공 종료에 가려집니다. 실행 중인 컨테이너를 조회하는 `docker ps`가 실패해도 `grep -c` 결과는 `0`입니다. 중지된 비어 있지 않은 볼륨의 탐색까지 실패하면 빈 대상으로 판정해 `--force` 없이 덮어쓸 수 있습니다. T-P1-15b 할 일 3은 비어 있지 않은 대상에서 종료 1을 요구합니다. 조회 성공과 빈 결과를 구분하고, 상태를 판정할 수 없으면 쓰기 전에 종료 1로 멈추세요.
+
+**[TP6703-02] 높음 · [infra/neodb.sh:1036](/C:/Users/ysh/orca/workspaces/DBModeler/t-p3-104/infra/neodb.sh:1036)**  
+파일 복원에서 `rsync --delete` 자체가 실패해도 종료 1을 manifest 불일치와 동일하게 받아 서비스 기동까지 진행합니다. DB 참조 대조 컨테이너의 종료 상태도 확인하지 않아, 대조가 실행되지 않아도 복원 완료로 기록할 수 있습니다. 인프라 설계 §7과 I-05에 맞게 복사 실패, 대조 실행 실패, 확인된 파일 불일치를 구분하고, 앞의 두 경우에는 기동 전에 멈추세요.
+
+**[TP6703-03] 높음 · [infra/docker/backup/neodb-backup.sh:231](/C:/Users/ysh/orca/workspaces/DBModeler/t-p3-104/infra/docker/backup/neodb-backup.sh:231)**  
+manifest 생성 중 파일 열거, 해시 계산 또는 쓰기가 실패해도 스냅샷을 게시하고 보관 정리를 진행할 수 있습니다. 일부 행이 빠진 manifest는 이후 대조가 성공해도 누락을 드러내지 못합니다. T-P1-15b 할 일 2와 인프라 설계 §7에 맞게 manifest가 완성된 경우에만 스냅샷을 게시하고 보관 정리를 진행하세요.
+
+**[TP6703-04] 높음 · [scripts/release-install-check.mjs:291](/C:/Users/ysh/orca/workspaces/DBModeler/t-p3-104/scripts/release-install-check.mjs:291)**  
+망 분리 설치 시험은 이미지 3개와 컨테이너 5개를 계속 기대합니다. 비밀 파일 기대값은 12개로 바뀌었지만, 실제 설치는 기존 앱 비밀 3개까지 포함해 15개를 생성합니다. 정상 설치도 I-08 검증에서 실패합니다. 이미지와 서비스 기대값을 현재 묶음·Compose 구성에 맞추고, 비밀 파일 15개의 이름·UID·모드를 모두 확인하세요.
+
+**[TP6703-05] 높음 · [scripts/restore-rehearsal.mjs:237](/C:/Users/ysh/orca/workspaces/DBModeler/t-p3-104/scripts/restore-rehearsal.mjs:237)**  
+리허설은 DB가 참조하는 파일이 0개여도 파일 참조 대조를 통과로 기록합니다. 표시 파일의 스냅샷 복원은 확인했지만, 인프라 설계 §7 및 §17.1이 요구하는 실제 참조 파일의 체크섬 일치와 누락 파일 식별은 검증되지 않았습니다. DB가 참조하는 파일을 준비해 정상 복구와 누락 보고를 각각 확인하고, 시간 지정 복구와 별도로 `--latest`의 실제 복구 경로도 확인하세요.
+
+**[TP6703-06] 중간 · [infra/docker/backup/neodb-pgbackrest:12](/C:/Users/ysh/orca/workspaces/DBModeler/t-p3-104/infra/docker/backup/neodb-pgbackrest:12)**  
+기본 `enforce`는 링크의 모드가 0400과 달라 거부하지만, `warn`에서는 링크와 소유권·권한 불일치가 모두 경고로 끝납니다. 키 값은 일반 명령행 인자에 들어가지 않으며, pgBackRest 프로세스 환경에는 들어가므로 그 환경을 읽을 권한이 있는 주체에게 보일 수 있습니다. 링크와 UID 999·0400 검사를 운영에서 강제하고, 런타임 환경 노출까지 금지한다면 보호된 임시 설정 파일 등 파일 기반 전달 방식을 사용하세요. [Linux 프로세스 환경 접근 규칙](https://www.man7.org/linux/man-pages/man5/proc_pid_environ.5.html)
+
+**[TP6703-07] 중간 · [리허설 기록:7](/C:/Users/ysh/orca/workspaces/DBModeler/t-p3-104/docs/impl/test-runs/20261218-0814_T-P1-15b_rehearsal.md:7)**  
+`archive_timeout=900`은 WAL 세그먼트 전환 기준입니다. 기록의 0.3초는 강제 전환 후 한 번의 전송 실측이므로 `DB RPO ≤ 16분`을 입증하지 못합니다. 전송 실패 시 WAL은 `pg_wal`에 쌓이고 PostgreSQL이 재시도합니다. 설정값, 전송 실측, D-1 제안값 15분의 충족 여부를 각각 기록하고 16분 상한 표기는 제거하세요. [PostgreSQL 18 WAL 연속 보관 문서](https://www.postgresql.org/docs/18/continuous-archiving.html)
+
+지정된 커밋 `e7d73e4a`의 30개 변경 파일을 읽기 전용으로 검토했습니다. 개발 설정은 `archive_mode=off`, 빈 `archive_command`, `archive_timeout=0`이며 `apps/*`와 `packages/*` 변경은 없습니다. 작업자 보고의 typecheck 실패 3건은 미통과로 남습니다.
+
+복원 SQL은 서비스 기동 전에 `SessionService.revokeAll`과 같은 세션 리비전 증가와 세션 행 삭제를 수행합니다. 실행 중인 서비스에 보내는 `pg_notify`는 생략합니다. 운영 역할 재설정은 SCRAM 검증값을 사용하고 출력과 SQL 로그를 억제합니다. 새 운영 경로에서 `NEODB_RESET_ROLE_PASSWORDS=1`은 복원용 `psql` 호출에만 지정되며 기존 개발용 명시적 재설정 경로는 그대로입니다.
+
+기록에서 `file.replicate`와 중복 억제 자동 확인은 통과 건수에 포함되지 않았습니다. 기록된 리허설은 `fbe8cbe9` 묶음 기준이며, 이번 리뷰에서는 시험·리허설·Docker를 실행하지 않았습니다.
+### 조정자 판정(2026-12-18)
+- 치명 1 · 높음 4(01 ~ 05) → **수정 1**(T-P6-703-fix1.md, opus-5-5 medium). 도구 작업 — 수정 2회까지(속도 규칙 2).
+- 06(중간 — warn 모드 · 키의 프로세스 환경 노출) → F-1858. 07(중간 — RPO 16분 상한 표기는 입증 안 됨) → F-1859(조정자가 리허설 기록 정정 — 수정 1 리허설 뒤).
+- typecheck 실패 3건은 main packages dist가 오래된 환경 문제 — 이번 G4(npm run build)로 main dist 갱신됨, 수정 1에서 다시 확인.
