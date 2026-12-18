@@ -625,7 +625,8 @@ export function createSession(init: SessionInit): { session: ModelSession; feed:
       return;
     }
     inflight = [];
-    needsPre = pre !== null;
+    // 앞 연결에서 복원하지 못한 선행 변경(창 기준 문서를 이미 버렸어도 — TP6406-01)도 새 연결에서 다시 복원한다
+    needsPre = needsPre || pre !== null;
     waitList = [...def.map((s) => s.unit!), ...waitList];
     const resendK = all.reduce((a, s) => a + s.k + (s.ride ?? 0), 0) - def.reduce((a, s) => a + s.k, 0);
     if (mode === 'reconnect') unsent += resendK;
@@ -1044,12 +1045,12 @@ export function createSession(init: SessionInit): { session: ModelSession; feed:
           Y.applyUpdate(pre, Y.encodeStateAsUpdate(ui));
         }
       } else {
-        // 보류 편집도 확인 안 된 보류 프레임도 없으면 선행 복원 상태를 정리한다 — 다음 창은 그때 문서를 기준으로(RR5-01).
-        // 창 전 미송신 편집(unsent · rateHeld)은 그대로 보내진다 — 기준이 ui라 서버에 없는 것은 모두 실린다
+        // 보류 편집도 확인 안 된 보류 프레임도 없으면 창 기준 문서만 버린다 — 다음 창은 그때 문서를 기준으로(RR5-01).
+        // 현재 연결에서 아직 복원하지 않은 선행 변경(needsPre)은 남긴다 — 다음 송신(창 안이든 밖이든) 전에 ui 기준으로 복원(TP6406-01).
+        // 보류 편집이 없으니 ui − 서버 = 창 전 기준의 차이 ∪ 그 뒤 원격 · 창 밖 편집이라 빠지는 선행 변경이 없다
         if (!waitList.length && !flat([...queue, ...inflight]).some((s) => s.kind === 'deferred')) {
           pre?.destroy();
           pre = null;
-          needsPre = false;
         }
         // 풀면 창을 열기 전 편집(unsent)부터, 이어서 붙잡은 편집을 하나씩 — 지금 보낼 수 없으면 보낼 수 있을 때(재접속 · 복구 뒤) 같은 순서로
         pump();
