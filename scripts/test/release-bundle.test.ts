@@ -1547,7 +1547,7 @@ describe('[T-P1-15a] 망 분리 설치 확인 — 전후 비교 · 비밀 파일
     }
   });
 
-  it('[TP115A-08][T-P6-703] 비밀 파일 15개(저장소 복호화 키 999 · 앱 비밀 3개 1000 포함) — 기대 목록은 설치가 만드는 파일(writeSecrets) · compose secrets와 같은 근원 · 이름별 기대 UID · 0400 · 수집 실패면 불합격', () => {
+  it('[TP115A-08][T-P6-703][F-1834] 비밀 파일 17개(운영 쓰기 역할 2 · 저장소 복호화 키 999 · 앱 비밀 3개 1000 포함) — 기대 목록은 설치가 만드는 파일(writeSecrets) · compose secrets와 같은 근원 · 이름별 기대 UID · 0400 · 수집 실패면 불합격', () => {
     expect(SECRET_UIDS['neodb-secret-backup-cipher']).toBe(999);
     // 기대 목록을 손으로 적지 않고 설치 확인과 같은 근원(설치가 실제로 만드는 비밀 파일 + TLS 사본 2, compose secrets 포함)에서 읽는다(TP6703-RR1-03 — 다시 어긋나지 않게)
     const sdir = mkdtempSync(join(tmpdir(), 'neodb-sec-'));
@@ -1560,14 +1560,16 @@ describe('[T-P1-15a] 망 분리 설치 확인 — 전후 비교 · 비밀 파일
     for (const n of composeSecrets(readFileSync(join(ROOT, 'infra/compose.prod.yml'), 'utf8').replace(/\r\n/g, '\n'))) expect(made).toContain(n);
     for (const n of Object.values(APP_SECRETS) as string[]) expect(SECRET_UIDS[n]).toBe(1000);
     expect(made).toEqual([
-      'neodb-secret-backup-cipher', 'neodb-secret-collab-rpc', 'neodb-secret-db-app', 'neodb-secret-db-app-scram', 'neodb-secret-db-backup', 'neodb-secret-db-backup-scram', 'neodb-secret-db-owner', 'neodb-secret-db-owner-scram',
+      'neodb-secret-backup-cipher', 'neodb-secret-collab-rpc', 'neodb-secret-db-app', 'neodb-secret-db-app-scram', 'neodb-secret-db-backup', 'neodb-secret-db-backup-scram',
+      // F-1834 운영 쓰기 역할(neodb_ops_worker)
+      'neodb-secret-db-ops-worker', 'neodb-secret-db-ops-worker-scram', 'neodb-secret-db-owner', 'neodb-secret-db-owner-scram',
       'neodb-secret-db-ro', 'neodb-secret-db-ro-scram', 'neodb-secret-db-super', 'neodb-secret-dict-row-sig', 'neodb-secret-erd-render', 'neodb-tls-cert', 'neodb-tls-key',
     ]);
     const lines = Object.entries(SECRET_UIDS).map(([n, u]) => `400 ${u} ${n}`);
     const good2 = secretOwners(res(lines.join('\n')));
     expect(good2.ok).toBe(true);
     expect(good2.matched).toBe(made.length);
-    expect(good2.matched).toBe(15);
+    expect(good2.matched).toBe(17);
     // 수는 11 그대로인데 이름 하나가 다름
     expect(secretOwners(res([...lines.slice(1), '400 999 neodb-secret-db-extra'].join('\n'))).ok).toBe(false);
     // 같은 이름 두 번(수 11)
