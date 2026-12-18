@@ -7,7 +7,8 @@
  * - 참조 해제(217)는 406 엔터티 지움 창이 ‘참조 해제’로 나온다.
  */
 import { Link } from 'react-router';
-import { useQueries, useQuery } from '@tanstack/react-query';
+import { useEffect } from 'react';
+import { useQueries, useQuery, useQueryClient } from '@tanstack/react-query';
 import type { ApiClient, Area } from '@neodb/api-client';
 import type * as Y from 'yjs';
 import { liveItems, refSourceFromSnapshot, refreshRefCopy, type EntityRef, type EntitySnap, type RefSourceAttr, type RefSourceEntity } from '@neodb/model-doc';
@@ -35,12 +36,27 @@ const latestQuery = (api: ApiClient, area: string | null) => ({
     return r && r.ok ? r.data.latestConfirmed : null;
   },
 });
+/**
+ * F-1173(04) 갱신 뒤 원본 판을 다시 읽는다 — 사본을 읽는 사이 원본 새 판이 확정됐으면 [원본 v<n>로 갱신]을 바로 다시 보인다(캐시 30초를 기다리지 않음).
+ * 판 조회를 쓰는 훅이 이 QueryClient의 무효화를 걸어 두고, refreshRef가 갱신을 적용한 뒤 원본 영역으로 부른다.
+ */
+const onRefreshed = new Set<(area: string) => void>();
+function useRefreshedInvalidation(): void {
+  const qc = useQueryClient();
+  useEffect(() => {
+    const f = (a: string) => void qc.invalidateQueries({ queryKey: ['model-versions', a] });
+    onRefreshed.add(f);
+    return () => void onRefreshed.delete(f);
+  }, [qc]);
+}
 /** 원본 영역의 마지막 확정 판(없거나 못 읽으면 null) */
 export function useLatestConfirmed(area: string | null): number | null {
+  useRefreshedInvalidation();
   return useQuery(latestQuery(useApi(), area)).data ?? null;
 }
 /** 여러 원본 영역의 마지막 확정 판(모델 트리 ‘갱신’ 메뉴 — BH-model-407) */
 export function useLatestOf(areas: readonly string[]): ReadonlyMap<string, number | null> {
+  useRefreshedInvalidation();
   const api = useApi();
   const qs = useQueries({ queries: areas.map((a) => latestQuery(api, a)) });
   return new Map(areas.map((a, i) => [a, qs[i]?.data ?? null]));
@@ -110,6 +126,7 @@ export async function refreshRef(o: {
     if (r.reason === 'not-newer') o.toast(`이미 원본 v${before.ref.ver ?? ver} 확정본과 같습니다`, 'info');
     return;
   }
+  for (const f of onRefreshed) f(ref.area); // F-1173(04) 읽는 사이 확정된 새 판이 있으면 바로 다시 알린다
   const items = liveItems(o.doc);
   const after = items.entities.find((e) => e.id === o.eid)!;
   const pkOf = (e: EntitySnap) => e.attrs.filter((a) => a.pk).map((a) => a.phys).join(',');

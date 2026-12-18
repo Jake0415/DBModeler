@@ -863,12 +863,19 @@ function ModelEditor({ open, area, system, focus, focusAttr, perf, checkSeen }: 
     if (openToast) toast(openToast, 'info');
   }, []);
   // ?focus=<엔터티>&attr=<순번>(BH-model-009)
-  const focused = useRef(false);
+  // 마지막으로 연 주소의 focus · attr — 같은 영역에서 다른 ?focus=로 다시 오면 그것도 연다(F-1173 05). 같은 값이면 문서가 바뀌어도 다시 옮기지 않는다
+  const focused = useRef<string | null>(null);
   useEffect(() => {
-    if (focused.current || !focus) return;
+    // focus 없는 주소로 오면 키를 비운다 — 떠났다가 같은 ?focus=로 돌아와도(뒤로 가기) 다시 연다(TP6G6B3-01)
+    if (!focus) {
+      focused.current = null;
+      return;
+    }
+    const k = `${focus}|${focusAttr ?? ''}`;
+    if (focused.current === k) return;
     const e = items.entities.find((x) => x.id === focus);
     if (!e) return;
-    focused.current = true;
+    focused.current = k;
     // 기억한 보기에 없는 엔터티면 전체 보기로(목업 focusEnt 1651 — F-1138)
     if (!shown.entities.some((x) => x.id === e.id)) setViewId(ed.ALL_VIEW);
     setSelected(e.id);
