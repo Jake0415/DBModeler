@@ -610,6 +610,41 @@ describe('접속 · 저장 ACK(BH-model-029 · TP2406w-01)', () => {
     expect(liveItems(t.srv.persisted).entities.find((e) => e.id === id)).toMatchObject({ name: '배송', desc: '내 설명' });
     expect(t.st()).toMatchObject({ unsaved: 0, save: { kind: 'ok' } });
   });
+  it('[TP6406-01][BH-model-036] 서버가 선행 변경을 잃은 채 빈 창을 닫아도 창 밖 편집 전에 선행 변경을 복원한다', () => {
+    const { t, a, b } = validatedPair();
+    t.srv.accept(a);
+    // B가 엔터티를 만들고 A가 받는다 — B 생성은 아직 ACK(영구 저장) 전
+    const id = ed.createEntity(b.doc, { name: '배송', x: 10, y: 20 });
+    expect(liveItems(t.ui).entities.some((e) => e.id === id)).toBe(true);
+    // 빈 해소 창을 연 채 서버 재시작 → A 재접속(새 연결에는 B 생성이 없다)
+    t.session.deferSave!(true);
+    b.close();
+    t.srv.restart();
+    t.srv.close(a, '');
+    vi.advanceTimersByTime(BACKOFF[0]!);
+    expect(t.srv.last).not.toBe(a);
+    t.srv.accept();
+    expect(t.srv.rejects).toEqual([]);
+    expect(liveItems(t.srv.doc).entities.some((e) => e.id === id)).toBe(false);
+    expect(t.st().unsaved).toBe(0);
+    // 빈 창을 닫고 창 밖에서 그 엔터티 설명을 편집한다
+    t.session.deferSave!(false);
+    (entitiesMap(t.ui).get(id) as Y.Map<unknown>).set('desc', '창 밖 배송 설명');
+    if (t.srv.rejects.length || t.st().save.kind === 'err') {
+      // 실패 경로가 생기면 보관본(held)에 엔터티 생성까지 들어 있어야 한다
+      const kept = t.session.keepSource!()!;
+      const restored = new Y.Doc();
+      Y.applyUpdate(restored, Y.encodeStateAsUpdate(t.srv.persisted));
+      Y.applyUpdate(restored, kept.update);
+      expect(liveItems(restored).entities.find((e) => e.id === id)).toMatchObject({ name: '배송', desc: '창 밖 배송 설명' });
+    }
+    expect(t.srv.rejects).toEqual([]);
+    expect(t.srv.doc.store.pendingStructs).toBeNull();
+    t.srv.flush();
+    expect(t.srv.persisted.store.pendingStructs).toBeNull();
+    expect(liveItems(t.srv.persisted).entities.find((e) => e.id === id)).toMatchObject({ name: '배송', desc: '창 밖 배송 설명' });
+    expect(t.st()).toMatchObject({ unsaved: 0, save: { kind: 'ok' } });
+  });
   it('[TP6404-RR3-01][BH-model-036] 서버 재시작 뒤 새 엔터티 생성 전체가 한 번에 검증되고 보류한 설명까지 저장된다', () => {
     const { t, a, b, restart } = validatedPair();
     t.srv.accept(a);
