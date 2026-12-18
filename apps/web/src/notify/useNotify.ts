@@ -82,6 +82,8 @@ export function useNotifyList(chip: NotifyChip) {
         const stale = seq !== streamSeq;
         if (stale && i < RELOAD_MAX && !signal.aborted && gateNow() === 'open') continue;
         if (pageParam === null && !stale && !signal.aborted) setUnread(qc, me.id, p.unread);
+        // F-1121 — 다시 읽기를 다 써도 옛 답이면(안 읽음 수는 SSE 값 그대로) 이 답을 넣은 뒤 한 번 더 읽는다 — 자료가 생긴 조회는 무효화로 다시 시작된다
+        if (stale && !signal.aborted && gateNow() === 'open') setTimeout(() => void qc.invalidateQueries({ queryKey: notifyKeys.list(me.id, chip) }), 0);
         return p;
       }
     },
