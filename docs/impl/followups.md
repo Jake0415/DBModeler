@@ -1877,3 +1877,4 @@
 | F-1876 | [T-P6-302d 리뷰 1 TP6302d-01] 경로별 sig 예외 시험 보강 — 사전 탭 고르기 형식 오류 · 자동완성 새 속성 형식 오류 · 기존 속성 누락 경우 추가, sig가 없어야 하면 Y 속성 맵 has('sig') === false로 확인, 이름 · 물리명만 고칠 때 term · sig 유지 단언(model-grid-page.test.ts:531 · model-page.test.ts:1833) | 중간 | P6 G6 전 | [속도] 열림 |
 | F-1877 | [T-P6-302c 리뷰 1 TP6302c-03] 사전 검색에서 용어가 있는 페이지의 질의 수가 고정 1회 늘어남(readTermSigSources 별도) — 기존 용어 조회에 합치고 같은 조건 총 질의 수 고정 시험(p6-302c-dict-sig.test.ts:65) | 중간 | P6 G6 전 | [속도] 열림 |
 | F-1878 | [T-P6-302c 리뷰 1 TP6302c-04] dict.service.ts 줄 커버리지 31.7%(큰 파일 — 새 줄은 덮임 보고) · 검색 · collab · worker 통합 시험이 src 뒤에 쓰여 RED 기록 없음 — dict.service 시험 보강 | 중간 | G6 | [속도] 열림 |
+| F-1879 | [T-P6-302c 수정 1 설계] 바뀌는 칸 없이 sig만 낡은 apply_term 항목은 modelChangesOf(std-align-calc.ts:206)가 빼서 collab을 부르지 않음 — compareTermSig(saved, now) !== 'same'인 apply_term을 남기는 술어 | 낮음 | P6 G6 전 | [속도] 열림 |
