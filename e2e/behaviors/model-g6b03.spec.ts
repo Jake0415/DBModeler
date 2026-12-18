@@ -206,6 +206,24 @@ async function openModel(p: Page, areaId: string): Promise<void> {
 async function savedServer(p: Page): Promise<void> {
   await expect(p.getByText(/저장됨\(서버\)/).first()).toBeVisible({ timeout: 30_000 });
 }
+/**
+ * 처음 물리 기준(목업 2764 · 2924) — 빈 영역에 그린 작업본은 기준이 없어(내용 0이면 잡지 않음) 다음에 열 때 화면이 기준을 잡고, 그동안 편집을 보류한다(TP6R06-03).
+ * 시험이 그 보류에 걸리지 않게 준비 단계에서 다시 열어 기준을 잡게 하고, 서버(GET phys-basis)에 기준과 본문이 저장된 것을 확인한다(TP6G6R1-01)
+ */
+async function basisReady(p: Page, areaId: string): Promise<void> {
+  await openModel(p, areaId);
+  const vr = await p.request.get(`/api/v1/areas/${areaId}/versions`);
+  expect(vr.status(), `버전 목록 — ${await vr.text()}`).toBe(200);
+  const v = ((await vr.json()) as { items: Array<{ ver: number; state: string }> }).items.find((x) => x.state === 'edit');
+  expect(v, '작업 버전(edit)').toBeTruthy();
+  await expect
+    .poll(async () => {
+      const r = await p.request.get(`/api/v1/areas/${areaId}/versions/${v!.ver}/phys-basis`);
+      const b = r.ok() ? ((await r.json()) as { basis?: { hash?: string } | null; model?: unknown }) : null;
+      return b?.basis?.hash && b.model ? b.basis.hash : null;
+    }, { message: '처음 물리 기준(기준 · 본문)', timeout: 30_000 })
+    .not.toBeNull();
+}
 /** #cv 안 상대 좌표 클릭 */
 async function clickCv(p: Page, x: number, y: number): Promise<void> {
   const b = (await cv(p).boundingBox())!;
@@ -339,6 +357,7 @@ test.describe('속성 입력 · 자동완성(tmod — model.edit, 작업 중 버
     await openModel(mod!, area);
     await draw(mod!, { name: '고객', x: 150, y: 140, pk: { name: '고객번호', term: true }, attrs: [{ name: '쀍비고' }] });
     await savedServer(mod!);
+    await basisReady(mod!, area);
   });
 
   test('[BH-model-160] 한글 조합 중 Enter · Esc는 입력기에만 — 엔터티 이름 · 속성 이름 모두 확정 · 취소되지 않는다', async () => {
@@ -601,6 +620,7 @@ test.describe('FK · PK 속성 이름을 용어로 바꾸기', () => {
     await link(mod!, 'nonid', '거래처', '계약');
     await expect(attr(ent(mod!, '계약'), '고객번호')).toHaveCount(1, { timeout: 15_000 });
     await savedServer(mod!);
+    await basisReady(mod!, area);
   });
   /** 속성의 세 값 — 물리명(논리 보기 오른쪽) · 타입(통합 보기 오른쪽 칸) · 도메인(우측 패널 속성 표) */
   async function facts(p: Page, entName: string, attrName: string): Promise<{ phys: string; type: string; dom: string }> {
@@ -686,6 +706,7 @@ test.describe('엔터티 표시 — 논리 · 통합', () => {
     await mod!.locator('#rp #ent-cls').selectOption('M');
     await expect(ent(mod!, '고객').locator('.nh .cls')).toHaveText('M');
     await savedServer(mod!);
+    await basisReady(mod!, area);
   });
 
   test('[BH-model-175] 논리 엔터티 — 머리 분류(K/M/A) · 논리명 · 물리명, PK 구역(줄 앞 ‘PK’ — ‘#’ 없음), 상태 점 · 비표준 글자 배지, FK ‘(FK)’, 오른쪽 물리명', async () => {
@@ -800,6 +821,7 @@ test.describe('표시 단계 · 확대(182 ~ 184 · 223 ~ 225 · 230 · 231)', (
     await link(mod!, 'nonid', '고객', '주문'); // 단계 전환 때 관계선 비교용
     await expect(edges(mod!)).toHaveCount(1, { timeout: 15_000 });
     await savedServer(mod!);
+    await basisReady(mod!, area);
   });
 
   test('[BH-model-182] 표시: 자동 — 속성 글자 11px 이상 전체 · 9 ~ 11px 키만 · 9px 미만 이름만(0.15초 뒤)', async () => {
@@ -978,6 +1000,7 @@ test.describe('관계 만들기 · 관계선(185 · 189 · 191 ~ 194 · 196)', (
     await draw(mod!, { name: '가족', x: 880, y: 520, pk: { name: '가족순번' } });
     await draw(mod!, { name: '쀍재고', x: 520, y: 760 });
     await savedServer(mod!);
+    await basisReady(mod!, area);
   });
 
   test('[BH-model-191] 관계 도구로 부모 클릭 → 부모 표시 · 미리보기 점선 · 안내 ‘자식 엔터티를 클릭하세요 · 같은 엔터티를 누르면 재귀 관계 · Esc 취소’', async () => {
@@ -1252,6 +1275,7 @@ test.describe('재귀 · 중복 속성 해소 창(198 ~ 202)', () => {
     await draw(mod!, { name: '부서', x: 150, y: 520, pk: { name: '부서코드' } });
     await draw(mod!, { name: '사원', x: 520, y: 520, pk: { name: '사원번호' } });
     await savedServer(mod!);
+    await basisReady(mod!, area);
   });
 
   test('[BH-model-198] 같은 엔터티를 부모 · 자식으로 → ‘재귀 관계 — 역할명을 정하세요’(제안 ‘상위<키>’ · UPR_, [기존 속성을 FK로 사용] 흐리게 + 이유) — 확정해야 재귀 관계(‘상위’)', async () => {
@@ -1379,6 +1403,7 @@ test.describe('자식 고르기 — 키보드 R(203 ~ 207)', () => {
     await draw(mod!, { name: '주문', x: 520, y: 140, pk: { name: '주문번호', term: true } });
     await draw(mod!, { name: '배송', x: 520, y: 520, pk: { name: '배송번호' } });
     await savedServer(mod!);
+    await basisReady(mod!, area);
   });
 
   test('[BH-model-203][BH-model-206] 엔터티 선택 후 R → ‘<부모> → 자식 고르기’(종류 칩 1 · 2 · 3 · 거르기 · 목록 — 자기 자신 ‘(재귀)’) / Esc → 닫히고 포커스 = 부모', async () => {
@@ -1491,6 +1516,7 @@ test.describe('메모(211 ~ 215)', () => {
     await openModel(mod!, area);
     await draw(mod!, { name: '고객', x: 150, y: 140, pk: { name: '고객번호', term: true } });
     await savedServer(mod!);
+    await basisReady(mod!, area);
   });
   const memos = (p: Page) => p.locator('.react-flow__node-memo .memo');
   async function newMemo(p: Page, x: number, y: number): Promise<Locator> {
@@ -1637,6 +1663,7 @@ test.describe('엔터티 삭제(218 · 219)', () => {
     await link(mod!, 'nonid', '고객', '주문');
     await expect(attr(ent(mod!, '주문'), '고객번호')).toHaveCount(1, { timeout: 15_000 });
     await savedServer(mod!);
+    await basisReady(mod!, area);
   });
   const delDlg = (p: Page) => p.getByRole('dialog').filter({ hasText: '삭제할까요?' });
 
@@ -1700,6 +1727,7 @@ test.describe('캔버스 키보드(220 ~ 222 · 226 · 227 · 229)', () => {
     await draw(mod!, { name: '주문', x: 520, y: 140, pk: { name: '주문번호', term: true } });
     await draw(mod!, { name: '배송', x: 150, y: 520, pk: { name: '배송번호' } });
     await savedServer(mod!);
+    await basisReady(mod!, area);
   });
   const activeId = (p: Page) => p.evaluate(() => document.activeElement?.id ?? '');
 

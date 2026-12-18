@@ -255,6 +255,8 @@ describe('처음 기준 — 기준을 잡는 동안 편집 보류(TP6R06-03 · �
       path: '/model?area=a1',
       answer: (s) => {
         if (s.path !== 'phys-basis') return undefined;
+        // 다시 불러오기는 저장된 기준부터 확인한다(TP6G6R1-01) — 첫 요청이 아직 서버에서 끝나지 않아 기준 없음
+        if (s.method === 'GET') return { status: 200, body: { basis: null, model: null } };
         if (++calls === 1) return gate.then(() => ({ status: 200, body: { seq: 99, basis: { n: 1, hash: H1, at: '', by: 'tmod' }, same: false } })) as never;
         return next.then(() => ({ status: 200, body: { seq: 1, basis: { n: 1, hash: H2, at: '', by: 'tmod' }, same: false } })) as never;
       },
@@ -302,6 +304,8 @@ describe('처음 기준 — 기준을 잡는 동안 편집 보류(TP6R06-03 · �
         if (outcome === '500') return { status: 500, body: { code: 'SERVER_AUDIT_FAILED', message: 'x' } };
         if (outcome === '503') return { status: 503, body: { code: 'SERVER_UNAVAILABLE', message: 'x' } };
         if (outcome === '전송 오류') throw new TypeError('Failed to fetch');
+        // 저장된 기준 확인(TP6G6R1-01)이 실패해도 새 요청으로 이어지고, 성공이면 아직 기준 없음
+        if (s.method === 'GET') return { status: 200, body: { basis: null, model: null } };
         return { status: 200, body: { seq: 1, basis: { n: 1, hash: H2, at: '', by: 'tmod' }, same: false } };
       },
     });
@@ -358,7 +362,7 @@ describe('처음 기준 — 기준을 잡는 동안 편집 보류(TP6R06-03 · �
     fireEvent.keyDown($('#cv')!, { key: 'Delete' });
     const dlg = await waitFor(() => screen.getByRole('dialog'));
     fireEvent.click(within(dlg).getByRole('button', { name: '삭제' }));
-    await waitFor(() => expect(entitiesMap(r.doc()).has('e-cust')).toBe(false));
+    await waitFor(() => expect(entitiesMap(r.doc()).get('e-cust')?.get('del')).toBeTruthy());
   });
   it('[TP6G6R1-01] 기한을 넘긴 뒤 공동 편집 문서로 기준이 도착하면 다시 열지 않아도 보류가 풀린다', async () => {
     const was = physStart.ms;

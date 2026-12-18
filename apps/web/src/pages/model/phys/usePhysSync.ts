@@ -12,7 +12,7 @@ import type { ToastAction, ToastType } from '../../../shell/Toast';
 import { identityEpochNow } from '../../../session/sessionIdentity';
 import { isMine, type SessionState } from '../collabPort';
 import type { Layout } from '../canvas/toFlow';
-import { adoptSeq, autoTake, canStartBasis, loadPhysBasis, reflectPhys, syncListOf, type PhysBase, type Take } from './physSync';
+import { adoptSeq, autoTake, canStartBasis, loadPhysBasis, reflectPhys, savedPhysBasis, syncListOf, type PhysBase, type Take } from './physSync';
 
 export interface PhysSync {
   base: PhysBase | null;
@@ -131,19 +131,49 @@ export function usePhysSync(p: PhysSyncInput): PhysSync {
    */
   const [held, setHeld] = useState(false);
   const [timedOut, setTimedOut] = useState(false);
-  const startBasis = async () => {
+  const release = () => {
+    starting.current = false;
+    setHeld(false);
+    setTimedOut(false);
+  };
+  /** 이 버전에 이미 저장된 기준(TP6G6R1-01) — 기한 안에 못 읽거나 화면 · 계정이 바뀌면 undefined */
+  const savedNow = async () => {
+    busy.current = true;
+    const ep = identityEpochNow();
+    const { p: x } = live.current;
+    const ac = new AbortController();
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    try {
+      const late = new Promise<undefined>((done) => (timer = setTimeout(() => (ac.abort(), done(undefined)), physStart.ms)));
+      const h = await Promise.race([savedPhysBasis(x.api, x.areaId, x.ver, ac.signal), late]);
+      return identityEpochNow() !== ep || x.closed() ? undefined : h;
+    } finally {
+      clearTimeout(timer);
+      busy.current = false;
+    }
+  };
+  const startBasis = async (retry: boolean) => {
     const { p: x } = live.current;
     if (busy.current || x.closed() || !x.on || !x.editable) return;
     starting.current = true;
     setHeld(true);
     setTimedOut(false);
+    // 기한을 넘긴 첫 요청을 서버가 끝냈을 수 있다 — 이미 저장된 기준이 있으면 새 요청(expectHash null → 409) 없이 보류를 푼다(TP6G6R1-01)
+    if (retry) {
+      const saved = await savedNow();
+      if (!starting.current) return; // 그사이 문서로 기준이 도착해 이미 풀림
+      if (saved) return release();
+    }
     const result = await run(null, undefined, physStart.ms);
+    if (!starting.current) return;
     // 기한을 넘긴 첫 요청은 서버가 아직 처리 중일 수 있어 재시도는 성공해야만 보류를 푼다(TP6R06-RR2-03 · TP6R06-RR3-01).
-    if (result && (!timedOut || result.ok)) {
-      starting.current = false;
-      setHeld(false);
-    } else if (!x.closed()) setTimedOut(true);
+    if (result && (!retry || result.ok)) release();
+    else if (!x.closed()) setTimedOut(true);
   };
+  // 기준이 공동 편집 문서로 도착하면(늦게 끝난 처음 요청 · 동료의 반영) 기준이 생긴 것이다 — 다시 열지 않아도 보류를 푼다(TP6G6R1-01)
+  useEffect(() => {
+    if (hash && starting.current) release();
+  }, [hash]);
   // 판정은 문서를 받은 직후 한 번뿐 — 빈 영역에 그리는 도중 첫 저장을 기준으로 삼으면 그 뒤에 그린 것이 곧바로 ‘대기’가 된다
   const opened = p.on && p.editable && online && !waiting;
   useEffect(() => {
@@ -151,7 +181,7 @@ export function usePhysSync(p: PhysSyncInput): PhysSync {
     started.current = true;
     const { p: x, hash: h } = live.current;
     if (!canStartBasis({ editable: x.editable, work: x.work, hash: h, ents: x.items.entities.filter((e) => !e.ref).length, online: true, waiting: false })) return;
-    void startBasis();
+    void startBasis(false);
   }, [opened]);
 
   // 물리 · 통합에서 한 내 편집 — 기준도 함께(목업 686)
@@ -205,6 +235,6 @@ export function usePhysSync(p: PhysSyncInput): PhysSync {
     l.p.toast(`논리 변경 ${n}건을 물리에 반영했습니다 — 물리 보기 · DDL이 지금 논리 모델과 같습니다`, 'success', [{ label: '실행 취소', fn: () => void undo() }]);
     l.p.onApplied?.();
   };
-  const retryStart = timedOut && p.on && p.editable ? () => void startBasis() : null;
+  const retryStart = timedOut && p.on && p.editable ? () => void startBasis(true) : null;
   return { base, list, why: p.editable ? null : SYNC_CANT, taking: take.take, seq, apply: () => void apply(), holding: () => starting.current, held, retryStart };
 }
