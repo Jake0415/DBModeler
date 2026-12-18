@@ -86,3 +86,7 @@
 
 ### 판정(조정자)
 - 통과 → 병합 · G4 · 병합 확인 E2E(model-p3cov).
+
+## 병합 확인 E2E(T-P6-M03, main b52a4c78)
+- `e2e/behaviors/model-p3cov.spec.ts` 52 통과 · 0 실패 · 3 건너뜀(기존 fixme — D-070/D-094 · F-1837), 4.0분, 시작 메모리 10.9GB. 406 병합 확인 끝.
+- 작업자 자진 보고: t-p3-107 DB 이름이 이미 `Jake0415/t-p6-404`로 배정돼 그 이름으로 -Reset. worktree의 apps/*/node_modules/@neodb 접합이 그 worktree packages를 가리켜 model-doc 사본이 둘 → tsc -b TS2883(환경 문제, main 통과). 시험 동안만 떼었다 복구 → F-1902.
