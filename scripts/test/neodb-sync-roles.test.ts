@@ -47,6 +47,7 @@ const STUBS = [
   'wait_ready() { echo wait_ready >> "$LOG"; }',
   'load_installed() { echo "load_installed $1" >> "$LOG"; REL_DIR="$T/rel"; STAGE="$T/stage"; NEODB_HOME="$T/home"; VERSION=1.0.0; TAG=1.0.0-b1; mkdir -p "$STAGE" "$NEODB_HOME"; }',
   'verify_images() { echo "verify_images $(grep -c . "$ROWS")" >> "$LOG"; }',
+  'ensure_secret_files() { echo ensure_secret_files >> "$LOG"; }',
 ].join('\n');
 
 function run(dir: string, call: string, env: Record<string, string> = {}) {
@@ -122,7 +123,9 @@ describe('[TP6G7E-01] neodb.sh sync-roles — 기존 설치 · 역할 맞춤에 
     expect(r.code, r.err).toBe(0);
     expect(r.log[0]).toBe('load_installed sync-roles');
     expect(r.log).toContain('verify_images 2');
-    expect(r.log.indexOf('verify_images 2')).toBeLessThan(r.log.indexOf(PG_UP));
+    // 이미지 확인 → 빠진 비밀 파일만 만듦(설치된 판의 prod-secrets) → DB 먼저
+    expect(r.log.indexOf('verify_images 2')).toBeLessThan(r.log.indexOf('ensure_secret_files'));
+    expect(r.log.indexOf('ensure_secret_files')).toBeLessThan(r.log.indexOf(PG_UP));
     expect(r.log).toContain(ALL_UP);
     expect(history(d)).toHaveLength(1);
     expect(history(d)[0]).toMatch(/^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ sync-roles 1\.0\.0$/);
@@ -155,7 +158,7 @@ describe('[TP6G7E-01] 명령 체계 · install 연결 · 안내 문구(정적)',
   it('명령 분기 · 사용법 · 머리 설명에 sync-roles', () => {
     expect(s).toMatch(/\n {2}sync-roles\) cmd_sync_roles "\$@" ;;\n/);
     expect(fnBody('usage')).toMatch(/neodb\.sh sync-roles/);
-    expect(s.slice(0, s.indexOf('set -u'))).toMatch(/#   neodb\.sh sync-roles/);
+    expect(s.slice(0, s.indexOf('set -u'))).toMatch(/# {3}neodb\.sh sync-roles/);
   });
 
   it('install — 게시 뒤 역할 맞춤 · 기동은 roles_then_start 하나로(직접 compose up 없음), 이어 실행 안내는 sync-roles', () => {

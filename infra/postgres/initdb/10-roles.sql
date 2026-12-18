@@ -204,6 +204,23 @@ BEGIN
 END
 $ops_grants$;
 
+-- TP6G7E-02 운영 점검의 DB 스키마 수준(적용된 마이그레이션 수 — 버전 점검이 설치 매니페스트의 호환 범위와 대조) — neodb_ops_worker에 마이그레이션 기록의
+--   id 열 읽기만 준다(행 수를 센다). hash · created_at 등 다른 열 · 쓰기 · 다른 drizzle 개체는 주지 않고, 마이그레이션 기록의 기존 권한(0002 — 소유 계정만,
+--   앱 · 읽기 전용 · 백업 · PUBLIC 거부)은 그대로 둔다. drizzle 스키마는 마이그레이션이 만든다 — 기록이 없으면 건너뛴다(새 설치 초기화 · worktree 준비).
+--   운영 설치(neodb.sh install · sync-roles)는 기동(마이그레이션) 뒤 이 파일을 다시 돌려 이 권한을 준다. 복원(⑦-2)도 이 파일을 돌린다
+DO $ops_schema_level$
+BEGIN
+	IF to_regclass('drizzle.__drizzle_migrations') IS NULL THEN
+		RAISE NOTICE '마이그레이션 기록 없음(DB %) — 운영 점검의 스키마 수준 읽기는 마이그레이션 뒤 다시 실행할 때 준다', current_database();
+		RETURN;
+	END IF;
+	REVOKE ALL ON drizzle.__drizzle_migrations FROM neodb_ops_worker;
+	GRANT USAGE ON SCHEMA drizzle TO neodb_ops_worker;
+	GRANT SELECT (id) ON drizzle.__drizzle_migrations TO neodb_ops_worker;
+	RAISE NOTICE 'DB %: 운영 점검 역할에 마이그레이션 기록 적용 수준 읽기', current_database();
+END
+$ops_schema_level$;
+
 -- 세션에 남은 비밀번호 설정을 지운다
 SELECT set_config('neodb.pw_neodb_owner', '', false) AS _1, set_config('neodb.pw_neodb_app', '', false) AS _2,
        set_config('neodb.pw_neodb_ro', '', false) AS _3, set_config('neodb.pw_neodb_backup', '', false) AS _4,
