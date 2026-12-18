@@ -18,7 +18,7 @@
  *   provider의 2단계 응답을 막았으면 쓰기가 허용될 때 세션이 직접 보낸다(link.sendRaw).
  * - 거부(reject): 서버 상태 벡터로 떼어(held) 두고 끊는다 — 다시 보내지 않는다(D-040 ② · F-105). rate-limited만 새 wire로 서버본을 받고 떼어 둔 갱신을 한 번 적용(05 · D-051).
  * - 이전 연결의 미확인 송신은 다음 연결의 2단계가 싣고(삭제 집합 전체 + 서버에 없는 구조) 그 ACK로만 확인한다 — 서버가 이미 가진 내용의 ACK는 앞선 저장 뒤에 온다(server.ts 330 ~ 334).
- *   단, 저장 미룸 창의 기준 문서가 있으면 선행 · 보류 프레임을 2단계에 합쳐 싣지 않고 새 wire에서 원래 단위로 다시 보낸다(rewire — T-P6-404 RR1-03 · RR3-02).
+ *   단, 저장 미룸 창의 기준 문서가 있으면 새 wire에서 선행 차이 한 프레임 뒤에 보류 편집을 원래 단위로 보낸다(rewire — T-P6-404 D-191).
  * - 장부(T-P6-404 수정 2): 송신은 emit 하나로만 — 프레임마다 실은 내 편집 수(k)를 한 번만 붙이고, ACK n개 = 장부 앞 n개(FIFO). 서버가 이미 가져 프레임이
  *   생기지 않은 편집은 앞 프레임의 ACK로 함께 정리(ride). wire 트랜잭션 안(afterSent · ACK)에서는 wire에 적용하지 않는다(pump — RR1-01 · 04).
  * - 저장 실패 중 끊기면 미확인 편집을 자동으로 다시 보내지 않고 보관(parked) — [다시 시도]에서만 다시 보낸다. 복구 알림(readOnly false)만으로는 저장됨이 아니다(06 · R1-04 · R1-05).
@@ -270,7 +270,7 @@ const DENY_LOGIN: Partial<Record<DenyReason, 'AUTH_REQUIRED' | 'SESSION_EXPIRED'
  * 보낸 쓰기 하나(장부 — queue · inflight, T-P6-404 수정 2). ACK는 프레임 단위 FIFO(doc-ctl.ts 747 ~ 751)라 프레임마다 제 몫만 센다.
  * - kind: step2 = 동기화 2단계 · pre = 창을 열기 전(또는 창과 무관한) 편집 · retry = rate-limited 재시도 · deferred = 창 연 뒤 보류 편집 한 단위
  * - k = 이 프레임이 실은 내 편집 수 · ride = 이 프레임 뒤에 보냈지만 서버가 이미 가져 프레임이 생기지 않은 편집 수(이 프레임 ACK로 함께 정리 — RR1-04)
- * - payload = 실린 Yjs 갱신(그 프레임의 ACK가 오면 base에) · unit = 보류 편집 또는 선행 송신의 원래 갱신 · extra = 이 2단계가 대신 확인받는 이전 연결의 송신
+ * - payload = 실린 Yjs 갱신(그 프레임의 ACK가 오면 base에) · unit = 보류 편집의 원래 갱신 · extra = 이 2단계가 대신 확인받는 이전 연결의 송신
  * - stage = 새 wire가 이 2단계 전후로 받은 서버 갱신 — 이 2단계의 ACK(앞선 저장 뒤)로 base에 넣는다(RR1-02)
  */
 interface Sent {
@@ -279,8 +279,6 @@ interface Sent {
   ride?: number;
   payload: Uint8Array;
   unit?: Uint8Array;
-  /** 이 송신 전에 받은 원격 프레임. 이 송신의 ACK가 오면 앞선 저장도 끝났다. */
-  remote?: Uint8Array[];
   extra?: Sent[];
   stage?: Uint8Array[];
 }
@@ -376,7 +374,7 @@ export function createSession(init: SessionInit): { session: ModelSession; feed:
   let waiters: Array<(r: ReconnectResult) => void> = [];
   /** rate-limited 재시도: 대기 중(편집 · 송신 막음) · 새 wire에 한 번 적용할 갱신 · 한 번 썼나 */
   let rateWait = false;
-  let rateHeld: { unsent: Uint8Array | null } | null = null;
+  let rateHeld: Uint8Array | null = null;
   let rateRetried = false;
   /** 새 wire의 첫 2단계 응답 — 이전 송신은 rateHeld에 들어 있으므로 여기에 세지 않는다 */
   let fresh = false;
@@ -412,9 +410,6 @@ export function createSession(init: SessionInit): { session: ModelSession; feed:
     if (timer) clearTimeout(timer);
     timer = null;
   };
-  /** 원래 순서의 선행 프레임 → 새 wire에서 다시 실을 내 몫(평소에는 0). 첫 동기화에는 개별 송신 경계가 없다. */
-  const preUnits = new Map<Uint8Array, number>();
-  let remote: Uint8Array[] = [];
   /** ui − base에 서버가 잃은 선행 변경도 보관한다. 덮어쓰기 · 삭제 전 값은 pre에만 남아 있다. */
   const heldNow = () => {
     const mine = heldUpdate(ui, base);
@@ -427,8 +422,6 @@ export function createSession(init: SessionInit): { session: ModelSession; feed:
     for (const u of s.stage ?? []) Y.applyUpdate(base, u);
     if (s.stage && s.stage === stage) stage = null;
     Y.applyUpdate(base, s.payload);
-    if (s.unit && s.kind !== 'deferred') preUnits.delete(s.unit);
-    for (const u of s.remote ?? []) preUnits.delete(u);
   };
   /** 그 프레임의 ACK가 왔다 — 실린 것(과 대신 확인받은 이전 송신)을 base에 · 제 몫(k)과 뒤따라 정리된 몫(ride)을 미저장에서 뺀다 */
   const confirm = (list: Sent[]) => {
@@ -455,10 +448,12 @@ export function createSession(init: SessionInit): { session: ModelSession; feed:
    */
   let waitList: Uint8Array[] = [];
   /**
-   * 창을 열기 전까지의 문서(ui − 보류 편집) — 끊김 뒤 보내기(unsent) · rate-limited 떼기의 기준. 서버 갱신도 받는다.
+   * 창을 열 때의 문서 — 이후의 원격 갱신은 보류 편집을 참조할 수 있어 섞지 않는다(RR4-02).
    * 창이 닫히고 목록이 비고 ACK 안 된 보류 프레임도 없을 때만 버린다(rewire 뒤 pre 재전송에 필요 — pre 시계 < 보류 시계라 pre 재전송이 먼저)
    */
   let pre: Y.Doc | null = null;
+  /** 새 wire에서는 내 미송신 편집이 없어도 창 전 문서의 차이를 먼저 확인한다(RR4-03). */
+  let needsPre = false;
   /** 지금 내 편집을 wire로 넘겨 보낼 수 있나 */
   const canForward = () => online && step2Done && !blocked();
   /** 미룸과 무관한(창을 열기 전) 내 편집의 기준 문서 */
@@ -503,11 +498,6 @@ export function createSession(init: SessionInit): { session: ModelSession; feed:
       // 서버에서 온 것 — 서버가 가진 것이므로 base에도(새 wire의 첫 2단계 ACK 전이면 stage에 두었다가 그 ACK로)
       if (stage) stage.push(u);
       else Y.applyUpdate(base, u);
-      if (synced && !serverRO) {
-        preUnits.set(u, 0);
-        remote.push(u);
-      }
-      if (pre) Y.applyUpdate(pre, u);
       Y.applyUpdate(ui, u, FROM_SERVER);
     };
     wire.on('update', onWire);
@@ -539,7 +529,7 @@ export function createSession(init: SessionInit): { session: ModelSession; feed:
       // 프레임이 없어도 적용이 끝나지 않았다면 원래 장부에 돌려놓고 저장 실패 안내를 유지한다.
       if (kind === 'deferred') waitList.unshift(u);
       else if (kind === 'retry') {
-        rateHeld = { unsent: u };
+        rateHeld = u;
         retryK = k;
       } else unsent += k;
       parked = true;
@@ -557,36 +547,22 @@ export function createSession(init: SessionInit): { session: ModelSession; feed:
     pump();
   };
 
-  /** 재접속 · 전송 제한 재시도 모두 원래 프레임부터 복원한다. 각 프레임이 서버 검증 단위다(RR3-01 · 02). */
-  const restorePre = (kind: 'pre' | 'retry', deferredUnit?: Uint8Array) => {
+  /** D-191: 첫 동기화와 개별 갱신을 포함한 창 전 차이 하나가 검증 단위다. 보류 편집은 여기에 섞지 않는다. */
+  const restorePre = () => {
     const wire = handle.wire;
-    if (deferredUnit) {
-      if (missingClient(wire, deferredUnit) === null) return true;
-      set({ held: heldNow() });
-    }
-    for (const [unit, k] of preUnits) {
-      if (wire.store.pendingStructs || wire.store.pendingDs) return false;
-      const integrated = Y.snapshotContainsUpdate(Y.snapshot(wire), unit);
-      if (!integrated && (unit.byteLength > MAX_UPDATE_BYTES || missingClient(wire, unit) !== null)) return false;
-      // 동기 ACK · 거부로 장부가 바뀌기 전에 이 프레임의 몫만 넘긴다.
-      if (kind === 'retry') retryK -= k;
-      else unsent -= k;
-      preUnits.set(unit, 0);
-      if (!integrated) emit(unit, k, kind, unit);
-      else if (k) settle(k);
-      if (!canForward() || wire !== handle.wire) return false;
-    }
-    // 원래 경계가 없는 나머지는 현재 wire 기준 차이 하나만 허용한다. 구조 단위로 자르면 모델이 깨진다.
-    const k = kind === 'retry' ? retryK : unsent;
-    if (k || (deferredUnit && missingClient(wire, deferredUnit) !== null)) {
-      const sv = Y.encodeStateVector(wire);
-      const u = kind === 'retry' && rateHeld?.unsent ? Y.diffUpdate(rateHeld.unsent, sv) : heldSince(preDoc(), sv);
-      if (u.byteLength > MAX_UPDATE_BYTES || missingClient(wire, u) !== null) return false;
-      if (kind === 'retry') retryK = 0;
-      else unsent = 0;
-      emit(u, k, kind);
-    }
-    return !deferredUnit || missingClient(wire, deferredUnit) === null;
+    if (wire.store.pendingStructs || wire.store.pendingDs) return false;
+    if (!needsPre && !rateHeld && !unsent) return true;
+    const sv = Y.encodeStateVector(wire);
+    const u = rateHeld ? Y.diffUpdate(rateHeld, sv) : heldSince(preDoc(), sv);
+    if (u.byteLength > MAX_UPDATE_BYTES || missingClient(wire, u) !== null) return false;
+    if (needsPre && unsaved) set({ held: heldNow() });
+    // 동기 ACK · 거부로 장부가 바뀌기 전에 선행 프레임의 몫만 넘긴다.
+    const k = rateHeld ? retryK : unsent;
+    needsPre = false;
+    if (rateHeld) retryK = 0;
+    else unsent = 0;
+    emit(u, k, rateHeld ? 'retry' : 'pre');
+    return wire === handle.wire;
   };
 
   /**
@@ -595,17 +571,19 @@ export function createSession(init: SessionInit): { session: ModelSession; feed:
    * wire 트랜잭션 안(afterSent · ACK)에서 불리면 아무것도 하지 않는다 — 바깥 pump가 이어서 보내므로 프레임이 겹치거나 합쳐지지 않는다.
    * 창이 닫히고 보류 편집이 모두 확인되면 기준 문서(pre)를 버린다
    */
-  const pump = () => {
+  const pump = (immediate?: Uint8Array) => {
     if (pumping || closed || ended) return;
     pumping = true;
     try {
       while (canForward()) {
         const retry = rateHeld !== null;
         const next = !retry && !unsent && !deferred ? waitList[0] : undefined;
-        if (!retry && (!unsent || holdUnsent) && !next) break;
-        const ready = restorePre(retry ? 'retry' : 'pre', next);
+        if (!retry && (!unsent || holdUnsent) && !next && !immediate) break;
+        const ready = restorePre();
         if (!canForward()) break;
-        if (!ready) {
+        const unit = next ?? immediate;
+        if (!ready || (unit && missingClient(handle.wire, unit) !== null)) {
+          if (immediate) unsent += 1;
           parked = true;
           failWait('서버 저장 실패');
           break;
@@ -618,9 +596,12 @@ export function createSession(init: SessionInit): { session: ModelSession; feed:
         } else if (next) {
           const u = waitList.shift()!;
           emit(u, 1, 'deferred', u);
+        } else if (immediate) {
+          emit(immediate, 1, 'pre');
+          immediate = undefined;
         }
       }
-      if (pre && !deferred && waitList.length === 0 && !flat([...queue, ...inflight]).some((s) => s.kind === 'deferred')) {
+      if (pre && !needsPre && !deferred && waitList.length === 0 && !flat([...queue, ...inflight]).some((s) => s.kind === 'deferred')) {
         pre.destroy();
         pre = null;
       }
@@ -644,10 +625,7 @@ export function createSession(init: SessionInit): { session: ModelSession; feed:
       return;
     }
     inflight = [];
-    remote = [];
-    for (const s of frames) {
-      if (s.unit && s.kind !== 'deferred') preUnits.set(s.unit, s.k);
-    }
+    needsPre = pre !== null;
     waitList = [...def.map((s) => s.unit!), ...waitList];
     const resendK = all.reduce((a, s) => a + s.k + (s.ride ?? 0), 0) - def.reduce((a, s) => a + s.k, 0);
     if (mode === 'reconnect') unsent += resendK;
@@ -830,8 +808,8 @@ export function createSession(init: SessionInit): { session: ModelSession; feed:
   const rateRetry = () => {
     rateRetried = true;
     rateWait = true;
-    // 원래 프레임은 preUnits에서 다시 보낸다. 송신 전 편집만 대기 중 편집과 구분해 둔다.
-    rateHeld = { unsent: unsent ? Y.encodeStateAsUpdate(preDoc()) : null };
+    // 대기 중 새로 생긴 편집을 재시도에 섞지 않도록 거부 시점의 문서를 고정한다.
+    rateHeld = Y.encodeStateAsUpdate(preDoc());
     online = false;
     synced = false;
     stateSeen = false;
@@ -968,10 +946,7 @@ export function createSession(init: SessionInit): { session: ModelSession; feed:
       // 지금 emit의 프레임이면 그 몫 · 종류를 한 번만 붙인다 — 그 밖의 프레임(provider 대기열 · 같은 적용의 둘째 프레임)은 몫 0
       const a = arm && !arm.used ? arm : null;
       if (a) a.used = true;
-      const unit = a?.unit ?? w.payload;
-      if (!a?.unit) preUnits.set(unit, 0);
-      queue.push({ kind: a?.kind ?? 'pre', k: a?.k ?? 0, payload: w.payload, unit, remote });
-      remote = [];
+      queue.push({ kind: a?.kind ?? 'pre', k: a?.k ?? 0, payload: w.payload, ...(a?.unit ? { unit: a.unit } : {}) });
       set({});
       return true;
     },
@@ -995,10 +970,10 @@ export function createSession(init: SessionInit): { session: ModelSession; feed:
     unsaved += 1;
     activity.poke();
     // 창을 연 뒤(또는 창을 닫았지만 붙잡은 편집이 남은 동안 — 순서 유지) 편집은 원래 갱신 단위로 붙잡는다
+    const immediate = !pre && canForward() && !rateHeld && !unsent && !pumping;
     if (pre) waitList.push(u);
-    else if (canForward() && !rateHeld && unsent === 0 && !pumping) emit(u, 1, 'pre');
-    else unsent += 1;
-    pump();
+    else if (!immediate) unsent += 1;
+    pump(immediate ? u : undefined);
     refresh();
   };
   ui.on('update', onUpdate);
@@ -1080,8 +1055,6 @@ export function createSession(init: SessionInit): { session: ModelSession; feed:
       pre?.destroy();
       pre = null;
       waitList = [];
-      preUnits.clear();
-      remote = [];
       clearTimer();
       activity.stop();
       ui.off('update', onUpdate);
