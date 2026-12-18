@@ -51,6 +51,17 @@ describe('readTermSigSources(D-188)', () => {
     expect((await readTermSigSources(app.db, ['T-1', 'T-1'])).map((s) => s.term.id)).toEqual(['T-1']);
   });
 
+  it('도메인에 그룹이 없으면 분류의 그룹 id · 도메인이 분류 · 그룹 없으면 cls · grp null(TP6302b-01 분기)', async () => {
+    // dom null 분기는 스키마상 닿지 않는다 — terms.domain_id는 NOT NULL + domains FK(방어 분기)
+    const q = (s: string) => owner.pool.query(s);
+    await q("insert into dict.domains (id, src, name, chosung, data_type, length, class_id, ver) values ('D-3', 'org', '번호V20', 'ㅂㅎ', 'VARCHAR', 20, 'C1', 2)");
+    await q("insert into dict.terms (id, src, name, abbr, chosung, domain_id, word_ids) values ('T-3', 'org', '고객번호', 'CUST_NO', 'ㄱㄱㅂㅎ', 'D-3', '{W-1}')");
+    expect(await readTermSigSources(app.db, ['T-3', 'T-2'])).toEqual([
+      { term: { id: 'T-3', ver: 1 }, words: [{ id: 'W-1', ver: 2 }], dom: { id: 'D-3', ver: 2 }, cls: { id: 'C1', ver: 3 }, grp: { id: 'G1' } },
+      { term: { id: 'T-2', ver: 1 }, words: [], dom: { id: 'D-2', ver: 1 }, cls: null, grp: null },
+    ]);
+  });
+
   it('termSigHash와 맞물림 — 분류 판이 오르면 h가 바뀌고 그룹 rev만 오르면 그대로', async () => {
     const [before] = await readTermSigSources(app.db, ['T-1']);
     const h0 = termSigHash(before!).h;
