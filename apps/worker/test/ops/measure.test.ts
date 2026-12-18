@@ -91,8 +91,10 @@ describe('[T-P6-201] 측정 조립(measureOps)', () => {
     writeFileSync(host, JSON.stringify({ at: NOW.toISOString(), disks: {}, ntpSynced: true, services: { 'neodb-api-1': { restarts1h: 0, version: '1.4.3' }, 'neodb-erd-collab': { restarts1h: 0, version: '1.4.1' }, 'neodb-web': { restarts1h: 0, version: '1.4.3' } } }));
     const man = (name: string, body: unknown) => { const p = join(dir, name); writeFileSync(p, JSON.stringify(body)); return p; };
     let schemaN: number | Error = 49;
+    // TP6G7E-02 — 스키마 수준은 운영 역할 연결(opsDb — neodb_ops_worker)로 읽는다. 앱 연결(neodb_app)은 마이그레이션 기록을 읽을 권한이 없다
     const db = fakeDb((q) => (q.includes('__drizzle_migrations') ? (schemaN instanceof Error ? schemaN : [{ n: schemaN }]) : []));
-    const v = async (manifestPath: string | null) => (await measureOps({ appDb: db, now: () => NOW, hostSummaryPath: host, tlsUrl: null, retryLimits: {}, manifestPath })).version;
+    const appDb = fakeDb((q) => (q.includes('__drizzle_migrations') ? new Error('앱 연결로 마이그레이션 기록을 읽으면 안 됩니다') : []));
+    const v = async (manifestPath: string | null) => (await measureOps({ appDb, opsDb: db, now: () => NOW, hostSummaryPath: host, tlsUrl: null, retryLimits: {}, manifestPath })).version;
     // 매니페스트 없음(설정 안 됨 · 파일 없음) · 꼴이 틀림 → 확인 안 됨
     expect(await v(null)).toEqual({ version: null, same: null });
     expect(await v(join(dir, 'none.json'))).toEqual({ version: null, same: null });
@@ -106,9 +108,21 @@ describe('[T-P6-201] 측정 조립(measureOps)', () => {
     // 스키마가 호환 범위 밖이면 장애 · 스키마를 읽지 못하면 확인 안 됨
     schemaN = 50;
     expect(await v(man('good2.json', good))).toMatchObject({ same: false, mismatch: ['DB 스키마 50(호환 48 ~ 49)'] });
-    schemaN = new Error('permission denied');
-    expect(await v(man('good3.json', good))).toEqual({ version: '1.4.3', same: null });
-    const rr = Object.fromEntries(evaluateChecks({ ...(await measureOps({ appDb: fakeDb(() => []), now: () => NOW, hostSummaryPath: null, tlsUrl: null, retryLimits: {} })) }).map((x) => [x.key, x]));
+    // 읽지 못하면 확인 안 됨 — 권한 오류(42501)와 그 밖의 오류를 이유로 가른다(null로 삼키지 않는다)
+    schemaN = Object.assign(new Error('Failed query'), { cause: Object.assign(new Error('permission denied for schema drizzle'), { code: '42501' }) });
+    const denied = await v(man('good3.json', good));
+    expect(denied).toEqual({ version: '1.4.3', same: null, unknown: [expect.stringMatching(/DB 스키마 수준 확인 안 됨 — 점검 계정\(neodb_ops_worker\)에 마이그레이션 기록 읽기 권한이 없습니다.*neodb\.sh sync-roles/)] });
+    schemaN = new Error('connection terminated');
+    expect(await v(man('good4.json', good))).toEqual({ version: '1.4.3', same: null, unknown: [expect.stringMatching(/DB 스키마 수준 확인 안 됨 — 마이그레이션 기록을 읽지 못했습니다/)] });
+    // 운영 역할 연결이 없으면(OPS_DATABASE_URL 없음) 그 이유로 확인 안 됨
+    const noOps = (await measureOps({ appDb, now: () => NOW, hostSummaryPath: host, tlsUrl: null, retryLimits: {}, manifestPath: man('good5.json', good) })).version;
+    expect(noOps).toEqual({ version: '1.4.3', same: null, unknown: [expect.stringMatching(/DB 스키마 수준 확인 안 됨 — 운영 쓰기 연결\(OPS_DATABASE_URL\)이 없습니다/)] });
+    // 확인 안 됨 이유는 점검 결과 글(message)에 남는다
+    schemaN = Object.assign(new Error('Failed query'), { cause: Object.assign(new Error('permission denied'), { code: '42501' }) });
+    const unk = Object.fromEntries(evaluateChecks({ ...(await measureOps({ appDb, opsDb: db, now: () => NOW, hostSummaryPath: host, tlsUrl: null, retryLimits: {}, manifestPath: man('good6.json', good) })) }).map((x) => [x.key, x]));
+    expect(unk.version).toMatchObject({ level: 'unk', mode: 'write', input: 'unk' });
+    expect(unk.version!.message).toMatch(/마이그레이션 기록 읽기 권한이 없습니다/);
+    const rr =Object.fromEntries(evaluateChecks({ ...(await measureOps({ appDb: fakeDb(() => []), now: () => NOW, hostSummaryPath: null, tlsUrl: null, retryLimits: {} })) }).map((x) => [x.key, x]));
     expect(rr.version).toMatchObject({ level: 'unk', mode: 'write', input: 'unk' });
   });
 
@@ -119,7 +133,7 @@ describe('[T-P6-201] 측정 조립(measureOps)', () => {
     writeFileSync(host, JSON.stringify({ at: NOW.toISOString(), disks: {}, ntpSynced: true, services: { 'neodb-api-1': { restarts1h: 0, version: '1.4.3' }, 'neodb-web': { restarts1h: 0 } } }));
     const p = join(dir, 'm.json');
     const db = fakeDb((q) => (q.includes('__drizzle_migrations') ? [{ n: 49 }] : []));
-    const v = async (body: unknown) => { writeFileSync(p, JSON.stringify(body)); return (await measureOps({ appDb: db, now: () => NOW, hostSummaryPath: host, tlsUrl: null, retryLimits: {}, manifestPath: p })).version; };
+    const v = async (body: unknown) => { writeFileSync(p, JSON.stringify(body)); return (await measureOps({ appDb: db, opsDb: db, now: () => NOW, hostSummaryPath: host, tlsUrl: null, retryLimits: {}, manifestPath: p })).version; };
     const man = { version: '1.4.3', services: { 'neodb-api-1': '1.4.3', 'neodb-erd-collab': '1.4.1' }, schema: { min: 48, max: 49 } };
     expect(await v(man)).toEqual({ version: '1.4.3', same: null });
     expect(await v({ ...man, services: { 'neodb-api-1': '1.4.3', 'neodb-web': '1.4.3' } })).toEqual({ version: '1.4.3', same: null });

@@ -144,10 +144,13 @@ describe('[F-1834] ③ postgres 초기화 · 설치 · 복원 — neodb_ops_work
   it('[F-1834] neodb.sh install — DB만 먼저 띄워 역할을 맞춘 뒤(있는 설치를 올릴 때 neodb_ops_worker LOGIN) 전체를 띄운다 · 값 · 문장은 출력하지 않는다', () => {
     const s = read('infra/neodb.sh');
     const body = s.slice(s.indexOf('cmd_install() {'), s.indexOf('\n}\n', s.indexOf('cmd_install() {')));
-    const pgUp = body.indexOf('compose up -d --pull never --wait postgres');
-    const sync = body.indexOf('sync_roles');
-    const allUp = body.indexOf('compose up -d --pull never ||');
-    expect(pgUp).toBeGreaterThan(body.indexOf('prepare_secrets'));
+    // TP6G7E-01 — 순서는 install · sync-roles가 함께 쓰는 roles_then_start 안에(동작 시험은 neodb-sync-roles.test.ts)
+    expect(body.indexOf('roles_then_start')).toBeGreaterThan(body.indexOf('prepare_secrets'));
+    const start = s.slice(s.indexOf('roles_then_start() {'), s.indexOf('\n}\n', s.indexOf('roles_then_start() {')));
+    const pgUp = start.indexOf('compose up -d --pull never --wait postgres');
+    const sync = start.indexOf('sync_roles');
+    const allUp = start.indexOf('compose up -d --pull never </dev/null ||');
+    expect(pgUp).toBeGreaterThan(-1);
     expect(sync).toBeGreaterThan(pgUp);
     expect(allUp).toBeGreaterThan(sync);
     const fn = s.slice(s.indexOf('sync_roles() {'), s.indexOf('\n}\n', s.indexOf('sync_roles() {')));
@@ -156,6 +159,20 @@ describe('[F-1834] ③ postgres 초기화 · 설치 · 복원 — neodb_ops_work
     expect(fn).not.toMatch(/NEODB_RESET_ROLE_PASSWORDS/);
     // 복원(⑦-2)은 같은 길에 다시 맞춤 — 운영 쓰기 역할도 이 서버의 비밀 파일 값으로
     expect(s).toMatch(/⑦-2 역할 비밀번호\(neodb_owner · app · ro · backup · ops_worker\)/);
+  });
+
+  it('[TP6G7E-02] 10-roles.sql — 운영 점검 역할(neodb_ops_worker)에 마이그레이션 기록의 id 열 읽기만(적용 수준 — 행 수), 기록이 있을 때만 · 다른 역할 · 다른 열 · 쓰기는 주지 않는다', () => {
+    const s = read('infra/postgres/initdb/10-roles.sql');
+    const at = s.indexOf('DO $ops_schema_level$');
+    expect(at).toBeGreaterThan(-1);
+    const blk = s.slice(at, s.indexOf('$ops_schema_level$;', at));
+    expect(blk).toMatch(/IF to_regclass\('drizzle\.__drizzle_migrations'\) IS NULL THEN[\s\S]*RETURN;/);
+    expect(blk).toMatch(/REVOKE ALL ON drizzle\.__drizzle_migrations FROM neodb_ops_worker;/);
+    expect(blk).toMatch(/GRANT USAGE ON SCHEMA drizzle TO neodb_ops_worker;/);
+    expect(blk).toMatch(/GRANT SELECT \(id\) ON drizzle\.__drizzle_migrations TO neodb_ops_worker;/);
+    // 그 밖의 권한 문장은 없다(다른 역할 · 다른 열 · 쓰기 · 다른 drizzle 개체)
+    expect(blk.match(/\bGRANT\b/g)).toHaveLength(2);
+    expect(blk).not.toMatch(/neodb_app|neodb_ro|neodb_backup|PUBLIC|INSERT|UPDATE|DELETE|ALL TABLES/);
   });
 });
 

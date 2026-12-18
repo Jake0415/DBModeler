@@ -2,6 +2,9 @@
 // 운영 역할은 NOLOGIN(0048 · initdb) — 시험은 컨테이너 슈퍼유저로 붙어 연결 옵션 -c role=neodb_ops_worker로 역할을 바꾼다(ALTER ROLE … LOGIN 하지 않음 — 조정자 지시).
 // 그 역할의 권한만으로 도는지(앱 · iam · 감사 표 쓰기 거부 포함)를 같이 본다. 알림 outbox(topic ops.alert)는 계약 T-P6-103 전이라 쓰지 않는다(켜는 자리 — 시험이 꺼짐을 확인).
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { migrate } from 'drizzle-orm/node-postgres/migrator';
 import type pg from 'pg';
@@ -316,6 +319,65 @@ describe('[T-P6-201] 정기 작업 기록 · 보존 · 알림 전달', () => {
     const r = await applyCheckResult(ops.db, { key: 'cert.tls', level: 'unk', value: {}, message: '', measuredAt: new Date().toISOString(), input: 'unk', what: null, mode: 'error' }, () => ['admin'], new Date());
     expect(r).toMatchObject({ event: null, outbox: false });
     expect((await sql(`select level, value from ops.checks where key = 'cert.tls'`)).rows[0]).toEqual({ level: 'unk', value: { readFailed: true, never: true } });
+  });
+});
+
+// TP6G7E-02 — 버전 점검의 DB 스키마 수준(적용된 마이그레이션 수)은 운영 점검 역할(neodb_ops_worker — 운영과 같은 역할 권한)로 읽는다.
+// 마이그레이션 기록의 기존 권한(0002 — 소유 계정만)은 그대로 두고, 그 역할에만 id 열 읽기(10-roles.sql — neodb.sh 역할 맞춤이 마이그레이션 뒤 다시 돌린다)를 준다.
+// 이 구역은 F-1834(10-roles.sql을 다시 돌림)보다 앞에 둔다 — 처음 시험이 ‘역할 맞춤 전’ 상태를 본다.
+describe('[TP6G7E-02] 스키마 수준 — 운영 점검 역할로 마이그레이션 기록의 적용 수준만 읽는다', () => {
+  let dir = '';
+  beforeAll(() => {
+    dir = mkdtempSync(join(tmpdir(), 'ops-schema-'));
+    writeFileSync(join(dir, 'h.json'), JSON.stringify({ at: new Date().toISOString(), disks: {}, ntpSynced: true, services: { 'neodb-api-1': { restarts1h: 0, version: '1.4.3' } } }));
+  });
+  afterAll(() => { if (dir) rmSync(dir, { recursive: true, force: true }); });
+  const level = async () => Number((await sql('select count(*)::int as n from drizzle.__drizzle_migrations')).rows[0].n);
+  const version = async (min: number, max: number) => {
+    const p = join(dir, `m-${min}-${max}.json`);
+    writeFileSync(p, JSON.stringify({ version: '1.4.3', services: { 'neodb-api-1': '1.4.3' }, schema: { min, max } }));
+    return (await measureOps({ appDb: app.db, opsDb: ops.db, now: () => new Date(), hostSummaryPath: join(dir, 'h.json'), tlsUrl: null, retryLimits: {}, manifestPath: p })).version;
+  };
+  /** 질의 실패 원인 글(drizzle은 ‘Failed query’로 감싼다) — 성공하면 null */
+  const failure = async (db: Db, q: string) => {
+    const e = (await db.execute(q as never).then(() => null, (x: unknown) => x)) as { message?: string; cause?: { message?: string } } | null;
+    return e ? String(e.cause?.message ?? e.message) : null;
+  };
+
+  it('역할 맞춤 전(새 설치 초기화는 마이그레이션 전이라 기록이 없다): 점검 역할 · 앱 모두 읽지 못함 → 확인 안 됨 + 권한 이유', async () => {
+    expect(await failure(app.db, 'select count(*) from drizzle.__drizzle_migrations')).toMatch(/permission denied/);
+    expect(await failure(ops.db, 'select count(*) from drizzle.__drizzle_migrations')).toMatch(/permission denied/);
+    const n = await level();
+    expect(await version(n, n)).toEqual({ version: '1.4.3', same: null, unknown: [expect.stringMatching(/마이그레이션 기록 읽기 권한이 없습니다/)] });
+  });
+
+  it('마이그레이션 뒤 10-roles.sql(neodb.sh 역할 맞춤과 같은 파일) → 점검 역할로 일치는 정상, 호환 범위 밖(아래 · 위)은 장애', async () => {
+    const r = await rpg.psqlFile(INITDB_SQL[0], rpg.database);
+    expect(r.exitCode, r.output).toBe(0);
+    const n = await level();
+    expect(n).toBeGreaterThan(40);
+    expect(await version(n, n)).toEqual({ version: '1.4.3', same: true });
+    expect(await version(n - 2, n - 1)).toMatchObject({ same: false, mismatch: [`DB 스키마 ${n}(호환 ${n - 2} ~ ${n - 1})`] });
+    expect(await version(n + 1, n + 3)).toMatchObject({ same: false, mismatch: [`DB 스키마 ${n}(호환 ${n + 1} ~ ${n + 3})`] });
+  });
+
+  it('적용 수준만 — 점검 역할은 다른 열(hash · created_at) · 쓰기 거부, 앱(neodb_app) · 읽기 전용(neodb_ro) 권한은 그대로(거부)', async () => {
+    expect(await failure(ops.db, 'select count(id) from drizzle.__drizzle_migrations')).toBeNull();
+    expect(await failure(ops.db, 'select hash from drizzle.__drizzle_migrations limit 1')).toMatch(/permission denied/);
+    expect(await failure(ops.db, 'select created_at from drizzle.__drizzle_migrations limit 1')).toMatch(/permission denied/);
+    expect(await failure(ops.db, `insert into drizzle.__drizzle_migrations (hash, created_at) values ('x', 1)`)).toMatch(/permission denied/);
+    expect(await failure(ops.db, 'delete from drizzle.__drizzle_migrations')).toMatch(/permission denied/);
+    expect(await failure(app.db, 'select count(*) from drizzle.__drizzle_migrations')).toMatch(/permission denied/);
+    const p = (await sql(`select has_schema_privilege('neodb_app', 'drizzle', 'USAGE') as app, has_schema_privilege('neodb_ro', 'drizzle', 'USAGE') as ro,
+      has_table_privilege('neodb_ro', 'drizzle.__drizzle_migrations', 'SELECT') as ro_sel`)).rows[0];
+    expect(p).toEqual({ app: false, ro: false, ro_sel: false });
+  });
+
+  it('점검(runOpsCheck)이 측정에 운영 역할 연결을 넘긴다', async () => {
+    let got: unknown = null;
+    const now = new Date();
+    await runOpsCheck({ getAppDb: () => app.db, getOpsDb: () => ops.db, now: () => now, measure: async (d) => { got = d.opsDb; return measures(now, 10); } });
+    expect(got).toBe(ops.db);
   });
 });
 
