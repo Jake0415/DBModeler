@@ -1862,3 +1862,6 @@
 | F-1861 | [T-P6-404 리뷰 1 · TP6404-04] ddl/AreaHead.tsx:52 — 표준 맞추기 · 용어 자동분석의 범위 밖 영역 거부가 화면 이름을 what으로 넘김, 공통 목업(app.js:999)은 '이 화면'. DDL · 산출물 전용 문구는 유지 | 중간 | G6 | 열림 |
 | F-1862 | [T-P6-404 리뷰 1 · TP6404-05] session/sessionIdentity.ts:59 — 오류 화면에서 401이면 로그인 화면 정리가 돌지 않아 이전 계정 me가 캐시에 남음. 401 이벤트에서 me 포함 정리 + 조회 · 변경 캐시 단언(지금 단언은 로그인 화면 정리만으로 통과 가능) | 중간 | G6 | 열림 |
 | F-1863 | [T-P6-404 리뷰 1 · TP6404-06] e2e/scenarios/s07-scope-403.spec.ts:140 · s08-ddl-gate-b.spec.ts:410 — 범위 밖 시스템 이름이 들어간 what도 통과시킴. 영역 주소에서 what을 DDL · 산출물로 고정, 오류 화면에 범위 밖 시스템 이름 · 코드가 없음을 단언(D-123 ⑤) | 중간 | G6 | 열림 |
+| F-1864 | [T-P6-302b 리뷰 1 · TP6302b-02] packages/rules/src/term-sig-hash.ts:1 — rules가 model-doc 패키지 진입점을 런타임으로 가져오고 term-sig.ts의 canonicalize가 snapshot.ts에서 와서 Yjs까지 이어짐. 정규화를 Yjs 없는 모듈로 옮기고 서명 전용 진입점 사용 · 웹 번들 크기 확인 | 중간 | P6 G6 전 | [속도] 열림 |
+| F-1865 | [T-P6-302b 리뷰 1 · TP6302b-03] apps/api/src/dict/dict-schemas.ts:193 — DictSearchItem.sig 계약이 words · dom · cls · grp 빈 문자열을 허용하나 문서 isTermSig는 거부. 계약 · API 원본에 minLength 1 + 생성물 갱신 + 빈 ID 거부 시험(302c에서 API가 채울 때 함께) | 중간 | T-P6-302c | [속도] 열림 |
+| F-1866 | [T-P6-302b 리뷰 1 · TP6302b-04] packages/db/test/integration/term-sig-302b.integration.ts:24 — 시드가 도메인 · 분류에 같은 그룹이라 그룹 우선순위 미검증, 폐기 · 다른 시스템 범위 용어 읽기 미시험. 서로 다른 그룹 · 분류 상속 · 폐기/다른 범위 용어 시드 추가 | 중간 | P6 G6 전 | [속도] 열림 |
