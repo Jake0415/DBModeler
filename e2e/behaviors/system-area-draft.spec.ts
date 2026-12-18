@@ -152,32 +152,24 @@ test.describe('세션 끝 뒤 영역 창 입력 되살림(F-1203 · D-200)', () 
   });
 
   test('[F-1203] 세션 확인(나) 요청만 401 — 창을 연 채 셸이 내려가도 보관 · 같은 계정 로그인 뒤 되살림(TP6G7D-02)', async ({ browser, baseURL }) => {
-    const ctx = await browser.newContext({ baseURL });
-    const p = await ctx.newPage();
-    // 나 확인을 다시 부르는 계기 = 창 포커스(나 캐시 60초가 지난 뒤) — 시계를 앞으로 돌려 기다리지 않는다
-    await p.clock.install();
+    const p = await openAsTmod(browser, baseURL);
     try {
-      expect((await loginWith(p, 'tmod', testPassword())).status()).toBe(200);
-      await home(p);
       const nm = `나확인${S}`;
       await p.getByRole('button', { name: '업무 영역', exact: true }).click();
       await newDlg(p).getByLabel('이름').fill(nm);
-      const me = (u: URL) => u.pathname === '/api/v1/auth/me';
-      await p.route(me, (r) => r.fulfill({ status: 401, contentType: 'application/json', body: JSON.stringify({ code: 'SESSION_EXPIRED', message: '세션이 만료됐습니다. 다시 로그인하세요' }) }));
-      await p.clock.fastForward(61_000);
-      await p.evaluate(() => {
-        window.dispatchEvent(new Event('focus'));
-        document.dispatchEvent(new Event('visibilitychange'));
-      });
+      // 창의 단추를 누르지 않는다 — 세션 끝을 실시간 알림이 알아채 나 확인(GET /auth/me)이 401 → 세션 확인(SessionGate)이 셸을 내리고 로그인으로
+      const me401 = p.waitForResponse((r) => new URL(r.url()).pathname === '/api/v1/auth/me' && r.status() === 401, { timeout: 30_000 });
+      await endBrowserSessions(baseURL);
+      await me401;
       await expectExpiredLogin(p);
+      await expect(newDlg(p)).toHaveCount(0);
       expect(await draftKeys(p), '나 확인 401로 셸이 내려가도 보관').toEqual([`neodb.areaDraft:tmod:${ERP.code}:new`]);
-      await p.unroute(me);
       await loginHere(p, 'tmod');
       await expect(newDlg(p)).toBeVisible();
       await expect(newDlg(p).getByLabel('이름')).toHaveValue(nm);
       await expect(toasts(p).getByText(RESTORED, { exact: true })).toBeVisible();
     } finally {
-      await ctx.close();
+      await p.context().close();
     }
   });
 

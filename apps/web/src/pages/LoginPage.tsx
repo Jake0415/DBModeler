@@ -35,7 +35,6 @@ import { useDocTitle } from './useDocTitle';
 import { ORG_NAME, versionLine } from '../lib/buildInfo';
 import { SSO_FAIL_BANNER, type AuthOptions } from '@neodb/domain';
 import { authSsoApi } from './login/authSsoApi';
-import { draftStore, dropForeignAreaDrafts } from './system/areaDraft';
 import {
   BREAK_BUTTON, BREAK_WHY_EMPTY, BREAK_WHY_LABEL, BREAK_WHY_PH, SSO_BUTTON, SSO_ONLY_HELP, SSO_START_FAILED, TEMP_WHY,
   authOptionsOf, breakGlassFailure, changeReasonOf, changeWhyText, idpNav, idpRequestOf, loginModeView, ssoReturnOf, ssoReturnTo, ssoStartFailure, startPath, submitToIdp,
@@ -166,13 +165,7 @@ export function LoginPage() {
     return { left: false, r };
   };
   // 안전한 from이 없으면 시작 화면(마이페이지 › 환경 — 목업 login.html 63줄 go()). 최근 업무 영역 = 그 사람이 마지막에 연 영역(모델 트리 저장 값)
-  // 다른 계정 로그인이면 앞 계정이 보관한 영역 창 입력을 지운다(F-1203 · D-200 — 되살리는 쪽도 다시 확인)
-  const go = (uid: string, state?: object) => {
-    const s = draftStore();
-    if (s) dropForeignAreaDrafts(s, uid, Date.now());
-    goTo(uid, state);
-  };
-  const goTo = (uid: string, state?: object) => void nav(back ?? startPath(readStart(), readTree(uid).area), { replace: true, state });
+  const go = (uid: string, state?: object) => void nav(back ?? startPath(readStart(), readTree(uid).area), { replace: true, state });
 
   const onLogin = async (e: FormEvent) => {
     e.preventDefault();

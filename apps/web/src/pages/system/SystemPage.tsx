@@ -57,7 +57,8 @@ import {
 import { CatalogFail, NEED_SCOPE, SCOPE_WHAT } from './CatalogFail';
 import { DbcatCell } from './DbcatCell';
 import { FormDialog } from './FormDialog';
-import { DRAFT_RESTORED, areaDraftKey, draftStore, dropAreaDraft, isSessionEndLeave, keepAreaDraft, takeAreaDraft, type AreaDraft } from './areaDraft';
+import { DRAFT_RESTORED, areaDraftKey, draftStore, dropAreaDraft, editDraftOf, keepAreaDraft, restoreEdit, takeAreaDraft, type AreaDraft, type EditDraft } from './areaDraft';
+import { sessionExpired } from '../../session/sessionExpiry';
 import { areasKey, useAreas, useSystem, useSystems } from './useCatalog';
 import { Archive, BulkDialog, LifeMenuItems, MoveDialog, OffDialog, PurgeDialog, RequestDialog, bulkVisible, lifeRole, reqWhyOf, type AfterCopy, type ArchFilter, type LifeMenuAct } from './AreaLifeDialogs';
 import { REVIEW_BLOCK, autoPurgedText, guessHistory, sysGoneNote, sysRedirectText } from './areaLife';
@@ -159,8 +160,9 @@ function useFailHandler() {
 }
 
 /**
- * 창이 닫힐 때(F-1203 · D-200) — 세션 끝 이동(로그인 · 만료 안내)이면 입력값을 보관하고, 아니면(저장 · 취소 · 다른 화면 · 직접 로그아웃) 지운다.
- * 닫힘은 이동 뒤 렌더에서 일어나므로 그때의 주소로 판정한다.
+ * 창이 닫힐 때(F-1203 · D-200) — 세션 만료(401)가 확인됐으면 입력값을 보관하고, 아니면(저장 · 취소 · 다른 화면 · 직접 로그아웃 ·
+ * 변경 전용 세션 403 · 일반 로그인 이동) 지운다. 주소가 아니라 만료 표지(session/sessionExpiry)로 판정한다 — 나 확인 401로 셸이
+ * 이동보다 먼저 내려가도(주소가 아직 시스템 홈) 보관된다(TP6G7D-02 · 03).
  */
 function useKeepOnSessionEnd(userId: string, systemCode: string, read: () => AreaDraft | null, slot: { kind: 'new' } | { kind: 'edit'; areaId: string }) {
   const latest = useRef(read);
@@ -170,7 +172,7 @@ function useKeepOnSessionEnd(userId: string, systemCode: string, read: () => Are
     () => () => {
       const s = draftStore();
       if (!s) return;
-      const d = isSessionEndLeave(window.location) ? latest.current() : null;
+      const d = sessionExpired() ? latest.current() : null;
       if (d) keepAreaDraft(s, userId, systemCode, d, Date.now());
       else dropAreaDraft(s, key);
     },
@@ -300,7 +302,7 @@ function NewAreaDialog({ system, init, onClose }: { system: System; init?: strin
 }
 
 /* ---------- 영역 정보 수정 창 ---------- */
-function AreaInfoDialog({ area, system, init, onClose }: { area: Area; system: System; init?: Extract<AreaDraft, { kind: 'edit' }>; onClose: () => void }) {
+function AreaInfoDialog({ area, system, init, onClose }: { area: Area; system: System; init?: EditDraft; onClose: () => void }) {
   const api = useApi();
   const me = useMeData();
   const today = useToday();
@@ -308,17 +310,13 @@ function AreaInfoDialog({ area, system, init, onClose }: { area: Area; system: S
   const qc = useQueryClient();
   const onFail = useFailHandler();
   // 비교 기준(처음 값)과 rev는 한 스냅샷 — 목록이 다시 읽혀도 바뀌지 않고, 409 뒤 최신 값을 읽을 때만 함께 갱신(TP2405-01)
-  const [base, setBase] = useState<Area>(area);
-  // 되살린 값(F-1203)은 칸 값만 — 비교 기준 · rev는 지금 영역
-  const [name, setName] = useState(init?.name ?? area.name);
-  const [desc, setDesc] = useState(init?.description ?? area.description);
-  const [owner, setOwner] = useState(init?.owner ?? area.owner ?? '');
-  useKeepOnSessionEnd(
-    me.id,
-    system.code,
-    () => (infoPatch(base, { name, description: desc, owner }) ? { kind: 'edit', areaId: area.id, name, description: desc, owner } : null),
-    { kind: 'edit', areaId: area.id },
-  );
+  // 되살림(F-1203 · TP6G7D-01) — 바꾼 칸만 보관 값, 나머지는 지금 영역. 바꾼 칸이 그사이 서버에서도 바뀌었으면 기준 = 보관한 기준 · rev(저장 → 409 충돌 처리)
+  const [start] = useState(() => (init ? restoreEdit(area, init) : null));
+  const [base, setBase] = useState<Area>(start?.base ?? area);
+  const [name, setName] = useState(start?.form.name ?? area.name);
+  const [desc, setDesc] = useState(start?.form.description ?? area.description);
+  const [owner, setOwner] = useState(start?.form.owner ?? area.owner ?? '');
+  useKeepOnSessionEnd(me.id, system.code, () => editDraftOf(area.id, base, { name, description: desc, owner }), { kind: 'edit', areaId: area.id });
   const [err, setErr] = useState('');
   const [busy, setBusy] = useState(false);
   const alive = useAlive();

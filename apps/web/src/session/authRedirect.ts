@@ -8,6 +8,7 @@
  */
 import { scopeDeniedDetail } from '@neodb/domain';
 import { isPwChangeOnly } from './authError';
+import { markSessionExpired } from './sessionExpiry';
 
 export type Redirect = { to: string; state: { reason: string } | null };
 
@@ -42,6 +43,8 @@ export function forbiddenPath(need?: string, what?: string, scope?: string): str
 
 export function authRedirect(status: number, e: { code: string; message: string; detail?: unknown }, here: string | null, forbidden?: { need: string; what: string }): Redirect | null {
   if (status === 401) {
+    // 세션 만료로 확인 — 영역 창 입력 보관 사유(F-1203 · TP6G7D-03). 변경 전용 세션 403 아래 갈래는 세우지 않는다
+    markSessionExpired();
     const extra: Record<string, string> = e.code === 'SESSION_EXPIRED' ? { expired: '1' } : e.code === 'SESSION_REVOKED' ? { revoked: '1' } : {};
     return { to: withFrom('/login', here, extra), state: null };
   }

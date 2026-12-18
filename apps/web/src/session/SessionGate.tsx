@@ -27,6 +27,8 @@ import { safeReturnTo } from './returnTo';
 import { SessionCheckContext } from './sessionCheck';
 import { applyIdentity, dropSessionData, ME_QUERY_KEY } from './sessionIdentity';
 import { exitState } from './sessionExit';
+import { clearSessionExpired, markSessionExpired } from './sessionExpiry';
+import { draftStore, dropForeignAreaDrafts } from '../pages/system/areaDraft';
 
 export { ME_QUERY_KEY };
 
@@ -58,8 +60,14 @@ export function useMe(gate?: { onStart: () => void }) {
       const r = await api.call('authGetMe', { signal });
       // 세션이 끝났다(401) — 확인된 나가 있던 세션이면 같은 흐름에서 이전 계정 보호 데이터(나 밖 조회 · 변경 캐시)를 비우고 epoch를 올려
       // 그 세션의 보내기 상태 · 늦은 응답을 버린다(TP6403-RR1-01 · F-1771 — 로그인 화면 마운트에 맡기지 않는다). 나 자신은 로그인 화면이 비운다
+      // 만료 표지는 캐시를 비우기(열린 창이 내려감) 전에 — 창이 닫히며 입력을 보관한다(F-1203 · TP6G7D-02)
+      if (!r.ok && r.status === 401) markSessionExpired();
       if (!r.ok && r.status === 401 && qc.getQueryData(ME_QUERY_KEY)) dropSessionData(qc);
       if (!r.ok) throw new SessionError(r.status, r.error.code, r.error.message, requestIdOf(r.error));
+      // 세션 확인 성공 = 로그인한 계정을 아는 공통 지점(비밀번호 · SSO 모두) — 만료 표지를 내리고 다른 계정의 영역 창 보관 값을 지운다(TP6G7D-04)
+      clearSessionExpired();
+      const s = draftStore();
+      if (s) dropForeignAreaDrafts(s, r.data.id, Date.now());
       // 계정 정체가 바뀐 응답에서만 me 밖 캐시를 비운다 — 같은 정체면 아무것도 지우지 않음(D-056 · sessionIdentity)
       applyIdentity(qc, r.data);
       return r.data;
