@@ -1939,3 +1939,5 @@
 | F-1938 | T-P6-G7E 리뷰 1 | TP6G7E-03 | 중간 | apps/worker/src/outputs/erd-render.ts:20 | worker가 띄우는 ERD 렌더 Chromium이 env를 상속해 OPS_DATABASE_URL이 자식 프로세스로 넘어감 — 필요한 환경 변수만 전달 · 상속 안 됨 시험 | 열림 · [속도] 처리 시점 P6 G7 |
 | F-1939 | T-P6-G7E 리뷰 1 | TP6G7E-04 | 중간 | scripts/nginx-upload-check.mjs:193 | 통과 뒤 compose down 실패해도 종료 0 · 임시 compose 파일 삭제 · 고정 프로젝트 이름(동시 실행 충돌) — 고유 이름 · 정리 실패 반영 · 정리 명령 출력 | 열림 · [속도] 처리 시점 P6 G7 |
 | F-1940 | T-P6-G7E 리뷰 1 | TP6G7E-05 | 중간 | infra/postgres/postgresql.conf:4 | 연결 예산이 collab을 10으로 잡지만 업무 풀 8 + 잠금 풀 8 = 최대 16 — 서비스별 최대 연결 · 여유 다시 계산 · 설정 주석 · docs/arch 맞춤 | 열림 · [속도] 처리 시점 P6 G7 |
+| F-1941 | T-P6-G6R3 리뷰 1 | TP6G6R3-03 | 중간 | apps/web/src/pages/model/ModelFlowBand.tsx:90 | building · stale이 이어지면 10초마다 기한 없이 조회 · 일시 오류 재시도 소진 뒤에도 폴링이 새 재시도 묶음 시작 — 소진 시 그 주기 멈춤 · 끝낼 조건 · 다시 시작 계기 | 열림 · [속도] 처리 시점 P6 G7 |
+| F-1942 | T-P6-G6R3 리뷰 1 | TP6G6R3-04 | 중간 | apps/web/test/model-flowband.test.ts:342 | 45초 누적 11회 초과 단언이 3초 간격에도 통과 · 띠 닫기 · 404 · 대상 전환 늦은 응답 미검증 — 가짜 시계로 간격 · fresh 뒤 중단 단언 | 열림 · [속도] 처리 시점 P6 G7 |
