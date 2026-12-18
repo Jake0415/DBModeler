@@ -35,9 +35,9 @@ async function openModel(path: string, seed: Snapshot, extra: Responder = () => 
   const mp = useMemoryPort({ seed });
   restores.push(mp.restore);
   const cat = fakeCatalog(meOf('tmod'), [ERP], [A1, SRC]).responder;
-  renderApp(path, async (u, i) => (u.includes('/areas/src/versions') ? extra(u, i) : cat(u, i)));
+  const view = renderApp(path, async (u, i) => (u.includes('/areas/src/versions') ? extra(u, i) : cat(u, i)));
   await waitFor(() => expect($('#world')).toBeTruthy());
-  return { items: () => liveItems(mp.control.session!.doc) };
+  return { items: () => liveItems(mp.control.session!.doc), router: view.router };
 }
 const viewSeed = (): Snapshot => {
   const s = sampleSnapshot();
@@ -89,6 +89,12 @@ describe('최근 연 엔터티 — 지금 보기에 없는 것', () => {
     await waitFor(() => expect($('#sel-info')!.textContent).toBe('선택: 고객'));
     await waitFor(() => expect(viewNow()).toBe('all'));
   });
+  it('[F-1173][BH-model-009] 같은 영역에서 두 번째 ?focus=로 와도 그 엔터티를 연다(첫 이동만 받던 결함 05)', async () => {
+    const o = await openModel('/model?area=a1&focus=e-cust', sampleSnapshot());
+    await waitFor(() => expect($('#sel-info')!.textContent).toBe('선택: 고객'));
+    await o.router.navigate('/model?area=a1&focus=e-ord');
+    await waitFor(() => expect($('#sel-info')!.textContent).toBe('선택: 주문'));
+  });
 });
 
 describe('참조 갱신 — 화면', () => {
@@ -108,6 +114,17 @@ describe('참조 갱신 — 화면', () => {
     await waitFor(() => expect(toasts().at(-1)).toMatch(/^‘고객’ 참조를 v1 → v2 확정본으로 갱신했습니다/));
     expect(within([...document.querySelectorAll<HTMLElement>('#toasts .toast')].at(-1)!).queryByRole('button', { name: '실행 취소' })).toBeNull();
     expect(screen.queryByRole('button', { name: '원본 v2로 갱신' })).toBeNull();
+  });
+  it('[F-1173][BH-model-249] 사본을 읽는 동안 원본 새 판(v3)이 확정되면 — v2로 갱신한 뒤 바로 [원본 v3로 갱신]을 보인다(앞 판에 머문 줄 모르던 결함 04)', async () => {
+    let latest = 2;
+    const racing: Responder = (u, i) => {
+      if (/\/versions\/2\/snapshot/.test(u)) latest = 3; // 읽는 사이 v3 확정
+      return /\/versions\/2\/snapshot/.test(u) ? server(u, i) : { status: 200, body: { items: [], latestConfirmed: latest } };
+    };
+    const o = await openModel('/model?area=a1&focus=e-cust', seed(), racing);
+    fireEvent.click(await screen.findByRole('button', { name: '원본 v2로 갱신' }));
+    await waitFor(() => expect(o.items().entities.find((e) => e.id === 'e-cust')!.ref!.ver).toBe(2));
+    await waitFor(() => expect(screen.queryByRole('button', { name: '원본 v3로 갱신' })).not.toBeNull());
   });
   it('[BH-model-407] 트리 메뉴 ‘갱신 · 원본 v2 확정본으로’ = 같은 갱신', async () => {
     const o = await openModel('/model?area=a1', seed(), server);
