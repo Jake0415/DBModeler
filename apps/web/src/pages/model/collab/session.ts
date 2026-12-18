@@ -448,7 +448,7 @@ export function createSession(init: SessionInit): { session: ModelSession; feed:
    */
   let waitList: Uint8Array[] = [];
   /**
-   * 창을 열 때의 문서 — 이후의 원격 갱신은 보류 편집을 참조할 수 있어 섞지 않는다(RR4-02).
+   * 창을 열 때 또는 빈 창을 닫을 때의 문서 — 보류 편집이 있으면 이후의 원격 갱신은 그 편집을 참조할 수 있어 섞지 않는다(RR4-02).
    * 창이 닫히고 목록이 비고 ACK 안 된 보류 프레임도 없을 때만 버린다(rewire 뒤 pre 재전송에 필요 — pre 시계 < 보류 시계라 pre 재전송이 먼저)
    */
   let pre: Y.Doc | null = null;
@@ -625,7 +625,8 @@ export function createSession(init: SessionInit): { session: ModelSession; feed:
       return;
     }
     inflight = [];
-    needsPre = pre !== null;
+    // 앞 연결에서 복원하지 못한 선행 변경(창 기준 문서를 이미 버렸어도 — TP6406-01)도 새 연결에서 다시 복원한다
+    needsPre = needsPre || pre !== null;
     waitList = [...def.map((s) => s.unit!), ...waitList];
     const resendK = all.reduce((a, s) => a + s.k + (s.ride ?? 0), 0) - def.reduce((a, s) => a + s.k, 0);
     if (mode === 'reconnect') unsent += resendK;
@@ -1037,16 +1038,14 @@ export function createSession(init: SessionInit): { session: ModelSession; feed:
     deferSave(on) {
       if (closed || deferred === on) return;
       deferred = on;
-      if (on) {
-        // 창을 여는 지금까지의 문서를 기준으로 — 그 뒤 편집만 waitList에(창을 다시 열 때 남은 목록이 있으면 이어서 붙잡는다)
-        if (!pre) {
-          pre = new Y.Doc();
-          Y.applyUpdate(pre, Y.encodeStateAsUpdate(ui));
-        }
-      } else {
-        // 풀면 창을 열기 전 편집(unsent)부터, 이어서 붙잡은 편집을 하나씩 — 지금 보낼 수 없으면 보낼 수 있을 때(재접속 · 복구 뒤) 같은 순서로
-        pump();
+      // 보류 편집과 미확인 보류 프레임이 없으면 창을 열 때와 닫을 때 모두 그때까지 받은 원격 변경을 포함한다(RR5-01 · TP6406-RR2-01).
+      if (!waitList.length && !flat([...queue, ...inflight]).some((s) => s.kind === 'deferred')) {
+        pre?.destroy();
+        pre = new Y.Doc();
+        Y.applyUpdate(pre, Y.encodeStateAsUpdate(ui));
       }
+      // needsPre는 유지한다. pump가 편집 전 기준을 먼저 복원하고 이후 편집은 별도 프레임으로 보낸다(D-191 ③).
+      if (!on) pump();
       refresh();
     },
     close() {

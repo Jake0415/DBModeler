@@ -564,6 +564,94 @@ describe('접속 · 저장 ACK(BH-model-029 · TP2406w-01)', () => {
     expect.soft(liveItems(t.srv.persisted).entities.find((e) => e.id === id)).toMatchObject({ name: '배송', desc: '창 밖 배송 설명' });
     expect(t.st()).toMatchObject({ unsaved: 0, save: { kind: 'ok' } });
   });
+  function expectWindowRestore(received: '두 창 사이' | '창 열기 전' | '창 열린 동안', large = false) {
+    const { t, a, b } = validatedPair();
+    t.srv.accept(a);
+    const secondWindow = received === '두 창 사이';
+    let conn = a;
+    if (secondWindow) {
+      t.session.deferSave!(true);
+      t.srv.close(a, '');
+      vi.advanceTimersByTime(BACKOFF[0]!);
+      conn = t.srv.last;
+      expect(conn).not.toBe(a);
+      t.srv.accept(conn);
+      expect(t.st().unsaved).toBe(0);
+      t.session.deferSave!(false);
+    }
+    if (received === '창 열린 동안') t.session.deferSave!(true);
+    const id = ed.createEntity(b.doc, { name: '배송', x: 10, y: 20 });
+    // 약 540 KB씩인 두 설명은 합치면 1 MiB를 넘으므로 서로 다른 엔터티에 둔다.
+    if (large) (entitiesMap(b.doc).get(id) as Y.Map<unknown>).set('desc', '가'.repeat(180_000));
+    expect(liveItems(t.ui).entities.some((e) => e.id === id)).toBe(true);
+    if (received !== '창 열린 동안') t.session.deferSave!(true);
+    const desc = large ? '나'.repeat(180_000) : secondWindow ? '내 설명' : '창 밖 배송 설명';
+    const edit = () => (entitiesMap(t.ui).get(large ? 'e-cust' : id) as Y.Map<unknown>).set('desc', desc);
+    if (secondWindow) {
+      edit();
+      t.session.deferSave!(false);
+      expect(t.st().unsaved).toBe(1);
+    }
+    // B의 생성 ACK 전 재시작 → A 재접속
+    expect(t.srv.rejects).toEqual([]);
+    b.close();
+    t.srv.restart();
+    const persistedBefore = Y.encodeStateAsUpdate(t.srv.persisted);
+    t.srv.close(conn, '');
+    vi.advanceTimersByTime(BACKOFF[0]!);
+    expect(t.srv.last).not.toBe(conn);
+    t.srv.deferAcks = secondWindow;
+    t.srv.accept();
+    expect(t.srv.rejects).toEqual([]);
+    if (secondWindow) {
+      expect(t.st().unsaved).toBe(1);
+    } else {
+      expect(liveItems(t.srv.doc).entities.some((e) => e.id === id)).toBe(false);
+      expect(t.st().unsaved).toBe(0);
+      t.session.deferSave!(false);
+      edit();
+    }
+    const expectSaved = (doc: Y.Doc) => {
+      expect(doc.store.pendingStructs).toBeNull();
+      const items = liveItems(doc).entities;
+      expect(items.find((e) => e.id === id)).toMatchObject({ name: '배송', desc: large ? '가'.repeat(180_000) : desc });
+      if (large) expect(items.find((e) => e.id === 'e-cust')).toMatchObject({ desc });
+    };
+    // ACK 전 또는 저장 실패 시 복구 사본에도 엔터티 생성과 설명이 모두 있어야 한다.
+    if (secondWindow || t.srv.rejects.length || t.st().save.kind === 'err') {
+      const restored = new Y.Doc();
+      Y.applyUpdate(restored, persistedBefore);
+      Y.applyUpdate(restored, t.session.keepSource!()!.update);
+      expectSaved(restored);
+    }
+    expect(t.srv.rejects).toEqual([]);
+    const frames = t.conn().delivered.filter((f) => f.kind === 'update');
+    expect(frames).toHaveLength(2);
+    expect(frames.every((f) => f.payload.byteLength <= (1 << 20))).toBe(true);
+    const first = new Y.Doc();
+    Y.applyUpdate(first, persistedBefore);
+    Y.applyUpdate(first, frames[0]!.payload);
+    expect(liveItems(first).entities.find((e) => e.id === id)).toMatchObject({ name: '배송' });
+    expect(carries(frames[0]!.payload, t.ui.clientID, 0)).toBe(false);
+    expect(carries(frames[1]!.payload, t.ui.clientID, 0)).toBe(true);
+    expectSaved(t.srv.doc);
+    t.srv.flush();
+    expect(t.srv.rejects).toEqual([]);
+    expectSaved(t.srv.persisted);
+    expect(t.st()).toMatchObject({ unsaved: 0, save: { kind: 'ok' } });
+  }
+  it('[TP6404-RR5-01][BH-model-036] 첫 창을 편집 없이 재접속 뒤 닫으면 두 번째 창은 그때 문서를 기준으로 — 두 창 사이 원격 엔터티도 복원된다', () => {
+    expectWindowRestore('두 창 사이');
+  });
+  it('[TP6406-01][BH-model-036] 서버가 선행 변경을 잃은 채 빈 창을 닫아도 창 밖 편집 전에 선행 변경을 복원한다', () => {
+    expectWindowRestore('창 열기 전');
+  });
+  it('[TP6406-RR1-01][BH-model-036] 빈 창을 닫은 뒤 첫 일반 편집은 선행 복원과 별도 프레임 — 각각 상한 이하면 둘 다 저장된다', () => {
+    expectWindowRestore('창 열기 전', true);
+  });
+  it('[TP6406-RR2-01][BH-model-036] 빈 창이 열린 동안 받은 원격 엔터티도 창 밖 설명 편집 전에 복원한다', () => {
+    expectWindowRestore('창 열린 동안');
+  });
   it('[TP6404-RR3-01][BH-model-036] 서버 재시작 뒤 새 엔터티 생성 전체가 한 번에 검증되고 보류한 설명까지 저장된다', () => {
     const { t, a, b, restart } = validatedPair();
     t.srv.accept(a);
