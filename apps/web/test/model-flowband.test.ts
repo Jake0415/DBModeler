@@ -102,6 +102,8 @@ function open(
     areas?: ReturnType<typeof area>[]; std?: StdJudgeCounts; stdState?: string; stale?: boolean; versions?: { items: VerRow[]; latestConfirmed: number | null }; versionsHold?: Promise<void>; seed?: ReturnType<typeof sampleSnapshot>;
     /** 띠 판정 머리 조회(limit=1)의 앞 응답들 — 상태 코드면 그 오류, 'net'이면 네트워크 실패(fetch 던짐). 다 쓰면 정상 응답 */
     headFails?: Array<number | 'net'>;
+    /** 띠 판정 머리 응답을 잡아 둘 문 — 버전마다(값은 응답을 만든 뒤 · 보내기 전에 기다린다) */
+    headGate?: (ver: number) => Promise<void> | undefined;
   } = {},
 ) {
   const mp = useMemoryPort({ seed: o.seed ?? sampleSnapshot() });
@@ -118,6 +120,8 @@ function open(
       if (fail === 'net') throw new TypeError('Failed to fetch');
       if (fail !== undefined) return { status: fail, body: { code: fail === 403 ? 'FORBIDDEN' : 'SERVER_UNAVAILABLE', message: 'x' } };
       const head ={ state: std.state, basis: null, counts: std.counts, builtAt: '2026-12-08T00:00:00Z', stale: std.stale };
+      const gate = u.search === '?limit=1' ? o.headGate?.(Number(u.pathname.split('/')[6])) : undefined;
+      if (gate) await gate;
       return { status: 200, body: { head, items: [], nextCursor: null, import: null } };
     }
     // 버전 목록(열람 판정 — useSnapView) — 기본: 확정한 적 없는 v3 작업 중
@@ -352,4 +356,50 @@ describe('판정 머리 다시 읽기 — 일시 오류 · 오래 걸리는 판�
     expect(heads(stdCalls)).toBeGreaterThan(n);
     expect(document.querySelector('.flowband')?.textContent).toContain('사전에 있음 2');
   }, 20000);
+
+  // TP6G6R3-02: [닫기]가 조회를 끄고(enabled false) 띠를 숨겨도 관찰자는 남는다 — 이미 예약된 다시 읽기(재시도)가 닫은 뒤 요청을 보내면 안 된다
+  it('[BH-model-472] stale 다시 읽기가 503을 받아 재시도를 기다리는 중 [닫기]를 누르면 더 읽지 않는다', async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true, toFake: ['setTimeout', 'clearTimeout', 'setInterval', 'clearInterval', 'Date'] });
+    const fails: Array<number | 'net'> = [];
+    const { stdCalls } = open('/model?area=a1', 'tmod', { stale: true, headFails: fails });
+    const b = await band();
+    await waitFor(() => expect(b.textContent).toContain('사전에 있음 2'));
+    fails.push(503, 503, 503, 503, 503, 503);
+    const n0 = heads(stdCalls);
+    // stale 다시 읽기(3초) 한 번이 503 — 재시도(1초 뒤)를 기다리는 중
+    for (let i = 0; i < 5 && heads(stdCalls) === n0; i++) await act(() => vi.advanceTimersByTimeAsync(1000));
+    expect(heads(stdCalls)).toBe(n0 + 1);
+    expect(document.querySelector('.flowband'), '재시도 중에도 앞 수로 띠는 보인다').toBeTruthy();
+    fireEvent.click(within(document.querySelector<HTMLElement>('.flowband')!).getByRole('button', { name: '닫기' }));
+    expect(document.querySelector('.flowband')).toBeNull();
+    const n1 = heads(stdCalls);
+    for (let i = 0; i < 40; i++) await act(() => vi.advanceTimersByTimeAsync(1000));
+    expect(heads(stdCalls), '닫은 뒤 40초 동안 판정 머리 요청이 늘지 않는다').toBe(n1);
+    expect(document.querySelector('.flowband')).toBeNull();
+  }, 20000);
+
+  it('[BH-model-472] 대상(버전)이 바뀐 뒤 늦게 온 이전 버전 응답은 새 띠에 반영되지 않는다', async () => {
+    let release3: () => void = () => {};
+    const hold3 = new Promise<void>((r) => (release3 = r));
+    let held = false;
+    const versions = { items: [vrow()], latestConfirmed: null as number | null };
+    const { f, std, view, stdCalls } = open('/model?area=a1', 'tmod', {
+      versions,
+      // v3 첫 조회는 응답(사전에 있음 2)을 만든 채 잡아 둔다
+      headGate: (ver) => (ver === 3 && !held ? ((held = true), hold3) : undefined),
+    });
+    await waitFor(() => expect(stdCalls).toContain('/api/v1/areas/a1/versions/3/std-align?limit=1'));
+    // 서버 버전이 바뀜(v3 → v4) — v4 판정은 조합 가능 1
+    std.counts = counts({ comb: 1 });
+    f.areas[0]!.version = { ...f.areas[0]!.version, ver: 4 };
+    versions.items = [vrow({ ver: 4 })];
+    await act(async () => {
+      await view.queryClient.invalidateQueries({ predicate: (qq) => qq.queryKey[0] !== 'model-band-std' });
+    });
+    await waitFor(() => expect(document.querySelector('.flowband')?.textContent).toContain('조합 가능 1'), { timeout: 4000 });
+    release3();
+    await new Promise((r) => setTimeout(r, 200));
+    expect(document.querySelector('.flowband')!.textContent).toContain('조합 가능 1');
+    expect(document.querySelector('.flowband')!.textContent).not.toContain('사전에 있음 2');
+  }, 10000);
 });
