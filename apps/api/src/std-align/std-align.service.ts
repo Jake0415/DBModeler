@@ -7,14 +7,14 @@
  */
 import { Inject, Injectable, Optional } from '@nestjs/common';
 import { and, asc, desc, eq, inArray, sql } from 'drizzle-orm';
-import { insertAudit, markJudgeHead, schema, type DbTx } from '@neodb/db';
+import { insertAudit, markJudgeHead, readTermSigSources, schema, type DbTx } from '@neodb/db';
 import {
   JUDGE_RULES_VER, STD_JUDGE_TODO, alignBasisChanged, checkpointIdOf, freezeStateOf, stdReasonOf,
   type Actor, type JudgeBasis, type StdAlignChange, type StdAlignPick, type StdAlignResult, type StdAlignWizardChange, type StdAlignWizardPick, type StdAlignReviewItem, type StdJudgeCounts,
 } from '@neodb/domain';
 import type { BatchReviewItem } from '@neodb/model-doc';
 import {
-  alignAttrKey, alignAttrNow, alignChanges, alignFkPlan, alignItemNow, alignStale, alignStaleFields, canUser, dbmsKey, judgeCounts, lookupDenyCode, stdJudge, wizardChanges,
+  alignAttrKey, alignAttrNow, alignChanges, alignFkPlan, alignItemNow, alignStale, alignStaleFields, canUser, dbmsKey, judgeCounts, lookupDenyCode, stdJudge, termSigHash, wizardChanges,
   type AlignFkPlan, type ModelCheckModel, type PermId, type StdJudgeRow,
 } from '@neodb/rules';
 import type { CheckPolicy, Dbms } from '@neodb/domain';
@@ -326,7 +326,16 @@ export class StdAlignService {
       // 자식 FK 변경은 요청 pick이 없다 — 방금 읽은 최신본의 값(c.was)을 collab이 다시 견준다
       const fkSet = new Set<StdAlignWizardChange>(fk.changes);
       const wasBy = new Map(keep.map((p) => [`${p.kind}:${p.itemId}`, p.was]));
-      const req = bulkRequest({ areaId: area.id, ver, areaName: area.name, sysCode: area.systemCode, idemKey, actor, origin, basis: was, changes: mc, wasOf: (c) => (fkSet.has(c) ? c.was : wasBy.get(`${c.kind}:${c.itemId}`) ?? {}), needs: fk.needs, fp, review, source });
+      // T-P6-302c · D-188 4항 보정 — 용어를 쓰는 항목의 참조 서명을 같은 트랜잭션에서 한 번에 계산(collab은 받은 값을 쓴다)
+      // 수정 1(TP6302c-02): 같은 용어를 다시 적용하면 term 칸이 바뀌지 않아 fields에 없다 — apply_term · relink는 지금 연결 용어로 서명을 다시 만든다
+      const termOf = (c: StdAlignWizardChange): string | null => {
+        if ((c.action !== 'apply_term' && c.action !== 'relink') || 'term' in c.fields) return null;
+        const t = alignItemNow(model, c.kind, c.itemId)?.term;
+        return typeof t === 'string' && t ? t : null;
+      };
+      const termIds = mc.flatMap((c) => { const t = 'term' in c.fields ? c.fields.term?.after : termOf(c); return typeof t === 'string' && t ? [t] : []; });
+      const sigs = new Map((await readTermSigSources(tx, termIds)).map((s) => [s.term.id, termSigHash(s)]));
+      const req = bulkRequest({ areaId: area.id, ver, areaName: area.name, sysCode: area.systemCode, idemKey, actor, origin, basis: was, changes: mc, wasOf: (c) => (fkSet.has(c) ? c.was : wasBy.get(`${c.kind}:${c.itemId}`) ?? {}), needs: fk.needs, fp, review, source, sigs, termOf });
       return { kind: 'send', review, n: mc.length, req };
     }, RR);
     if (out.kind === 'done') return out.result;

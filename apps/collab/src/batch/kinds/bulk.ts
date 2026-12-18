@@ -9,8 +9,8 @@ import { sql } from 'drizzle-orm';
 import type * as Y from 'yjs';
 import { JUDGE_RULES_VER, alignWrites } from '@neodb/domain';
 import {
-  attrsOf, entitiesMap, isLive, setAttrStd, setEntityStd, toDdlExtra, toSnapshot,
-  type AttrStdMarks, type BatchReviewItem, type BulkAlignItem, type BulkAlignPayload, type BulkAlignValue, type DocStdStatus, type EntitySnap, type EntityStdMarks,
+  attrsOf, entitiesMap, isLive, isTermSig, setAttrStd, setEntityStd, toDdlExtra, toSnapshot,
+  type AttrStdMarks, type TermSig, type BatchReviewItem, type BulkAlignItem, type BulkAlignPayload, type BulkAlignValue, type DocStdStatus, type EntitySnap, type EntityStdMarks,
   type RelationSnap,
 } from '@neodb/model-doc';
 import { alignItemNow, alignStale, type ModelCheckModel } from '@neodb/rules';
@@ -43,6 +43,11 @@ const strOrNull = (it: BulkAlignItem, k: string, v: BulkAlignValue): string | nu
 const sizeOrNull = (it: BulkAlignItem, k: string, v: BulkAlignValue): number | null =>
   (v === null ? null : typeof v === 'number' && Number.isInteger(v) && v >= 0 ? v : bad(it, k, v));
 const flagOrNull = (it: BulkAlignItem, k: string, v: BulkAlignValue): boolean | null => (v === null || v === true ? v : bad(it, k, v));
+/**
+ * 쓸 용어 연결(term)에 붙일 참조 서명(T-P6-302c · D-188 4항 보정 — API가 계산해 it.sig로 실음). 연결 해제(term null) = null(sig 지움).
+ * 형식이 틀렸거나(isTermSig) 다른 용어의 서명 · 칸 없음이면 쓰지 않는다 = null — 지난 연결의 서명이 새 연결에 남지 않게(저장 서명 없음 → worker 추정 판정, D-112)
+ */
+const sigFor = (it: BulkAlignItem, term: string | null): TermSig | null => (term !== null && isTermSig(it.sig) && it.sig.term === term ? it.sig : null);
 
 /**
  * 속성 한 항목 쓰기 — 필드 ↔ 칸: name · phys · t(→ type) · len · scale · domain(→ dom) = 속성 맵 칸, term · s · doc(→ reqDoc) · cand · why = setAttrStd
@@ -50,6 +55,18 @@ const flagOrNull = (it: BulkAlignItem, k: string, v: BulkAlignValue): boolean | 
  * TP2503c-04: 사유를 가진 상태(ex · na)로 바뀌며 사유 칸이 달라지는데 why가 없으면(rules alignChanges는 전후 문자열이 같으면 why를 뺀다)
  * 지금 사유(nowWhy — 옛 칸 값)를 새 칸에 쓴다(목업 model.html 2784 · 2785 — 상태와 사유를 함께 저장). 옛 칸은 그대로 둔다(목업도 지우지 않음).
  */
+/**
+ * 수정 1(TP6302c-02): 같은 용어를 다시 적용하면 term이 set에 없다 — 용어를 쓰는 처리(apply_term · relink)이고 받은 sig가 지금 연결 용어의 것이면 새 서명을 쓴다.
+ * 형식 틀림 · 다른 용어 서명 · 칸 없음이면 쓰지도 지우지도 않는다(연결이 그대로라 저장 서명도 그대로 — keep 원칙).
+ * 수정 2(TP6302c-RR1-01): 지금 연결 용어는 쓰는 그 순간 대상 맵(target)의 term에서 읽는다 — 같은 대상이 묶음에 두 번 들어 앞 항목이 용어를 바꿨으면
+ * 바뀐 용어로 비교한다(묶음 시작 시점 값으로 비교하면 term=T-B에 sig.term=T-A가 남는다).
+ */
+const keepTermSig = (it: BulkAlignItem, target: Y.Map<unknown>): TermSig | null => {
+  if ((it.action !== 'apply_term' && it.action !== 'relink') || it.sig === undefined) return null;
+  const term = target.get('term');
+  return sigFor(it, typeof term === 'string' && term ? term : null);
+};
+
 function writeAttr(doc: Y.Doc, it: BulkAlignItem, a: Y.Map<unknown>, nowS: unknown, nowWhy: unknown): void {
   const s = it.set;
   const base: Array<[string, unknown]> = [];
@@ -60,7 +77,13 @@ function writeAttr(doc: Y.Doc, it: BulkAlignItem, a: Y.Map<unknown>, nowS: unkno
   if (has(s, 'scale')) base.push(['scale', sizeOrNull(it, 'scale', s.scale!)]);
   if (has(s, 'domain')) base.push(['dom', strOrNull(it, 'domain', s.domain!)]);
   const marks: AttrStdMarks = {};
-  if (has(s, 'term')) marks.term = strOrNull(it, 'term', s.term!);
+  if (has(s, 'term')) {
+    marks.term = strOrNull(it, 'term', s.term!);
+    marks.sig = sigFor(it, marks.term);
+  } else {
+    const g = keepTermSig(it, a);
+    if (g) marks.sig = g;
+  }
   if (has(s, 's')) marks.s = strOrNull(it, 's', s.s!) as DocStdStatus | null;
   if (has(s, 'doc')) marks.reqDoc = strOrNull(it, 'doc', s.doc!);
   if (has(s, 'cand')) marks.cand = flagOrNull(it, 'cand', s.cand!);
@@ -79,7 +102,13 @@ function writeEntity(doc: Y.Doc, it: BulkAlignItem, e: Y.Map<unknown>): void {
   if (has(s, 'name')) base.push(['name', strOf(it, 'name', s.name!)]);
   if (has(s, 'phys')) base.push(['phys', strOrNull(it, 'phys', s.phys!) ?? '']);
   const marks: EntityStdMarks = {};
-  if (has(s, 'term')) marks.term = strOrNull(it, 'term', s.term!);
+  if (has(s, 'term')) {
+    marks.term = strOrNull(it, 'term', s.term!);
+    marks.sig = sigFor(it, marks.term);
+  } else {
+    const g = keepTermSig(it, e);
+    if (g) marks.sig = g;
+  }
   if (has(s, 'doc')) marks.reqDoc = strOrNull(it, 'doc', s.doc!);
   if (has(s, 's')) marks.ex = s.s === 'ex' ? true : s.s === null ? null : bad(it, 's', s.s);
   if (has(s, 'why')) marks.exReason = strOrNull(it, 'why', s.why!);

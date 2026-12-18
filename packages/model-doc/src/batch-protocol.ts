@@ -15,6 +15,8 @@
 //   근거 = model.change_batches.request_key(0015 — 부분 고유 색인). 가져오기 묶음 칸(expect.importBatchId · importBatchRev)은 null.
 // 결과 불명(시간 초과 · 연결 끊김 · 503): api는 묶음 행을 다시 읽어 applied · undone이면 DB에서 성공 응답을 만들고, 아니면 다시 시도할 수 있는 오류로 답한다.
 import { areaDocKeyOk, areaDocPayloadOk, isAreaDocKind } from './area-doc.js';
+import { isTermSig } from './mark-values.js';
+import type { TermSig } from './schema.js';
 import { isImportStdMap, type ImportPlanRelation, type ImportPlanTable, type ImportSourceEntity, type ImportStdMark, type ImportTable } from './import-build.js';
 
 /**
@@ -199,6 +201,11 @@ export interface BulkAlignItem {
   set: BulkAlignValues;
   /** (선택 · F-052) 함께 적용돼야 하는 속성 — 그중 이 묶음에서 재검토로 남는 것이 있으면 이 항목도 적용하지 않고 재검토(changed)로 */
   needs?: Array<{ entityId: string; itemId: string }>;
+  /**
+   * (선택 · T-P6-302c · D-188 4항 보정) set.term이 가리키는 용어의 참조 서명 — api가 적용 트랜잭션 안에서 계산해 싣고, collab은 받은 값을 속성 · 엔터티 sig로 쓴다.
+   * 있으면 isTermSig 형식이어야 한다(틀리면 요청 거부)
+   */
+  sig?: TermSig;
 }
 export interface BulkAlignPayload {
   /** before_bulk 시점 이름 — ‘표준 맞추기 적용 직전 · n건’ */
@@ -294,6 +301,7 @@ function bulkOk(o: O): boolean {
     const x = obj(it);
     return !!x && isStr(x.itemId, 200) && isStr(x.entityId, 200) && (x.kind === 'entity' || x.kind === 'attr')
       && (BULK_ALIGN_ACTIONS as readonly unknown[]).includes(x.action) && alignValues(x.was) && alignValues(x.set)
+      && (x.sig === undefined || isTermSig(x.sig))
       && (x.needs === undefined || (Array.isArray(x.needs) && x.needs.length <= BULK_ALIGN_MAX_ITEMS && x.needs.every((n) => { const y = obj(n); return !!y && isStr(y.entityId, 200) && isStr(y.itemId, 200); })));
   });
 }

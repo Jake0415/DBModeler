@@ -4,7 +4,7 @@
  * 모양은 지시서 T-P2-503.md ‘공통 설계’ 그대로 — domain 형과 구조가 같다(StdAlignField · StdAlignValue · JudgeBasis).
  */
 import type { JudgeBasis, StdAlignField, StdAlignItemKind, StdAlignValue, StdAlignWizardAction } from '@neodb/domain';
-import type { BatchReply, BatchReviewItem } from '@neodb/model-doc';
+import type { BatchReply, BatchReviewItem, TermSig } from '@neodb/model-doc';
 
 export interface BulkAlignItem {
   itemId: string;
@@ -18,6 +18,8 @@ export interface BulkAlignItem {
   set: Partial<Record<StdAlignField, StdAlignValue>>;
   /** (선택 · F-052) 자식 FK가 기대는 위쪽 속성 — collab이 그중 하나라도 재검토로 남기면 이 항목도 남긴다(묶음 단위) */
   needs?: Array<{ entityId: string; itemId: string }>;
+  /** (선택 · T-P6-302c · D-188 4항 보정) set.term 용어의 참조 서명 — 적용 트랜잭션 안에서 readTermSigSources + termSigHash(주인 형 model-doc BulkAlignItem.sig와 같음) */
+  sig?: TermSig;
 }
 
 export interface BulkAlignPayload {

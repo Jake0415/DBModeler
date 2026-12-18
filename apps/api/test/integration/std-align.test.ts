@@ -17,7 +17,7 @@ import { StdAlignModule } from '../../src/std-align/std-align.module.js';
 import { loadWorkModel, openTermDocs } from '../../src/std-align/context.js';
 import { ALIGN_ACTS, alignFingerprint, alignRequestKey, applyChanges } from '../../src/std-align/std-align-calc.js';
 import { loadStdJudgeInput } from '../../src/model-versions/model-check.ctx.js';
-import { attrJudgeSig, entityJudgeSig, stdJudge } from '@neodb/rules';
+import { attrJudgeSig, entityJudgeSig, stdJudge, termSigHash } from '@neodb/rules';
 import { PW, addUser, appUrl, startApi, type Reply, type TestApi } from './api.js';
 import { startMigratedPg, type TestPg } from './pg.js';
 
@@ -430,6 +430,9 @@ describe('통합: 표준 맞추기(T-P2-503b)', () => {
       ['a1', 'apply_term', { phys: 'CUST_NO', len: 20, domain: 'D-1', term: 'T-1', s: 'ok' }],
       ['a3', 'keep_ex', { s: 'ex', why: '외부 연계 컬럼' }],
     ]);
+    // [F-696][D-188 4항 보정] apply_term 항목엔 용어 T-1의 참조 서명(API 계산 — 판 값: 용어 1 · 단어 없음 · 도메인 D-1 1 · 분류 · 그룹 없음), term을 쓰지 않는 처리엔 없음
+    expect(c.payload.items[0]!.sig).toEqual(termSigHash({ term: { id: 'T-1', ver: 1 }, words: [], dom: { id: 'D-1', ver: 1 } }));
+    expect(c.payload.items[1]).not.toHaveProperty('sig');
     expect(c.payload.items[0]!.was).toEqual(body.picks[0]!.was);
     expect(r.body).toMatchObject({ changeBatchId: expect.any(String), seqFrom: 100, seqTo: 100, applied: 2, review: [] });
     expect(r.body.counts).toMatchObject({ total: expect.any(Number), left: expect.any(Number) });
@@ -1013,6 +1016,36 @@ describe('통합: 표준 맞추기(T-P2-503b)', () => {
     }
   });
 
+  it('[F-696][TP6302c-02] 이미 T-DLV로 연결된 속성에 apply_term T-DLV — 바뀌지 않는 term은 set에 없어도 지금 용어의 참조 서명을 싣는다', async () => {
+    const a = await stdArea();
+    await pg.owner.db.transaction(async (tx) => {
+      await tx.insert(schema.documents).values({ id: 'DOC-LINKED', type: 'dict', step: 'done', line: ['da'], req: 'tmod', key: 'DOC-LINKED', why: '용어 신청', doneAt: new Date() } as never);
+      await tx.insert(schema.docItems).values({ docId: 'DOC-LINKED', key: 'DOC-LINKED-1', seq: 1, kind: 'term', op: 'add', name: '배송고객', abbr: 'DLV_CUST' } as never);
+      await tx.insert(schema.terms).values({ id: 'T-DLV', src: 'org', name: '배송고객', abbr: 'DLV_CUST', chosung: '', domainId: 'D-2' } as never);
+    });
+    await edit(a, (doc) => setAttrStd(doc, 'f1', 'm5', { term: 'T-DLV' }));
+    try {
+      const pick = { itemId: 'm5', kind: 'attr', action: 'apply_term', termId: 'T-DLV' };
+      const p = await preview('tmod', a, [pick]);
+      expect(p.status, p.raw).toBe(200);
+      const c = (p.body.changes as Array<Record<string, unknown>>)[0]!;
+      expect(c.skip, p.raw).toBeUndefined();
+      expect(c.fields).not.toHaveProperty('term');
+      const n = calls.length;
+      const r = await apply('tmod', a, applyBody(p, [pick]));
+      expect(r.status, r.raw).toBe(200);
+      expect(calls.length).toBe(n + 1);
+      const item = calls[calls.length - 1]!.payload.items[0]!;
+      expect(item.set).not.toHaveProperty('term');
+      expect(item.sig).toEqual(termSigHash({ term: { id: 'T-DLV', ver: 1 }, words: [], dom: { id: 'D-2', ver: 1 } }));
+    } finally {
+      await edit(a, (doc) => setAttrStd(doc, 'f1', 'm5', { term: null }));
+      await pg.owner.db.delete(schema.docItems).where(eq(schema.docItems.docId, 'DOC-LINKED'));
+      await pg.owner.db.delete(schema.documents).where(eq(schema.documents.id, 'DOC-LINKED'));
+      await pg.owner.db.delete(schema.terms).where(eq(schema.terms.id, 'T-DLV'));
+    }
+  });
+
   it('[BH-standardize-068][TPG6F19-04] 엔터티 T-DONE 행 apply_term — 미리보기가 물리명 · 용어와 함께 연결 문서(doc)를 지운다(목업 model.html 2750) · 반영 뒤 다시 판정하면 승인 완료(T-DONE)에서 빠진다', async () => {
     const a = await stdArea();
     await pg.owner.db.transaction(async (tx) => {
@@ -1492,6 +1525,10 @@ describe('통합: 표준 맞추기(T-P2-503b)', () => {
     expect(sent.map((x) => [x.entityId, x.itemId, x.action])).toEqual([['h1', 'hc', 'relink'], ['h2', 'ho', 'relink'], ['h3', 'hd', 'relink']]);
     expect(sent[1]).toMatchObject({ was: { name: '주문고객번호', t: 'N', len: 5 }, set: { t: 'V', len: 20, domain: 'D-1' }, needs: [{ entityId: 'h1', itemId: 'hc' }] });
     expect(sent[0]).not.toHaveProperty('needs');
+    // [F-696] relink(다시 연결) 항목엔 새 용어 T-1의 참조 서명 · term을 쓰지 않는 자식 FK 항목엔 없음
+    expect(sent[0]!.sig).toEqual(termSigHash({ term: { id: 'T-1', ver: 1 }, words: [], dom: { id: 'D-1', ver: 1 } }));
+    expect(sent[1]).not.toHaveProperty('sig');
+    expect(sent[2]).not.toHaveProperty('sig');
     // 가짜 collab은 문서를 바꾸지 않는다 — 미리보기 뒤 동료가 자식의 길이를 바꾼 경우
     const p2 = await preview('tmod', a, picks);
     await edit(a, (doc) => { attrsOf(doc, 'h2')!.get('ho')!.set('len', 9); });

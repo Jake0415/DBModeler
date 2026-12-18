@@ -4,8 +4,9 @@
 // ② 계산: @neodb/rules stdJudge · judgeRefs · judgeCounts(순수).
 // ③ 쓰기: 따로 READ COMMITTED 트랜잭션에서 @neodb/db writeJudgeRows · markJudgeHead — 기준 비교로 오래된 결과는 덮지 못한다(skipped는 오류 아님).
 import { JUDGE_RULES_VER } from '@neodb/domain';
-import { affectedItems, dirtySince, markJudgeHead, readJudgeGens, writeJudgeRows, type Db, type DbTx, type JudgeBasisInput, type JudgeGensNow, type JudgeRefInput } from '@neodb/db';
-import { judgeCounts, judgeRefs, stdJudge } from '@neodb/rules';
+import { affectedItems, dirtySince, markJudgeHead, readJudgeGens, readTermSigSources, writeJudgeRows, type Db, type DbTx, type JudgeBasisInput, type JudgeGensNow, type JudgeRefInput } from '@neodb/db';
+import type { TermSig } from '@neodb/model-doc';
+import { judgeCounts, judgeRefs, stdJudge, termSigHash } from '@neodb/rules';
 import { sql } from 'drizzle-orm';
 import { errText, type Logger } from '../log.js';
 import { defineJob, type JobDefinition } from '../jobs/registry.js';
@@ -14,6 +15,7 @@ import { attrCodeRefs } from './code-lookup.js';
 import { lockJudgeDictShared } from './lock.js';
 import { headDirty, needsFull, type JudgeBuildMode, type ScanHead } from './plan.js';
 import { projectRows, type ProjectedRows } from './rows.js';
+import { linkSigRefs } from './sig-refs.js';
 
 export const JUDGE_BUILD = 'judge.build';
 export interface JudgeBuildData { areaId: string; ver: number; mode: JudgeBuildMode }
@@ -36,6 +38,18 @@ export interface JudgeRead {
   rulesVer: number;
   /** 같은 스냅샷에서 읽은 사전 신청 워터마크(dictApprMark) — 쓰기 때 앞섰으면 머리를 stale로 남긴다(TP2502-R1-01) */
   apprMark: number;
+  /** 같은 스냅샷에서 읽은 지금 참조 서명(용어 id → 서명 — T-P6-302c · D-188 5항). 없으면 저장 서명 비교 없이 추정(D-112) */
+  sigNow?: ReadonlyMap<string, TermSig>;
+}
+
+/**
+ * 문서에 연결된 용어(속성 · 엔터티 extra term)의 지금 참조 서명 — readTermSigSources 한 번 + termSigHash(T-P6-302c · D-188 5항).
+ * 사전에 없는 id(지운 용어 · 엔터티 용어 표의 id)는 맵에 없다 → rows가 기존 처리.
+ */
+export async function readSigNow(db: Db | DbTx, model: JudgeSource['model']): Promise<Map<string, TermSig>> {
+  const ex = model.extra ?? {};
+  const ids = [...Object.values(ex.attrs ?? {}), ...Object.values(ex.entities ?? {})].flatMap((x) => (x.term ? [x.term] : []));
+  return new Map((await readTermSigSources(db, ids)).map((s) => [s.term.id, termSigHash(s)]));
 }
 
 /** 읽는 도중 실패해도 실패 표시를 할 수 있게 원본 · 세대를 먼저 담는다 */
@@ -83,14 +97,16 @@ export async function readJudge(db: Db, d: JudgeBuildData, part: Partial = { sta
     }
     part.stage = 'input';
     let input: JudgeInput;
+    let sigNow: Map<string, TermSig>;
     try {
       input = await loadJudgeInput(tx, source.model, source.systemCode);
+      sigNow = await readSigNow(tx, source.model);
     } catch (e) {
       throw new JudgeInputError(`판정 입력(사전 · 정책)을 읽지 못했습니다: ${errText(e)}`);
     }
     const apprMark = await dictApprMark(tx);
     part.stage = 'build';
-    return { source, gens, head, mode, items, input, rulesVer, apprMark };
+    return { source, gens, head, mode, items, input, rulesVer, apprMark, sigNow };
   }, { isolationLevel: 'repeatable read', accessMode: 'read only' });
 }
 
@@ -100,11 +116,13 @@ export interface JudgeComputed { rows: ProjectedRows; refs: JudgeRefInput[]; cou
 export function computeJudge(r: JudgeRead): JudgeComputed {
   const { model } = r.source;
   const rows = stdJudge(model, r.input.dict, r.input.opts);
-  const projected = projectRows(rows, model, r.input.terms, r.source.systemCode);
+  const projected = projectRows(rows, model, r.input.terms, r.source.systemCode, r.sigNow);
   // 건수 = 판정 행 — 테이블명 있는 엔터티 행(MD-54)도 stdJudge가 낸다(F-711)
   const refs = judgeRefs(rows, model, r.input.dict, r.input.terms);
   // 속성에 직접 연결한 코드 그룹(T-P3-902) — 용어를 거치지 않아 rules judgeRefs에는 없다
-  return { rows: projected, refs: [...refs, ...attrCodeRefs(model, refs)], counts: { ...judgeCounts(rows) } };
+  const base = [...refs, ...attrCodeRefs(model, refs)];
+  // 연결 용어의 구성 단어 · 도메인(지금 서명 ∪ 저장 서명 — TP6302c-01): 이름 분해에 없는 단어가 바뀌어도 그 항목을 다시 판정한다
+  return { rows: projected, refs: [...base, ...linkSigRefs(projected, model, r.sigNow, base)], counts: { ...judgeCounts(rows) } };
 }
 
 export const basisOf = (s: Pick<JudgeSource, 'srcKind' | 'srcSeq' | 'snapHash'>, gens: JudgeGensNow, rulesVer: number = JUDGE_RULES_VER): JudgeBasisInput => ({ srcKind: s.srcKind, srcSeq: s.srcSeq, snapHash: s.snapHash, gens, rulesVer });
