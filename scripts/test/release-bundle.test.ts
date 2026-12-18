@@ -507,6 +507,8 @@ case "$1" in
       config) if [ "\${2:-}" = --images ]; then sed -n 's/^ *image: *//p' "$f" | sed "s/\\\${NEODB_VERSION[^}]*}/$NEODB_VERSION/" | sort -u
         else printf 'services:\\n'; awk '/^[^ ]/ {s=$0} s=="services:" && (/^  [^ ]/ || /^    image: / || /^    deploy:/ || /^      replicas: /)' "$f" | sed "s/\\\${NEODB_VERSION[^}]*}/$NEODB_VERSION/"; fi ;;
       up) : > "$S/up" ;;
+      # 운영 역할 확인(TP6G7E-RR1-01 — 표준 입력 SQL)은 정상 판정을 낸다. 역할 맞춤(10-roles.sql)은 출력 없음
+      exec) case "$*" in *10-roles.sql*) ;; *) cat >/dev/null; printf 'OK\\nREAD_OK\\n' ;; esac ;;
       ps) [ -f "$S/up" ] && printf '%s\\n' "postgres $P-postgres running healthy" "db-migrate $P-db-migrate exited " "backup $P-backup exited " "api $P-api-1 running healthy" "api $P-api-2 running healthy" "erd-collab $P-erd-collab running healthy" "worker-install $P-worker-install exited " "job-worker $P-job-worker running healthy" "web $P-web running healthy" | sed "\${FAKE_PS_SED:-}" ;;
       port) echo "\${FAKE_PORT:-0.0.0.0:443}" ;;
     esac ;;

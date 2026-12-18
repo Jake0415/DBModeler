@@ -28,7 +28,9 @@ function block(name: string): string {
   return m?.[1] ?? '';
 }
 
-/** 가짜 함수 — compose(인자를 LOG에), 기동 확인 · 설치 판 읽기 · 이미지 확인. FAKE_PG · FAKE_SYNC(ok | fail | late — 기동 뒤 두 번째만 실패) · FAKE_UP */
+/** 가짜 함수 — compose(인자를 LOG에), 기동 확인 · 설치 판 읽기 · 이미지 확인.
+ *  FAKE_PG · FAKE_MIG(일회성 마이그레이션) · FAKE_SYNC(역할 맞춤 — 10-roles.sql) · FAKE_UP(앱 기동)
+ *  FAKE_CHECK(운영 역할 확인 — ok: 'OK' · 'READ_OK' / noconf · nologin · noread: 그 판정 한 줄 / fail: 종료 1 / noread_late: 판정 OK인데 실제 읽기 실패) */
 const STUBS = [
   'EXIT_FAIL=1; EXIT_USAGE=64; NEODB_PROJECT=neodb; TAG=t; VERSION=0; RESUME_HINT=""',
   'say() { printf "%s\\n" "$*"; }',
@@ -38,7 +40,9 @@ const STUBS = [
   '  printf "compose %s\\n" "$*" >> "$LOG"',
   '  case "$*" in',
   '    *"--wait postgres"*) [ "${FAKE_PG:-ok}" = ok ] || return 1 ;;',
-  '    exec*) case "${FAKE_SYNC:-ok}" in fail) return 1 ;; late) ! grep -q "^wait_ready" "$LOG" || return 1 ;; esac ;;',
+  '    up*db-migrate*) [ "${FAKE_MIG:-ok}" = ok ] || return 1 ;;',
+  '    exec*10-roles.sql*) [ "${FAKE_SYNC:-ok}" = ok ] || return 1 ;;',
+  '    exec*) cat >/dev/null; case "${FAKE_CHECK:-ok}" in ok) printf "OK\\nREAD_OK\\n" ;; fail) return 1 ;; noread_late) printf "OK\\n"; return 3 ;; noconf) echo NOCONF ;; nologin) echo NOLOGIN ;; noread) echo NOREAD ;; esac ;;',
   '    up*) [ "${FAKE_UP:-ok}" = ok ] || return 1 ;;',
   '  esac',
   '  return 0',
@@ -65,21 +69,76 @@ function withDir<T>(fn: (dir: string) => T): T {
 }
 const PG_UP = 'compose up -d --pull never --wait postgres';
 const ALL_UP = 'compose up -d --pull never';
-const isSync = (l: string) => l.startsWith('compose exec -T postgres sh -c');
+const MIG = 'compose up --pull never --no-deps --exit-code-from db-migrate db-migrate';
+const isSync = (l: string) => l.startsWith('compose exec -T postgres sh -c') && l.includes('10-roles.sql');
+const isCheck = (l: string) => l.startsWith('compose exec -T postgres sh -c') && !l.includes('10-roles.sql');
+const stepOf = (l: string) => (l === PG_UP ? 'pg' : l === MIG ? 'mig' : isSync(l) ? 'sync' : isCheck(l) ? 'check' : l === ALL_UP ? 'up' : l);
 
 describe('[TP6G7E-01] 역할 맞춤 · 기동(roles_then_start — install · sync-roles 같은 길)', () => {
   it('구간이 있다(# >>> roles_start)', () => {
     expect(block('roles_start')).toMatch(/roles_then_start\(\) \{/);
     expect(block('roles_start')).toMatch(/cmd_sync_roles\(\) \{/);
     expect(block('roles_start')).toMatch(/sync_roles\(\) \{/);
+    expect(block('roles_start')).toMatch(/check_ops_role\(\) \{/);
   });
 
-  it('정상: DB만 먼저 → 역할 맞춤 → 전체 기동 → 이미지 · 개수 확인 → 준비 확인 → 마이그레이션 뒤 역할 맞춤 한 번 더(스키마 수준 읽기 권한)', () => withDir((d) => {
+  it('[TP6G7E-RR1-03] 정상: DB만 먼저 → 일회성 마이그레이션 → 역할 맞춤 → 운영 역할 확인 → 그다음에야 앱 전체 기동 → 이미지 · 개수 확인 → 준비 확인', () => withDir((d) => {
     const r = run(d, 'RESUME_HINT="이어서: neodb.sh sync-roles"; roles_then_start');
     expect(r.code, r.err).toBe(0);
-    const order = r.log.map((l) => (l === PG_UP ? 'pg' : isSync(l) ? 'sync' : l === ALL_UP ? 'up' : l));
-    expect(order).toEqual(['pg', 'sync', 'up', 'verify_running', 'wait_ready', 'sync']);
+    expect(r.log.map(stepOf)).toEqual(['pg', 'mig', 'sync', 'check', 'up', 'verify_running', 'wait_ready']);
   }));
+
+  it('[TP6G7E-RR1-03] 일회성 마이그레이션 실패 → 역할 맞춤 · 앱 기동 없이 종료 1 · 이어 실행 안내', () => withDir((d) => {
+    const r = run(d, 'RESUME_HINT="고친 뒤 sh neodb.sh sync-roles로 이어서 실행합니다"; roles_then_start', { FAKE_MIG: 'fail' });
+    expect(r.code).toBe(1);
+    expect(r.log).toContain(MIG);
+    expect(r.log.some(isSync)).toBe(false);
+    expect(r.log).not.toContain(ALL_UP);
+    expect(r.err).toMatch(/db-migrate/);
+    expect(r.err).toMatch(/앱은 띄우지 않았습니다/);
+    expect(r.err).toMatch(/neodb\.sh sync-roles로 이어서 실행합니다/);
+  }));
+
+  it('[TP6G7E-RR1-03] 마이그레이션 뒤 역할 맞춤(스키마 수준 읽기 권한 포함) 실패 → 앱 서비스 기동 명령이 나가지 않고 종료 1', () => withDir((d) => {
+    const r = run(d, 'RESUME_HINT="고친 뒤 sh neodb.sh sync-roles로 이어서 실행합니다"; roles_then_start', { FAKE_SYNC: 'fail' });
+    expect(r.code).toBe(1);
+    expect(r.log.indexOf(MIG)).toBeLessThan(r.log.findIndex(isSync));
+    expect(r.log).not.toContain(ALL_UP);
+    expect(r.log.some(isCheck)).toBe(false);
+    expect(r.log).not.toContain('wait_ready');
+    expect(r.err).toMatch(/앱은 띄우지 않았습니다/);
+  }));
+
+  for (const [mode, why] of [
+    ['noconf', /이 설치 판에는 운영 역할 설정이 없습니다[\s\S]*새 판/],
+    ['nologin', /로그인/],
+    ['noread', /id 열/],
+    ['noread_late', /id 열/],
+    ['fail', /확인하지 못했습니다/],
+  ] as const) {
+    it(`[TP6G7E-RR1-01] 운영 역할 확인 실패(${mode}) → 앱 기동 없이 종료 1 · 이유 · 값은 출력하지 않음`, () => withDir((d) => {
+      const r = run(d, 'RESUME_HINT="고친 뒤 sh neodb.sh sync-roles로 이어서 실행합니다"; roles_then_start', { FAKE_CHECK: mode });
+      expect(r.code).toBe(1);
+      expect(r.log.some(isCheck)).toBe(true);
+      expect(r.log).not.toContain(ALL_UP);
+      expect(r.err).toMatch(why);
+      expect(r.err).toMatch(/neodb_ops_worker/);
+      expect(r.err).toMatch(/앱은 띄우지 않았습니다/);
+    }));
+  }
+
+  it('[TP6G7E-RR1-01] 운영 역할 확인 — 비밀 파일의 검증값과 로그인 역할을 SQL 안에서만 대조(값을 명령 줄 · 출력에 쓰지 않음) · 실제로 그 역할로 id 열을 읽어 본다', () => {
+    const b = block('roles_start');
+    const fn = b.slice(b.indexOf('check_ops_role() {'), b.indexOf('\n}\n', b.indexOf('check_ops_role() {')));
+    expect(fn).toMatch(/\\getenv pw NEODB_OPS_WORKER_PASSWORD/);
+    expect(fn).toMatch(/rolcanlogin/);
+    expect(fn).toMatch(/rolpassword = :'pw'/);
+    expect(fn).toMatch(/has_column_privilege\('neodb_ops_worker', 'drizzle\.__drizzle_migrations', 'id', 'SELECT'\)/);
+    expect(fn).toMatch(/SET ROLE neodb_ops_worker/);
+    expect(fn).toMatch(/SELECT count\(id\) FROM drizzle\.__drizzle_migrations/);
+    expect(fn).not.toMatch(/\\echo :pw|\\echo :'pw'|\$NEODB_OPS_WORKER_PASSWORD/);
+    expect(fn).toMatch(/00-neodb-role-secrets\.sh >\/dev\/null/);
+  });
 
   it('역할 맞춤 실패 → 전체 기동 · 확인을 하지 않고 종료 1 · 이어 실행 안내(sync-roles)', () => withDir((d) => {
     const r = run(d, 'RESUME_HINT="고친 뒤 sh neodb.sh sync-roles로 이어서 실행합니다"; roles_then_start', { FAKE_SYNC: 'fail' });
@@ -101,12 +160,12 @@ describe('[TP6G7E-01] 역할 맞춤 · 기동(roles_then_start — install · sy
     expect(r.err).toMatch(/neodb\.sh sync-roles로 이어서 실행합니다/);
   }));
 
-  it('전체 기동 뒤 두 번째 역할 맞춤(스키마 수준 읽기 권한) 실패 → 종료 1 · 이유와 이어 실행 안내', () => withDir((d) => {
-    const r = run(d, 'RESUME_HINT="고친 뒤 sh neodb.sh sync-roles로 이어서 실행합니다"; roles_then_start', { FAKE_SYNC: 'late' });
-    expect(r.code).toBe(1);
-    expect(r.log).toContain('wait_ready');
-    expect(r.err).toMatch(/스키마 수준/);
-    expect(r.err).toMatch(/neodb\.sh sync-roles로 이어서 실행합니다/);
+  it('[TP6G7E-RR1-03] 역할 맞춤은 마이그레이션 뒤 한 번 — 앱 기동 뒤에는 역할 맞춤을 하지 않는다(뒤늦은 실패로 서비스가 떠 있는 채 종료 1이 되지 않게)', () => withDir((d) => {
+    const r = run(d, 'roles_then_start');
+    expect(r.code, r.err).toBe(0);
+    const up = r.log.indexOf(ALL_UP);
+    expect(up).toBeGreaterThan(-1);
+    expect(r.log.slice(up).some((l) => isSync(l) || isCheck(l))).toBe(false);
   }));
 });
 
@@ -145,6 +204,16 @@ describe('[TP6G7E-01] neodb.sh sync-roles — 기존 설치 · 역할 맞춤에 
     expect(history(d)).toHaveLength(1);
   }));
 
+  it('[TP6G7E-RR1-01] 운영 역할 설정이 없는 설치 판(확인 NOCONF) → 완료를 기록하지 않고 종료 1 · 앱 기동 없음 · 새 판 안내', () => withDir((d) => {
+    setup(d);
+    const r = run(d, 'cmd_sync_roles', { FAKE_CHECK: 'noconf' });
+    expect(r.code).toBe(1);
+    expect(history(d)).toEqual([]);
+    expect(r.log).not.toContain(ALL_UP);
+    expect(r.out).not.toMatch(/역할 맞춤 · 기동 완료/);
+    expect(r.err).toMatch(/이 설치 판에는 운영 역할 설정이 없습니다/);
+  }));
+
   it('인자를 받지 않는다(사용법 오류 64)', () => withDir((d) => {
     setup(d);
     expect(run(d, 'cmd_sync_roles --force').code).toBe(64);
@@ -171,6 +240,8 @@ describe('[TP6G7E-01] 명령 체계 · install 연결 · 안내 문구(정적)',
     expect(hint).toBeGreaterThan(body.indexOf('place_release'));
     expect(hint).toBeLessThan(call);
     expect(body.slice(hint, body.indexOf('\n', hint))).toMatch(/neodb\.sh sync-roles/);
+    // [TP6G7E-RR1-01] 완료(history install)는 roles_then_start(운영 역할 확인 포함)가 끝난 뒤에만
+    expect(body.indexOf('>> "$NEODB_HOME/history"')).toBeGreaterThan(call);
   });
 
   it('이미 설치된 홈 · 같은 프로젝트로 install하면 — 거부는 그대로, 역할 맞춤 · 이어 실행은 sync-roles라고 알린다', () => {
