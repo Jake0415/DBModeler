@@ -382,6 +382,22 @@ describe('저장', () => {
     // 결과를 모르는 요청은 같은 멱등 키로
     expect(st.impacts[2]!.key).toBe(st.impacts[1]!.key);
   });
+  it('[F-1165] 영향 확인 [다시 시도] 사이에 다른 사람이 기준을 저장하면 — 영향 결과의 기준 판(baseVer)으로 알아채 저장 창을 닫고 바뀐 기준을 알린다', async () => {
+    const { st } = await open();
+    editMax('8');
+    st.next.impact.push('network');
+    await toDialog();
+    const again = await screen.findByText('다시 시도');
+    st.policies.push(pol(4, bodyWith((x) => {
+      x.naming.composeLvl = 'warn';
+    }), '김관리'));
+    fireEvent.click(again);
+    await waitFor(() => expect($('#r-stale')).toBeTruthy());
+    expect(screen.queryByRole('dialog')).toBeNull();
+    expect(text('#r-stale')).toContain('v4');
+    expect(st.saves).toHaveLength(0);
+    expect($('#mx-word-abbr').value).toBe('8');
+  });
   it('영향 확인 — 앞 요청을 처리 중(409)이면 거절로 보지 않고 같은 키로 이어 간다', async () => {
     const { st } = await open();
     editMax('8');

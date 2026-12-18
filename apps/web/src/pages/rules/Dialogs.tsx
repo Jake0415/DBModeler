@@ -68,8 +68,9 @@ export function SaveDialog(p: SaveDialogProps) {
         if (!ctl.signal.aborted && !props.current.onAuth(r)) setFail(failText(IMPACT_FAIL, r));
       };
       const send = async () => {
-        const r = await startImpact(api, body, idem.key(JSON.stringify([base.ver, body])), ctl.signal);
-        idem.settle(r);
+        const key = idem.key(JSON.stringify([base.ver, body]));
+        const r = await startImpact(api, body, key, ctl.signal);
+        idem.settle(r, key);
         return r;
       };
       let started = await send();
