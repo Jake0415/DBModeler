@@ -401,7 +401,9 @@ export class ExportsService {
    * consumeErdRenderNonce(UPDATE 한 줄 — 첫 사용만 1행) → 0행이면 행을 읽어 없음 404 · running 아님 409 notRunning · 그 밖 409 consumed.
    * 감사 없음(만들기 · 내려받기 감사가 남는다). 토큰 · 비밀 값은 로그 · 응답에 싣지 않는다.
    */
-  async renderInput(id: string, rt: unknown): Promise<ErdRenderInput> {
+  async renderInput(id: string, rt: unknown, tokenInQuery = false): Promise<ErdRenderInput> {
+    // F-1054 — 쿼리에 실린 토큰은 요청 줄(접근 로그)에 드러났다: 쓰지도 소비하지도 않는다(헤더가 함께 와도)
+    if (tokenInQuery) throw renderReject('tokenInQuery');
     const v = verifyErdRenderToken(typeof rt === 'string' ? rt : null, id, erdRenderSecret(), Math.floor(Date.now() / 1000));
     if (!v.ok) throw renderReject(v.reason);
     const key = v.claims.exportId.toLowerCase();

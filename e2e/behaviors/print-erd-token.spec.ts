@@ -13,7 +13,7 @@ const BASE = `http://localhost:${process.env.WEB_PORT || 5173}`;
 test('[F-1054] 인쇄 화면 — #rt= 토큰은 요청 주소 · Referer에 실리지 않고 render-input은 헤더로만 · 읽은 뒤 주소에서 지움', async ({ page }) => {
   const id = randomUUID();
   // 모양은 맞고(<exportId>.<nonce>.<exp>.<서명>) 서명은 틀린 토큰 — 찾기 쉬운 표식을 넣는다
-  const rt = `${id}.TOKENMARKxxxxxxxxxxxxxx.${Math.floor(Date.now() / 1000) + 60}.SIGMARKxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx`;
+  const rt = `${id}.TOKENMARKxxxxxxxxxxxxxx.${Math.floor(Date.now() / 1000) + 60}.SIGMARK${'x'.repeat(36)}`; // 서명 = base64url 43자(HMAC-SHA256)
   const reqs: Request[] = [];
   page.on('request', (r) => reqs.push(r));
   const ri = page.waitForRequest((r) => r.url().includes('/render-input'));

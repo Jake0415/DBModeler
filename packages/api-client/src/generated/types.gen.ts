@@ -20089,18 +20089,19 @@ export type ExportsDownloadFileResponse = ExportsDownloadFileResponses[keyof Exp
 
 export type ExportsRenderInputData = {
     body?: never;
+    headers: {
+        /**
+         * 일회 렌더 토큰 <exportId>.<nonce>.<exp>.<서명>(@neodb/domain ERD_RENDER_TOKEN_HEADER · parseErdRenderToken — F-1054). 빠지면 401 detail.reason missing. 쿼리 rt로 보내면 400 detail.reason tokenInQuery
+         */
+        'X-NeoDB-Render-Token': string;
+    };
     path: {
         /**
          * outputs.exports.id
          */
         id: string;
     };
-    query: {
-        /**
-         * 일회 렌더 토큰 <exportId>.<nonce>.<exp>.<서명>(@neodb/domain ERD_RENDER_TOKEN_PARAM · parseErdRenderToken). 빠지면 401 detail.reason missing
-         */
-        rt: string;
-    };
+    query?: never;
     url: '/api/v1/exports/{id}/render-input';
 };
 

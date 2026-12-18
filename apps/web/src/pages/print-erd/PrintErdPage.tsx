@@ -1,17 +1,18 @@
 /**
- * 공식 ERD 인쇄 전용 화면(/print/erd/:exportId?rt= — @neodb/domain ERD_PRINT_PATH). 셸 · 세션 없이 렌더 입력만 받아 용지 한 장 크기의 SVG 하나로 그린다:
+ * 공식 ERD 인쇄 전용 화면(/print/erd/:exportId#rt= — @neodb/domain ERD_PRINT_PATH). 셸 · 세션 없이 렌더 입력만 받아 용지 한 장 크기의 SVG 하나로 그린다:
  * worker(T-P3-502)가 헤드리스 Chromium으로 열어 window.__erdReady(ErdRenderMeta)를 기다린 뒤 page.pdf · screenshot · svg[data-erd-root] 직렬화.
  * 오류(401 토큰 · 404 · 409 · 응답 모양)는 화면 문구 + window.__erdError { status, reason } — worker는 이것으로 실패를 기록한다.
  * 관계선 끝 모양은 모델 화면 IeMarkers, 선 경로는 edgePath, 배치는 positionsOf(erdPrint.layoutErd) — 모델 화면과 같은 부품.
  * CSP(style-src 'self', TP3503-02): <style> 요소 · 마크업 style 속성을 쓰지 않는다 — 고정 스타일은 print-erd.css, 용지 @page는 CSSOM(applyPageSheet),
  * SVG 모양은 표현 속성(fill · stroke · font-size)이라 직렬화한 SVG 파일에도 남는다.
- * 토큰(TP3503-01): rt는 읽은 즉시 주소 · 기록에서 지우고, 문서 referrer 정책과 render-input 요청 모두 no-referrer.
+ * 토큰(TP3503-01 · F-1054 · D-098): rt는 주소 fragment(#rt=)에서만 읽고(서버 · 접근 로그 · Referer로 가지 않음) 읽은 즉시 주소 · 기록에서 지운다.
+ * render-input에는 헤더 X-NeoDB-Render-Token으로 싣는다(쿼리 없음). 문서 referrer 정책과 render-input 요청 모두 no-referrer.
  */
 import { useEffect, useLayoutEffect, useMemo, useState } from 'react';
-import { useParams, useSearchParams } from 'react-router';
-import { ERD_RENDER_TOKEN_PARAM, type ErdRenderMeta } from '@neodb/domain';
+import { useLocation, useParams } from 'react-router';
+import type { ErdRenderMeta } from '@neodb/domain';
 import { IeMarkers } from '../model/canvas/markers';
-import { HEAD_PX, PX_PER_MM, ROW_PX, TITLE_ROW_MM, applyPageSheet, errorText, layoutErd, renderInputOnce, stripRenderToken, type ErdPrintError, type PrintErdInput } from './erdPrint';
+import { HEAD_PX, PX_PER_MM, ROW_PX, TITLE_ROW_MM, applyPageSheet, errorText, layoutErd, renderInputOnce, renderTokenOf, stripRenderToken, type ErdPrintError, type PrintErdInput } from './erdPrint';
 import '../../styles/print-erd.css';
 
 declare global {
@@ -29,9 +30,9 @@ const LABEL = '#555';
 
 export function PrintErdPage() {
   const { exportId = '' } = useParams();
-  const [sp] = useSearchParams();
-  // 처음 읽은 토큰을 붙든다 — 주소에서 지운 뒤에도 같은 값(일회 요청은 renderInputOnce가 한 번만)
-  const [rt] = useState(() => sp.get(ERD_RENDER_TOKEN_PARAM));
+  const { hash } = useLocation();
+  // 처음 읽은 토큰을 붙든다 — 주소에서 지운 뒤에도 같은 값(일회 요청은 renderInputOnce가 한 번만). fragment만 읽는다(F-1054)
+  const [rt] = useState(() => renderTokenOf(hash));
   useLayoutEffect(() => {
     stripRenderToken(window);
   }, []);
