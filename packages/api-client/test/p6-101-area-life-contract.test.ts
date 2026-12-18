@@ -54,8 +54,8 @@ const OPS: Array<{ id: string; route: string; perm: string; params: string[]; re
   { id: 'areasPurgeExpired', route: 'POST /api/v1/systems/{code}/areas/purge-expired', perm: 'model.view', params: ['SystemCode', 'ActorId'], reasons: [] },
   { id: 'areasCleanupPreview', route: 'GET /api/v1/areas/{areaId}/cleanup', perm: 'area.manage', params: ['AreaId'], reasons: ['not_found'] },
   { id: 'areasCleanup', route: 'POST /api/v1/areas/{areaId}/cleanup', perm: 'area.manage', params: ['AreaId', 'IfMatch', 'ActorId'], reasons: ['not_found', 'role_changed', 'no_perm', 'review', 'is_off', 'is_deleted', 'why_required', 'why_too_long', 'has_history'] },
-  { id: 'areasRestore', route: 'POST /api/v1/areas/{areaId}/restore', perm: 'area.manage', params: ['AreaId', 'IfMatch', 'ActorId'], reasons: ['not_found', 'role_changed', 'no_perm', 'not_off', 'name_taken_restore'] },
-  { id: 'areasRevive', route: 'POST /api/v1/areas/{areaId}/revive', perm: 'area.manage', params: ['AreaId', 'IfMatch', 'ActorId'], reasons: ['not_found', 'role_changed', 'no_perm', 'not_deleted', 'expired', 'name_taken_revive'] },
+  { id: 'areasRestore', route: 'POST /api/v1/areas/{areaId}/restore', perm: 'area.manage', params: ['AreaId', 'IfMatch', 'ActorId'], reasons: ['not_found', 'role_changed', 'no_perm', 'not_off', 'name_taken_restore', 'system_off', 'system_deleted'] },
+  { id: 'areasRevive', route: 'POST /api/v1/areas/{areaId}/revive', perm: 'area.manage', params: ['AreaId', 'IfMatch', 'ActorId'], reasons: ['not_found', 'role_changed', 'no_perm', 'not_deleted', 'expired', 'name_taken_revive', 'system_off', 'system_deleted'] },
   { id: 'areasPurge', route: 'POST /api/v1/areas/{areaId}/purge', perm: 'area.manage', params: ['AreaId', 'IfMatch', 'ActorId'], reasons: ['not_found', 'role_changed', 'no_perm', 'review', 'not_deleted', 'has_history', 'confirm_required'] },
   { id: 'areasMovePreview', route: 'GET /api/v1/areas/{areaId}/move-preview', perm: 'area.manage', params: ['AreaId', 'query:target'], reasons: ['not_found'] },
   { id: 'areasMove', route: 'POST /api/v1/areas/{areaId}/move', perm: 'area.manage', params: ['AreaId', 'IfMatch', 'ActorId'], reasons: ['not_found', 'role_changed', 'no_perm', 'review', 'is_off', 'is_deleted', 'no_target', 'same_system', 'target_inactive', 'needs_clone', 'name_taken_move'] },
@@ -105,6 +105,17 @@ describe('T-P6-101 업무 영역 정리 조각 — 계약 검사 · operation ·
           }
         }
       }
+    }
+  });
+
+  it('[F-1904 · D-196 · BH-system-055 · 069] 다시 사용 · 되살리기 409 예시에 시스템 사용 중지(system_off) — 문구 = 목업 areaSysOffWhy', () => {
+    for (const [id, act] of [['areasRestore', 'restore'], ['areasRevive', 'revive']] as const) {
+      const o = opOf(id);
+      const ex = Object.values(o.responses['409']?.content?.['application/json']?.examples ?? {}).map((x) => x.value);
+      const sys = ex.find((v) => (v.detail as { reason?: string } | undefined)?.reason === 'system_off');
+      expect(sys, id).toBeDefined();
+      expect(sys!.message, id).toBe(areaLifeDenyMsg('system_off', { system: '인사관리', act }));
+      expect(o.description, id).toContain('system_off');
     }
   });
 
