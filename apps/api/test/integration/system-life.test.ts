@@ -414,6 +414,30 @@ describe('통합: 시스템 정리 · 삭제 보관 · 코드 예약 · 시스�
     expect((await audits('경합시스템')).filter((x) => x.act === '시스템 삭제(30일 보관)')).toHaveLength(1);
   });
 
+  it('[F-033][D-002] 경합 — 두 탭이 같은 삭제 시스템을 동시에 [영구 삭제] · [되살리기] → 한 트랜잭션 + 행 잠금으로 하나만(200 · 409) · 상태 · 감사가 이긴 쪽과 맞음', async () => {
+    for (let i = 0; i < 3; i++) {
+      const code = `RV${i}`, name = `경합되살림${i}`;
+      await createSystem(code, name);
+      expect((await act(code, 'delete', 'tadm', await rev(code))).status).toBe(200);
+      const v = await rev(code);
+      const [p, r] = await Promise.all([act(code, 'purge', 'tadm', v, { confirm: true }), act(code, 'restore', 'tadm2', v)]);
+      // 이긴 쪽 하나만 200. 진 쪽 — 되살리기가 먼저면 영구 삭제는 낡은 rev 409, 영구 삭제가 먼저면 되살리기는 409(상태) 또는 행이 없어 404
+      expect([p.status, r.status].filter((s) => s === 200), JSON.stringify([p.body, r.body])).toHaveLength(1);
+      expect(p.status === 200 ? [404, 409] : [409]).toContain(p.status === 200 ? r.status : p.status);
+      const rows = await pg.db.select({ deletedAt: SYS.deletedAt }).from(SYS).where(eq(SYS.code, code));
+      const acts = (await audits(name)).map((x) => x.act);
+      if (p.status === 200) {
+        expect(rows).toEqual([]);
+        expect(acts).toContain('시스템 영구 삭제');
+        expect(acts).not.toContain('시스템 되살리기');
+      } else {
+        expect(rows).toEqual([{ deletedAt: null }]);
+        expect(acts).toContain('시스템 되살리기');
+        expect(acts).not.toContain('시스템 영구 삭제');
+      }
+    }
+  });
+
   it('[BH-settings-050] 시스템 컬럼 — 누구나 읽기 · Admin만 저장(If-Match) · 바뀐 것 없으면 그대로 · 감사', async () => {
     const g = await req('GET', '/system-columns', { who: 'tmod' });
     expect(g.status).toBe(200);

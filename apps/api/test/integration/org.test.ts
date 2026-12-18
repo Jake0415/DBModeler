@@ -435,6 +435,34 @@ describe('통합: org — 관리 변경 확인 요청 · 사업 · 기관 정보
       const got = (ev.body.items as Array<{ act: string; target: string }>).map((x) => `${x.act}|${x.target}`);
       expect(got).toEqual(expect.arrayContaining(['이름 · 부서 수정 요청 거절|중간이름 (tpro)', '이름 · 부서 수정 요청 적용 안 함 — 값이 바뀜|마지막이름 (tpro)']));
     });
+
+    it('[F-050][D-004] 승인 감사 쓰기 실패 → 500 · 프로필(이름 · 부서 · profile rev)도 요청(대기 · rev)도 그대로 — 프로필 변경과 요청 완료는 한 트랜잭션', async () => {
+      // 앞 시험이 끝낸(거절 · 적용 안 함) 신청자 — 대기 요청 없음
+      const before = await userRow(pg.db, 'tpro');
+      const c = await req('POST', '/me/profile-request', { who: 'tpro', idem: true, body: { name: 'F050새이름', org: 'F050부서', why: '개명' } });
+      expect(c.status, JSON.stringify(c.body)).toBe(201);
+      const id = (c.body.request as { id: string }).id;
+      await pg.owner.pool.query(`
+        create function audit.it_f050_fail() returns trigger language plpgsql as $$
+        begin if new.act = '이름 · 부서 수정(본인 요청 승인)' then raise exception '감사 쓰기 실패(F-050 시험)'; end if; return new; end $$;
+        create trigger it_f050_fail before insert on audit.events for each row execute function audit.it_f050_fail();`);
+      try {
+        const r = await confirm('tadm2', id, 1);
+        expect(r.status, JSON.stringify(r.body)).toBe(500);
+        expect(r.body).toMatchObject({ code: 'SERVER_AUDIT_FAILED' });
+      } finally {
+        await pg.owner.pool.query('drop trigger it_f050_fail on audit.events; drop function audit.it_f050_fail();');
+      }
+      const after = await userRow(pg.db, 'tpro');
+      expect({ name: after.name, org: after.org, profileRev: after.profileRev }).toEqual({ name: before.name, org: before.org, profileRev: before.profileRev });
+      expect(await arRow(id)).toMatchObject({ status: 'wait', rev: 1, decidedAt: null, decidedBy: null });
+      expect((await acts('이름 · 부서 수정(본인 요청 승인)')).filter((x) => x.target.includes('(tpro)'))).toEqual([]);
+      // 감사가 고쳐지면 같은 요청을 다시 확인해 둘 다 함께 바뀐다
+      const ok = await confirm('tadm2', id, 1);
+      expect(ok.status, JSON.stringify(ok.body)).toBe(200);
+      expect(await userRow(pg.db, 'tpro')).toMatchObject({ name: 'F050새이름', org: 'F050부서' });
+      expect(await arRow(id)).toMatchObject({ status: 'ok', rev: 2 });
+    });
   });
 
   describe('기관 정보 · 사업 · 사업 종료(N-03 · R-10 · S-12)', () => {
