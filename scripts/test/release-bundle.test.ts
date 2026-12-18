@@ -13,7 +13,11 @@ import {
 // @ts-expect-error — .mjs 도구 스크립트(타입 선언 없음)
 } from '../release-bundle-lib.mjs';
 // @ts-expect-error — .mjs 도구 스크립트(타입 선언 없음)
-import { SECRET_UIDS, parseSnap, sameSnap, secretOwners, snapScript } from '../release-install-check-lib.mjs';
+import { SECRET_UIDS, composeSecrets, parseSnap, sameSnap, secretOwners, snapScript } from '../release-install-check-lib.mjs';
+// @ts-expect-error — .mjs 도구 스크립트(타입 선언 없음)
+import { APP_SECRETS } from '../prod-lib.mjs';
+// @ts-expect-error — .mjs 도구 스크립트(타입 선언 없음)
+import { writeSecrets } from '../prod-run-lib.mjs';
 import { killTree, spawnOpts } from './release-bundle-proc';
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
@@ -52,7 +56,7 @@ function fakeSave(file: string, ref: string) {
 }
 
 /** 가짜 실행기 — present에 있는 이미지만 있다. calls에 부른 명령을 남긴다 */
-function fakeExec({ present = ['neodb/web', 'neodb/api', 'neodb/postgres', 'neodb/erd-collab', 'neodb/job-worker'], ids = {} as Record<string, string>, dirty = '', saveFails = '' } = {}) {
+function fakeExec({ present = ['neodb/web', 'neodb/api', 'neodb/postgres', 'neodb/erd-collab', 'neodb/job-worker', 'neodb/backup'], ids = {} as Record<string, string>, dirty = '', saveFails = '' } = {}) {
   const calls: string[][] = [];
   const exec = (cmd: string, args: string[]): R => {
     calls.push([cmd, ...args]);
@@ -115,8 +119,8 @@ describe('[T-P1-15a] 묶음 만들기 — 내용 · 해시 · 누락 이미지 �
     const dest = fresh('x');
     untar(r.file, dest);
     const m = JSON.parse(readFileSync(join(dest, TOP, 'release-manifest.json'), 'utf8'));
-    expect(m.images.map((i: any) => i.ref)).toEqual(['web', 'api', 'postgres', 'erd-collab', 'job-worker'].map((n) => `neodb/${n}:${TAG}`));
-    for (const f of [`images/neodb-erd-collab_${TAG}.tar`, `images/neodb-job-worker_${TAG}.tar`]) expect(rel).toContain(f);
+    expect(m.images.map((i: any) => i.ref)).toEqual(['web', 'api', 'postgres', 'erd-collab', 'job-worker', 'backup'].map((n) => `neodb/${n}:${TAG}`));
+    for (const f of [`images/neodb-erd-collab_${TAG}.tar`, `images/neodb-job-worker_${TAG}.tar`, `images/neodb-backup_${TAG}.tar`, 'install/backup/pgbackrest.conf']) expect(rel).toContain(f);
     for (const i of m.images) expect(i.configDigest).toBe(`sha256:${sha256(`cfg:${i.ref}`)}`);
     const digests = readFileSync(join(dest, TOP, 'images/DIGESTS'), 'utf8').split('\n').filter((l) => l && !l.startsWith('#'));
     expect(digests).toEqual(m.images.map((i: any) => `${i.ref} ${i.configDigest} ${i.manifestDigest} ${i.file} ${i.platform}`));
@@ -138,19 +142,17 @@ describe('[T-P1-15a] 묶음 만들기 — 내용 · 해시 · 누락 이미지 �
     expect(listed.sort()).toEqual(all.filter((p) => p !== 'SHA256SUMS').sort());
   });
 
-  it('[T-P1-15][I-08][T-P6-701] 아직 없는 이미지(backup)는 ‘없음 — … 뒤’로 적고 묶음은 만든다 · erd-collab · job-worker는 필수(F-528) · 렌더러는 job-worker 안 ‘포함’(F-1024)', () => {
+  it('[T-P1-15][I-08][T-P6-701][T-P6-703] 빠진 이미지 없음 — erd-collab · job-worker · backup은 필수(F-528 · F-259) · 렌더러는 job-worker 안 ‘포함’(F-1024)', () => {
     const { r } = make();
     expect(r.ok).toBe(true);
-    const missing = r.manifest.missingImages;
-    expect(missing.map((x: any) => x.name)).toEqual(['neodb/backup']);
-    for (const x of missing) expect(x.status).toMatch(/^없음 — .+ 뒤$/);
+    expect(r.manifest.missingImages).toEqual([]);
     expect(r.manifest.renderer).toMatchObject({ status: '포함', image: 'neodb/job-worker' });
     expect(r.manifest.renderer.note).toMatch(/chromium[\s\S]*fonts-noto-cjk/);
     const dest = fresh('x');
     untar(r.file, dest);
     const doc = readFileSync(join(dest, TOP, 'docs/RELEASE.md'), 'utf8');
     expect(doc).toContain('렌더러(Chromium · 한글 글꼴): 포함');
-    expect(BUNDLE_IMAGES.filter((i: any) => i.required).map((i: any) => i.name)).toEqual(['neodb/web', 'neodb/api', 'neodb/postgres', 'neodb/erd-collab', 'neodb/job-worker']);
+    expect(BUNDLE_IMAGES.filter((i: any) => i.required).map((i: any) => i.name)).toEqual(['neodb/web', 'neodb/api', 'neodb/postgres', 'neodb/erd-collab', 'neodb/job-worker', 'neodb/backup']);
     // compose가 쓰는 이미지 = 필수 이미지(빠지면 설치 때 이미지를 찾지 못한다)
     const used = [...new Set([...readFileSync(join(ROOT, 'infra/compose.prod.yml'), 'utf8').matchAll(/^\s+image: (neodb\/[a-z-]+):/gm)].map((x) => x[1]))].sort();
     expect(used).toEqual(BUNDLE_IMAGES.filter((i: any) => i.required).map((i: any) => i.name).sort());
@@ -440,7 +442,9 @@ describe.concurrent('[T-P1-15a] neodb.sh install — 묶음 검증(어긋나면 
   });
 
   it('[T-P1-15][I-05] 아직 없는 명령은 종료 2 · 사용법 오류는 64', async () => {
-    await Promise.all((['upgrade', 'rollback', 'backup', 'restore']).map(async (c) => {
+    // backup · restore는 T-P6-703에서 생김 — 인자 없는 restore는 사용법 오류(64)
+    expect((await run(['restore'])).code).toBe(64);
+    await Promise.all((['upgrade', 'rollback', 'status']).map(async (c) => {
       const r = await run([c]);
       expect(r.code, c).toBe(2);
       expect(r.err).toContain('아직 없음');
@@ -488,7 +492,7 @@ case "$1" in
     case "$3" in
       # FAKE_EXIT="<컨테이너 이름 끝> <코드>" — 그 일회성 컨테이너의 종료 코드(실패 종료 흉내)
       *ExitCode*) e=\${FAKE_EXIT:-}; case "$4" in *"\${e%% *}") [ -n "$e" ] && echo "\${e#* }" || echo 0 ;; *) echo 0 ;; esac ;;
-      *Image*) case "$4" in *-postgres) n=postgres ;; *-web) n=web ;; *-erd-collab) n=erd-collab ;; *-job-worker|*-worker-install) n=job-worker ;; *) n=api ;; esac
+      *Image*) case "$4" in *-postgres) n=postgres ;; *-web) n=web ;; *-erd-collab) n=erd-collab ;; *-job-worker|*-worker-install) n=job-worker ;; *-backup) n=backup ;; *) n=api ;; esac
         # FAKE_SWAP="<서비스> <다른 서비스>" — 그 서비스 컨테이너가 다른 서비스의 이미지로 떠 있다(서비스 간 바꿔치기 흉내)
         [ -z "\${FAKE_SWAP:-}" ] || [ "$n" != "\${FAKE_SWAP%% *}" ] || n=\${FAKE_SWAP#* }
         if [ -f "$S/images" ]; then i=; while read -r a b _r; do case "$a" in "neodb/$n:"*) i=$b ;; esac; done < "$S/images"; echo "$i"; fi ;;
@@ -502,7 +506,7 @@ case "$1" in
       config) if [ "\${2:-}" = --images ]; then sed -n 's/^ *image: *//p' "$f" | sed "s/\\\${NEODB_VERSION[^}]*}/$NEODB_VERSION/" | sort -u
         else printf 'services:\\n'; awk '/^[^ ]/ {s=$0} s=="services:" && (/^  [^ ]/ || /^    image: / || /^    deploy:/ || /^      replicas: /)' "$f" | sed "s/\\\${NEODB_VERSION[^}]*}/$NEODB_VERSION/"; fi ;;
       up) : > "$S/up" ;;
-      ps) [ -f "$S/up" ] && printf '%s\\n' "postgres $P-postgres running healthy" "db-migrate $P-db-migrate exited " "api $P-api-1 running healthy" "api $P-api-2 running healthy" "erd-collab $P-erd-collab running healthy" "worker-install $P-worker-install exited " "job-worker $P-job-worker running healthy" "web $P-web running healthy" | sed "\${FAKE_PS_SED:-}" ;;
+      ps) [ -f "$S/up" ] && printf '%s\\n' "postgres $P-postgres running healthy" "db-migrate $P-db-migrate exited " "backup $P-backup exited " "api $P-api-1 running healthy" "api $P-api-2 running healthy" "erd-collab $P-erd-collab running healthy" "worker-install $P-worker-install exited " "job-worker $P-job-worker running healthy" "web $P-web running healthy" | sed "\${FAKE_PS_SED:-}" ;;
       port) echo "\${FAKE_PORT:-0.0.0.0:443}" ;;
     esac ;;
 esac
@@ -1066,7 +1070,7 @@ describe.concurrent('[T-P1-15a] neodb.sh install 수정 1 — 항목 유형 · �
     expect(stopped.out).not.toContain('설치 완료');
     const ok = await run(['install', ...tlsArgs(), good]);
     expect(ok.code).toBe(0);
-    expect(ok.out).toMatch(/서비스별 컨테이너 수 = compose 설정: postgres 1 · db-migrate 1 · api 2 · erd-collab 1 · worker-install 1 · job-worker 1 · web 1/);
+    expect(ok.out).toMatch(/서비스별 컨테이너 수 = compose 설정: postgres 1 · db-migrate 1 · backup 1 · api 2 · erd-collab 1 · worker-install 1 · job-worker 1 · web 1/);
     // [T-P6-701] TP6701-01 — 일회성 worker-install이 성공 종료(0)면 준비로 보고(위 ok), 실패 종료면 시간 초과를 기다리지 않고 바로 종료 1
     const failed = await run(['install', ...tlsArgs(), good], { env: { FAKE_EXIT: '-worker-install 1', NEODB_READY_TIMEOUT: '600' } });
     expect(failed.code).toBe(1);
@@ -1542,15 +1546,27 @@ describe('[T-P1-15a] 망 분리 설치 확인 — 전후 비교 · 비밀 파일
     }
   });
 
-  it('[TP115A-08] 비밀 파일 11개 — 정확한 이름 집합 · 이름별 기대 UID · 0400 · 수집 실패면 불합격', () => {
-    expect(Object.keys(SECRET_UIDS).sort()).toEqual([
-      'neodb-secret-db-app', 'neodb-secret-db-app-scram', 'neodb-secret-db-backup', 'neodb-secret-db-backup-scram', 'neodb-secret-db-owner', 'neodb-secret-db-owner-scram',
-      'neodb-secret-db-ro', 'neodb-secret-db-ro-scram', 'neodb-secret-db-super', 'neodb-tls-cert', 'neodb-tls-key',
+  it('[TP115A-08][T-P6-703] 비밀 파일 15개(저장소 복호화 키 999 · 앱 비밀 3개 1000 포함) — 기대 목록은 설치가 만드는 파일(writeSecrets) · compose secrets와 같은 근원 · 이름별 기대 UID · 0400 · 수집 실패면 불합격', () => {
+    expect(SECRET_UIDS['neodb-secret-backup-cipher']).toBe(999);
+    // 기대 목록을 손으로 적지 않고 설치 확인과 같은 근원(설치가 실제로 만드는 비밀 파일 + TLS 사본 2, compose secrets 포함)에서 읽는다(TP6703-RR1-03 — 다시 어긋나지 않게)
+    const sdir = mkdtempSync(join(tmpdir(), 'neodb-sec-'));
+    let made: string[];
+    try {
+      writeSecrets({ dir: sdir, root: ROOT, owners: { api: 1000, postgres: 999 }, fsx: { chmodSync: () => {}, chownSync: () => {}, statSync }, platform: 'win32' });
+      made = [...readdirSync(sdir), 'neodb-tls-cert', 'neodb-tls-key'].sort();
+    } finally { rmSync(sdir, { recursive: true, force: true }); }
+    expect(Object.keys(SECRET_UIDS).sort()).toEqual(made);
+    for (const n of composeSecrets(readFileSync(join(ROOT, 'infra/compose.prod.yml'), 'utf8').replace(/\r\n/g, '\n'))) expect(made).toContain(n);
+    for (const n of Object.values(APP_SECRETS) as string[]) expect(SECRET_UIDS[n]).toBe(1000);
+    expect(made).toEqual([
+      'neodb-secret-backup-cipher', 'neodb-secret-collab-rpc', 'neodb-secret-db-app', 'neodb-secret-db-app-scram', 'neodb-secret-db-backup', 'neodb-secret-db-backup-scram', 'neodb-secret-db-owner', 'neodb-secret-db-owner-scram',
+      'neodb-secret-db-ro', 'neodb-secret-db-ro-scram', 'neodb-secret-db-super', 'neodb-secret-dict-row-sig', 'neodb-secret-erd-render', 'neodb-tls-cert', 'neodb-tls-key',
     ]);
     const lines = Object.entries(SECRET_UIDS).map(([n, u]) => `400 ${u} ${n}`);
     const good2 = secretOwners(res(lines.join('\n')));
     expect(good2.ok).toBe(true);
-    expect(good2.matched).toBe(11);
+    expect(good2.matched).toBe(made.length);
+    expect(good2.matched).toBe(15);
     // 수는 11 그대로인데 이름 하나가 다름
     expect(secretOwners(res([...lines.slice(1), '400 999 neodb-secret-db-extra'].join('\n'))).ok).toBe(false);
     // 같은 이름 두 번(수 11)

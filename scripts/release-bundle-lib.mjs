@@ -16,7 +16,8 @@ export const BUNDLE_IMAGES = [
   // T-P6-701 — compose가 쓴다(erd-collab · job-worker · worker-install). 렌더러(Chromium · 한글 글꼴 Noto CJK)는 job-worker 이미지 안(01 §13.7 · F-1024)
   { name: 'neodb/erd-collab', required: true },
   { name: 'neodb/job-worker', required: true, note: '렌더러(Chromium · 한글 글꼴)가 이 이미지에 들어간다(01 §13.7)' },
-  { name: 'neodb/backup', required: false, after: '백업 · 복원 작업(T-P1-15b)' },
+  // T-P1-15b · T-P6-703 — compose의 backup 서비스(일시)가 쓴다. pgBackRest 설정 사본은 INSTALL_FILES(install/backup/pgbackrest.conf)
+  { name: 'neodb/backup', required: true, note: 'DB 백업(pgBackRest) · 파일 스냅샷(rsync + manifest) · 복원(neodb.sh backup · restore)' },
 ];
 /** 설치 파일 — [저장소 경로, 묶음 안 경로] */
 export const INSTALL_FILES = [
@@ -27,6 +28,8 @@ export const INSTALL_FILES = [
   ['infra/nginx/neodb/proxy-api.conf', 'install/nginx/neodb/proxy-api.conf'],
   ['infra/nginx/neodb/security-headers.conf', 'install/nginx/neodb/security-headers.conf'],
   ['infra/postgres/postgresql.conf', 'install/postgres/postgresql.conf'],
+  // T-P6-703 — 이미지 안 설정(neodb/postgres · neodb/backup)과 같은 참고 사본(SHA256SUMS 대상). 고치려면 이미지를 다시 만든다
+  ['infra/docker/backup/pgbackrest.conf', 'install/backup/pgbackrest.conf'],
 ];
 /** 비밀 파일 도구 — neodb.sh install이 neodb/api 이미지의 node로 돌린다(prod-secrets 방식 재사용, 운영 서버에 Node가 없어도 된다) */
 export const TOOL_FILES = ['scripts/prod-secrets.mjs', 'scripts/prod-lib.mjs', 'scripts/prod-run-lib.mjs', 'scripts/prod-edge-lib.mjs'];

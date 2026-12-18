@@ -27,8 +27,11 @@
 #   볼륨 neodb-pgdata · neodb-files(03 §5.0 · §5.1 표). 이름을 ${COMPOSE_PROJECT_NAME}으로 만들어, 시험이 `-p <다른 이름>`으로 띄우면
 #   컨테이너 · 네트워크 · 볼륨이 모두 그 이름으로 따로 생긴다(운영 · 개발 neodb-dev-* 와 겹치지 않는다).
 #
-# 아직 없는 서비스(그 이미지가 생기는 작업에서 같은 틀 — 보안 앵커 · 로그 · 자원 제한 · 정책 표 scripts/prod-lib.mjs — 로 더한다):
-#   backup(T-P1-15b · P6: net-data, neodb-pgwal-archive)
+# 백업(T-P1-15b · T-P6-703 — 03 §7 · §17.1 · I-06): WAL 보관은 postgres 안 pgBackRest archive-push(postgresql.conf archive_command),
+#   예약 백업 · 검증 · 복원은 일시 서비스 backup(neodb/backup — compose up 때는 상태 확인만 하고 성공 종료). 둘 다 볼륨 neodb-backup-repo(백업 저장소)를
+#   쓰고, 저장소 키는 비밀 파일 neodb-secret-backup-cipher(UID 999 · 0400). 03 §5.1의 neodb-pgwal-archive(로컬 대기 볼륨)는 두지 않는다 —
+#   archive-push가 저장소로 바로 보내고, 보내지 못하면 WAL이 pg_wal에 남아 다음 시도에 간다(pg_wal이 대기열).
+#   예약: 호스트 cron · systemd 타이머가 neodb.sh backup을 부른다(docs/INSTALL.md §8 — 매일 새벽, 일요일 전체).
 # 메일(SMTP 25/587 · 03 §4 아웃바운드): job-worker는 내부 전용 네트워크에만 붙어 있어 아직 바깥 SMTP 릴레이에 닿지 않는다 —
 #   전용 아웃바운드 네트워크 · 프록시는 B3(아웃바운드) 결정 뒤에 더한다(T-P6-701 보고 · followups)
 name: neodb
@@ -77,13 +80,16 @@ services:
       - neodb-secret-db-app-scram
       - neodb-secret-db-ro-scram
       - neodb-secret-db-backup-scram
+      # 백업 저장소 키(T-P6-703) — archive_command(neodb-pgbackrest archive-push) · 복원 뒤 restore_command(archive-get)가 읽는다
+      - neodb-secret-backup-cipher
     volumes:
       # 18 이미지는 PGDATA=/var/lib/postgresql/18/docker — 상위 폴더를 마운트(개발 compose와 같음)
       - neodb-pgdata:/var/lib/postgresql
-      # neodb-pgwal-archive(WAL 보관)는 백업 도구가 archive_command와 함께 붙인다(I-06 · T-P1-15).
-      # 주의: postgresql.conf는 archive_mode=on인데 archive_command가 비어 있어 그 전까지 WAL이 neodb-pgdata에 쌓인다(T-P1-17 설정 주석)
+      # 백업 저장소(T-P6-703) — archive-push가 WAL을 바로 넣는다(pgBackRest repo1-path=/var/lib/pgbackrest/pg)
+      - neodb-backup-repo:/var/lib/pgbackrest
+      # 소켓 폴더(T-P6-703) — backup 컨테이너가 같은 소켓으로 붙는다(peer: OS 사용자 postgres = UID 999만, 비밀번호 없음 · 망 밖)
+      - neodb-pgrun:/var/run/postgresql
     tmpfs:
-      - /var/run/postgresql:size=16m,uid=999,gid=999,mode=0775,noexec,nosuid,nodev
       - /tmp:size=64m,mode=1777,noexec,nosuid,nodev
     networks:
       neodb-net-data:
@@ -139,6 +145,45 @@ services:
       postgres:
         condition: service_healthy
     # 종료 코드로 판단한다(0이 아니면 api가 뜨지 않는다 — 03:254)
+    restart: "no"
+
+  # 8. 백업 — 일시(03 §5.0 · §5.2 · §17.1, T-P1-15b · T-P6-703). compose up 때는 상태 확인(status — 키 파일 · 설정 · 저장소)만 하고 성공 종료(0이 아니면 설치 실패).
+  #   예약 백업은 neodb.sh backup이 `run --rm backup backup-db …`(UID 999)와 `run --rm -u 1000:1000 backup files-snapshot`(앱 파일 소유 UID)으로,
+  #   복원은 neodb.sh restore가 같은 이미지(검증한 ID)로 DB · 파일 볼륨을 쓰기로 붙여 돌린다. 여기서는 DB · 파일을 읽기 전용으로만 붙인다
+  backup:
+    <<: *hardening
+    image: neodb/backup:${NEODB_VERSION:?NEODB_VERSION(이미지 태그 <주.부.수정>-b<빌드일>)이 필요합니다}
+    container_name: ${COMPOSE_PROJECT_NAME}-backup
+    user: "999:999"
+    command: ["status"]
+    environment:
+      NEODB_PERMS_CHECK: ${NEODB_PERMS_CHECK:-enforce}
+      # 자동 종류(auto)에서 전체 백업 요일(date +%u — 1 월요일 ~ 7 일요일, 03 §7 ‘주 1회 일요일’)
+      NEODB_BACKUP_FULL_DOW: ${NEODB_BACKUP_FULL_DOW:-7}
+    secrets:
+      - neodb-secret-backup-cipher
+    volumes:
+      - type: volume
+        source: neodb-pgdata
+        target: /var/lib/postgresql
+        read_only: true
+      - type: volume
+        source: neodb-files
+        target: /data/files
+        read_only: true
+      - neodb-backup-repo:/var/lib/pgbackrest
+      - neodb-pgrun:/var/run/postgresql
+    tmpfs:
+      - /tmp:size=64m,mode=1777,noexec,nosuid,nodev
+    networks:
+      - neodb-net-data
+    cpus: 1
+    mem_limit: 1g
+    memswap_limit: 1g
+    pids_limit: 128
+    depends_on:
+      postgres:
+        condition: service_healthy
     restart: "no"
 
   # 2 · 3. 업무 API 두 개 — neodb-api-1 · neodb-api-2(03 §5.0). 호스트 포트 없음 — neodb-web(nginx, T-P1-19)이 neodb-net-app으로만 부른다.
@@ -427,6 +472,13 @@ volumes:
     name: ${COMPOSE_PROJECT_NAME}-pgdata
   neodb-files:
     name: ${COMPOSE_PROJECT_NAME}-files
+  # 백업 저장소(T-P6-703) — 운영은 기관 백업 저장소(서버와 다른 장애 영역 · 삭제 제한 사본)에 둔다: docs/INSTALL.md §8(사람 몫).
+  #   처음 모양(pg · status = 999, files = 1000)은 처음 붙는 이미지(postgres · backup — 같은 모양)에서 복사된다
+  neodb-backup-repo:
+    name: ${COMPOSE_PROJECT_NAME}-backup-repo
+  # postgres 소켓 폴더(T-P6-703) — postgres · backup이 함께 붙인다
+  neodb-pgrun:
+    name: ${COMPOSE_PROJECT_NAME}-pgrun
 
 # 비밀값은 파일로만 — 컨테이너 안 /run/secrets/<이름>(03 §5.1 · §8). 역할마다 값이 달라 neodb-secret-db-<역할>로 나눈다.
 # compose 단독(swarm 아님)의 file 비밀은 호스트 파일을 그대로 붙인다(bind) — uid · mode를 여기 적어도 적용되지 않으므로
@@ -460,3 +512,7 @@ secrets:
     file: ${NEODB_SECRETS_DIR:?NEODB_SECRETS_DIR(비밀 파일 폴더 — 저장소 밖)이 필요합니다}/neodb-secret-erd-render
   neodb-secret-dict-row-sig:
     file: ${NEODB_SECRETS_DIR:?NEODB_SECRETS_DIR(비밀 파일 폴더 — 저장소 밖)이 필요합니다}/neodb-secret-dict-row-sig
+  # 백업 저장소 키(T-P6-703 — pgBackRest repo1-cipher-pass, aes-256-cbc) — UID 999 소유 · 0400(postgres · backup).
+  #   잃으면 백업을 열 수 없다 — 사본은 기관 보관(봉인), 새 장비 복원 때 이 자리에 먼저 넣는다(docs/INSTALL.md §8)
+  neodb-secret-backup-cipher:
+    file: ${NEODB_SECRETS_DIR:?NEODB_SECRETS_DIR(비밀 파일 폴더 — 저장소 밖)이 필요합니다}/neodb-secret-backup-cipher

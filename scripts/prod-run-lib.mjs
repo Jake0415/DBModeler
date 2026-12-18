@@ -6,7 +6,7 @@ import { createHash, randomBytes } from 'node:crypto';
 import { chmodSync, chownSync, copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { basename, dirname, isAbsolute, join, relative, resolve, sep } from 'node:path';
-import { APP_SECRETS, DB_SECRETS, OCI_LABELS, SCRAM_RE, TLS_SECRETS, TAG_RE, baseImages, checkComposePolicy, checkDockerfile, cleanSourceUrl, findSecretLeaks, imageTag, maskSecrets, randomPassword, scramKeys, scramVerifier, secretValue, toBytes } from './prod-lib.mjs';
+import { APP_SECRETS, BACKUP_SECRET, DB_SECRETS, OCI_LABELS, SCRAM_RE, TLS_SECRETS, TAG_RE, baseImages, checkComposePolicy, checkDockerfile, cleanSourceUrl, findSecretLeaks, imageTag, maskSecrets, randomPassword, scramKeys, scramVerifier, secretValue, toBytes } from './prod-lib.mjs';
 import { APP_FETCH_JS, defaultBrowserProbe, defaultEdgeClient, defaultFreePorts, edgeEnv, makeTestCert, runEdgeChecks } from './prod-edge-lib.mjs';
 
 export const IMAGES = [
@@ -17,6 +17,8 @@ export const IMAGES = [
   // T-P6-701 공동 편집 · 뒤에서 도는 작업(공식 ERD 렌더러 Chromium · 한글 글꼴 포함)
   { name: 'neodb/erd-collab', dockerfile: 'infra/docker/erd-collab.Dockerfile', user: '1000:1000' },
   { name: 'neodb/job-worker', dockerfile: 'infra/docker/job-worker.Dockerfile', user: '1000:1000' },
+  // T-P1-15b · T-P6-703 백업(pgBackRest · rsync — 예약 · 검증 · 복원. WAL 보관은 neodb/postgres 안)
+  { name: 'neodb/backup', dockerfile: 'infra/docker/backup.Dockerfile', user: '999:999' },
 ];
 export const PLATFORM = 'linux/amd64';
 export const COMPOSE_FILE = 'infra/compose.prod.yml';
@@ -160,6 +162,14 @@ export function writeSecrets({ dir, root, owners = null, fsx = { chmodSync, chow
       out.push({ file: name, action: '있음 — 그대로' });
     } else put(name, randomPassword(), owners?.api);
   }
+  // 백업 저장소 암호화 키(T-P1-15b · T-P6-703) — postgres(archive-push) · backup이 읽는다(UID 999). 있으면 그대로(바꾸면 이전 백업을 열 수 없다 —
+  // 새 장비 복원은 기관이 보관한 키를 먼저 넣어 둔다). 값 규칙은 neodb-pgbackrest와 같다(한 줄 · 보이는 ASCII)
+  if (existsSync(join(abs, BACKUP_SECRET))) {
+    const v = valueOf(BACKUP_SECRET);
+    if (!/^[\x21-\x7e]{20,}$/.test(v)) throw new Error(`${BACKUP_SECRET}: 보이는 ASCII 20자 이상이어야 합니다(값은 표시하지 않습니다)`);
+    secure(BACKUP_SECRET, owners?.postgres);
+    out.push({ file: BACKUP_SECRET, action: '있음 — 그대로' });
+  } else put(BACKUP_SECRET, randomPassword(), owners?.postgres);
   return out;
 }
 
@@ -534,7 +544,9 @@ export function runComposeCheck({ exec, root, tag, projectPrefix = 'neodb-t18che
       for (const s of Object.values(DB_SECRETS)) for (const f of Object.values(s)) secrets[f] = secretValue(readFileSync(join(secretsDir, f)));
       // T-P6-701 앱 비밀 3개(collab RPC · 렌더 서명 · 행 서명)도 누출 검사 · 가림 대상(collab RPC는 줄마다 값 하나)
       for (const f of Object.values(APP_SECRETS)) readFileSync(join(secretsDir, f), 'utf8').split('\n').map((l) => l.trim()).filter(Boolean).forEach((v, i) => { secrets[i ? `${f}#${i}` : f] = v; });
-      check('비밀 파일 12개(평문 5 · SCRAM 검증값 4 · 앱 비밀 3) — 저장소 밖 임시 폴더', made.length === 12 && Object.keys(secrets).length === 12, `${made.length}개`);
+      // T-P6-703 백업 저장소 키(UID 999)도 누출 검사 · 가림 대상
+      secrets[BACKUP_SECRET] = secretValue(readFileSync(join(secretsDir, BACKUP_SECRET)));
+      check('비밀 파일 13개(평문 5 · SCRAM 검증값 4 · 앱 비밀 3 · 백업 저장소 키 1) — 저장소 밖 임시 폴더', made.length === 13 && Object.keys(secrets).length === 13, `${made.length}개`);
       // T-P1-19 — neodb-web의 시험용 자체 서명 인증서 · 키(같은 임시 폴더 — 커밋하지 않고 끝나면 지운다). 키는 누출 검사 · 가림 대상에 넣는다
       cert = certMaker({ exec, dir: secretsDir, cwd: root });
       secrets[TLS_SECRETS.key] = cert.key;
