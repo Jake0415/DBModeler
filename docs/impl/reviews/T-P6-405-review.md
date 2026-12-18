@@ -40,3 +40,6 @@ sweep이 만료 후보를 읽은 뒤 영역 삭제가 먼저 커밋되면, `rele
 
 ### 판정(조정자)
 - 통과. RR1-01 [참고] 중간 → F-1890. T-P6-801과 함께 병합 → G4 → s30 · s31 · BH-model-527 E2E.
+
+## 병합 확인(T-P6-M01 · main d4e8485e)
+- s30-ops-status 5 통과 · s31-area-cleanup 8 통과(⑧ 포함) · model-p3cov BH-model-527 1 통과 · system-p3cov 39 통과 1 건너뜀(기존 fixme BH-system-071 — F-1838). 실패 0. G4(704 병합 1da8a9e0) 통과 796 파일 · 13330 시험.
