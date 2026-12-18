@@ -98,7 +98,11 @@ const vrow = (o: Partial<VerRow> = {}): VerRow => ({ ver: 3, state: 'edit', base
 function open(
   path: string,
   who = 'tmod',
-  o: { areas?: ReturnType<typeof area>[]; std?: StdJudgeCounts; stdState?: string; stale?: boolean; versions?: { items: VerRow[]; latestConfirmed: number | null }; versionsHold?: Promise<void>; seed?: ReturnType<typeof sampleSnapshot> } = {},
+  o: {
+    areas?: ReturnType<typeof area>[]; std?: StdJudgeCounts; stdState?: string; stale?: boolean; versions?: { items: VerRow[]; latestConfirmed: number | null }; versionsHold?: Promise<void>; seed?: ReturnType<typeof sampleSnapshot>;
+    /** 띠 판정 머리 조회(limit=1)의 앞 응답들 — 상태 코드면 그 오류, 'net'이면 네트워크 실패(fetch 던짐). 다 쓰면 정상 응답 */
+    headFails?: Array<number | 'net'>;
+  } = {},
 ) {
   const mp = useMemoryPort({ seed: o.seed ?? sampleSnapshot() });
   restores.push(mp.restore);
@@ -110,7 +114,10 @@ function open(
     const u = new URL(url, 'http://x');
     if (/^\/api\/v1\/areas\/[^/]+\/versions\/\d+\/std-align$/.test(u.pathname)) {
       stdCalls.push(u.pathname + u.search);
-      const head = { state: std.state, basis: null, counts: std.counts, builtAt: '2026-12-08T00:00:00Z', stale: std.stale };
+      const fail = u.search === '?limit=1' ? o.headFails?.shift() : undefined;
+      if (fail === 'net') throw new TypeError('Failed to fetch');
+      if (fail !== undefined) return { status: fail, body: { code: fail === 403 ? 'FORBIDDEN' : 'SERVER_UNAVAILABLE', message: 'x' } };
+      const head ={ state: std.state, basis: null, counts: std.counts, builtAt: '2026-12-08T00:00:00Z', stale: std.stale };
       return { status: 200, body: { head, items: [], nextCursor: null, import: null } };
     }
     // 버전 목록(열람 판정 — useSnapView) — 기본: 확정한 적 없는 v3 작업 중
@@ -297,4 +304,51 @@ describe('check=1', () => {
     await new Promise((r) => setTimeout(r, 50));
     expect(document.querySelector('#pn-check')).toBeNull();
   });
+});
+
+// T-P6-G6R3 항목 2(G6 1회차 s18-first-standardize:822 — 띠가 끝내 숨음 후보): 일시 오류는 같은 화면에서 다시 읽고, 진행 중(building · stale)이면 30초가 넘어도 다시 읽는다
+describe('판정 머리 다시 읽기 — 일시 오류 · 오래 걸리는 판정(T-P6-G6R3)', () => {
+  const heads = (calls: string[]) => calls.filter((c) => c.endsWith('std-align?limit=1')).length;
+  const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
+
+  it('[BH-model-472] 첫 조회가 503(요청 마감 등)이면 같은 화면에서 다시 읽어 띠를 보인다', async () => {
+    const { stdCalls } = open('/model?area=a1', 'tmod', { headFails: [503] });
+    await waitFor(() => expect(document.querySelector('.flowband')?.textContent).toContain('사전에 있음 2'), { timeout: 4000 });
+    expect(heads(stdCalls)).toBe(2);
+  }, 10000);
+
+  it('[BH-model-472] 첫 조회가 네트워크 실패면 같은 화면에서 다시 읽어 띠를 보인다', async () => {
+    const { stdCalls } = open('/model?area=a1', 'tmod', { headFails: ['net'] });
+    await waitFor(() => expect(document.querySelector('.flowband')?.textContent).toContain('사전에 있음 2'), { timeout: 4000 });
+    expect(heads(stdCalls)).toBe(2);
+  }, 10000);
+
+  it('[BH-model-472] 권한 오류(403)는 다시 읽지 않는다 — 띠 없음', async () => {
+    const { stdCalls } = open('/model?area=a1', 'tmod', { headFails: [403, 403, 403] });
+    await waitFor(() => expect(heads(stdCalls)).toBe(1));
+    await sleep(2500);
+    expect(heads(stdCalls)).toBe(1);
+    expect(document.querySelector('.flowband')).toBeNull();
+  }, 10000);
+
+  it('[BH-model-472] 다시 읽기를 기다리는 중에 화면을 닫으면 더 읽지 않는다', async () => {
+    const { stdCalls, view } = open('/model?area=a1', 'tmod', { headFails: [503, 503, 503, 503] });
+    await waitFor(() => expect(heads(stdCalls)).toBe(1));
+    view.unmount();
+    await sleep(2500);
+    expect(heads(stdCalls)).toBe(1);
+  }, 10000);
+
+  it('[BH-model-472] 판정을 만드는 중(building)이 30초를 넘어도 계속 다시 읽어, 끝나면 같은 화면에 띠가 나온다', async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true, toFake: ['setTimeout', 'clearTimeout', 'setInterval', 'clearInterval'] });
+    const { std, stdCalls } = open('/model?area=a1', 'tmod', { stdState: 'building' });
+    await waitFor(() => expect(heads(stdCalls)).toBe(1));
+    for (let i = 0; i < 45; i++) await act(() => vi.advanceTimersByTimeAsync(1000));
+    expect(document.querySelector('.flowband')).toBeNull();
+    const n = heads(stdCalls);
+    std.state = 'fresh';
+    for (let i = 0; i < 15 && !document.querySelector('.flowband'); i++) await act(() => vi.advanceTimersByTimeAsync(1000));
+    expect(heads(stdCalls)).toBeGreaterThan(n);
+    expect(document.querySelector('.flowband')?.textContent).toContain('사전에 있음 2');
+  }, 20000);
 });
