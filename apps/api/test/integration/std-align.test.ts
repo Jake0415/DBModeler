@@ -1566,4 +1566,34 @@ describe('통합: 표준 맞추기(T-P2-503b)', () => {
     expect((p4.body.changes as Array<{ itemId: string }>).map((c) => c.itemId)).toEqual(['hc']);
     expect(p4.body.review).toEqual([{ itemId: 'ho', kind: 'attr', why: 'changed' }]);
   });
+
+  it('[F-1207][TP3046-R2-01] 미리보기 뒤 한 부모의 FK 연결이 끊겨도 속성 id가 같은 다른 엔터티의 자식 FK는 보류하지 않는다(보류 키 = 엔터티 + 속성)', async () => {
+    const a = (await req('POST', '/systems/ERP/areas', { who: 'tadm', body: { name: 'FK보류1207' } })).body.id as string;
+    await pg.owner.db.insert(schema.documents).values({ id: 'DOC-DEL1207', type: 'dict', step: 'done', line: ['da'], req: 'tmod', key: 'DOC-DEL1207', why: '용어 삭제', doneAt: new Date() } as never);
+    await pg.owner.db.insert(schema.docItems).values({ docId: 'DOC-DEL1207', key: 'd1', seq: 1, kind: 'term', op: 'delete', itemId: 'T-GONE1207', itemVer: 1, name: '옛고객번호', abbr: 'OLD_NO', status: 'applied' } as never);
+    const type = { type: 'N', len: 5 };
+    // 자식 두 엔터티(k1 · k2)에 같은 속성 id ‘kx’ — 속성 id는 엔터티 안에서만 고유(D-057)
+    await edit(a, (doc) => {
+      initDoc(doc, { systemCode: 'ERP', area: a, ver: 1 });
+      addEntity(doc, { id: 'p1', name: '고객', phys: 'TB_P1', desc: '', attrs: [{ ...A('pa', '옛고객번호', 'OLD_NO'), ...type, pk: true, nn: true }] });
+      addEntity(doc, { id: 'p2', name: '거래처', phys: 'TB_P2', desc: '', attrs: [{ ...A('pb', '옛고객번호', 'OLD_NO'), ...type, pk: true, nn: true }] });
+      addEntity(doc, { id: 'k1', name: '주문', phys: 'TB_K1', desc: '', attrs: [{ ...A('kx', '주문고객번호', 'ORD_C'), ...type }] });
+      addEntity(doc, { id: 'k2', name: '계약', phys: 'TB_K2', desc: '', attrs: [{ ...A('kx', '계약고객번호', 'CTR_C'), ...type }] });
+      addRelation(doc, { id: 'kr1', from: 'p1', to: 'k1', kind: 'nonid', fk: [{ child: 'kx', parent: 'pa' }] });
+      addRelation(doc, { id: 'kr2', from: 'p2', to: 'k2', kind: 'nonid', fk: [{ child: 'kx', parent: 'pb' }] });
+      setAttrStd(doc, 'p1', 'pa', { s: 'ok', term: 'T-GONE1207' });
+      setAttrStd(doc, 'p2', 'pb', { s: 'ok', term: 'T-GONE1207' });
+    });
+    const picks = [{ itemId: 'pa', kind: 'attr', action: 'relink', termId: 'T-1' }, { itemId: 'pb', kind: 'attr', action: 'relink', termId: 'T-1' }];
+    const p = await preview('tmod', a, picks);
+    expect(p.status, JSON.stringify(p.body)).toBe(200);
+    expect((p.body.changes as Array<{ entityId: string; itemId: string }>).map((c) => [c.entityId, c.itemId]).sort()).toEqual([['k1', 'kx'], ['k2', 'kx'], ['p1', 'pa'], ['p2', 'pb']]);
+    // 미리보기 뒤 p1 → k1 연결만 끊긴다 — p1 묶음(pa · k1.kx)은 재검토, p2 묶음(pb · k2.kx)은 그대로 보낸다
+    await edit(a, (doc) => { relationsMap(doc).get('kr1')!.set('del', { at: '2026-12-18T00:00:00.000Z', by: 'tmod', grp: 'x' }); });
+    const r = await apply('tmod', a, applyBody(p, picks));
+    expect(r.status, JSON.stringify(r.body)).toBe(200);
+    const sent = calls[calls.length - 1]!.payload.items;
+    expect(sent.map((x) => [x.entityId, x.itemId, x.action])).toEqual([['p2', 'pb', 'relink'], ['k2', 'kx', 'relink']]);
+    expect((r.body.review as Array<{ itemId: string }>).map((x) => x.itemId).sort()).toEqual(['kx', 'pa']);
+  });
 });
