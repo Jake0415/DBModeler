@@ -14,7 +14,7 @@ import { failureSentence } from '../session/failure';
 import { ME_QUERY_KEY } from '../session/sessionIdentity';
 import { BellIcon } from '../shell/icons';
 import { useShellDialogs } from '../shell/ShellDialogs';
-import { CROSS_ACTOR_TEXT } from '../shell/ShellWatch';
+import { CROSS_ACTOR_TEXT, CROSS_ACTOR_TOAST } from '../shell/ShellWatch';
 import { useToast } from '../shell/Toast';
 import { useGate } from './gate';
 import { hrefTarget } from './rules';
@@ -160,7 +160,8 @@ export function NotifyBell() {
     };
   }, [open]);
   const toggle = () => {
-    if (gate === 'switched') toast(CROSS_ACTOR_TEXT, 'danger', [{ label: '새로고침', fn: () => window.location.reload() }]);
+    // 계정 전환 안내 — 감시(CrossTabWatch)가 띄운 것과 같은 이름이라 늘 하나만(F-1121 · TP6G6B4-02)
+    if (gate === 'switched') toast(CROSS_ACTOR_TEXT, 'danger', [{ label: '새로고침', fn: () => window.location.reload() }], { key: CROSS_ACTOR_TOAST });
     if (gate !== 'open') return;
     // 닫혀 있던 동안의 목록은 옛 것 — 열 때마다 새로 읽는다
     if (!open) qc.removeQueries({ queryKey: notifyKeys.lists(me.id), type: 'inactive' });

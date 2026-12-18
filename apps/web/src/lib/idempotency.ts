@@ -41,17 +41,21 @@ export function idemSettle(state: IdemState, outcome: IdemOutcome): IdemState {
   return outcome === 'unclear' ? state : null;
 }
 
-/** 화면용 — key(본문 서명)로 키를 받고, 응답을 settle에 넘긴다 */
-export function useIdempotency(): { key: (sig: string) => string; settle: (r: IdemReply) => void } {
+/**
+ * 화면용 — key(본문 서명)로 키를 받고, 응답을 settle에 넘긴다.
+ * settle에 그 요청의 키를 주면 지금 든 키와 같을 때만 반영한다(F-1165 — 앞 키의 늦은 응답이 그 뒤에 만든 새 키를 지우지 않게)
+ */
+export function useIdempotency(): { key: (sig: string) => string; settle: (r: IdemReply, sentKey?: string) => void } {
   const st = useRef<IdemState>(null);
   const key = useCallback((sig: string) => {
     const r = idemKeyFor(st.current, sig);
     st.current = r.state;
     return r.key;
   }, []);
-  const settle = useCallback((r: IdemReply) => {
+  const settle = useCallback((r: IdemReply, sentKey?: string) => {
     // 계정 정체가 바뀐 뒤 도착한 앞 계정 요청의 응답은 키를 되살리지 않는다 — 버리기만 한다(TP3003-03)
     const cur = st.current;
+    if (sentKey !== undefined && cur?.key !== sentKey) return;
     st.current = cur && cur.epoch !== identityEpochNow() ? null : idemSettle(cur, idemOutcome(r));
   }, []);
   return { key, settle };

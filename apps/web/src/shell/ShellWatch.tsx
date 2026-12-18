@@ -42,6 +42,8 @@ export function GlobalKeys() {
 }
 
 export const CROSS_ACTOR_TEXT = '다른 탭에서 사용자가 바뀌었습니다 — 이 화면의 처리 버튼은 새로고침할 때까지 막힙니다';
+/** 계정 전환 안내 토스트의 이름 — 감시와 종 버튼이 같은 토스트 하나를 쓴다(TP6G6B4-02) */
+export const CROSS_ACTOR_TOAST = 'cross-actor';
 export const CROSS_STATE_TEXT = '다른 탭에서 상태가 바뀌었습니다 — 최신 상태로 다시 불러오세요';
 
 export function CrossTabWatch() {
@@ -70,7 +72,7 @@ export function CrossTabWatch() {
         if (shown.current) return;
         shown.current = true;
         const reload = [{ label: '새로고침', fn: () => window.location.reload() }];
-        if (m.kind === 'actor') toast(CROSS_ACTOR_TEXT, 'danger', reload);
+        if (m.kind === 'actor') toast(CROSS_ACTOR_TEXT, 'danger', reload, { key: CROSS_ACTOR_TOAST });
         else toast(CROSS_STATE_TEXT, 'info', reload);
       }),
     [me.id, sig, toast, qc],

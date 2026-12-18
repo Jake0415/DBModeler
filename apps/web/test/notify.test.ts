@@ -5,12 +5,13 @@
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { act, cleanup, fireEvent, screen, waitFor, within } from '@testing-library/react';
-import type { Me, Notification } from '@neodb/api-client';
+import type { Me, Notification, NotificationPage } from '@neodb/api-client';
 import { renderApp } from './render';
 import { meOf } from './fixtures';
 import { connectEvents, retryDelay, type EventsHandlers } from '../src/notify/stream';
 import { ACTIVE_MS, dropWhenActive, whenActive } from '../src/notify/active';
 import { hrefTarget, mergeItem } from '../src/notify/rules';
+import { notifyKeys } from '../src/notify/useNotify';
 
 class FakeES {
   static all: FakeES[] = [];
@@ -55,6 +56,12 @@ interface Srv {
   failList?: number;
   /** 목록 응답을 붙잡는다 — 내용은 물은 때의 것 */
   hold?: Promise<void>;
+  /** 목록 응답 내용을 정한 뒤 · 화면에 닿기 전에 부른다(그 사이 SSE가 오는 경우) */
+  onList?: () => void;
+  /** 한 쪽 줄 수 — 주면 커서(마지막 id)로 나눠 준다 */
+  pageSize?: number;
+  /** 다음 쪽(커서 있는) 응답만 붙잡는다 — 내용은 물은 때의 것 */
+  holdNext?: Promise<void>;
 }
 function open(path: string, s: Partial<Srv> = {}) {
   const f: Srv = { me: meOf('tda'), items: [], sent: [], ...s };
@@ -71,7 +78,13 @@ function open(path: string, s: Partial<Srv> = {}) {
       if (f.failList) return { status: f.failList, body: { code: 'SERVER_INTERNAL', message: 'x' } };
       const kinds: Record<string, string[]> = { appr: ['appr', 'res'], cand: ['cand'], job: ['job'], cc: ['cc'], sys: ['sys'] };
       const chip = u.searchParams.get('chip') ?? 'all';
-      const ans = { status: 200, body: { items: f.items.filter((x) => chip === 'all' || kinds[chip]!.includes(x.kind)), nextCursor: null, unread: f.items.filter((x) => !x.readAt).length } };
+      const cursor = u.searchParams.get('cursor');
+      const from = f.items.filter((x) => (chip === 'all' || kinds[chip]!.includes(x.kind)) && (!cursor || Number(x.id) < Number(cursor)));
+      const items = f.pageSize ? from.slice(0, f.pageSize) : from;
+      const nextCursor = f.pageSize && from.length > f.pageSize ? items[items.length - 1]!.id : null;
+      const ans = { status: 200, body: { items, nextCursor, unread: f.items.filter((x) => !x.readAt).length } };
+      if (cursor && f.holdNext) return f.holdNext.then(() => ans);
+      if (f.onList) return Promise.resolve().then(() => (f.onList?.(), ans));
       return f.hold ? f.hold.then(() => ans) : ans;
     }
     if (u.pathname === '/api/v1/notifications/read') {
@@ -380,6 +393,152 @@ describe('SSE 구독', () => {
     await settle();
     expect(rows()).toHaveLength(2);
     expect((await bell()).getAttribute('aria-label')).toBe('알림 2건');
+  });
+
+  it('[F-1121][TP3703-R1-02] 첫 목록을 받는 동안 SSE 알림이 5번 잇달아 와도 안 읽음 수는 마지막 SSE 값 · 목록은 다섯 번째 알림까지 모두', async () => {
+    const { f, gets } = open('/mypage', { items: [note('1')] });
+    await ready(1);
+    let n = 1;
+    f.onList = () => {
+      if (n >= 6) return;
+      n++;
+      f.items = [note(String(n), { title: `새 ${n}` }), ...f.items];
+      FakeES.last.emit('notification', { item: f.items[0], unread: n });
+    };
+    fireEvent.click(await bell());
+    await waitFor(() => expect(rows()).toHaveLength(6));
+    await settle();
+    expect(rows().map((r) => r.querySelector('.t')!.textContent)).toEqual(['새 6', '새 5', '새 4', '새 3', '새 2', '알림 1']);
+    expect((await bell()).getAttribute('aria-label')).toBe('알림 6건');
+    expect(gets('/api/v1/notifications')).toBeGreaterThanOrEqual(5);
+  });
+
+  it('[F-1121] 다른 탭에서 계정이 바뀐 뒤 종을 여러 번 눌러도 안내 토스트는 하나만 떠 있다', async () => {
+    const other = new BroadcastChannel('neodb-cross-tab');
+    open('/mypage');
+    await ready(0);
+    other.postMessage({ kind: 'actor', id: 'tmodin' });
+    await waitFor(() => expect(FakeES.live).toHaveLength(0));
+    other.close();
+    const cross = () => screen.queryAllByRole('alert').filter((x) => x.textContent?.includes('다른 탭에서 사용자가 바뀌었습니다')).length;
+    fireEvent.click(await bell());
+    await settle();
+    const once = cross();
+    expect(once).toBeGreaterThanOrEqual(1);
+    for (let i = 0; i < 3; i++) fireEvent.click(await bell());
+    await settle();
+    expect(cross()).toBe(once);
+  });
+
+  it('[F-1121 · TP6G6B4-02] 계정 전환 안내 토스트는 전환 직후 · 종 첫 클릭 뒤 · 반복 클릭 뒤 모두 정확히 1개', async () => {
+    const other = new BroadcastChannel('neodb-cross-tab');
+    open('/mypage');
+    await ready(0);
+    const cross = () => screen.queryAllByRole('alert').filter((x) => x.textContent?.includes('다른 탭에서 사용자가 바뀌었습니다')).length;
+    other.postMessage({ kind: 'actor', id: 'tmodin' });
+    await waitFor(() => expect(FakeES.live).toHaveLength(0));
+    other.close();
+    await waitFor(() => expect(cross()).toBe(1));
+    fireEvent.click(await bell());
+    await settle();
+    expect(cross()).toBe(1);
+    for (let i = 0; i < 3; i++) fireEvent.click(await bell());
+    await settle();
+    expect(cross()).toBe(1);
+  });
+
+  it('[F-1121 · TP6G6B4-04] 목록 답마다 SSE 알림이 계속 겹쳐도 다시 읽기는 상한에서 멈춘다', async () => {
+    const { f, gets } = open('/mypage', { items: [note('1')] });
+    await ready(1);
+    let n = 1;
+    f.onList = () => {
+      if (n >= 60) return;
+      n++;
+      f.items = [note(String(n), { title: `새 ${n}` }), ...f.items];
+      FakeES.last.emit('notification', { item: f.items[0], unread: n });
+    };
+    fireEvent.click(await bell());
+    await waitFor(() => expect(rows().length).toBeGreaterThan(1));
+    for (let i = 0; i < 5; i++) await settle();
+    const after = gets('/api/v1/notifications');
+    expect(after).toBeLessThanOrEqual(10);
+    for (let i = 0; i < 5; i++) await settle();
+    expect(gets('/api/v1/notifications')).toBe(after);
+    // SSE로 온 줄은 목록에 반영돼 있다
+    expect(rows()[0]!.querySelector('.t')!.textContent).toBe(`새 ${n}`);
+  });
+
+  it('[F-1121 · TP6G6B4-RR1-01] 상한에 닿은 목록에서 다음 쪽을 읽는 사이 온 SSE 알림은 응답 전후 모두 정확히 한 번', async () => {
+    const { f, gets } = open('/mypage', { items: Array.from({ length: 60 }, (_, i) => note(String(60 - i))), pageSize: 50 });
+    await ready(60);
+    let n = 60;
+    f.onList = () => {
+      if (n >= 100) return;
+      n++;
+      f.items = [note(String(n), { title: `새 ${n}` }), ...f.items];
+      FakeES.last.emit('notification', { item: f.items[0], unread: n });
+    };
+    fireEvent.click(await bell());
+    await waitFor(() => expect(rows().length).toBeGreaterThan(1));
+    for (let i = 0; i < 5; i++) await settle();
+    // 상한에 닿아 더 읽지 않는다
+    const capped = gets('/api/v1/notifications');
+    expect(capped).toBeLessThanOrEqual(10);
+    f.onList = undefined;
+    const count = (t: string) => rows().filter((r) => r.querySelector('.t')!.textContent === t).length;
+    expect(count(`새 ${n}`)).toBe(1);
+    // 다음 쪽 응답을 붙잡고 읽기 시작
+    let release!: () => void;
+    f.holdNext = new Promise<void>((r) => (release = r));
+    fireEvent.scroll(document.querySelector('.npanel .nlist')!);
+    await waitFor(() => expect(f.sent.some((x) => x.url.includes('cursor='))).toBe(true));
+    // 그 사이 새 알림
+    const fresh = String(n + 1);
+    f.items = [note(fresh, { title: `새 ${fresh}` }), ...f.items];
+    FakeES.last.emit('notification', { item: f.items[0], unread: n + 1 });
+    await waitFor(() => expect(count(`새 ${fresh}`)).toBe(1));
+    expect(count(`새 ${n}`)).toBe(1);
+    // 다음 쪽 응답이 닿은 뒤에도 그대로 한 번 — 다음 쪽 줄도 붙는다
+    act(() => release());
+    await waitFor(() => expect(count('알림 1')).toBe(1));
+    for (let i = 0; i < 3; i++) await settle();
+    expect(count(`새 ${fresh}`)).toBe(1);
+    expect(count(`새 ${n}`)).toBe(1);
+    expect(rows()[0]!.querySelector('.t')!.textContent).toBe(`새 ${fresh}`);
+  });
+
+  it('[F-1121][TP6G6B4-RR2-01][BH-_shell-035] 상한에서 다음 쪽과 SSE가 겹쳐도 알림은 한 건이고 응답과 캐시의 읽음 상태를 지킨다', async () => {
+    const readAt = '2026-12-11T02:00:00.000Z';
+    const { f, view, gets } = open('/mypage', { items: [note('2'), note('1', { readAt })], pageSize: 1 });
+    await ready(1);
+    f.onList = () => {
+      if (gets('/api/v1/notifications') <= 10) FakeES.last.emit('notification', { item: note('2'), unread: 1 });
+    };
+    fireEvent.click(await bell());
+    const key = notifyKeys.list('tda', 'all');
+    const pages = () => view.queryClient.getQueryData<{ pages: NotificationPage[] }>(key)!.pages;
+    await waitFor(() => {
+      expect(gets('/api/v1/notifications')).toBe(10);
+      expect(view.queryClient.isFetching({ queryKey: key })).toBe(0);
+    });
+    f.onList = undefined;
+    let release!: () => void;
+    f.holdNext = new Promise<void>((r) => (release = r));
+    fireEvent.scroll(document.querySelector('.npanel .nlist')!);
+    await waitFor(() => expect(f.sent.some((x) => x.url.includes('cursor=2'))).toBe(true));
+
+    // 요청 시작 뒤 첫 쪽은 모두 읽음으로 바뀌고, 다음 쪽의 읽은 알림은 SSE로 늦게 온다.
+    fireEvent.click(within(panel()).getByRole('button', { name: '모두 읽음' }));
+    await waitFor(() => expect(pages()[0]!.items[0]!.readAt).toBeTruthy());
+    const localReadAt = pages()[0]!.items[0]!.readAt;
+    FakeES.last.emit('notification', { item: note('1'), unread: 0 });
+    await waitFor(() => expect(rows()).toHaveLength(2));
+    act(() => release());
+    await waitFor(() => expect(pages()).toHaveLength(2));
+    const items = pages().flatMap((p) => p.items);
+    expect(items.filter((x) => x.id === '1')).toEqual([note('1', { readAt })]);
+    expect(items.find((x) => x.id === '2')!.readAt).toBe(localReadAt);
+    await waitFor(() => expect(rows().map((r) => r.classList.contains('unread'))).toEqual([false, false]));
   });
 
   it('TOO_MANY로 밀려난 탭 — 다시 보이기만 해서는 묻지 않고, 그 뒤 실제 입력이 있을 때 한 번', async () => {

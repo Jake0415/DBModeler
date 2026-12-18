@@ -24,4 +24,15 @@ describe('멱등 키', () => {
     result.current.settle(dup('idempotency_key_reused'));
     expect(result.current.key('s')).not.toBe(a);
   });
+  it('[F-1165] 앞 키의 늦은 응답은 그 뒤에 만든 새 키를 지우지 않는다 — 새 본문의 결과를 모르는 동안 다시 보내면 같은 키', () => {
+    const { result } = renderHook(() => useIdempotency());
+    const a = result.current.key('s');
+    const b = result.current.key('t'); // 본문이 바뀌어 새 키(앞 요청은 아직 응답 전)
+    expect(b).not.toBe(a);
+    result.current.settle({ ok: false, status: 503 }, b); // 새 요청은 결과 불명
+    result.current.settle({ ok: true, status: 202 }, a); // 앞 요청의 늦은 성공
+    expect(result.current.key('t')).toBe(b);
+    result.current.settle({ ok: true, status: 202 }, b);
+    expect(result.current.key('t')).not.toBe(b);
+  });
 });

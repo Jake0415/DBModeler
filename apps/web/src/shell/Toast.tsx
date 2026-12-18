@@ -26,11 +26,13 @@ interface ToastItem {
   sticky?: boolean;
   /** 12초 표시 + [닫기](목업 app.js 3728 ~ 3735 — 단추 있는 토스트는 모두, F-646) */
   hold?: boolean;
+  /** 같은 이름의 토스트는 하나만 — 새로 띄우면 앞의 것을 바꾼다(계정 전환 안내 — F-1121 · TP6G6B4-02) */
+  key?: string;
 }
 const HOLD_MS = 12000;
-type Show = (text: string, type?: ToastType, actions?: ToastAction[], opts?: { sticky?: boolean }) => void;
+type Show = (text: string, type?: ToastType, actions?: ToastAction[], opts?: { sticky?: boolean; key?: string }) => void;
 /** 셸 안에서 쓰는 띄우기 — 띄운 토스트 번호를 돌려준다(flash 토스트를 화면을 떠날 때 닫으려고) */
-type ShowId = (text: string, type?: ToastType, actions?: ToastAction[], opts?: { sticky?: boolean; hold?: boolean }) => number;
+type ShowId = (text: string, type?: ToastType, actions?: ToastAction[], opts?: { sticky?: boolean; hold?: boolean; key?: string }) => number;
 
 const ShowContext = createContext<ShowId>(() => 0);
 const ListContext = createContext<{ items: ToastItem[]; dismiss: (id: number) => void }>({ items: [], dismiss: () => {} });
@@ -50,7 +52,11 @@ export function ToastProvider({ children }: { children: ReactNode }) {
   const show = useCallback<ShowId>((text, type = 'success', actions, opts) => {
     seq.current += 1;
     const id = seq.current;
-    setItems((xs) => [...xs, { id, text, type, ...(actions?.length ? { actions } : {}), ...(opts?.sticky ? { sticky: true } : {}), ...(opts?.hold || actions?.length ? { hold: true } : {}) }]);
+    const key = opts?.key;
+    setItems((xs) => [
+      ...(key ? xs.filter((x) => x.key !== key) : xs),
+      { id, text, type, ...(actions?.length ? { actions } : {}), ...(opts?.sticky ? { sticky: true } : {}), ...(opts?.hold || actions?.length ? { hold: true } : {}), ...(key ? { key } : {}) },
+    ]);
     return id;
   }, []);
   const dismiss = useCallback((id: number) => setItems((xs) => xs.filter((x) => x.id !== id)), []);

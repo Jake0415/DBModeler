@@ -382,6 +382,59 @@ describe('저장', () => {
     // 결과를 모르는 요청은 같은 멱등 키로
     expect(st.impacts[2]!.key).toBe(st.impacts[1]!.key);
   });
+  it('[F-1165] 영향 확인 [다시 시도] 사이에 다른 사람이 기준을 저장하면 — 영향 결과의 기준 판(baseVer)으로 알아채 저장 창을 닫고 바뀐 기준을 알린다', async () => {
+    const { st } = await open();
+    editMax('8');
+    st.next.impact.push('network');
+    await toDialog();
+    const again = await screen.findByText('다시 시도');
+    st.policies.push(pol(4, bodyWith((x) => {
+      x.naming.composeLvl = 'warn';
+    }), '김관리'));
+    fireEvent.click(again);
+    await waitFor(() => expect($('#r-stale')).toBeTruthy());
+    expect(screen.queryByRole('dialog')).toBeNull();
+    expect(text('#r-stale')).toContain('v4');
+    expect(st.saves).toHaveLength(0);
+    expect($('#mx-word-abbr').value).toBe('8');
+  });
+  it('[F-1165 · TP6G6B4-01] v3 영향 작업의 202 응답만 잃고 다른 사람이 v4를 저장 — [다시 시도]에 서버가 같은 키의 v3 응답을 재생해도 저장 버튼을 켜지 않고 바뀐 기준을 알린다', async () => {
+    const { st } = await open();
+    editMax('8');
+    st.next.impact.push('network');
+    await toDialog();
+    const again = await screen.findByText('다시 시도');
+    st.policies.push(pol(4, bodyWith((x) => {
+      x.naming.composeLvl = 'warn';
+    }), '김관리'));
+    // 같은 키 — 서버는 처음 만든 v3 작업의 응답(끝난 결과)을 그대로 돌려준다
+    const replay = { id: 'imp-1', baseVer: 3, state: 'done', createdAt: '2026-12-01T00:00:00Z', doneAt: '2026-12-01T00:00:01Z', changes: [], conflicts: [], needsAck: false, result: impactResult(), errorCode: null };
+    st.next.impact.push({ status: 202, body: replay });
+    let enabled = false;
+    const seen = new MutationObserver(() => {
+      const ok = document.querySelector<HTMLButtonElement>('#rc-ok');
+      if (ok && !ok.disabled) enabled = true;
+    });
+    seen.observe(document.body, { subtree: true, attributes: true, childList: true });
+    fireEvent.click(again);
+    await waitFor(() => expect($('#r-stale')).toBeTruthy());
+    seen.disconnect();
+    expect(enabled).toBe(false);
+    expect(screen.queryByRole('dialog')).toBeNull();
+    expect(text('#r-stale')).toContain('v4');
+    expect(st.saves).toHaveLength(0);
+    expect($('#mx-word-abbr').value).toBe('8');
+  });
+  it('[F-1165 · TP6G6B4-01] [다시 시도] 때 기준이 그대로면 — 같은 멱등 키로 이어 간다', async () => {
+    const { st } = await open();
+    editMax('8');
+    st.next.impact.push('network');
+    await toDialog();
+    fireEvent.click(await screen.findByText('다시 시도'));
+    await ready();
+    expect(st.impacts).toHaveLength(2);
+    expect(st.impacts[1]!.key).toBe(st.impacts[0]!.key);
+  });
   it('영향 확인 — 앞 요청을 처리 중(409)이면 거절로 보지 않고 같은 키로 이어 간다', async () => {
     const { st } = await open();
     editMax('8');
