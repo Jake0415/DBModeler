@@ -15,7 +15,7 @@ import { MeContext, useApi } from '../context';
 import { exitState } from '../session/sessionExit';
 import { endSession as endQuerySession } from '../session/sessionIdentity';
 import { useToastCtl } from './Toast';
-import { AUTO_KEY, FIRST_TICK_MS, KEEP_LABEL, claimOnce, keepText, timingOf, trackTouch, touchInFlight, SHARED_KEY, TICK_MS, TOUCH_KEY, endSession, expiredPath, idleWatch, readSession, readShared, writeShared, type TouchResult } from './idleRules';
+import { AUTO_KEY, FIRST_TICK_MS, KEEP_LABEL, claimAuto, keepText, timingOf, trackTouch, touchInFlight, SHARED_KEY, TICK_MS, TOUCH_KEY, endSession, expiredPath, idleWatch, readSession, readShared, writeShared, type TouchResult } from './idleRules';
 
 const INPUTS = ['keydown', 'pointerdown', 'wheel'] as const;
 
@@ -62,10 +62,9 @@ export function IdleWatch() {
       session: () => readSession(window.localStorage),
       busy: () => touchInFlight(Date.now()),
       // 자동 확인은 탭 사이에서도 입력마다 한 번(R31) — 공유 기록 확인 · 쓰기를 Web Locks 안에서(없으면 바로)
-      confirmOnce: (key, send) => {
-        const claim = () => {
-          if (claimOnce(window.localStorage, key)) send();
-        };
+      // 잠금을 얻은 뒤 차지 전에 입력 시각 · 5분 상한을 다시 본다(F-1330 — claimAuto)
+      confirmOnce: (key, send, still) => {
+        const claim = () => claimAuto(window.localStorage, key, send, still);
         const locks = 'locks' in navigator ? navigator.locks : undefined;
         if (!locks?.request) return claim();
         let ran = false;

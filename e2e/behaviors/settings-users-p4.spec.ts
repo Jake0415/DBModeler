@@ -8,6 +8,7 @@ import { expect, request, type APIRequestContext, type Page } from '@playwright/
 import { TEST_ACCOUNTS } from '../../packages/domain/src/test-accounts';
 import { test } from '../fixtures/account-auth';
 import { apiAs } from '../fixtures/dict-changes-data';
+import { mockIdpSsoEnv } from '../fixtures/mock-idp';
 import { resetScenarioBeforeAll } from '../fixtures/scenario-db';
 
 test.use({ trace: 'off', screenshot: 'off', video: 'off', viewport: { width: 1920, height: 1080 } });
@@ -122,6 +123,39 @@ test.describe('설정 › 사용자(T-P4-104)', () => {
     expect(u.systems).toEqual(['ERP']);
     expect(u.projectId).toMatch(/^PJ-\d+$/);
     expect(await auditActs(adm)).toContain('사용자 등록');
+  });
+
+  // TP6G6B5-03 — 기관 인증 방식이 ‘SSO만’이면 등록 안내가 임시 비밀번호 발급이 아니라 시스템 비밀번호를 만들지 않는다는 안내(목업 settings.html 633줄).
+  // 방식은 tadm API로 바꾸고(DB 직접 수정 없음 · SSO 칸 = 모의 IdP SAML 값, IdP를 부르지 않음) 끝나면 원래 방식으로 되돌린다.
+  test('[TP6G6B5-03][BH-settings-088] 인증 방식 ‘SSO만’ — 사용자 등록 안내 ‘SSO 계정으로 만듭니다 — 이 시스템의 비밀번호는 만들지 않습니다.’ @tadm', async ({ page, accountAuth: auth }) => {
+    type Policy = { rev: number; mode: string; sso: unknown; breakGlassNets: string[] };
+    const read = async (): Promise<Policy> => {
+      const g = await adm.get('/api/v1/auth/policy');
+      expect(g.status(), `인증 방식 읽기 ${await g.text()}`).toBe(200);
+      return (await g.json()) as Policy;
+    };
+    const put = async (data: Omit<Policy, 'rev'>) => {
+      const r = await adm.put('/api/v1/auth/policy', { headers: { ...write('tadm'), 'if-match': String((await read()).rev) }, data });
+      expect(r.status(), `인증 방식 ${data.mode} 저장 ${await r.text()}`).toBe(200);
+    };
+    const before = await read();
+    // SSO만이면 로그인 화면이 ID · 비밀번호를 받지 않는다 — 먼저 로그인하고 나서 방식을 바꾼 뒤 다시 연다
+    await open(page, auth, 'tadm', '/settings#users');
+    const env = mockIdpSsoEnv('saml');
+    await put({ mode: 'sso', sso: { protocol: 'saml', entryUrl: env.entryUrl, issuer: env.NEODB_SSO_ISSUER, spEntityId: env.NEODB_SSO_SP_ENTITY_ID, idClaim: env.NEODB_SSO_ID_CLAIM }, breakGlassNets: [] });
+    try {
+      await page.reload();
+      await page.waitForLoadState('networkidle');
+      await expect(page.locator('#au-mode button.on')).toHaveText('SSO만');
+      await page.getByRole('button', { name: '사용자 등록' }).click();
+      await expect(page.locator('#pn-acct h2')).toHaveText('사용자 등록');
+      const caption = page.locator('#pn-acct .banner .caption');
+      await expect(caption).toHaveText('SSO 계정으로 만듭니다 — 이 시스템의 비밀번호는 만들지 않습니다.');
+      await expect(page.locator('#pn-acct')).not.toContainText('임시 비밀번호');
+    } finally {
+      await put({ mode: before.mode, sso: before.sso, breakGlassNets: before.breakGlassNets });
+    }
+    expect((await read()).mode, '원래 방식으로 되돌림').toBe(before.mode);
   });
 
   test('[F-1358][BH-settings-008][BH-settings-009][R-09] 계정이 이어진 사업의 기간 연장 → 그 계정의 사용 기한도 함께 @tadm', async ({ page, accountAuth: auth }) => {

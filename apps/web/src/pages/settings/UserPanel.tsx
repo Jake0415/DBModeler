@@ -14,7 +14,8 @@
  * - 기존 계정 저장(PATCH) 성공은 onSaved로 알린다 — 화면이 막아 둔 이동을 이어 가는 것은 이 경우뿐이다(TP109-15)
  */
 import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
-import { useQueryClient } from '@tanstack/react-query';
+import { useQuery, useQueryClient } from '@tanstack/react-query';
+import { authPolicyQuery } from './AuthBar';
 import { orgApi, type RoleImpact } from './org/orgApi';
 import { ACCT_KIND, ALL_SYSTEMS, ROLES, ROLE_NAME, USER_DELETE_LAST_ADMIN, formatMessage, stoppedSysNote, userDeleteBlocked, userDeleteConfirmText, userDeletedToast, userSysTag, type AccountKind, type Role } from '@neodb/domain';
 import { useApi, useToday } from '../../context';
@@ -119,6 +120,9 @@ export function UserPanel({ user, users, meId, systems, onDirty, onCancel, vault
   // 지운(목록에 없는) 영역 할당 — 저장된 할당에만 남은 영역도 칸으로 보여 회수할 수 있게(TP2605-03). 새로 추가는 못 한다(저장된 할당에 있는 것만)
   const goneAreas = areaOpts.data ? (user?.areas ?? []).filter((a) => !areaOpts.data.some((o) => o.id === a)) : [];
   const isNew = user === null;
+  // 등록 안내는 기관 인증 방식을 따른다(BH-settings-088) — 막대와 같은 캐시. 못 읽으면 로컬 계정 안내 그대로
+  const policyQ = useQuery({ ...authPolicyQuery(api), enabled: isNew });
+  const ssoOnly = policyQ.data?.mode === 'sso';
   const self = !!user && user.id === meId;
   const lock = self; // 자기 계정 — 역할 · 소속 · 기한 · 조회 범위 · 담당을 흐리게
   const [base, setBase] = useState<UserForm>(() => (user ? formOf(user) : emptyForm()));
@@ -625,10 +629,17 @@ export function UserPanel({ user, users, meId, systems, onDirty, onCancel, vault
               <i data-ic="info">
                 <Icon name="info" size={14} />
               </i>
-              <div className="caption">
-                <b>비밀번호는 관리자가 정하지 않습니다.</b> 등록하면 임시 비밀번호(12자)가 만들어져 <b>한 번만</b> 보입니다. 본인에게 직접 전달하세요 — 24시간 안에 첫
-                로그인하고 새 비밀번호로 바꾸게 안내하세요.
-              </div>
+              {/* BH-settings-088 · TP6G6B5-03(목업 settings.html 633줄) — SSO만이면 이 시스템의 비밀번호를 만들지 않는다 */}
+              {ssoOnly ? (
+                <div className="caption">
+                  <b>SSO 계정</b>으로 만듭니다 — 이 시스템의 비밀번호는 만들지 않습니다.
+                </div>
+              ) : (
+                <div className="caption">
+                  <b>비밀번호는 관리자가 정하지 않습니다.</b> 등록하면 임시 비밀번호(12자)가 만들어져 <b>한 번만</b> 보입니다. 본인에게 직접 전달하세요 — 24시간 안에 첫
+                  로그인하고 새 비밀번호로 바꾸게 안내하세요.
+                </div>
+              )}
             </div>
           </>
         ) : (

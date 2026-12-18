@@ -26,6 +26,8 @@ export interface PhysSync {
   apply(): void;
   /** 처음 기준을 잡는 중이라 쓰기를 보류해야 하나(부르는 순간 값 — TP6R06-03) */
   holding(): boolean;
+  /** 같은 보류의 상태 값 — 바뀌면 화면이 다시 그려진다(풀린 뒤 막혔던 정리가 다시 돈다 · TP6G6B5-RR1-01) */
+  held: boolean;
   /** 처음 기준 요청의 기한이 지났을 때만 다시 불러올 수 있다 */
   retryStart: (() => void) | null;
 }
@@ -123,16 +125,24 @@ export function usePhysSync(p: PhysSyncInput): PhysSync {
    * 응답 전에 한 논리 편집이 먼저 저장되면 그 변경이 기준에 섞여 대기로 잡히지 않는다 — 기준이 확정될 때까지 쓰기를 보류해 연 때 저장본이 기준이 되게 한다.
    */
   const starting = useRef(false);
+  /**
+   * 보류를 상태로도 둔다 — 풀릴 때 이 훅을 쓰는 화면이 다시 그려져 보류에 막혔던 정리(승인 후보 → 조합 가능 · useModelCands)가
+   * 다음 렌더를 기다리지 않고 바로 돈다(TP6G6B5-RR1-01). 값을 바로 읽는 곳은 여전히 starting(같은 커밋 안에서도 맞는 값).
+   */
+  const [held, setHeld] = useState(false);
   const [timedOut, setTimedOut] = useState(false);
   const startBasis = async () => {
     const { p: x } = live.current;
     if (busy.current || x.closed() || !x.on || !x.editable) return;
     starting.current = true;
+    setHeld(true);
     setTimedOut(false);
     const result = await run(null, undefined, physStart.ms);
     // 기한을 넘긴 첫 요청은 서버가 아직 처리 중일 수 있어 재시도는 성공해야만 보류를 푼다(TP6R06-RR2-03 · TP6R06-RR3-01).
-    if (result && (!timedOut || result.ok)) starting.current = false;
-    else if (!x.closed()) setTimedOut(true);
+    if (result && (!timedOut || result.ok)) {
+      starting.current = false;
+      setHeld(false);
+    } else if (!x.closed()) setTimedOut(true);
   };
   // 판정은 문서를 받은 직후 한 번뿐 — 빈 영역에 그리는 도중 첫 저장을 기준으로 삼으면 그 뒤에 그린 것이 곧바로 ‘대기’가 된다
   const opened = p.on && p.editable && online && !waiting;
@@ -196,5 +206,5 @@ export function usePhysSync(p: PhysSyncInput): PhysSync {
     l.p.onApplied?.();
   };
   const retryStart = timedOut && p.on && p.editable ? () => void startBasis() : null;
-  return { base, list, why: p.editable ? null : SYNC_CANT, taking: take.take, seq, apply: () => void apply(), holding: () => starting.current, retryStart };
+  return { base, list, why: p.editable ? null : SYNC_CANT, taking: take.take, seq, apply: () => void apply(), holding: () => starting.current, held, retryStart };
 }

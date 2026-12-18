@@ -29,6 +29,18 @@ class LoadError extends Error {
   }
 }
 
+/** 인증 방식 읽기(authGetPolicy) — 막대와 사용자 등록 안내(BH-settings-088 · TP6G6B5-03)가 한 캐시를 함께 쓴다 */
+export const authPolicyQuery = (api: ReturnType<typeof useApi>) => ({
+  queryKey: AUTH_POLICY_KEY,
+  retry: false,
+  refetchOnWindowFocus: false,
+  queryFn: async ({ signal }: { signal: AbortSignal }): Promise<AuthPolicy> => {
+    const r = await authSsoApi.getPolicy(api, signal);
+    if (!r.ok) throw new LoadError(r.status);
+    return r.data;
+  },
+});
+
 export function AuthBar() {
   const api = useApi();
   const qc = useQueryClient();
@@ -38,16 +50,7 @@ export function AuthBar() {
   const loc = useLocation();
   const nav = useNavigate();
   const canEdit = canNow(me, 'users', today);
-  const q = useQuery<AuthPolicy, LoadError>({
-    queryKey: AUTH_POLICY_KEY,
-    retry: false,
-    refetchOnWindowFocus: false,
-    queryFn: async ({ signal }) => {
-      const r = await authSsoApi.getPolicy(api, signal);
-      if (!r.ok) throw new LoadError(r.status);
-      return r.data;
-    },
-  });
+  const q = useQuery<AuthPolicy, LoadError>(authPolicyQuery(api));
   const [draft, setDraft] = useState<AuthDraft | null>(null);
   const [busy, setBusy] = useState(false);
   const urlRef = useRef<HTMLInputElement>(null);

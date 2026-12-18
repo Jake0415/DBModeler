@@ -15,6 +15,7 @@ import {
   CONFIRM_UNTIL_MS,
   WAIT_MS,
   AUTO_KEY,
+  claimAuto,
   claimOnce,
   endSession,
   idleWatch,
@@ -27,7 +28,8 @@ import {
 
 const T0 = 1_000_000;
 const mapStore = (m: Map<string, string>) => ({ getItem: (k: string) => m.get(k) ?? null, setItem: (k: string, v: string) => void m.set(k, v) });
-function rig(o: { shared?: { v: number }; touched?: { v: number }; session?: { v: string }; auto?: Map<string, string>; busy?: () => boolean; track?: (p: Promise<TouchResult>) => Promise<TouchResult> } = {}) {
+type Confirm = (key: string, send: () => void, still: () => boolean) => void;
+function rig(o: { shared?: { v: number }; touched?: { v: number }; session?: { v: string }; auto?: Map<string, string>; confirm?: Confirm; busy?: () => boolean; track?: (p: Promise<TouchResult>) => Promise<TouchResult> } = {}) {
   let t = T0;
   const log: string[] = [];
   const texts: string[] = [];
@@ -44,7 +46,7 @@ function rig(o: { shared?: { v: number }; touched?: { v: number }; session?: { v
     ...(o.session ? { session: () => o.session!.v } : {}),
     ...(o.busy ? { busy: o.busy } : {}),
     // 탭 사이 자동 확인 한 번(R31) — 공유 저장소 모의(잠금 안 = 동기 실행)
-    ...(o.auto ? { confirmOnce: (key: string, send: () => void) => void (claimOnce(mapStore(o.auto!), key) && send()) } : {}),
+    ...(o.confirm ? { confirmOnce: o.confirm } : o.auto ? { confirmOnce: (key: string, send: () => void) => void (claimOnce(mapStore(o.auto!), key) && send()) } : {}),
     touch: () => {
       log.push('touch');
       const p = new Promise<TouchResult>((res) => pend.push(res));
@@ -931,6 +933,86 @@ describe('세션 만료 감시 — 수정 5(TP4004-R31 탭 사이 · R41 절대 
     at(IDLE_MS + WAIT_MS - 1);
     await answer('ok');
     expect(log).toEqual(['warn', 'touch', 'drop', `kept:${KEEP_TEXT}`]);
+  });
+
+  it('[F-1329] TP4004-R41 — 다른 탭 확인으로 공유 입력 시각이 갱신돼도 마감을 넘긴 성공 답은 받아들이지 않는다(이 탭 입력을 활동으로 쓰지 않음 · 이어 간다 안내 없음)', async () => {
+    const shared = { v: 0 };
+    const { w, log, at, answer } = rig({ shared, touched: { v: OPENED } });
+    at(WARN_AT);
+    w.tick();
+    at(IDLE_MS - 1000);
+    w.input(); // 알림 중 입력 — 마감 = 만료 시각(T0 + 30분) + 10초
+    expect(log).toEqual(['warn', 'touch']);
+    // 다른 탭의 확인이 성공해 그 탭의 입력(이 탭 입력보다 1초 앞)을 공유 기록에 썼다 — 세션은 그 탭 활동으로 이어진다
+    const other = T0 + IDLE_MS - 2000;
+    shared.v = other;
+    at(IDLE_MS + WAIT_MS + 1);
+    await answer('ok');
+    expect(log, '만료하지 않고(다른 탭 활동) 알림만 조용히 닫는다 — 이어 간다 안내 없음').toEqual(['warn', 'touch', 'drop']);
+    expect(shared.v, '마감을 넘긴 답의 입력 시각은 공유 기록에 쓰지 않는다').toBe(other);
+    // 세션 유지 판단은 다른 탭 활동 기준 — 그 입력에서 30분이면 만료(이 탭 입력 기준 30분이 아니라)
+    at(other - T0 + IDLE_MS);
+    w.tick();
+    expect(log.at(-1)).toBe('expire');
+  });
+
+  it('[F-1329] TP4004-R41 — 마감 전 성공 답은 다른 탭 기록이 있어도 이 탭 입력을 활동으로 쓴다(더 최신이면 공유)', async () => {
+    const shared = { v: 0 };
+    const { w, log, at, answer } = rig({ shared, touched: { v: OPENED } });
+    at(WARN_AT);
+    w.tick();
+    at(IDLE_MS - 1000);
+    w.input();
+    shared.v = T0 + IDLE_MS - 2000;
+    at(IDLE_MS + WAIT_MS - 1);
+    await answer('ok');
+    expect(log).toEqual(['warn', 'touch', 'drop', `kept:${KEEP_TEXT}`]);
+    expect(shared.v).toBe(T0 + IDLE_MS - 1000);
+  });
+
+  // 잠금(Web Locks) 대기를 흉내 낸다 — confirmOnce는 줄에 넣고, 잠금을 얻으면(flush) IdleWatch와 같은 claimAuto로 차지 · 보낸다
+  const locked = (auto: Map<string, string>) => {
+    const q: Array<() => void> = [];
+    const confirm: Confirm = (key, send, still) => void q.push(() => claimAuto(mapStore(auto), key, send, still));
+    return { confirm, flush: () => q.splice(0).forEach((f) => f()) };
+  };
+
+  it('[F-1330] TP4004-R51 — 자동 확인 잠금을 기다리는 사이 5분 상한을 넘기면, 잠금을 얻은 뒤 공유 기록 · 요청 없이 그만둔다', () => {
+    const auto = new Map<string, string>();
+    const L = locked(auto);
+    const { w, log, at } = rig({ session: { v: 's1' }, confirm: L.confirm });
+    at(CONFIRM_MS);
+    w.tick(); // 잠금 대기 진입(상한 안)
+    expect(log).toEqual([]);
+    at(CONFIRM_UNTIL_MS); // 잠금을 얻었을 때는 이미 상한
+    L.flush();
+    expect(log, '요청 없음').toEqual([]);
+    expect(auto.has(AUTO_KEY), '공유 기록(차지)도 쓰지 않는다 — 다른 탭의 같은 입력 확인을 막지 않게').toBe(false);
+  });
+
+  it('[F-1330] TP4004-R51 — 잠금 대기 중 새 입력이 들어오면 옛 입력의 확인은 보내지 않는다(새 입력이 제 차례에 한 번)', () => {
+    const auto = new Map<string, string>();
+    const L = locked(auto);
+    const { w, log, at } = rig({ session: { v: 's1' }, confirm: L.confirm });
+    at(CONFIRM_MS);
+    w.tick();
+    at(CONFIRM_MS + 1000);
+    w.input(); // PING_MS 전이라 입력 자체는 확인을 보내지 않는다
+    L.flush();
+    expect(log).toEqual([]);
+    expect(auto.has(AUTO_KEY)).toBe(false);
+  });
+
+  it('[F-1330] TP4004-R51 — 잠금을 상한 안에 얻으면 그대로 차지하고 한 번 보낸다', () => {
+    const auto = new Map<string, string>();
+    const L = locked(auto);
+    const { w, log, at } = rig({ session: { v: 's1' }, confirm: L.confirm });
+    at(CONFIRM_MS);
+    w.tick();
+    at(CONFIRM_UNTIL_MS - 1);
+    L.flush();
+    expect(log).toEqual(['touch']);
+    expect(auto.get(AUTO_KEY)).toBe(`s1:${T0}`);
   });
 });
 

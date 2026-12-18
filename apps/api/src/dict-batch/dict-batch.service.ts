@@ -8,10 +8,10 @@
  */
 import { createHash, randomUUID } from 'node:crypto';
 import { Injectable } from '@nestjs/common';
-import { and, desc, eq, gt, inArray, notInArray, or, sql, type SQL } from 'drizzle-orm';
-import { schema, writeOutbox, type DbTx } from '@neodb/db';
+import { and, desc, eq, gt, inArray, or, sql, type SQL } from 'drizzle-orm';
+import { writeOutbox, type DbTx } from '@neodb/db';
 import {
-  APPR_REVIEW_STEPS, DICT_BATCH_CALC, DICT_BATCH_DRAFT_DAYS, DICT_BATCH_RECHECK_MAX, type DictBatchRecheckBlocked, ERRORS, apprDocKey, dictBatchDocTitle, dictBatchNo, dictBatchStale, dictBatchTokenBody, type Actor, type CheckPolicy, type DictBatchKind,
+  DICT_BATCH_CALC, DICT_BATCH_DRAFT_DAYS, DICT_BATCH_RECHECK_MAX, type DictBatchRecheckBlocked, ERRORS, apprDocKey, dictBatchDocTitle, dictBatchNo, dictBatchStale, dictBatchTokenBody, type Actor, type CheckPolicy, type DictBatchKind,
   type DictRowValues, dictBatchOverlapRows,
 } from '@neodb/domain';
 import {
@@ -25,7 +25,7 @@ import { ApprovalsService } from '../approvals/approvals.service.js';
 import type { DictRequestItemInput } from '../approvals/approvals-input.js';
 import { hiddenCodeSystems, hidesCode } from '../dict/code-groups.js';
 import { docsVisibleTo } from '../approvals/approvals.sql.js';
-import { changedSince, currentBasis, judgeBatchRows, judgeBatchRowsYielding, loadBatchJudge, rowName, type KeptParents, type StoredRow } from './dict-batch-ctx.js';
+import { changedSince, currentBasis, endedWaitDocs, judgeBatchRows, judgeBatchRowsYielding, loadBatchJudge, rowName, type KeptParents, type StoredRow } from './dict-batch-ctx.js';
 import {
   badFormat, encodeListCursor, parseBasket, parseFixes, parseListQuery, parseMapping, parseRevalidate, parseRowsQuery, parseSubmit, type FixEdit,
 } from './dict-batch-input.js';
@@ -695,9 +695,7 @@ export class DictBatchService {
       // ④-1 재판정 뒤(양보 · 결재 신청 쓰기 사이) 선행 문서가 끝났으면 409 — 이미 끝난 문서를 기다리는 보류를 남기지 않는다(TP3114-03, ①-1과 같은 뜻).
       //     되돌려진 묶음은 ready라 worker의 보류 해제(releaseHoldsForDoc) 또는 다시 검증이 그 행을 푼다
       const waits = [...new Set(holds.map((h) => h.waitDoc).filter((x): x is string => !!x))];
-      const ended = new Set(waits.length
-        ? (await tx.select({ id: schema.documents.id }).from(schema.documents).where(and(inArray(schema.documents.id, waits), notInArray(schema.documents.step, [...APPR_REVIEW_STEPS])))).map((d) => d.id)
-        : []);
+      const ended = await endedWaitDocs(tx, waits);
       if (ended.size) {
         throw fail('DICT_BATCH_CHANGED', undefined, { detail: { what: 'dict', from: Number(b.dictRev), to: basis.dictRev, rows: holds.filter((h) => h.waitDoc && ended.has(h.waitDoc)).map((h) => h.n).sort((x, y) => x - y) } });
       }

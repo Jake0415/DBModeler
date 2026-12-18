@@ -7,7 +7,7 @@ import { and, eq, like, sql, type SQL } from 'drizzle-orm';
 import { saveRulePolicy, schema } from '@neodb/db';
 import { defaultPolicyBody, type DictRowValues, type Role } from '@neodb/domain';
 import { ApprovalsService } from '../../src/approvals/approvals.service.js';
-import { changedSince, currentBasis, judgeBatchRows, loadBatchJudge } from '../../src/dict-batch/dict-batch-ctx.js';
+import { changedSince, currentBasis, endedWaitDocs, judgeBatchRows, loadBatchJudge } from '../../src/dict-batch/dict-batch-ctx.js';
 import { DictBatchService, batchToken } from '../../src/dict-batch/dict-batch.service.js';
 import { countRows, freshMe, valueCols } from '../../src/dict-batch/dict-batch.sql.js';
 import { runDictBatch } from '../../../worker/src/jobs/dict-batch.js';
@@ -726,6 +726,18 @@ describe('통합: 사전 엑셀 일괄 API(T-P3-103)', () => {
     const sb2 = await submitNow(id, `s2-${k}`);
     expect(sb2.status, JSON.stringify(sb2.body)).toBe(201);
     expect((await pg.db.select().from(I).where(eq(I.docId, docIdOf(sb2)))).map((r) => r.name).sort()).toEqual(['마나머지', '마보류어']);
+  });
+
+  it('[F-1131] 신청의 ‘끝난 선행 문서’ 확인 — 기다리는 문서가 65,535개를 넘어도 PostgreSQL 매개변수 한도에 걸리지 않는다(배열 매개변수 하나)', async () => {
+    const r = await req('POST', '/approvals', { who: 'tmod2', idem: 'bk-F1131', body: { type: 'dict', basket: 'bk-F1131', title: '아끝난문', why: '먼저', items: [{ key: 'a', kind: 'word', op: 'add', name: '아끝난문', abbr: 'QFNA', after: { eng: 'f1131' } }] } });
+    expect(r.status, JSON.stringify(r.body)).toBe(201);
+    const open = await req('POST', '/approvals', { who: 'tmod2', idem: 'bk-F1131b', body: { type: 'dict', basket: 'bk-F1131b', title: '아검토중', why: '먼저', items: [{ key: 'a', kind: 'word', op: 'add', name: '아검토중', abbr: 'QFNB', after: { eng: 'f1131b' } }] } });
+    expect(open.status, JSON.stringify(open.body)).toBe(201);
+    const ended = r.body.id as string;
+    expect((await act('tda', ended, 'reject', { why: '반려' })).status).toBe(200);
+    const ids = [ended, open.body.id as string, ...Array.from({ length: 70_000 }, (_, i) => `NO-${i}`)];
+    expect([...(await endedWaitDocs(pg.db as never, ids))]).toEqual([ended]);
+    expect([...(await endedWaitDocs(pg.db as never, []))]).toEqual([]);
   });
 
   it('[T-P3-045][BH-uploads-027] 일부만 끝났으면 — 새 묶음을 만들고 신청 가능 · 아직 대기 수를 답하며, 남은 행은 그 문서가 끝나면 새 묶음에서 풀린다', async () => {
