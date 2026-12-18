@@ -1922,3 +1922,4 @@
 | F-1921 | T-P6-G6B4 재리뷰 3 | TP6G6B4-RR3-01 | 중간 | apps/web/src/notify/useNotify.ts:92 | 다음 쪽 요청 전에 SSE로 온 id가 다음 쪽 응답과 겹치면 캐시에 두 건 · 화면은 첫 쪽 안 읽음 값 — 쪽 사이 중복 제거 · 읽음 보존(기존 문제) | 열림 · [속도] 처리 시점 G7 전 |
 | F-1922 | T-P6-G6B4 재리뷰 3 | TP6G6B4-RR3-02 | 중간 | apps/web/src/notify/useNotify.ts:85 | '모두 읽음' 성공 때 캐시에 없던 알림이 지연된 조회 응답으로 안 읽음 표시(BH-_shell-035) — 성공한 upTo 범위를 진행 중 조회 결과에도(기존 문제) | 열림 · [속도] 처리 시점 G7 전 |
 | F-1923 | T-P6-G6R1 재리뷰 2 | TP6G6R1-RR2-01 | 중간 | apps/web/src/pages/model/phys/physSync.ts:125 | GET phys-basis가 200 {}(basis 누락)이면 기준 없음으로 보고 POST expectHash null — basis === null일 때만 기준 없음, 누락은 보류 + [다시 불러오기](기존 경계) | 열림 · [속도] 처리 시점 G7 전 |
+| F-1924 | D-200 | F-1203 목업 기록 | 낮음 | docs/ux/mockups (영역 만들기 · 정보 창) | D-200 영역 창 입력 되살림(sessionStorage · 같은 계정 · 24시간 · 토스트 ‘세션이 끝나기 전에 입력하던 내용을 되살렸습니다’)을 목업 · 동작 목록에 적는다(UX 담당) | 열림 · [속도] 처리 시점 G7 |
