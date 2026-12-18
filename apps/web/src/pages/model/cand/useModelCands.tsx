@@ -57,8 +57,11 @@ export function useModelCands(p: ModelCandDeps): ModelCands {
   // 017: 승인된 후보의 속성 → 조합 가능(사람의 되돌리기 대상이 아니게 자동 고침 출처로)
   const done = words.filter((w) => w.done);
   const doneKey = done.map((w) => `${w.word}:${w.attrs.map((a) => a.attrId).join()}`).join('|');
+  // 쓸 수 있는지도 효과의 조건(F-1855) — 후보 목록이 문서 동기화 · 잠김 확인보다 먼저 오면 그때는 돌아서고, 쓸 수 있게 된 렌더에서 다시 돈다
+  // (정리하면 속성이 조합 가능이 되어 doneKey가 비므로 한 번만)
+  const canWrite = !!doneKey && p.writable();
   useEffect(() => {
-    if (!doneKey || !live.current.writable()) return;
+    if (!doneKey || !canWrite) return;
     transactAtomic(
       live.current.doc,
       (w) => {
@@ -67,7 +70,7 @@ export function useModelCands(p: ModelCandDeps): ModelCands {
       AUTO_FIX,
     );
     live.current.toast(approvedText(done.map((x) => ({ word: x.word, n: x.attrs.length }))), 'success');
-  }, [doneKey]);
+  }, [doneKey, canWrite]);
 
   const register: ModelCands['register'] = (word, places, text) => {
     const reg = candRegistration(p.api, [{ kind: 'word', name: word, places }]);
