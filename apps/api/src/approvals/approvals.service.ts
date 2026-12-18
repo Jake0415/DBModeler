@@ -517,10 +517,13 @@ export class ApprovalsService {
    * o.batch = appr.documents batch_id · batch_part(엑셀 일괄 문서), o.docKey = 같은 키 진행 중 문서 하나(domain apprDocKey).
    * o.afterRowLock = 수정 대상 사전 행 잠금(⑤ FOR SHARE) 직후, 버전 판정 전에 부른다(엑셀 일괄 신청의 사전 세대 재확인 — TP3103-R2-02 · §13.4 행 잠금 → 세대).
    *   잠금을 기다리는 동안 반영이 커밋됐으면 여기서 부르는 쪽 계약의 오류(409 DICT_BATCH_CHANGED + rows)를 던진다 — 버전 어긋남(CONFLICT_STALE_REVISION)보다 먼저.
+   * o.docLock = 다른 결재 문서 행 잠금 자리(§13.4 ④ — 예약 · 실행자 행 뒤, 분류 그룹 · 사전 행(⑤) · 세대보다 먼저). 엑셀 일괄 신청이 보류 행이 기다리는
+   *   선행 문서를 FOR SHARE로 잡아 커밋까지 끝나지 않게 한다(F-1131). 전이(승인 · 반려 · 회수)는 문서 행 FOR UPDATE 뒤에 사전 행 · 세대를 잡으므로,
+   *   문서를 이보다 늦게(사전 행 · 세대를 쥔 채) 기다리면 교착이 된다.
    */
   async createDict(
     actor: Actor, input: ApprovalCreateInput, origin: WriteOrigin,
-    o: { docKey: string; dupLabel: string; dupField: string; batch?: { id: string; part: number; sub?: Record<string, number> }; tx?: DbTx; afterRowLock?: (tx: DbTx) => Promise<void> },
+    o: { docKey: string; dupLabel: string; dupField: string; batch?: { id: string; part: number; sub?: Record<string, number> }; tx?: DbTx; afterRowLock?: (tx: DbTx) => Promise<void>; docLock?: (tx: DbTx) => Promise<void> },
   ): Promise<ApprovalDetailDto> {
     return this.submitDict(actor, input, origin, { ...o, done: (tx, ctx, me, d, names) => this.detail(tx, ctx, me, d, names) });
   }
@@ -542,7 +545,7 @@ export class ApprovalsService {
     actor: Actor, input: ApprovalCreateInput, origin: WriteOrigin,
     o: {
       docKey: string; dupLabel: string; dupField: string; batch?: { id: string; part: number; sub?: Record<string, number> }; common?: { batchId: string; before: ReadonlyMap<string, Record<string, unknown>> };
-      tx?: DbTx; afterRowLock?: (tx: DbTx) => Promise<void>; done: (tx: DbTx, ctx: RulesCtx, me: Actor, d: DocRow, names: Map<string, string>) => Promise<T>;
+      tx?: DbTx; afterRowLock?: (tx: DbTx) => Promise<void>; docLock?: (tx: DbTx) => Promise<void>; done:(tx: DbTx, ctx: RulesCtx, me: Actor, d: DocRow, names: Map<string, string>) => Promise<T>;
     },
   ): Promise<T> {
     const asked = input.items.map((it): BasketItem => ({
@@ -588,6 +591,8 @@ export class ApprovalsService {
         // ④ 같은 바구니 진행 중
         const [open] = await tx.select({ id: D.id }).from(D).where(and(eq(D.key, docKey), inArray(D.step, [...APPR_REVIEW_STEPS])));
         if (open) throw dupDoc();
+        // ④-1 부르는 쪽의 다른 결재 문서 행 잠금(F-1131 — §13.4 ④ 자리: 분류 그룹 · 사전 행 · 세대보다 먼저)
+        if (o.docLock) await o.docLock(tx);
         // ⑤ 다른 진행 중 신청이 예약한 항목 · 수정 항목 버전
         //    예약 겹침은 바로 던지지 않는다 — ⑥의 형식 · 규칙 막음과 함께 판정한다(TPG6F11-04, 목업 dictionary.html 693 ~ 702줄: 막음이 먼저, 충돌은 그 다음)
         const dup = await this.reservedKeys(tx, keys);

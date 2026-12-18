@@ -7,7 +7,10 @@ import { createApiClient } from '@neodb/api-client';
 import { renderApp } from './render';
 import { doc, fakeAppr, hist, item, sentOf, type FakeDoc } from './apprServer';
 import { meOf } from './fixtures';
-import { basketSnapshot } from '../src/pages/dictionary/request/basketStore';
+import { basketSnapshot, saveBasketNow, updateBasketNow } from '../src/pages/dictionary/request/basketStore';
+import { basketStorageKey } from '../src/pages/dictionary/request/basket';
+import { redoRows } from '../src/pages/dictionary/request/redo';
+import { requestBody } from '../src/pages/dictionary/request/submit';
 import { readRestored, rejectedToReturn, restoreCandidates, restoreKey, restoreOnce, restoredText } from '../src/pages/dictionary/request/basketRestore';
 
 afterEach(() => {
@@ -167,6 +170,112 @@ describe('이미 다시 신청한 항목(T-P3-049 — 표지가 없는 다른 �
       },
     });
     expect((await restoreOnce(api, 'tmod', localStorage, NOW, () => true)).n).toBe(0);
+    expect(basketSnapshot('tmod').items).toEqual([]);
+    expect(readRestored(localStorage, 'tmod')).toEqual({});
+  });
+});
+
+/**
+ * TP6G7C2-02 — 반려 복원은 비동기라 상세 응답을 기다리는 사이 사용자가 바구니를 고칠 수 있다. 복원이 늦게 끝나도
+ * 사용자가 새로 담은 같은 항목의 값을 과거 반려 값으로 덮지 않고, 비운(신청한) 바구니에 반려 항목을 다시 넣지 않는다.
+ */
+describe('늦게 끝난 복원 — 복원 시작 뒤 사용자가 바꾼 바구니(TP6G7C2-02)', () => {
+  // 진행 중 문서의 항목별 반려 — 단어 고객(W-1) 영문명 변경
+  const CHG = item({ key: 'c1', name: '고객', kind: 'word', op: 'change', itemId: 'W-1', itemVer: 2, status: 'rejected', rejectWhy: '영문명 확인', before: { eng: 'customer' }, after: { eng: 'old-cust' } });
+  const LATE = doc({ id: 'REQ-2026-0060', req: 'tmod', step: 'final', rev: 2, items: [CHG] });
+  /** 상세(approvalsGet) 응답을 열 때까지 붙잡는 가짜 서버 */
+  function gated(docsIn: FakeDoc[]) {
+    const f = fakeAppr(meOf('tmod'), docsIn);
+    let open!: () => void;
+    const gate = new Promise<void>((r) => (open = r));
+    let asked!: () => void;
+    const waiting = new Promise<void>((r) => (asked = r));
+    const api = createApiClient({
+      fetch: async (u, init = {}) => {
+        if (/\/approvals\/REQ-/.test(String(u))) {
+          asked();
+          await gate;
+        }
+        const r = await f.responder(String(u), init);
+        return r instanceof Response ? r : new Response(r.body === undefined ? null : JSON.stringify(r.body), { status: r.status, headers: { 'content-type': 'application/json' } });
+      },
+    });
+    return { f, api, open: () => open(), waiting };
+  }
+  const label = Object.keys(redoRows([CHG])[0]!.chg!)[0]!;
+
+  it('[TP6G7C2-02][BH-approvals-127] 상세를 기다리는 사이 같은 항목을 새 값으로 담으면 — 복원이 끝나도 새 값이 남고 신청 본문도 새 값', async () => {
+    const g = gated([{ doc: LATE, boxes: ['mine'] }]);
+    const run = restoreOnce(g.api, 'tmod', localStorage, NOW, () => true);
+    await g.waiting;
+    // 사용자가 [고치기]로 같은 단어의 영문명을 새 값으로 담는다(화면의 바구니 고침과 같은 저장)
+    updateBasketNow('tmod', (cur) => ({ ...cur, items: [...cur.items, { key: 'u1', kind: 'word', op: 'change', id: 'W-1', ver: 2, name: '고객', chg: { [label]: ['customer', 'new-cust'] } }] }));
+    g.open();
+    await run;
+    const rows = basketSnapshot('tmod').items;
+    expect(rows.map((x) => [x.key, x.chg?.[label]?.[1]])).toEqual([['u1', 'new-cust']]);
+    const body = requestBody(rows, '신청', '', 'bk-late');
+    expect(JSON.stringify(body)).toContain('new-cust');
+    expect(JSON.stringify(body)).not.toContain('old-cust');
+  });
+
+  it('[TP6G7C2-02] 상세를 기다리는 사이 바구니를 비우면(비우기 · 신청) — 반려 항목이 다시 들어오지 않고, 표지가 없어 다음에 화면을 열 때 돌려받는다', async () => {
+    saveBasketNow('tmod', { ...basketSnapshot('tmod'), items: [{ key: 'x1', kind: 'word', op: 'add', name: '이전', abbr: 'PREV' }] });
+    const g = gated([{ doc: LATE, boxes: ['mine'] }]);
+    const run = restoreOnce(g.api, 'tmod', localStorage, NOW, () => true);
+    await g.waiting;
+    updateBasketNow('tmod', (cur) => ({ ...cur, items: [] }));
+    g.open();
+    expect(await run).toEqual({ n: 0, ids: [] });
+    expect(basketSnapshot('tmod').items).toEqual([]);
+    expect(readRestored(localStorage, 'tmod')).toEqual({});
+    // 다음에 화면을 열 때(사용자가 바꾸지 않음) — 그때 돌려받는다
+    const f = fakeAppr(meOf('tmod'), [{ doc: LATE, boxes: ['mine'] }]);
+    expect(await restoreOnce(client(f), 'tmod', localStorage, NOW, () => true)).toEqual({ n: 1, ids: ['REQ-2026-0060'] });
+    expect(basketSnapshot('tmod').items.map((x) => [x.name, x.chg?.[label]?.[1], x.back])).toEqual([['고객', 'old-cust', '영문명 확인']]);
+  });
+
+  it('[TP6G7C2-02] 다른 항목을 새로 담은 것은 그대로 두고 반려 항목을 더한다 · 복원 전부터 있던 줄도 그대로', async () => {
+    saveBasketNow('tmod', { ...basketSnapshot('tmod'), items: [{ key: 'x1', kind: 'word', op: 'add', name: '이전', abbr: 'PREV' }] });
+    const g = gated([{ doc: LATE, boxes: ['mine'] }]);
+    const run = restoreOnce(g.api, 'tmod', localStorage, NOW, () => true);
+    await g.waiting;
+    updateBasketNow('tmod', (cur) => ({ ...cur, items: [...cur.items, { key: 'u2', kind: 'word', op: 'add', name: '새단어', abbr: 'NEW' }] }));
+    g.open();
+    expect(await run).toEqual({ n: 1, ids: ['REQ-2026-0060'] });
+    expect(basketSnapshot('tmod').items.map((x) => x.name)).toEqual(['이전', '새단어', '고객']);
+  });
+
+  it('[TP6G7C2-RR1-01] 빈 바구니에서 시작해 상세를 기다리는 사이 담았다가 마지막 줄을 빼면 — 반려 항목이 다시 들어오지 않고, 다음에 화면을 열 때 한 번 돌려받는다', async () => {
+    expect(basketSnapshot('tmod').items).toEqual([]);
+    const g = gated([{ doc: LATE, boxes: ['mine'] }]);
+    const run = restoreOnce(g.api, 'tmod', localStorage, NOW, () => true);
+    await g.waiting;
+    updateBasketNow('tmod', (cur) => ({ ...cur, items: [...cur.items, { key: 'u3', kind: 'word', op: 'add', name: '잠깐', abbr: 'TMP' }] }));
+    updateBasketNow('tmod', (cur) => ({ ...cur, items: cur.items.filter((x) => x.key !== 'u3') }));
+    g.open();
+    expect(await run).toEqual({ n: 0, ids: [] });
+    expect(basketSnapshot('tmod').items).toEqual([]);
+    expect(readRestored(localStorage, 'tmod')).toEqual({});
+    // 다음 진입 — 한 번 돌려받고, 그다음 진입에서는 다시 담지 않는다
+    const f = fakeAppr(meOf('tmod'), [{ doc: LATE, boxes: ['mine'] }]);
+    expect(await restoreOnce(client(f), 'tmod', localStorage, NOW, () => true)).toEqual({ n: 1, ids: ['REQ-2026-0060'] });
+    expect(basketSnapshot('tmod').items.map((x) => [x.name, x.chg?.[label]?.[1], x.back])).toEqual([['고객', 'old-cust', '영문명 확인']]);
+    expect(await restoreOnce(client(f), 'tmod', localStorage, NOW, () => true)).toEqual({ n: 0, ids: [] });
+    expect(basketSnapshot('tmod').items).toHaveLength(1);
+  });
+
+  it('[TP6G7C2-RR1-01] 다른 탭에서(storage 이벤트) 담았다가 빼도 — 이번에는 담지 않는다', async () => {
+    const g = gated([{ doc: LATE, boxes: ['mine'] }]);
+    const run = restoreOnce(g.api, 'tmod', localStorage, NOW, () => true);
+    await g.waiting;
+    const key = basketStorageKey('tmod');
+    for (const items of [[{ key: 'o1', kind: 'word', op: 'add', name: '다른탭', abbr: 'OTH' }], []]) {
+      localStorage.setItem(key, JSON.stringify({ items, reason: '', dupWhy: '', at: new Date().toISOString() }));
+      window.dispatchEvent(new StorageEvent('storage', { key }));
+    }
+    g.open();
+    expect(await run).toEqual({ n: 0, ids: [] });
     expect(basketSnapshot('tmod').items).toEqual([]);
     expect(readRestored(localStorage, 'tmod')).toEqual({});
   });

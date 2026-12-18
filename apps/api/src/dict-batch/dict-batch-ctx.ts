@@ -28,10 +28,17 @@ const str = (v: unknown): string => (v === null || v === undefined ? '' : String
 /**
  * 기다리는 선행 문서 중 이미 끝난(검토 단계가 아닌) 문서 ID — 신청 ④-1(TP3114-03). 문서 ID 목록은 배열 매개변수 하나로 넘긴다
  * (F-1131: in 목록은 값마다 매개변수라 기다리는 문서가 65,535개를 넘으면 PostgreSQL 매개변수 한도에 걸렸다).
+ * o.lock = 문서 행을 id 순서로 FOR SHARE(F-1131 남은 틈) — 확인한 상태가 신청 커밋까지 그대로다(전이는 문서 행 FOR UPDATE라 기다린다).
+ *   결재 신청의 문서 잠금 자리(createDict o.docLock — §13.4 ④, 사전 행 · 세대보다 먼저)에서만 부른다.
  */
-export async function endedWaitDocs(q: Q, ids: readonly string[]): Promise<Set<string>> {
+export async function endedWaitDocs(q: Q, ids: readonly string[], o: { lock?: boolean } = {}): Promise<Set<string>> {
   if (!ids.length) return new Set();
   const D = schema.documents;
+  if (o.lock) {
+    const rows = await q.select({ id: D.id, step: D.step }).from(D).where(sql`${D.id} = any(${tarr(ids)})`).orderBy(D.id).for('share');
+    const review = new Set<string>(APPR_REVIEW_STEPS);
+    return new Set(rows.filter((d) => !review.has(d.step)).map((d) => d.id));
+  }
   const rows = await q.select({ id: D.id }).from(D).where(sql`${D.id} = any(${tarr(ids)}) and ${D.step} <> all(${tarr(APPR_REVIEW_STEPS)})`);
   return new Set(rows.map((d) => d.id));
 }

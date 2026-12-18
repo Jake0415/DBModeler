@@ -46,6 +46,30 @@ export function updateBasketNow(uid: string, fn: (cur: Basket) => Basket): Baske
   return saveBasketNow(uid, fn(basketSnapshot(uid)));
 }
 
+/**
+ * 바구니에서 줄이 빠지는지 지켜보기(빼기 · 비우기 · 신청 — TP6G7C2-RR1-01). 지켜보는 동안 바뀔 때마다(같은 탭 · 다른 탭) 앞 상태와 견주므로
+ * 시작 때 바구니가 비어 있어도 ‘담았다가 마지막 줄을 뺀’ 것을 알아챈다. removed()는 지금까지 한 번이라도 줄이 빠졌는지.
+ */
+export function watchBasketRemoval(uid: string): { removed: () => boolean; stop: () => void } {
+  if (typeof window === 'undefined' || typeof document === 'undefined') return { removed: () => false, stop: () => undefined };
+  const keysOf = () => new Set(basketSnapshot(uid).items.map((x) => x.key));
+  let keys = keysOf();
+  let gone = false;
+  const check = () => {
+    const now = keysOf();
+    if ([...keys].some((k) => !now.has(k))) gone = true;
+    keys = now;
+  };
+  const stop = subscribe(uid, check);
+  return {
+    removed: () => {
+      check();
+      return gone;
+    },
+    stop,
+  };
+}
+
 /** 이 사용자의 바구니 · 통째 저장 · 함수형 고침 */
 export function useBasket(uid: string): [Basket, (next: Basket) => void, (fn: (cur: Basket) => Basket) => void] {
   const sub = useCallback((cb: () => void) => subscribe(uid, cb), [uid]);
