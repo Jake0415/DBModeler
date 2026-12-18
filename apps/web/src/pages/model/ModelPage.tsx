@@ -866,8 +866,13 @@ function ModelEditor({ open, area, system, focus, focusAttr, perf, checkSeen }: 
   // 마지막으로 연 주소의 focus · attr — 같은 영역에서 다른 ?focus=로 다시 오면 그것도 연다(F-1173 05). 같은 값이면 문서가 바뀌어도 다시 옮기지 않는다
   const focused = useRef<string | null>(null);
   useEffect(() => {
-    const k = `${focus ?? ''}|${focusAttr ?? ''}`;
-    if (focused.current === k || !focus) return;
+    // focus 없는 주소로 오면 키를 비운다 — 떠났다가 같은 ?focus=로 돌아와도(뒤로 가기) 다시 연다(TP6G6B3-01)
+    if (!focus) {
+      focused.current = null;
+      return;
+    }
+    const k = `${focus}|${focusAttr ?? ''}`;
+    if (focused.current === k) return;
     const e = items.entities.find((x) => x.id === focus);
     if (!e) return;
     focused.current = k;
