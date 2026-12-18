@@ -337,6 +337,27 @@ describe('통합: 참조 사본을 원본 새 판으로 갱신(T-P3-041)', () =>
     expect(await saved(area)).toBe(1);
   });
 
+  it('[F-1148][F-757] 원본 조회가 세션을 읽은 뒤 로그아웃이 커밋되고 회수 알림이 적용보다 늦어도 — 갱신을 버리고 닫는다(TP6G6B3-02)', async () => {
+    const s = await source('HR', 2);
+    const tok = await w.newSession('mod2');
+    const { area, c, ctl } = await withRef(s, 'mod2', tok);
+    const real = srv.store.refSources.bind(srv.store);
+    // 조회(REPEATABLE READ 스냅샷)는 살아 있는 세션을 읽고 끝난다 → 결과를 돌려주기 전에 로그아웃 커밋(알림은 아직 오지 않음)
+    const spy = vi.spyOn(srv.store, 'refSources').mockImplementation(async (...q) => {
+      const r = await real(...q);
+      expect(r.session).not.toBeNull();
+      await w.sql(`delete from iam.sessions where id = $1`, [createHash('sha256').update(tok).digest('hex')]);
+      return r;
+    });
+    refresh(c, sourceOf(s, 2));
+    await waitFor(() => c.closeReasons.some((r) => r !== '') || c.lastAckSeq >= 2, 10_000, '닫힘 또는 저장');
+    expect(spy).toHaveBeenCalledTimes(1);
+    expect(c.closeReasons.find((r) => r !== '')).toBe('session-revoked');
+    await ctl.flush();
+    expect(await saved(area)).toBe(1);
+    expect(entitiesMap(ctl.document).get('e-ref')!.get('ref')).toMatchObject({ ver: 1 });
+  });
+
   it('[F-757] 원본을 읽는 동안 마지막 편집자가 나가도 갱신은 저장되고 문서는 내려간다', async () => {
     const s = await source('HR', 2);
     const { area, c } = await withRef(s);
