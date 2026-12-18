@@ -260,6 +260,29 @@ describe('통합: 업무 영역 정리 · 30일 보관 만료 영구 삭제(T-P6
     expect(acts.find((x) => x.act === AREA_LIFE_AUDIT.unassign)).toMatchObject({ actorId: 'tadm', why: '영역을 영구 삭제해 할당 1건을 지움' });
   });
 
+  it('[F-033][D-002] 경합 — 두 탭이 같은 삭제(30일 보관) 영역을 동시에 [영구 삭제] · [되살리기] → 영역 행 잠금 · 한 트랜잭션으로 하나만(200 · 409) · 상태 · 감사가 이긴 쪽과 맞음', async () => {
+    for (let i = 0; i < 3; i++) {
+      const a = await newArea(`경합영역${i}`);
+      expect((await cleanup(a, 'delete', '', 'tadm', await rev(a))).status).toBe(200);
+      const v = await rev(a);
+      const [p, r] = await Promise.all([
+        req('POST', `/areas/${a}/purge`, { who: 'tadm', ifMatch: v, body: { confirm: true } }),
+        req('POST', `/areas/${a}/revive`, { who: 'tadm', ifMatch: v }),
+      ]);
+      expect([p.status, r.status].sort(), JSON.stringify([p.body, r.body])).toEqual([200, 409]);
+      const acts = (await audits(a)).map((x) => x.act);
+      if (p.status === 200) {
+        expect(await row(a)).toBeUndefined();
+        expect(acts).toContain(AREA_LIFE_AUDIT.purge);
+        expect(acts).not.toContain(AREA_LIFE_AUDIT.revive);
+      } else {
+        expect(await row(a)).toMatchObject({ deletedAt: null, purgeAt: null, rev: v + 1 });
+        expect(acts).toContain(AREA_LIFE_AUDIT.revive);
+        expect(acts).not.toContain(AREA_LIFE_AUDIT.purge);
+      }
+    }
+  });
+
   it('[BH-model-527][F-1836][T-P6-405] 보관 중 영역 읽기 — 삭제(30일 보관)는 GET 200 · lifeState deleted · purgeDate +30일, 목록 제외 · 버전 목록 200 · PATCH 404 · 범위 밖 403', async () => {
     const a = await newArea('보관읽기영역');
     const live = await req('GET', `/areas/${a}`, { who: 'tmod' });

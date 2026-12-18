@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { ERRORS, defaultCheckPolicy, type CheckDictEntry, type JudgeBasis, type StdAlignApplyPick, type StdAlignPick } from '@neodb/domain';
+import { ERRORS, alignWatch, defaultCheckPolicy, type CheckDictEntry, type JudgeBasis, type StdAlignApplyPick, type StdAlignPick } from '@neodb/domain';
 import type { BatchFailure, BatchReviewItem, EntitySnap } from '@neodb/model-doc';
 import { alignAttrNow, alignChanges, alignActions, judgeCounts, lookupDenyCode, stdJudge, type ModelCheckModel, type StdAlignDict } from '@neodb/rules';
 import { AppError } from '../../src/common/errors.js';
@@ -150,6 +150,27 @@ describe('[MD-52] 기준 비교 · 재검토(§13.1 316줄 — 필드 단위)', 
       { itemId: 'a1', kind: 'attr', why: 'changed', fields: { name: { before: '고객번호', after: '고객번호2' } } },
       { itemId: 'b1', kind: 'attr', why: 'gone' },
     ]);
+  });
+
+  it('[F-051][D-005] 다시 연결(relink) 행 — 미리보기 뒤 동료가 도메인 · 타입 · 길이 · 소수만 바꿔도 서버 지금 값과 was 대조로 재검토(바뀐 필드 전후) · 그대로면 적용', () => {
+    const m = MODEL();
+    (m.entities[0]!.attrs[2] as { domain?: string | null }).domain = 'D1';
+    const now = alignAttrNow(m, { entityId: 'e1', itemId: 'a3' })!;
+    // was = 다시 연결이 견주는 필드 전부(도메인 · 타입 · 길이 · 소수 포함)
+    expect(alignWatch('attr', 'relink')).toEqual(expect.arrayContaining(['t', 'len', 'scale', 'domain']));
+    const was = Object.fromEntries(alignWatch('attr', 'relink').map((k) => [k, now[k] ?? null]));
+    const pick: StdAlignApplyPick = { itemId: 'a3', kind: 'attr', action: 'relink', termId: 'T1', was } as StdAlignApplyPick;
+    expect(reviewPicks(m, [pick])).toEqual({ review: [], keep: [pick] });
+    // 동료: 도메인만 바꿈
+    const m2 = MODEL();
+    (m2.entities[0]!.attrs[2] as { domain?: string | null }).domain = 'D9';
+    expect(reviewPicks(m2, [pick]).review).toEqual([{ itemId: 'a3', kind: 'attr', why: 'changed', fields: { domain: { before: 'D1', after: 'D9' } } }]);
+    // 동료: 타입 · 길이 · 소수만 바꿈(도메인은 그대로)
+    const m3 = MODEL();
+    Object.assign(m3.entities[0]!.attrs[2] as object, { domain: 'D1', type: 'N', len: 12, scale: 2 });
+    const r3 = reviewPicks(m3, [pick]);
+    expect(r3.keep).toEqual([]);
+    expect(r3.review).toEqual([{ itemId: 'a3', kind: 'attr', why: 'changed', fields: { t: { before: 'V', after: 'N' }, len: { before: 10, after: 12 }, scale: { before: null, after: 2 } } }]);
   });
 
   it('[MD-52] 재검토 합치기 — API 것 먼저 · 같은 대상은 하나 · collab 관계 · 다른 까닭은 버림 · collab id → itemId', () => {

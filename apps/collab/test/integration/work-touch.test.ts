@@ -67,6 +67,28 @@ describe('첫 저장 = 작업 중(T-P2-G6F39)', () => {
 
   });
 
+  it('[F-049][D-003] 작업 완료 상태에서 저장 — ‘작업 완료 풀기’ 감사 쓰기가 실패하면 편집(갱신)도 작성 상태도 저장하지 않는다(한 트랜잭션) · 고친 뒤 같은 저장은 함께 커밋', async () => {
+    const area = await w.newArea('HR', '완료감사실패');
+    await w.sql(`update model.model_versions set work_st = 'done', work_rev = 2, work_start_at = now() - interval '2 days', work_done_at = now() - interval '1 day', work_done_by = 'mod'
+      where area_id = $1 and ver = 1`, [area]);
+    const w0 = await workOf(area);
+    const updates = async () => (await w.sql<{ n: string }>(`select count(*)::text as n from model.ydoc_updates where area_id = $1 and ver = 1`, [area]))[0]!.n;
+    const n0 = await updates();
+    await w.sql(`create function audit.f049_fail() returns trigger language plpgsql as $f$ begin if new.act = '작업 완료 풀기' then raise exception '시험 감사 실패(F-049)'; end if; return new; end $f$`);
+    await w.sql(`create trigger f049_fail before insert on audit.events for each row execute function audit.f049_fail()`);
+    try {
+      await expect(app.store.saveBatch(area, 1, [row(1)])).rejects.toThrow();
+    } finally {
+      await w.sql('drop trigger f049_fail on audit.events');
+      await w.sql('drop function audit.f049_fail()');
+    }
+    expect(await workOf(area)).toEqual(w0);
+    expect(await updates()).toBe(n0);
+    await app.store.saveBatch(area, 1, [row(1)]);
+    expect(await workOf(area)).toEqual({ ...w0, work_st: 'doing', work_rev: '3', work_done_at: null, work_done_by: null });
+    expect(Number(await updates())).toBe(Number(n0) + 1);
+  });
+
   it('[F-805] TP3013-05 이미 작업 중이면 저장이 버전 행 잠금을 기다리지 않는다', async () => {
     const area = await w.newArea('HR', '잠금없이');
     await app.store.saveBatch(area, 1, [row(1)]);
