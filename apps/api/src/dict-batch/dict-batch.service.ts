@@ -9,7 +9,7 @@
 import { createHash, randomUUID } from 'node:crypto';
 import { Injectable } from '@nestjs/common';
 import { and, desc, eq, gt, inArray, or, sql, type SQL } from 'drizzle-orm';
-import { schema, writeOutbox, type DbTx } from '@neodb/db';
+import { writeOutbox, type DbTx } from '@neodb/db';
 import {
   DICT_BATCH_CALC, DICT_BATCH_DRAFT_DAYS, DICT_BATCH_RECHECK_MAX, type DictBatchRecheckBlocked, ERRORS, apprDocKey, dictBatchDocTitle, dictBatchNo, dictBatchStale, dictBatchTokenBody, type Actor, type CheckPolicy, type DictBatchKind,
   type DictRowValues, dictBatchOverlapRows,
