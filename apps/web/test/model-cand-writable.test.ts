@@ -11,6 +11,8 @@ import type { ApiClient } from '@neodb/api-client';
 import { addEntity, liveItems } from '@neodb/model-doc';
 import { useModelCands, type ModelCandDeps } from '../src/pages/model/cand/useModelCands';
 import { areaCandKey } from '../src/pages/candidates/candPort';
+import { usePhysSync } from '../src/pages/model/phys/usePhysSync';
+import type { SessionState } from '../src/pages/model/collabPort';
 import { cand } from './candidates/server';
 
 afterEach(() => cleanup());
@@ -111,4 +113,73 @@ describe('[TP6G6B5-01] 승인된 단어 후보 정리 — 물리 기준 생성 �
     s.h.rerender();
     expect(s.toast, '한 번만').toHaveBeenCalledTimes(1);
   });
+});
+
+/**
+ * TP6G6B5-RR1-01 — 실제 usePhysSync와 useModelCands를 모델 화면처럼 한 컴포넌트에서 함께 쓴다(가짜 훅으로 렌더를 강제하지 않음).
+ * 기준 생성 응답(성공 · 409)이 쓰기 보류를 풀 때 그 자체로 다시 그려져 정리 효과가 돌아야 한다 — 별도 렌더(rerender)를 기다리지 않는다.
+ */
+const SESSION = { conn: 'online', save: { kind: 'ok' }, readOnly: null, lock: null, kept: false, unsaved: 0, others: [], pending: 0, ackSeq: 0, appliedSeq: 0 } as unknown as SessionState;
+const BASIS_OK = { ok: true, status: 200, data: { seq: 1, basis: null, same: true } };
+const BASIS_409 = { ok: false, status: 409, error: { code: 'CONFLICT_STALE_REVISION', message: '기준이 바뀌었습니다' } };
+
+function realSetup(reply: unknown) {
+  const doc = new Y.Doc();
+  addEntity(doc, { id: 'e1', name: '고객', phys: 'CUST', attrs: [{ id: 'a1', name: '고객번호', phys: 'CUST_NO', type: 'V', len: 10 }] });
+  const list = [cand({ id: 'c1', name: '고객', state: 'done', doc: { id: 'REQ-1', visible: true }, here: [{ ver: 1, entId: 'e1', entName: '고객', attrId: 'a1', attrName: '고객번호' }] })];
+  const counts = { all: 1, open: 0, converting: 0, done: 1, rejected: 0, guided: 0 };
+  let answer: () => void = () => undefined;
+  const basis = new Promise<void>((r) => (answer = r));
+  const ops: string[] = [];
+  const api = {
+    call: vi.fn(async (op: string) => {
+      ops.push(op);
+      if (op === 'modelVersionsReflectPhys') return basis.then(() => reply);
+      return { ok: true, status: 200, data: { items: list, nextCursor: null, total: 1, counts } };
+    }),
+  } as unknown as ApiClient;
+  const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  // 후보 목록이 캐시에 있어 첫 렌더부터 정리할 것이 보인다 — 같은 커밋에서 기준 생성 효과가 먼저 돌아 쓰기를 막는다
+  qc.setQueryData(areaCandKey('tmod', 'A1'), { items: list, counts });
+  const wrapper = ({ children }: { children: ReactNode }) => createElement(QueryClientProvider, { client: qc }, createElement(MemoryRouter, null, children));
+  const toast = vi.fn();
+  const h = renderHook(
+    () => {
+      const items = liveItems(doc);
+      const sync = usePhysSync({
+        api, doc, items, state: SESSION, areaId: 'A1', ver: 1, layout: 'L', on: true, editable: true, work: 'doing',
+        guard: () => true, closed: () => false, toast: () => undefined,
+      });
+      return useModelCands({
+        api, uid: 'tmod', areaId: 'A1', ver: 1, doc, items, on: true, editable: true,
+        writable: () => !sync.holding(), guard: () => !sync.holding(), edited: () => undefined, toast,
+      });
+    },
+    { wrapper },
+  );
+  return { toast, h, ops, answer: () => answer(), attr: () => liveItems(doc).entities[0]!.attrs[0]! };
+}
+
+describe('[TP6G6B5-RR1-01] 승인된 단어 후보 정리 — 실제 물리 기준 훅의 보류가 풀리면 다시 렌더 없이 한 번 처리(BH-model-017 · TP6R06-03)', () => {
+  for (const [name, reply] of [['성공', BASIS_OK], ['409 CONFLICT_STALE_REVISION', BASIS_409]] as const) {
+    it(`[TP6G6B5-RR1-01] 기준 생성 응답(${name})을 지연한 동안 속성 · 토스트 그대로 → 응답 뒤 별도 렌더 없이 한 번만 갱신`, async () => {
+      const s = realSetup(reply);
+      await waitFor(() => expect(s.ops).toContain('modelVersionsReflectPhys'));
+      await act(async () => {
+        await new Promise((r) => setTimeout(r, 20));
+      });
+      expect(s.toast, '기준 생성 중 — 알리지 않는다').not.toHaveBeenCalled();
+      expect(s.attr().s ?? null, '기준 생성 중 — 속성을 바꾸지 않는다').toBeNull();
+      await act(async () => {
+        s.answer();
+        await new Promise((r) => setTimeout(r, 20));
+      });
+      // rerender를 부르지 않는다 — 보류 해제 자체가 다시 그려 정리 효과를 돌려야 한다
+      expect(s.toast, '응답 뒤 — 따로 그리지 않아도 알린다').toHaveBeenCalledWith(TEXT, 'success');
+      expect(s.attr().s).toBe('comb');
+      s.h.rerender();
+      s.h.rerender();
+      expect(s.toast, '한 번만').toHaveBeenCalledTimes(1);
+    });
+  }
 });
