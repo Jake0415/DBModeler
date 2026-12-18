@@ -24,6 +24,7 @@ import { newRefAreas, refWants, type RefWant } from './ref-source.js';
 import { WriteSection, type SectionStats } from './section.js';
 import { asContent } from './send-gate.js';
 import type { SecAuditOf, Store, UpdateRow } from './store.js';
+import { AreaClosedError } from './area-state.js';
 import { secChangesOfTransaction, type SecChange } from './sec-audit.js';
 
 /** 연결 문맥 — onAuthenticate가 정하고, 회수 · 역할 변경 알림이 actor를 고친다 */
@@ -758,6 +759,7 @@ export class DocCtl implements VersionGate {
         const rowsN = this.attempt.rows.length;
         const r = await this.commitAttempt();
         if (r === 'conflict') { this.ownerConflict(); return; }
+        if (r instanceof AreaClosedError) { this.areaClosed(r); return; }
         if (r !== 'ok') { this.failed(r); return; }
         this.lastSeq = first + rowsN - 1;
         this.stats.stored += rowsN;
@@ -801,6 +803,8 @@ export class DocCtl implements VersionGate {
         return new Error(`저장이 ${ms}ms 안에 끝나지 않음(결과를 계속 기다림)`);
       }
       if (r.value === null) { this.attempt = null; return 'ok'; }
+      // 영역 정리로 거절 — 트랜잭션 안에서 아무것도 넣기 전에 던졌으므로 커밋되지 않은 것이 분명하다(확인 조회 · 다시 시도 없음)
+      if (r.value instanceof AreaClosedError) { this.attempt = null; return r.value; }
       a.phase = 'verify';
       a.err = r.value;
     }
@@ -846,6 +850,16 @@ export class DocCtl implements VersionGate {
       this.saveFailed = false;
       this.sweep(todayOf(this.now()));
     }
+  }
+
+  /**
+   * 저장 트랜잭션이 영역 정리(사용 중지 · 삭제 · 영구 삭제)로 거절했다(TP6407-01 · D-194 ② 최종 판단) — ACK 없음.
+   * 잠근 행의 값으로 다시 판정해 붙은 연결을 조회 전용으로 바꾸고(state 알림), 거절된 편집이 남은 메모리 문서는 DB와 달라졌으므로 내린다
+   * (다시 붙으면 DB 문서를 받는다 — 되살리기 · 다시 사용 뒤 그 위에 쓴 갱신이 빠진 편집에 기대지 않게)
+   */
+  private areaClosed(e: AreaClosedError): void {
+    this.applyAreaState(e.state);
+    this.invalidate(e.message);
   }
 
   /** 다른 쓰기 주인(결론 10) — 이 문서의 쓰기 · 저장을 멈추고 연결을 owner-conflict로 닫는다(다시 붙으면 DB에서 새로 적재) */

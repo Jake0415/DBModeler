@@ -9,6 +9,7 @@ import { loadSessionById, type SessionRow, type UserRow } from './auth/session.j
 import { sourceEntity, type FoundSource, type RefWant } from './ref-source.js';
 import { isDoing, touchWork } from './work.js';
 import { secAuditInputs, type SecChange } from './sec-audit.js';
+import { AreaClosedError } from './area-state.js';
 
 /** 버전 행 + 고정 칸(0009) */
 /** 열기 대상 — deleted = 삭제(30일 보관) 영역(held로 읽었을 때만 참일 수 있다 · T-P6-405) */
@@ -227,7 +228,11 @@ export class Store {
   /** 갱신 여러 행 + 항목 변경 + (있으면) 체크포인트를 한 트랜잭션으로. 같은 순번이 이미 있으면 예외(seqConflict로 가린다) */
   async saveBatch(areaId: string, ver: number, rows: readonly UpdateRow[], cp?: CheckpointRow): Promise<void> {
     await this.db.transaction(async (tx) => {
-      // 버전 행 잠금을 가장 먼저 잡는다(잠금 순서) — 작성 상태 기록(work.ts). 사람의 편집이 없는 저장(서버 보정만)은 기록하지 않는다
+      // 영역 행을 가장 먼저 FOR SHARE로 잠그고 정리 상태를 본다(TP6407-01 · D-194 ②의 최종 판단) — 사용 중지 · 삭제 · 영구 삭제면 아무것도 넣지 않고 거절(ACK 없음).
+      // api 정리(area-life lockArea FOR UPDATE → lockVersions)와 같은 순서(영역 → 버전)라 교착이 없다. 정리가 먼저 커밋되면 여기서 거절, 저장이 먼저면 정리가 커밋까지 기다린다
+      const [a] = (await tx.execute(sql`select deleted_at is not null as deleted, off_at is not null as off from catalog.areas where id = ${areaId}::uuid for share`)).rows as Array<{ deleted: boolean; off: boolean }>;
+      if (!a || a.deleted === true || a.off === true) throw new AreaClosedError(a ? { deleted: a.deleted === true, off: a.off === true } : null);
+      // 그다음 버전 행 잠금(잠금 순서) — 작성 상태 기록(work.ts). 사람의 편집이 없는 저장(서버 보정만)은 기록하지 않는다
       const by = rows.findLast((r) => r.userId !== null)?.userId;
       // 이미 작업 중이면 잠그지 않는다(TP3013-05)
       const doing = by ? await isDoing(tx, areaId, ver) : false;

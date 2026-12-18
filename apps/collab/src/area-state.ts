@@ -20,6 +20,17 @@ export function parseAreaStateRequest(v: unknown): AreaStateRequest | null {
   return { areaId: o.areaId };
 }
 
+/**
+ * 저장 트랜잭션이 잠근 영역 행이 사용 중지 · 삭제 · 영구 삭제였다(TP6407-01 — Store.saveBatch). 아무 행도 넣지 않고 되돌렸다(커밋 안 됨 · ACK 없음).
+ * state = 잠근 행의 값(행 없음 = null) — DocCtl이 그 값으로 다시 판정한다
+ */
+export class AreaClosedError extends Error {
+  constructor(readonly state: { off: boolean; deleted: boolean } | null) {
+    super(`영역이 ${state === null ? '영구 삭제' : state.deleted ? '삭제' : '사용 중지'}되어 저장을 거절함`);
+    this.name = 'AreaClosedError';
+  }
+}
+
 export interface AreaStateDeps {
   ctls: ReadonlyMap<string, DocCtl>;
   store: Pick<Store, 'readAreaState'>;

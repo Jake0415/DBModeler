@@ -107,8 +107,7 @@ describe('T-P6-407 수정 1 TP6407-01 — 저장 트랜잭션이 영역 정리�
         sendStateless: (p: string) => { const n = parseNotice(p); got.push(n?.t === 'state' ? `state:${String(n.readOnly)}` : String(n?.t)); },
         close: (e: { code: number }) => { closed.push(e.code); },
       };
-      vi.spyOn(ctl, 'connections').mockReturnValue([conn as unknown as Conn]);
-      (doc as unknown as { getConnections: () => unknown[] }).getConnections = () => [conn];
+      vi.spyOn(ctl, 'connections').mockReturnValue([conn as unknown as Conn]); // 문서의 실제 방송(Hocuspocus)에는 넣지 않는다
       try {
         doc.getMap('entities').set('e-race', 1);
         await until(() => ctl.dead);

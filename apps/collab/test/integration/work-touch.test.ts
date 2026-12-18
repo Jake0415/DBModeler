@@ -6,6 +6,7 @@ import { docName, addEntity } from '@neodb/model-doc';
 import { defaultCheckPolicy } from '@neodb/domain';
 import { sql } from 'drizzle-orm';
 import { insertSnapshot } from '../../../../packages/db/test/integration/snapshot-fixture.js';
+import { AreaClosedError } from '../../src/area-state.js';
 import { startCollab, type CollabServer } from '../../src/server.js';
 import type { UpdateRow } from '../../src/store.js';
 import { touchWork } from '../../src/work.js';
@@ -110,7 +111,9 @@ describe('첫 저장 = 작업 중(T-P2-G6F39)', () => {
   it('[BH-model-528] 보관(사용 중지)된 영역의 저장 → 기록하지 않는다(canSetWork — 목업 workSet과 같이)', async () => {
     const area = await w.newArea('HR', '보관저장');
     await w.sql(`update catalog.areas set off = true, off_at = now() where id = $1`, [area]);
-    await app.store.saveBatch(area, 1, [row(1)]);
+    // T-P6-407 수정 1(TP6407-01) — 사용 중지 영역의 저장은 트랜잭션이 거절한다(갱신 행 없음). 기록도 없다
+    await expect(app.store.saveBatch(area, 1, [row(1)])).rejects.toBeInstanceOf(AreaClosedError);
+    expect((await w.sql<{ n: string }>('select count(*)::text n from model.ydoc_updates where area_id = $1', [area]))[0]!.n).toBe('0');
     expect((await workOf(area)).work_st).toBeNull();
   });
 
@@ -132,7 +135,9 @@ describe('첫 저장 = 작업 중(T-P2-G6F39)', () => {
   it('[F-806][BH-model-528] 삭제(보관 30일)된 영역 · 결재 중(review) 잠금 · 확정본(confirmed) 버전의 저장 → 기록하지 않는다', async () => {
     const gone = await w.newArea('HR', '삭제저장');
     await w.sql(`update catalog.areas set deleted_at = now(), purge_at = now() + interval '30 days' where id = $1`, [gone]);
-    await app.store.saveBatch(gone, 1, [row(1)]);
+    // T-P6-407 수정 1(TP6407-01) — 삭제 영역의 저장은 트랜잭션이 거절한다(갱신 행 없음). 기록도 없다
+    await expect(app.store.saveBatch(gone, 1, [row(1)])).rejects.toBeInstanceOf(AreaClosedError);
+    expect((await w.sql<{ n: string }>('select count(*)::text n from model.ydoc_updates where area_id = $1', [gone]))[0]!.n).toBe('0');
     expect((await workOf(gone)).work_st).toBeNull();
     for (const state of ['review', 'confirmed'] as const) {
       const area = await w.newArea('HR', `${state}저장`);

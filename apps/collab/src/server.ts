@@ -516,7 +516,8 @@ export async function startCollab(cfg: CollabConfig, log: (msg: string) => void 
       const stale = Date.now() - (sessionChecked.get(ctx.sessionId) ?? 0) > cfg.sessionCheckMs;
       if ((stale || isWriteMessage(update)) && !(await sessionStillThere(ctx.sessionId, ctx.userId))) throw deny(closeReason(ctx, ctx.systemCode, today) ?? goneWhy(ctx.userId, today), 4401);
       // 안전망(T-P6-407 · D-194 ②) — 쓰기 메시지마다 영역 정리 상태를 DB로 다시 본다: api 알림이 없거나(COLLAB_RPC_URL 없음 · collab 꺼짐) 늦어도
-      // 사용 중지 · 삭제 뒤의 쓰기는 이어지는 쓰기 판정(beforeSync blockReason)이 read-only로 거부한다. 영역 행 기본 키 한 번 — 쓰기마다 하는 세션 행 확인과 같은 비용
+      // 사용 중지 · 삭제 뒤의 쓰기는 이어지는 쓰기 판정(beforeSync blockReason)이 read-only로 거부한다. 영역 행 기본 키 한 번 — 쓰기마다 하는 세션 행 확인과 같은 비용.
+      // 이것은 빠른 거절이다 — 이 확인과 저장 사이에 정리가 커밋되면 저장 트랜잭션(Store.saveBatch 영역 행 FOR SHARE)이 거절한다(최종 판단 · TP6407-01)
       if (ctl && isWriteMessage(update)) {
         let s: Awaited<ReturnType<Store['readAreaState']>>;
         try { s = await store.readAreaState(ctl.areaId); } catch { throw deny('load-failed', 4500); } // 못 읽으면 거부(fail closed)
