@@ -3,13 +3,14 @@
 import { afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
 import { act, cleanup, fireEvent, screen, waitFor, within } from '@testing-library/react';
 import * as Y from 'yjs';
-import { attrsOf, deleteEntity, fromSnapshot, metaMap, toSnapshot, type Snapshot } from '@neodb/model-doc';
+import { attrsOf, deleteEntity, entitiesMap, fromSnapshot, metaMap, toSnapshot, type Snapshot } from '@neodb/model-doc';
 import { renderApp } from './render';
 import { area, fakeCatalog, sys } from './catalogServer';
 import { meOf } from './fixtures';
 import { installFlowFakes, resetFlowSize, sampleSnapshot, useMemoryPort } from './modelFixtures';
 import { LOCAL, type MemoryPortOptions } from '../src/pages/model/collabPort';
 import { physStart } from '../src/pages/model/phys/usePhysSync';
+import { BASIS_CHANGED } from '../src/pages/model/phys/physSync';
 import { createRecoverStore, installRecoverStore, memoryKv } from '../src/pages/model/recover/store';
 
 beforeAll(() => installFlowFakes());
@@ -319,6 +320,55 @@ describe('처음 기준 — 기준을 잡는 동안 편집 보류(TP6R06-03 · �
     await act(async () => { fireEvent.click(retry()); });
     expect(r.of('POST', 'phys-basis')).toHaveLength(6);
     expect(screen.queryByText('물리 기준을 잡지 못했습니다')).toBeNull();
+    fireEvent.click($('#n-e-cust')!);
+    fireEvent.keyDown($('#cv')!, { key: 'Delete' });
+    await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeNull());
+  });
+  it('[TP6G6R1-01] 첫 기준 응답이 기한을 넘겼지만 서버 저장은 끝났으면 [다시 불러오기] 한 번으로 보류가 풀리고 첫 편집이 저장된다(새 요청 없이)', async () => {
+    const was = physStart.ms;
+    physStart.ms = 200;
+    restores.push(() => void (physStart.ms = was));
+    // 서버: 첫 POST는 기준을 저장하지만 응답은 기한을 넘긴다(문서 pm 알림도 아직 오지 않음) — GET은 저장된 기준을 준다
+    let saved: Snapshot | null = null;
+    const r = await open({
+      work: 'doing',
+      path: '/model?area=a1',
+      answer: (s, doc) => {
+        if (s.path !== 'phys-basis') return undefined;
+        if (s.method === 'GET') return { status: 200, body: { basis: saved ? { n: 1, hash: H1, at: '', by: 'tmod' } : null, model: saved } };
+        if (!saved) {
+          saved = toSnapshot(doc());
+          return new Promise(() => {}) as never;
+        }
+        // 이미 기준이 있는데 expectHash null로 또 보내면 서버는 409(basis_changed)
+        return { status: 409, body: { code: 'CONFLICT_STALE_REVISION', message: 'basis_changed' } };
+      },
+    });
+    await screen.findByText('물리 기준을 잡지 못했습니다');
+    expect(r.of('POST', 'phys-basis')).toHaveLength(1);
+    fireEvent.click($('#n-e-cust')!);
+    fireEvent.keyDown($('#cv')!, { key: 'Delete' });
+    expect(screen.queryByRole('dialog')).toBeNull();
+    await act(async () => { fireEvent.click(screen.getByRole('button', { name: '다시 불러오기' })); });
+    await waitFor(() => expect(screen.queryByText('물리 기준을 잡지 못했습니다')).toBeNull());
+    // 저장된 기준을 확인했으니 새 요청(409)을 보내지 않는다
+    expect(r.of('POST', 'phys-basis')).toHaveLength(1);
+    expect(toasts()).not.toContain(BASIS_CHANGED);
+    fireEvent.click($('#n-e-cust')!);
+    fireEvent.keyDown($('#cv')!, { key: 'Delete' });
+    const dlg = await waitFor(() => screen.getByRole('dialog'));
+    fireEvent.click(within(dlg).getByRole('button', { name: '삭제' }));
+    await waitFor(() => expect(entitiesMap(r.doc()).has('e-cust')).toBe(false));
+  });
+  it('[TP6G6R1-01] 기한을 넘긴 뒤 공동 편집 문서로 기준이 도착하면 다시 열지 않아도 보류가 풀린다', async () => {
+    const was = physStart.ms;
+    physStart.ms = 200;
+    restores.push(() => void (physStart.ms = was));
+    const r = await open({ work: 'doing', path: '/model?area=a1', answer: (s) => (s.path === 'phys-basis' && s.method === 'POST' ? (new Promise(() => {}) as never) : undefined) });
+    await screen.findByText('물리 기준을 잡지 못했습니다');
+    act(() => r.control.remote((d) => void metaMap(d).set('pm', { n: 1, hash: H1, at: '2026-12-01T00:00:00Z', by: 'tmod' })));
+    await waitFor(() => expect(screen.queryByText('물리 기준을 잡지 못했습니다')).toBeNull());
+    expect(r.of('POST', 'phys-basis')).toHaveLength(1);
     fireEvent.click($('#n-e-cust')!);
     fireEvent.keyDown($('#cv')!, { key: 'Delete' });
     await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeNull());
