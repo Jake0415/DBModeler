@@ -298,6 +298,30 @@ describe('통합: 참조 사본을 원본 새 판으로 갱신(T-P3-041)', () =>
     expect([ctl.stats.unjudged, ctl.stats.drift]).toEqual([0, 0]);
   });
 
+  it('[F-1142][F-1173] 두 편집자가 같은 참조 사본을 동시에 같은 새 판으로 갱신 — 원본을 읽는 틈에 겹쳐도 둘 다 거절 · 읽기 전용 없이 새 판 하나로', async () => {
+    const s = await source('HR', 2);
+    const { area, c, ctl } = await withRef(s);
+    const peer = await open(area, 'mod2');
+    await waitFor(() => entitiesMap(peer.doc).has('e-ref'), 10_000, '다른 편집자 동기화');
+    const { spy, free } = holdLookup();
+    refresh(c, sourceOf(s, 2));
+    await waitFor(() => spy.mock.calls.length === 1, 10_000, '첫 조회 시작');
+    refresh(peer, sourceOf(s, 2));
+    await waitFor(() => spy.mock.calls.length === 2, 10_000, '둘째 조회 시작');
+    free();
+    await waitFor(() => (c.lastAckSeq >= 2 && peer.lastAckSeq >= 2) || c.of('reject').length + peer.of('reject').length > 0, 10_000, '둘 다 저장');
+    expect([c.of('reject'), peer.of('reject')]).toEqual([[], []]);
+    expect([c.readOnly, peer.readOnly]).toEqual([false, false]);
+    await ctl.flush();
+    for (const d of [ctl.document, c.doc, peer.doc]) {
+      const e = entitiesMap(d).get('e-ref')!;
+      expect(e.get('ref')).toMatchObject({ ver: 2 });
+      expect(e.get('name')).toBe('코드 v2');
+      expect(attrsOf(d, 'e-ref')!.size).toBe(1);
+    }
+    expect([ctl.stats.unjudged, ctl.stats.drift]).toEqual([0, 0]);
+  });
+
   it('[F-757] 원본을 읽는 동안 세션이 끝나면 갱신을 버린다', async () => {
     const s = await source('HR', 2);
     const tok = await w.newSession('mod2');
