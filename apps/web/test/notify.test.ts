@@ -55,6 +55,8 @@ interface Srv {
   failList?: number;
   /** 목록 응답을 붙잡는다 — 내용은 물은 때의 것 */
   hold?: Promise<void>;
+  /** 목록 응답 내용을 정한 뒤 · 화면에 닿기 전에 부른다(그 사이 SSE가 오는 경우) */
+  onList?: () => void;
 }
 function open(path: string, s: Partial<Srv> = {}) {
   const f: Srv = { me: meOf('tda'), items: [], sent: [], ...s };
@@ -72,6 +74,7 @@ function open(path: string, s: Partial<Srv> = {}) {
       const kinds: Record<string, string[]> = { appr: ['appr', 'res'], cand: ['cand'], job: ['job'], cc: ['cc'], sys: ['sys'] };
       const chip = u.searchParams.get('chip') ?? 'all';
       const ans = { status: 200, body: { items: f.items.filter((x) => chip === 'all' || kinds[chip]!.includes(x.kind)), nextCursor: null, unread: f.items.filter((x) => !x.readAt).length } };
+      if (f.onList) return Promise.resolve().then(() => (f.onList?.(), ans));
       return f.hold ? f.hold.then(() => ans) : ans;
     }
     if (u.pathname === '/api/v1/notifications/read') {
@@ -380,6 +383,41 @@ describe('SSE 구독', () => {
     await settle();
     expect(rows()).toHaveLength(2);
     expect((await bell()).getAttribute('aria-label')).toBe('알림 2건');
+  });
+
+  it('[F-1121][TP3703-R1-02] 첫 목록을 받는 동안 SSE 알림이 5번 잇달아 와도 안 읽음 수는 마지막 SSE 값 · 목록은 다섯 번째 알림까지 모두', async () => {
+    const { f, gets } = open('/mypage', { items: [note('1')] });
+    await ready(1);
+    let n = 1;
+    f.onList = () => {
+      if (n >= 6) return;
+      n++;
+      f.items = [note(String(n), { title: `새 ${n}` }), ...f.items];
+      FakeES.last.emit('notification', { item: f.items[0], unread: n });
+    };
+    fireEvent.click(await bell());
+    await waitFor(() => expect(rows()).toHaveLength(6));
+    await settle();
+    expect(rows().map((r) => r.querySelector('.t')!.textContent)).toEqual(['새 6', '새 5', '새 4', '새 3', '새 2', '알림 1']);
+    expect((await bell()).getAttribute('aria-label')).toBe('알림 6건');
+    expect(gets('/api/v1/notifications')).toBeGreaterThanOrEqual(5);
+  });
+
+  it('[F-1121] 다른 탭에서 계정이 바뀐 뒤 종을 여러 번 눌러도 안내 토스트는 하나만 떠 있다', async () => {
+    const other = new BroadcastChannel('neodb-cross-tab');
+    open('/mypage');
+    await ready(0);
+    other.postMessage({ kind: 'actor', id: 'tmodin' });
+    await waitFor(() => expect(FakeES.live).toHaveLength(0));
+    other.close();
+    const cross = () => screen.queryAllByRole('alert').filter((x) => x.textContent?.includes('다른 탭에서 사용자가 바뀌었습니다')).length;
+    fireEvent.click(await bell());
+    await settle();
+    const once = cross();
+    expect(once).toBeGreaterThanOrEqual(1);
+    for (let i = 0; i < 3; i++) fireEvent.click(await bell());
+    await settle();
+    expect(cross()).toBe(once);
   });
 
   it('TOO_MANY로 밀려난 탭 — 다시 보이기만 해서는 묻지 않고, 그 뒤 실제 입력이 있을 때 한 번', async () => {
