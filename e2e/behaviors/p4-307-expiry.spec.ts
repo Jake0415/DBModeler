@@ -1,7 +1,7 @@
 // ③ E2E — 사용 기한 만료 작업(worker iam.users_expire) 실행 뒤 로그인 거절 · 열린 세션(API · SSE · 공동 편집 · 화면) 끊김(T-P4-307).
 // 기대 근거: behaviors/login.json BH-login-014(‘사용 기한({날짜})이 지난 계정입니다. 사업 담당자나 관리자에게 기한 연장을 요청하세요’) · BH-login-006(계정 상태가 바뀌어 로그아웃) ·
 //   목업 ops-status.html 113줄(사용 기한 만료 처리 매일 00:05) · 설계 §13.6(세션 회수 전파 — sess_rev LISTEN/NOTIFY가 api · collab · SSE에 닿는다) ·
-//   p4-task-list §4-3 ‘만료 전파’ · 계약 notify eventsSubscribe(bye SESSION_REVOKED 뒤 닫힘) · model-doc protocol DenyReason.
+//   p4-task-list §4-3 ‘만료 전파’ · 계약 notify eventsSubscribe(bye 뒤 닫힘 — 기한 지남은 SESSION_EXPIRED, F-1242) · model-doc protocol DenyReason.
 // - 실제 브라우저 · 실제 API · worker · collab(고정 포트 — e2e/fixtures/area-admin-data.ts startFixedCollab). 자료는 API로만(DB insert 없음).
 // - 시각 앞당기기: 시험 전용 계정(t307exp — 등록 API)의 사용 기한(until)을 어제(KST)로 그 행 한 줄 UPDATE(login.spec 029 · p4-304 선례).
 //   작업 실행: 시험이 띄운 worker의 pg-boss 큐로 iam.users_expire 한 건(예약이 하는 일과 같다 — e2e/fixtures/p4-307-data.ts runWorkerJob).
@@ -72,7 +72,7 @@ async function session(baseURL: string): Promise<{ ctx: APIRequestContext; sid: 
 }
 const yesterdayKst = (): string => new Date(Date.now() + 9 * 3600_000 - 86_400_000).toISOString().slice(0, 10);
 
-test('사용 기한이 지난 뒤 만료 작업 실행 — 감사 ‘사용 기한 만료’ · 열린 API 세션 401 · SSE bye SESSION_REVOKED 뒤 닫힘 · 공동 편집 연결 닫힘 · 화면은 로그인으로 · 새 로그인 거절(AUTH_ACCOUNT_EXPIRED · 문구)', async ({ browser, baseURL }) => {
+test('사용 기한이 지난 뒤 만료 작업 실행 — 감사 ‘사용 기한 만료’ · 열린 API 세션 401 · SSE bye SESSION_EXPIRED 뒤 닫힘 · 공동 편집 연결 닫힘 · 화면은 로그인으로 · 새 로그인 거절(AUTH_ACCOUNT_EXPIRED · 문구)', async ({ browser, baseURL }) => {
   test.setTimeout(180_000);
   // 1) 열린 세션 셋 — API(그 세션으로 SSE · 공동 편집), 화면(브라우저 — 셸이 SSE를 연다)
   const s = await session(baseURL!);
@@ -119,14 +119,17 @@ test('사용 기한이 지난 뒤 만료 작업 실행 — 감사 ‘사용 기�
   await page.unroute('**/api/v1/**', hold);
   for (const r of held.splice(0)) await r.continue().catch(() => undefined);
 
-  // 4) 열린 세션 끊김 — API 401 · SSE bye SESSION_REVOKED 뒤 스트림 끝 · 공동 편집 연결 닫힘(이유) · 화면은 로그인 화면으로
+  // 4) 열린 세션 끊김 — API 401 · SSE bye SESSION_EXPIRED 뒤 스트림 끝 · 공동 편집 연결 닫힘(이유) · 화면은 로그인 화면으로
+  //    사용 기한 지남의 회수 이유는 만료(판정 ① · T-P6-205 F-1242 — 회수 알림을 확인한 DB 읽기가 이유를 정해 SSE bye도 SESSION_EXPIRED, 다시 붙지 않음)
   await eventually(async () => (await s.ctx.get('/api/v1/auth/me')).status(), (st) => st === 401, '열린 API 세션이 끊기지 않았다', 15_000);
   await waitUntil(() => sse.ended, 15_000, 'SSE 스트림 닫힘');
-  expect(sse.of('bye'), 'SSE bye').toEqual([expect.objectContaining({ code: 'SESSION_REVOKED' })]);
+  expect(sse.of('bye'), 'SSE bye').toEqual([expect.objectContaining({ code: 'SESSION_EXPIRED', reconnect: false })]);
   await waitUntil(() => open.client.closeReasons.some((x) => x !== ''), 15_000, '공동 편집 연결 닫힘');
   expect(open.client.closeReasons.find((x) => x !== ''), '공동 편집 닫는 이유(사용 기한 지남)').toBe(COLLAB_EXPIRED_REASON);
   await expect(page).toHaveURL((u) => u.pathname === '/login', { timeout: 30_000 });
-  await expect(page.locator('#lg-banner')).toHaveText('계정 상태나 비밀번호가 바뀌어 로그아웃됐습니다. 다시 로그인하세요.');
+  // BH-_shell-060: 사용 기한 지남 → login?expired=1(세션 만료 안내) — 회수(revoked=1 · ‘계정 상태나 비밀번호가 바뀌어’)가 아니다(F-1242)
+  await expect(page).toHaveURL((u) => u.searchParams.get('expired') === '1' && !u.searchParams.has('revoked'));
+  await expect(page.locator('#lg-banner')).toHaveText('세션이 만료됐습니다. 편집 중이던 내용은 이 브라우저에 보관돼 있고, 로그인하면 홈 화면으로 돌아가 이어서 작업합니다.');
   // 옛 쿠키로 다시 붙기 — 세션 행이 지워졌다(session-expired = 세션 행 없음)
   const again = await CollabClient.tryOpen({ url: collab!.url, name, sid: s.sid });
   expect(again.denied, '옛 쿠키로 공동 편집 재접속').toBe('session-expired');

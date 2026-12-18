@@ -3,7 +3,7 @@
 // - 실제 API · 실제 DB. 파일 시작 · 끝에 DB를 시드 TEMPLATE에서 다시 만든다(resetScenarioBeforeAll). DB 직접 insert 없음 — 시스템은 tadm이 API로 만든다.
 // - BH-settings-047 · 051은 exempt(T-P4-010 범위 결정: 047 = P6, 051 = P5) — 시험하지 않는다.
 // - 시스템 컬럼 · 시스템 상태 · 정리 · 삭제 보관 · 영구 삭제 · 코드 예약(T-P4-105b · F-1428)은 실제 API로 켰다. 자동 영구 삭제(147)만 보관 기간 시각을 한 행 UPDATE로 앞당긴다(shiftRow).
-// - 072(사용 중지)는 화면에서 [사용 중지] → 확인 창 → 알림까지 본다. 사용 중지 조건(남은 영역이 모두 사용 중지)을 만들려고 API로 만든 영역 한 행만 off로 UPDATE한다(shiftRow — area.manage는 W1 밖이라 API 없음).
+// - 072(사용 중지)는 화면에서 [사용 중지] → 확인 창 → 알림까지 본다. 사용 중지 조건(남은 영역이 모두 사용 중지)은 API로 만든 영역을 영역 정리 API(T-P6-101 cleanup kind=off)로 사용 중지해 만든다.
 // - 152(남은 담당 배정이면 예약을 풀지 않음)는 그 코드를 가리키는 배정을 API로 만들 수 없어(없는 시스템 코드는 담당으로 저장되지 않음) 서버 판정은 통합 시험 system-life.test.ts,
 //   화면의 거절 안내는 서버의 409 응답(본문 형식 그대로)을 page.route로 돌려주어 본다.
 // - 075(실행 순간 settings를 잃음)는 열린 화면의 권한만 빼는 경로가 없어(권한을 빼면 세션이 끝남) 실제 서버가 settings 없는 계정에 준 403 본문을 page.route로 돌려준다.
@@ -89,11 +89,15 @@ test.describe('설정 › 시스템 · 권한표(T-P4-105)', () => {
   });
 
   test('[BH-settings-045][BH-settings-072] 사용 중지한 시스템은 고르기 상자에 ‘(사용 중지)’ · 상단 시스템 목록에서 빠짐 · 감사 ‘시스템 사용 중지’ @tadm', async ({ page, accountAuth: auth }) => {
-    // 사용 중지할 시스템 — 영역 하나를 API로 만들고 그 행만 사용 중지(area.manage는 W1 밖 — API 없음)로 바꿔 ‘남은 영역이 모두 사용 중지’ 상태를 만든다
+    // 사용 중지할 시스템 — 영역 하나를 API로 만들고 그 영역을 사용 중지(T-P6-101 영역 정리 API — POST areas/:id/cleanup kind=off)해
+    // ‘남은 영역이 모두 사용 중지’ 상태를 만든다. 예전의 한 행 UPDATE(off만)는 T-P6-101 제약 areas_off_ck(off = off_at 있음)를 어긴다(T-P6-G6R2)
     await makeSystem(adm, OFF.code, OFF.name);
     const made = await adm.post(`/api/v1/systems/${OFF.code}/areas`, { headers: write(), data: { name: 'E2E중지영역', description: '' } });
     expect(made.status(), await made.text()).toBe(201);
-    await shiftRow('update catalog.areas set off = true where id = $1', [((await made.json()) as { id: string | number }).id]);
+    const areaId = ((await made.json()) as { id: string }).id;
+    const rev = ((await (await adm.get(`/api/v1/areas/${areaId}`)).json()) as { rev: number }).rev;
+    const off = await adm.post(`/api/v1/areas/${areaId}/cleanup`, { headers: { 'If-Match': String(rev) }, data: { kind: 'off', why: 'E2E 시스템 사용 중지 준비' } });
+    expect(off.status(), `영역 사용 중지 — ${await off.text()}`).toBe(200);
     await open(page, auth, 'tadm', `/settings?sys=${OFF.code}#sys`);
     await page.locator('#sys-info').click();
     const dlg = page.getByRole('dialog', { name: '시스템 정보' });

@@ -11,6 +11,7 @@ import { randomUUID } from 'node:crypto';
 import { expect, test, type APIRequestContext, type Page } from '@playwright/test';
 import { addEntity, addRelation, addView, transactAtomic, type AttrInput } from '../../packages/model-doc/src/index';
 import { apiAs } from '../fixtures/dict-changes-data';
+import { physBasisReady } from '../fixtures/phys-basis';
 import { resetScenarioBeforeAll } from '../fixtures/scenario-db';
 import { expandTreeFolders } from '../fixtures/tree';
 import { CollabClient, sidOf, stopCollab, waitUntil, type CollabHandle } from '../scenarios/collab-server';
@@ -143,6 +144,10 @@ test.beforeAll('준비 — collab · 시스템 · 영역 · 작업본(엔터티 
   } finally {
     c.destroy();
   }
+  // 처음 물리 기준(TP6R06-03) — 기준 없는 작업본을 편집자가 처음 열면 기준 응답까지 편집을 보류한다(관계 도구가 켜지지 않음).
+  // 시험 본문이 그 보류에 걸리지 않게 여기서 한 번 열어 기준 · 본문이 서버에 잡힌 것을 확인한다(T-P6-G6R2 — G6 1회차 BH-model-195 시간 초과)
+  await openModel(page);
+  await physBasisReady(page.request, areaId);
 });
 
 /* ================= LG-R06 M:N ================= */
