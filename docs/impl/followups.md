@@ -1951,3 +1951,4 @@
 | F-1950 | T-P6-G7E 재리뷰 1 | TP6G7E-RR1-01(일부) | 높음 | infra/neodb.sh:1006 | G7E 이전 판 설치에는 운영 역할(neodb_ops_worker) 비밀 · compose · SQL 설정이 없어 sync-roles로 올릴 수 없음 — 판 올리기(upgrade) 명령에서 새 판 역할 설정 적용 · 확인 | 열림 · [속도] 처리 시점 P6 G7(판 올리기 기능 · 없으면 결정 기록) |
 | F-1951 | T-P6-G7E 재리뷰 1 | TP6G7E-RR1-02 | 높음 | infra/neodb.sh:724 · 1035 | install이 게시 뒤 TLS 사본 · 권한 설정 중 멈추면 install은 기존 홈 거부 · sync-roles는 TLS 사본 없이 기동 — 이어 하기에서 신뢰 경계를 통과한 원본으로 빠진 사본 · 소유권 · 권한 마치기 | 열림 · [속도] 처리 시점 P6 G7 |
 | F-1952 | T-P6-G7E 재리뷰 1 | TP6G7E-RR1-04 | 중간 | apps/worker/src/ops/ops-jobs.ts:85 | runOpsCheck가 운영 연결 없음이면 경고 로그만 남기고 측정 전 종료 — 상태 조회에 점검 중단 · 연결 없음 사유 표시 | 열림 · [속도] 처리 시점 P6 G7 |
+| F-1953 | T-P6-G7C2 재리뷰 2 | TP6G7C2-RR2-01 | 중간(조정자가 높음 → 중간) | apps/web/src/pages/dictionary/request/basketStore.ts:58 | 다른 탭에서 빈 바구니에 담았다 마지막 줄을 뺀 뒤 storage 이벤트 두 개가 늦게 도착하면 이미 빈 바구니만 읽어 반려 복원이 다시 담고 표지 기록 — 바구니별 삭제 세대 저장 · 복원 직전 비교 · 이벤트 지연 시험 | 열림 · [속도] 처리 시점 P6 G7 |
