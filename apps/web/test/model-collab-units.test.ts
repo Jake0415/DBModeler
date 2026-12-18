@@ -366,8 +366,8 @@ describe('접속 · 저장 ACK(BH-model-029 · TP2406w-01)', () => {
     t.srv.deferAcks = true;
     t.srv.maxUpdateBytes = 4000;
     const cust = (doc: Y.Doc) => entitiesMap(doc).get('e-cust') as Y.Map<unknown>;
-    const other = '나'.repeat(800);
-    cust(b.doc).set('note', '가'.repeat(800));
+    const other = '나'.repeat(600);
+    cust(b.doc).set('note', '가'.repeat(600));
     cust(b.doc).set('desc', other);
     expect(cust(t.ui).get('desc')).toBe(other);
     t.session.deferSave!(true);
@@ -395,7 +395,8 @@ describe('접속 · 저장 ACK(BH-model-029 · TP2406w-01)', () => {
     const frames = t.conn().delivered;
     expect(t.srv.rejects).toEqual([]);
     expect(frames.every((f) => f.payload.byteLength <= 4000)).toBe(true);
-    expect(frames.map((f) => carries(f.payload, t.ui.clientID, clock))).toEqual([false, false, false, true]);
+    expect(frames.map((f) => carries(f.payload, t.ui.clientID, clock))).toEqual([false, false, true]);
+    expect([0, 1].map((c) => carries(frames[1]!.payload, b.doc.clientID, c))).toEqual([true, true]);
     expect(carries(frames.at(-1)!.payload, b.doc.clientID, 1)).toBe(false);
     t.srv.flush(1);
     expect(t.st().unsaved).toBe(1);
@@ -439,10 +440,10 @@ describe('접속 · 저장 ACK(BH-model-029 · TP2406w-01)', () => {
       expect(cust(restored).has('desc')).toBe(false);
     }
   });
-  it('[TP6404-RR2-01][BH-model-036] 따로 받은 선행 변경 두 개를 원래 단위로 복원한 뒤 삭제만 담긴 보류 편집을 보낸다', () => {
+  it('[TP6404-RR2-01][BH-model-036] 따로 받은 선행 변경 두 개를 한 번에 복원한 뒤 삭제만 담긴 보류 편집을 보낸다', () => {
     const t = setup();
     const cust = (doc: Y.Doc) => entitiesMap(doc).get('e-cust') as Y.Map<unknown>;
-    const value = '가'.repeat(180_000);
+    const value = '가'.repeat(170_000);
     t.srv.maxUpdateBytes = 1 << 20;
     const a = t.conn();
     t.srv.accept(a);
@@ -460,7 +461,8 @@ describe('접속 · 저장 ACK(BH-model-029 · TP2406w-01)', () => {
     vi.advanceTimersByTime(BACKOFF[0]!);
     t.srv.deferAcks = true;
     t.srv.accept();
-    expect(t.conn().delivered.map((f) => f.kind)).toEqual(['step2', 'update', 'update', 'update']);
+    expect(t.conn().delivered.map((f) => f.kind)).toEqual(['step2', 'update', 'update']);
+    expect(Y.decodeUpdate(t.conn().delivered[2]!.payload).structs).toHaveLength(0);
     expect(t.st().unsaved).toBe(1);
     expect(t.session.keepSource!()).not.toBeNull();
     expect(t.conn().delivered.every((f) => f.payload.byteLength <= t.srv.maxUpdateBytes)).toBe(true);
@@ -490,37 +492,111 @@ describe('접속 · 저장 ACK(BH-model-029 · TP2406w-01)', () => {
     expect(carries(t.st().held!, t.ui.clientID, clock)).toBe(true);
     expect(carries(t.session.keepSource!()!.update, t.ui.clientID, clock)).toBe(true);
   });
-  it('[TP6404-RR3-01][BH-model-036] 서버 재시작 뒤 새 엔터티 생성 전체가 한 번에 검증되고 보류한 설명까지 저장된다', () => {
+  function validatedPair() {
     const t = setup();
     const a = t.conn();
-    t.srv.accept(a);
     const b = createSession({ doc: new Y.Doc(), name: NAME, makeLink: t.srv.makeLink }).session;
-    t.srv.accept();
+    t.srv.maxUpdateBytes = 1 << 20;
     const receive = t.srv.receive.bind(t.srv);
     vi.spyOn(t.srv, 'receive').mockImplementation((conn, kind, payload) => {
       const result = validateUpdate(t.srv.doc, payload);
       if (!result.ok) t.srv.rejectNext = result.issues[0]!.code;
       receive(conn, kind, payload);
     });
+    t.srv.accept();
     t.srv.deferAcks = true;
+    const restart = () => {
+      expect(t.srv.rejects).toEqual([]);
+      expect(t.st().unsaved).toBe(1);
+      b.close();
+      t.srv.restart();
+      t.srv.close(a, '');
+      vi.advanceTimersByTime(BACKOFF[0]!);
+      t.srv.accept();
+      expect(t.srv.rejects).toEqual([]);
+    };
+    return { t, a, b, restart };
+  }
+  it('[TP6404-RR4-01][BH-model-036] 첫 동기화와 개별 갱신으로 받은 선행 설명을 함께 복원한 뒤 내 설명을 저장한다', () => {
+    const { t, a, b, restart } = validatedPair();
+    const cust = entitiesMap(b.doc).get('e-cust') as Y.Map<unknown>;
+    cust.set('desc', '첫 설명');
+    t.srv.accept(a);
+    expect(srvCust(t, 'desc')).toBe('첫 설명');
+    cust.set('desc', '두 번째 설명');
+    expect((entitiesMap(t.ui).get('e-cust') as Y.Map<unknown>).get('desc')).toBe('두 번째 설명');
+    t.session.deferSave!(true);
+    t.edit('내 설명');
+    t.session.deferSave!(false);
+    restart();
+    expect.soft((entitiesMap(t.srv.persisted).get('e-cust') as Y.Map<unknown>).get('desc')).toBe('내 설명');
+    expect(t.st()).toMatchObject({ unsaved: 0, save: { kind: 'ok' } });
+    expect(t.conn().delivered.map((f) => f.kind)).toEqual(['step2', 'update', 'update']);
+  });
+  it('[TP6404-RR4-02][BH-model-036] 내 보류 편집을 덮어쓴 후속 원격 변경은 선행 복원에 포함하지 않는다', () => {
+    const { t, a, b, restart } = validatedPair();
+    t.srv.accept(a);
+    const cust = entitiesMap(b.doc).get('e-cust') as Y.Map<unknown>;
+    cust.set('desc', '첫 설명');
+    t.session.deferSave!(true);
+    t.edit('내 설명');
+    t.session.deferSave!(false);
+    expect(cust.get('desc')).toBe('내 설명');
+    cust.set('desc', '후속 설명');
+    expect((entitiesMap(t.ui).get('e-cust') as Y.Map<unknown>).get('desc')).toBe('후속 설명');
+    restart();
+    expect.soft((entitiesMap(t.srv.persisted).get('e-cust') as Y.Map<unknown>).get('desc')).toBe('내 설명');
+    expect(t.st()).toMatchObject({ unsaved: 0, save: { kind: 'ok' } });
+    expect(t.conn().delivered.some((f) => carries(f.payload, b.doc.clientID, 1))).toBe(false);
+  });
+  it('[TP6404-RR4-03][BH-model-036] 창을 연 채 재접속하고 다른 편집을 저장한 뒤에도 원격 엔터티의 설명을 편집할 수 있다', () => {
+    const { t, a, b, restart } = validatedPair();
+    t.srv.accept(a);
+    const id = ed.createEntity(b.doc, { name: '배송', x: 10, y: 20 });
+    t.session.deferSave!(true);
+    t.edit('창 안 고객 설명');
+    restart();
+    t.session.deferSave!(false);
+    expect(t.srvDesc()).toBe('창 안 고객 설명');
+    expect(t.st().unsaved).toBe(0);
+    (entitiesMap(t.ui).get(id) as Y.Map<unknown>).set('desc', '창 밖 배송 설명');
+    expect(t.srv.rejects).toEqual([]);
+    expect.soft(liveItems(t.srv.persisted).entities.find((e) => e.id === id)).toMatchObject({ name: '배송', desc: '창 밖 배송 설명' });
+    expect(t.st()).toMatchObject({ unsaved: 0, save: { kind: 'ok' } });
+  });
+  it('[TP6404-RR3-01][BH-model-036] 서버 재시작 뒤 새 엔터티 생성 전체가 한 번에 검증되고 보류한 설명까지 저장된다', () => {
+    const { t, a, b, restart } = validatedPair();
+    t.srv.accept(a);
     const id = ed.createEntity(b.doc, { name: '배송', x: 10, y: 20 });
     const original = t.conn().delivered.at(-1)!.payload;
     t.session.deferSave!(true);
     (entitiesMap(t.ui).get(id) as Y.Map<unknown>).set('desc', '내 설명');
     t.session.deferSave!(false);
-    expect(t.srv.rejects).toEqual([]);
-    b.close();
-    t.srv.restart();
-    t.srv.close(a, '');
-    vi.advanceTimersByTime(BACKOFF[0]!);
-    t.srv.accept();
-    expect(t.srv.rejects).toEqual([]);
+    restart();
     expect(t.conn().delivered.map((f) => f.kind)).toEqual(['step2', 'update', 'update']);
     expect(t.conn().delivered[1]!.payload).toEqual(original);
     expect(liveItems(t.srv.persisted).entities.find((e) => e.id === id)).toMatchObject({ name: '배송', desc: '내 설명' });
     expect(t.st()).toMatchObject({ unsaved: 0, save: { kind: 'ok' } });
   });
-  it('[TP6404-RR3-02][BH-model-036] 첫 선행 변경이 rate-limited여도 새 연결에서 540,000바이트 두 단위를 각각 재전송한다', () => {
+  function expectParkedPair(t: ReturnType<typeof setup>, unsaved: number, desc: string) {
+    expect(t.conn().delivered.map((f) => f.kind)).toEqual(['step2']);
+    expect(t.conn().delivered.every((f) => f.payload.byteLength <= (1 << 20))).toBe(true);
+    expect(t.srv.rejects).toEqual([]);
+    expect(t.st()).toMatchObject({ unsaved, save: { kind: 'err', why: '서버 저장 실패', retry: true } });
+    expect(t.session.keepSource!()).not.toBeNull();
+    for (const copy of [t.st().held!, t.session.keepSource!()!.update]) {
+      const values = Y.decodeUpdate(copy).structs.flatMap((s) => s instanceof Y.Item ? s.content.getContent() : []);
+      expect(values.includes('a'.repeat(540_000))).toBe(true);
+      expect(values.includes('b'.repeat(540_000))).toBe(true);
+      const restored = new Y.Doc();
+      Y.applyUpdate(restored, Y.encodeStateAsUpdate(t.srv.persisted));
+      Y.applyUpdate(restored, copy);
+      const cust = entitiesMap(restored).get('e-cust') as Y.Map<unknown>;
+      expect(cust.get('note') === 'a'.repeat(540_000)).toBe(true);
+      expect(cust.get('desc')).toBe(desc);
+    }
+  }
+  it.each([540_000, 510_000])('[TP6404-RR3-02][BH-model-036] 선행 값 두 개(각 %i바이트) — 합쳐 상한 초과면 보관, 이하면 rate-limited 뒤 한 프레임으로 재시도한다', (size) => {
     const t = setup();
     const a = t.conn();
     t.srv.accept(a);
@@ -529,9 +605,10 @@ describe('접속 · 저장 ACK(BH-model-029 · TP2406w-01)', () => {
     t.srv.maxUpdateBytes = 1 << 20;
     t.srv.deferAcks = true;
     const cust = (doc: Y.Doc) => entitiesMap(doc).get('e-cust') as Y.Map<unknown>;
-    cust(b.doc).set('note', 'a'.repeat(540_000));
-    cust(b.doc).set('desc', 'b'.repeat(540_000));
+    cust(b.doc).set('note', 'a'.repeat(size));
+    cust(b.doc).set('desc', 'b'.repeat(size));
     const originals = t.conn().delivered.slice(1);
+    expect(originals).toHaveLength(2);
     t.session.deferSave!(true);
     t.edit('재시도 뒤 설명');
     t.session.deferSave!(false);
@@ -540,18 +617,25 @@ describe('접속 · 저장 ACK(BH-model-029 · TP2406w-01)', () => {
     t.srv.close(a, '');
     vi.advanceTimersByTime(BACKOFF[0]!);
     t.srv.rateLimitNext = true;
+    const first = t.conn();
     t.srv.accept();
+    if (size === 540_000) {
+      expectParkedPair(t, 1, '재시도 뒤 설명');
+      return;
+    }
+    expect(first.delivered.map((f) => f.kind)).toEqual(['step2', 'update']);
+    expect(first.delivered[1]!.payload.byteLength).toBeLessThanOrEqual(1 << 20);
     expect(t.srv.rejects).toEqual(['rate-limited']);
     expect(t.st()).toMatchObject({ unsaved: 1, readOnly: RO.rateWait });
     vi.advanceTimersByTime(BACKOFF[1]!);
     t.srv.accept();
     const frames = t.conn().delivered;
     expect(Math.max(...frames.map((f) => f.payload.byteLength))).toBeLessThanOrEqual(1 << 20);
-    expect(frames.map((f) => f.kind)).toEqual(['step2', 'update', 'update', 'update']);
-    expect(originals).toHaveLength(2);
-    originals.forEach((f, i) => expect(Buffer.from(frames[i + 1]!.payload).equals(f.payload)).toBe(true));
+    expect(frames.map((f) => f.kind)).toEqual(['step2', 'update', 'update']);
+    expect(Buffer.from(frames[1]!.payload).equals(first.delivered[1]!.payload)).toBe(true);
+    expect([0, 1].map((c) => carries(frames[1]!.payload, b.doc.clientID, c))).toEqual([true, true]);
     expect(t.srv.rejects).toEqual(['rate-limited']);
-    expect(cust(t.srv.persisted).get('note') === 'a'.repeat(540_000)).toBe(true);
+    expect(cust(t.srv.persisted).get('note') === 'a'.repeat(size)).toBe(true);
     expect(cust(t.srv.persisted).get('desc')).toBe('재시도 뒤 설명');
     expect(t.st()).toMatchObject({ unsaved: 0, save: { kind: 'ok' }, held: null });
   });
@@ -583,13 +667,13 @@ describe('접속 · 저장 ACK(BH-model-029 · TP2406w-01)', () => {
     expect(carries(t.st().held!, t.ui.clientID, clock)).toBe(true);
     expect(carries(t.session.keepSource!()!.update, t.ui.clientID, clock)).toBe(true);
   });
-  it('[TP6404-RR3-02][BH-model-036] 창 전 내 송신도 ACK 전 재접속하면 원래 프레임을 유지하고 보류 편집과 따로 확인한다', () => {
+  it.each([540_000, 510_000])('[TP6404-RR3-02][BH-model-036] 창 전 내 송신 두 개(각 %i바이트)도 재접속 시 상한을 지키고 보류 편집과 따로 확인한다', (size) => {
     const t = setup();
     t.srv.accept();
     t.srv.maxUpdateBytes = 1 << 20;
     t.srv.deferAcks = true;
-    setCust(t, 'note', 'a'.repeat(540_000));
-    setCust(t, 'desc', 'b'.repeat(540_000));
+    setCust(t, 'note', 'a'.repeat(size));
+    setCust(t, 'desc', 'b'.repeat(size));
     t.session.deferSave!(true);
     t.edit('마지막 설명');
     t.session.deferSave!(false);
@@ -599,7 +683,12 @@ describe('접속 · 저장 ACK(BH-model-029 · TP2406w-01)', () => {
     t.srv.deferAcks = true;
     t.srv.accept();
     expect(t.srv.rejects).toEqual([]);
-    expect(t.conn().delivered.map((f) => f.kind)).toEqual(['step2', 'update', 'update', 'update']);
+    if (size === 540_000) {
+      t.srv.flush();
+      expectParkedPair(t, 3, '마지막 설명');
+      return;
+    }
+    expect(t.conn().delivered.map((f) => f.kind)).toEqual(['step2', 'update', 'update']);
     expect(t.st().unsaved).toBe(3);
     t.srv.pending.pop();
     t.srv.flush();
@@ -646,8 +735,7 @@ describe('접속 · 저장 ACK(BH-model-029 · TP2406w-01)', () => {
     expect(t.st().unsaved).toBe(1);
     t.session.deferSave!(false);
     expect((a.destroyed ? t.conn() : a).delivered.every((f) => f.payload.byteLength <= (1 << 20))).toBe(true);
-    expect(t.srvDesc()).toBe('창 안 설명');
-    expect(t.st()).toMatchObject({ unsaved: 0, save: { kind: 'ok' } });
+    expectParkedPair(t, 1, '창 안 설명');
   });
   it('[BH-model-029] 다른 사람 편집은 미저장 · 보낸 수에 세지 않고 화면에 반영', () => {
     const t = setup();
