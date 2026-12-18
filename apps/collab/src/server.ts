@@ -646,6 +646,9 @@ export async function startCollab(cfg: CollabConfig, log: (msg: string) => void 
             onUserChanged({ userId: ctx.userId, user: r.session.user }); // 알림보다 먼저 본 권한 — 아래 assertLive · blockReason이 이것으로 판정한다
             found = r.found;
           } while (ctl.writeGate !== null);
+          // 스냅샷의 세션은 조회를 시작한 때의 것 — 그 뒤 커밋된 로그아웃(회수 알림이 적용보다 늦음)을 적용 전에 DB에서 다시 본다(F-1148 · TP6G6B3-02).
+          // 이 뒤 적용까지는 waitGate(기다리면 다시 봄)와 메모리 판정(assertLive)뿐이다
+          if (await sessionGone()) throw goneDeny();
         }
       } finally {
         if (held) {
