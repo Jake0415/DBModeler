@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import {
-  DEFAULT_NOTIFY_PREFS, NOTIFY_CHIPS, NOTIFY_KINDS, NOTIFY_LIMITS, NOTIFY_PREF_SPECS, NOTIFY_TOPICS, OUTBOX_TOPICS, SSE_BYE, SSE_CHANGED, SSE_EVENTS,
+  DEFAULT_NOTIFY_PREFS, NOTIFY_CHIPS, NOTIFY_KINDS, NOTIFY_LIMITS, NOTIFY_PREF_SPECS, NOTIFY_TOPICS, OUTBOX_TOPICS, SSE_BYE, SSE_CHANGED, SSE_DICT_ID, SSE_EVENTS,
   apprResultText, SSE_REFETCH, apprTurnText, checkNotifyPrefsBody, checkNotifyReadBody, decodeNotifySignal, encodeNotifySignal, isNotifyHref, jobDoneText, notifyChipKinds,
   notifyEventKey, notifyOutbox, parseNotifyPayload, restoreAllText, wantsAppNotify, workDoneText,
 } from '../src/index.js';
@@ -164,8 +164,13 @@ describe('SSE 상수', () => {
   });
 
   it('[ARCH-13.6] 다시 붙으면 다시 읽을 것 — 알림 목록과 changed 대상 모두(TP3701-05)', () => {
-    expect(SSE_REFETCH).toEqual(['notifications', 'approvals', 'work', 'model']);
+    expect(SSE_REFETCH).toEqual(['notifications', 'approvals', 'work', 'model', 'dict']);
     for (const w of SSE_CHANGED) expect(SSE_REFETCH).toContain(w);
+  });
+
+  it('[F-1159] changed.what에 사전(dict)을 더했다 — 기존 값 · 순서는 그대로, 사전은 식별자 없는 고정 id(무엇이 바뀌었는지 싣지 않음)', () => {
+    expect(SSE_CHANGED).toEqual(['approvals', 'work', 'model', 'dict']);
+    expect(SSE_DICT_ID).toBe('*');
   });
 
   it('프로세스 사이 신호(LISTEN/NOTIFY) — 받는 사람과 알림 id만, 틀린 글자는 null', () => {

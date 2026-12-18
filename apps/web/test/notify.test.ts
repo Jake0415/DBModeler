@@ -12,6 +12,7 @@ import { connectEvents, retryDelay, type EventsHandlers } from '../src/notify/st
 import { ACTIVE_MS, dropWhenActive, whenActive } from '../src/notify/active';
 import { hrefTarget, mergeItem } from '../src/notify/rules';
 import { notifyKeys } from '../src/notify/useNotify';
+import { DICT_LINKS_KEY } from '../src/pages/model/dict/useDictLinks';
 
 class FakeES {
   static all: FakeES[] = [];
@@ -272,6 +273,23 @@ describe('SSE 구독', () => {
     FakeES.last.emit('changed', '깨진 글');
     FakeES.last.emit('changed', { what: 'zz', id: 'x' });
     expect(gets('/api/v1/approvals')).toBe(a + 1);
+  });
+
+  it('[F-1159] changed 사전(dict) → 표준 연결 판정만 다시 읽는다 — 잇달아 와도 묶어서 한 번, 결재함 · 영역은 건드리지 않음', async () => {
+    const { view, gets } = open('/mypage');
+    await ready(0);
+    const spy = vi.spyOn(view.queryClient, 'invalidateQueries');
+    const dictReloads = () => spy.mock.calls.filter(([f]) => JSON.stringify((f as { queryKey?: unknown } | undefined)?.queryKey) === JSON.stringify([DICT_LINKS_KEY])).length;
+    const a = gets('/api/v1/approvals');
+    for (let i = 0; i < 3; i++) FakeES.last.emit('changed', { what: 'dict', id: '*' });
+    await waitFor(() => expect(dictReloads()).toBe(1));
+    await new Promise((r) => setTimeout(r, 600));
+    expect(dictReloads()).toBe(1);
+    expect(gets('/api/v1/approvals')).toBe(a);
+    expect(spy.mock.calls.every(([f]) => JSON.stringify((f as { queryKey?: unknown } | undefined)?.queryKey) === JSON.stringify([DICT_LINKS_KEY]))).toBe(true);
+    // 묶음이 끝난 뒤 다시 오면 다시 한 번
+    FakeES.last.emit('changed', { what: 'dict', id: '*' });
+    await waitFor(() => expect(dictReloads()).toBe(2));
   });
 
   it('다른 사람 앞으로 붙은 연결(ready.userId 다름) → 아무것도 보이지 않고 닫는다(F-721)', async () => {

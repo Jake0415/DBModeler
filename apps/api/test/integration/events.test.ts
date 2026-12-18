@@ -3,7 +3,7 @@ import http from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { sql } from 'drizzle-orm';
 import { schema, writeNotifications, type NotificationInsert } from '@neodb/db';
-import { MODEL_VERSION_STATE_CHANNEL, encodeModelVersionStateNotice, type Role } from '@neodb/domain';
+import { MODEL_VERSION_STATE_CHANNEL, SSE_DICT_ID, encodeModelVersionStateNotice, type Role } from '@neodb/domain';
 import { EventsHub } from '../../src/notify/events.hub.js';
 import { EVENTS_APP_NAME, EVENTS_CHANNEL } from '../../src/notify/signal.js';
 import { ensureArea } from '../../../../packages/db/test/integration/snapshot-fixture.js';
@@ -273,6 +273,20 @@ describe('통합: SSE(T-P3-702)', () => {
       await tell(MODEL_VERSION_STATE_CHANNEL, encodeModelVersionStateNotice({ areaId: AREA, ver: 1, event: 'frozen', state: 'edit', seq: 1, hash: null, docId: null, at: new Date().toISOString() }));
       await a.wait('changed', 2);
       expect(a.of('changed').map((e) => e.data).sort((x, y) => String(x.what).localeCompare(String(y.what)))).toEqual([{ what: 'model', id: AREA }, { what: 'work', id: AREA }]);
+    });
+
+    it('[F-1159] 사전 바뀜 — 결재 문서를 볼 수 없어도 dict.view가 있는 지금 쓸 수 있는 사람 모두에게 내용 없이 한 번, 멈춘 계정 · 지어낸 id는 보내지 않는다', async () => {
+      await addUser(pg.db, { id: 'tstop', roles: ['modeler'] });
+      const a = await ready(await login('tmod')), b = await ready(await login('tmod2'), { api: 1 }), c = await ready(await login('tstop'));
+      // 세션은 살아 있는 채로 계정만 멈춤 — 60초 세션 확인 전이라도 받는 사람 판정(지금 DB)에서 빠진다
+      await pg.db.update(schema.users).set({ status: 'stopped' }).where(sql`${schema.users.id} = 'tstop'`);
+      await tell(EVENTS_CHANNEL, JSON.stringify({ t: 'changed', what: 'dict', id: 'T-00001' }));
+      for (let i = 0; i < 3; i++) await tell(EVENTS_CHANNEL, JSON.stringify({ t: 'changed', what: 'dict', id: SSE_DICT_ID }));
+      await Promise.all([a.wait('changed'), b.wait('changed')]);
+      await settle(1300);
+      expect(a.of('changed').map((e) => e.data)).toEqual([{ what: 'dict', id: SSE_DICT_ID }]);
+      expect(b.of('changed').map((e) => e.data)).toEqual([{ what: 'dict', id: SSE_DICT_ID }]);
+      expect(c.of('changed')).toEqual([]);
     });
   });
 

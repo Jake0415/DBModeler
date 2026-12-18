@@ -166,6 +166,9 @@ describe('완전히 지우기(BH-model-516)', () => {
     expect(purgeResultOf({ ok: true, status: 200, data: {} } as never)).toEqual({ kind: 'done' });
     expect(r(409, 'CONFLICT_STALE_REVISION', { reason: 'changed', group: { grp: 'g' } })).toEqual({ kind: 'changed', group: { grp: 'g' } });
     expect(r(409, 'CONFLICT_STALE_REVISION', { reason: 'gone', group: null })).toEqual({ kind: 'gone' });
+    // [F-1160] 서버가 판정한 저장 순번(detail.seq)을 넘긴다 — 정수가 아니면 없는 것으로
+    expect(r(409, 'CONFLICT_STALE_REVISION', { reason: 'changed', group: { grp: 'g' }, seq: 7 })).toEqual({ kind: 'changed', group: { grp: 'g' }, seq: 7 });
+    expect(r(409, 'CONFLICT_STALE_REVISION', { reason: 'changed', group: { grp: 'g' }, seq: '7' })).toEqual({ kind: 'changed', group: { grp: 'g' } });
     expect(r(409, 'LOCK_HELD')).toMatchObject({ kind: 'fail', text: expect.stringContaining('결재 중입니다') });
     expect(r(503, 'SERVER_UNAVAILABLE')).toMatchObject({ kind: 'fail' });
     expect(r(409, 'SESSION_ACTOR_MISMATCH', { reason: 'missing' })).toEqual({ kind: 'actor' });

@@ -152,6 +152,9 @@ describe('통합: 모델 계약 보강(T-P3-014a)', () => {
       const now = { ...GROUP, itemKeys: ['E:e9'] };
       expect(await refused('group_changed', now)).toEqual([409, 'CONFLICT_STALE_REVISION', { reason: 'changed', group: now }]);
       expect(await refused('group_gone')).toEqual([409, 'CONFLICT_STALE_REVISION', { reason: 'gone', group: null }]);
+      // [F-1160] collab이 판정한 저장 순번(seq)을 409 detail에 함께 — 화면이 그 순번을 확인 기준으로 잡는다
+      answer = () => ({ body: { ok: false, reason: 'group_changed', group: now, seq: 12 } });
+      expect(err(await purge('tmod', a))).toEqual([409, 'CONFLICT_STALE_REVISION', { reason: 'changed', group: now, seq: 12 }]);
       expect(await refused('review')).toEqual([409, 'LOCK_HELD', { reason: 'review' }]);
       expect(await refused('not_edit')).toEqual([409, 'CONFLICT_STATE', { reason: 'not_edit', state: 'edit' }]);
       expect(await refused('frozen')).toEqual([409, 'CONFLICT_FROZEN', null]);

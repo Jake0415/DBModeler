@@ -142,9 +142,10 @@ describe('통합: 완전히 지우기 · 물리에 반영(T-P3-013)', () => {
     await edit(c, (d) => { attrsOf(d, 'c').get('y')!.set('del', del('gp')); });
     const seq = await lastSeq(areaId);
     const r = await purge(await purgeReq(areaId, 'gp', [E('p'), R('r')]));
-    expect(r).toMatchObject({ ok: false, reason: 'group_changed', group: { n: { E: 1, A: 1, R: 1 } } });
+    // [F-1160] 판정한 문서의 저장 순번(seq)을 함께 — 화면이 이 순번까지 따라오면 같은 묶음
+    expect(r).toMatchObject({ ok: false, reason: 'group_changed', group: { n: { E: 1, A: 1, R: 1 } }, seq });
     expect((r as { group: { itemKeys: string[] } }).group.itemKeys.sort()).toEqual([A('c', 'y'), E('p'), R('r')].sort());
-    expect(await purge(await purgeReq(areaId, '없는묶음', [E('p')]))).toEqual({ ok: false, reason: 'group_gone', group: null });
+    expect(await purge(await purgeReq(areaId, '없는묶음', [E('p')]))).toEqual({ ok: false, reason: 'group_gone', group: null, seq });
     expect(await lastSeq(areaId)).toBe(seq);
     expect(await count('model.change_batches', 'area_id = $1', [areaId])).toBe(0);
     expect(entitiesMap(c.doc).has('p')).toBe(true);

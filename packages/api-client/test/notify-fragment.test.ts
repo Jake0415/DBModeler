@@ -3,7 +3,7 @@ import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { Ajv2020 } from 'ajv/dist/2020.js';
 import addFormatsMod from 'ajv-formats';
-import { NOTIFY_APP_OFF_KINDS, NOTIFY_CHIPS, NOTIFY_KINDS, NOTIFY_LIMITS, NOTIFY_MAIL_OFF_KINDS, SSE_BYE, SSE_EVENTS, SSE_LIMITS, SSE_REFETCH, checkNotifyPrefsBody, checkNotifyReadBody } from '@neodb/domain';
+import { NOTIFY_APP_OFF_KINDS, NOTIFY_CHIPS, NOTIFY_KINDS, NOTIFY_LIMITS, NOTIFY_MAIL_OFF_KINDS, SSE_BYE, SSE_CHANGED, SSE_DICT_ID, SSE_EVENTS, SSE_LIMITS, SSE_REFETCH, checkNotifyPrefsBody, checkNotifyReadBody } from '@neodb/domain';
 import { PERMS, apprStats } from '@neodb/rules';
 import { main as checkMain } from '../src/cli/check.js';
 import { OPEN_OPERATIONS_FILE, PACKAGE_ROOT } from '../src/cli/shared.js';
@@ -98,6 +98,11 @@ describe('계약 조각 notify', () => {
     expect(x.limits).toEqual(SSE_LIMITS);
     // [TP3701-05] changed는 다시 보내지 않으므로 ready를 받을 때마다(다시 붙음 · LISTEN 복구) 알림과 changed 대상을 모두 다시 읽는다
     expect((x as unknown as { refetchOnReady: unknown }).refetchOnReady).toEqual(SSE_REFETCH);
+    // [F-1159] changed.what = domain SSE_CHANGED(사전 dict 포함) · 사전은 고정 id만(내용 없음)
+    expect(((doc.components.schemas as Record<string, { properties: Record<string, { enum?: unknown; description?: string }> }>).SseChanged!.properties.what!.enum)).toEqual([...SSE_CHANGED]);
+    expect(errs('SseChanged', { what: 'dict', id: SSE_DICT_ID })).toEqual([]);
+    expect((doc.components.schemas as Record<string, { properties: Record<string, { description?: string }> }>).SseChanged!.properties.id!.description).toContain(`dict = '${SSE_DICT_ID}'`);
+    expect(o.description.split('**재연결**')[1]!.split('**하트비트**')[0]).toContain('사전');
     for (const w of ['ready를 받을 때마다', 'changed는 다시 보내지 않', '결재함', '작성 상태', '모델 잠금', 'LISTEN']) expect(o.description.split('**재연결**')[1]!.split('**하트비트**')[0], w).toContain(w);
     for (const w of ['Last-Event-ID', 'bye', '하트비트', '여러 탭', 'iam_sess_rev', 'X-Accel-Buffering']) expect(o.description, w).toContain(w);
   });

@@ -93,6 +93,13 @@ describe('T-P3-011 계약 조각', () => {
     expect(Object.keys(S.TrashPurgedGroup!.properties)).toEqual(['grp', 'label', 'at', 'by', 'n']);
     expect(Object.keys(S.TrashGroup!.properties)).toEqual(['grp', 'label', 'at', 'by', 'n', 'itemKeys']);
     expect(Object.keys(S.TrashGroup!.properties.n!.properties as Json)).toEqual([...TRASH_KINDS]);
+    // [F-1160] 409 바뀜 · 없음 detail에 판정한 저장 순번(seq — 선택 칸, 필수 칸은 그대로)
+    const stale = S.TrashStaleConflict!.properties.detail as unknown as { required: string[]; properties: Record<string, Json> };
+    expect(stale.required).toEqual(['reason', 'group']);
+    expect(stale.properties.seq).toMatchObject({ type: 'integer', minimum: 0 });
+    const conflict = { code: 'CONFLICT_STALE_REVISION', message: 'x', detail: { reason: 'changed', group: null, seq: 7 } };
+    expect(valid({ $ref: '#/components/schemas/TrashStaleConflict' }, conflict)).toBe(true);
+    expect(valid({ $ref: '#/components/schemas/TrashStaleConflict' }, { ...conflict, detail: { ...conflict.detail, seq: -1 } })).not.toBe(true);
     const ok = op.responses['200']!.content['application/json']!.example as Json;
     expect(parseCollabPurgeReply({ ok: true, ...ok, changeBatchId: '0b0f6a52-3c2b-4b5e-9d55-0c3a0f4f7a01', replayed: false })).not.toBeNull();
     expect(op.description).toContain(TRASH_PURGE_ACT);
