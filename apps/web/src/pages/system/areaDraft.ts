@@ -126,6 +126,15 @@ export function dropForeignAreaDrafts(s: DraftStore, userId: string, now: number
   }
 }
 
+/** 보관 값이 하나라도 있나 — 없으면 앱 시작의 나 확인을 보내지 않는다(인쇄 렌더러 · 일회 토큰 화면) */
+export function hasAreaDrafts(s: DraftStore): boolean {
+  try {
+    return draftKeys(s).length > 0;
+  } catch {
+    return false;
+  }
+}
+
 /** 이 계정 · 이 시스템의 보관 값 중 가장 늦은 것 — 값은 지우지 않는다(창이 닫힐 때 지움) */
 export function takeAreaDraft(s: DraftStore, userId: string, systemCode: string, now: number): AreaDraft | null {
   dropForeignAreaDrafts(s, userId, now);
