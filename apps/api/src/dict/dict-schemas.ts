@@ -205,17 +205,21 @@ export const DICT_SCHEMAS = {
           "words": {
             "type": "array",
             "items": {
-              "type": "string"
+              "type": "string",
+              "minLength": 1
             }
           },
           "dom": {
-            "type": "string"
+            "type": "string",
+            "minLength": 1
           },
           "cls": {
-            "type": "string"
+            "type": "string",
+            "minLength": 1
           },
           "grp": {
-            "type": "string"
+            "type": "string",
+            "minLength": 1
           },
           "h": {
             "type": "string",

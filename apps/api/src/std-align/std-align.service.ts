@@ -7,14 +7,14 @@
  */
 import { Inject, Injectable, Optional } from '@nestjs/common';
 import { and, asc, desc, eq, inArray, sql } from 'drizzle-orm';
-import { insertAudit, markJudgeHead, schema, type DbTx } from '@neodb/db';
+import { insertAudit, markJudgeHead, readTermSigSources, schema, type DbTx } from '@neodb/db';
 import {
   JUDGE_RULES_VER, STD_JUDGE_TODO, alignBasisChanged, checkpointIdOf, freezeStateOf, stdReasonOf,
   type Actor, type JudgeBasis, type StdAlignChange, type StdAlignPick, type StdAlignResult, type StdAlignWizardChange, type StdAlignWizardPick, type StdAlignReviewItem, type StdJudgeCounts,
 } from '@neodb/domain';
 import type { BatchReviewItem } from '@neodb/model-doc';
 import {
-  alignAttrKey, alignAttrNow, alignChanges, alignFkPlan, alignItemNow, alignStale, alignStaleFields, canUser, dbmsKey, judgeCounts, lookupDenyCode, stdJudge, wizardChanges,
+  alignAttrKey, alignAttrNow, alignChanges, alignFkPlan, alignItemNow, alignStale, alignStaleFields, canUser, dbmsKey, judgeCounts, lookupDenyCode, stdJudge, termSigHash, wizardChanges,
   type AlignFkPlan, type ModelCheckModel, type PermId, type StdJudgeRow,
 } from '@neodb/rules';
 import type { CheckPolicy, Dbms } from '@neodb/domain';
@@ -326,7 +326,10 @@ export class StdAlignService {
       // 자식 FK 변경은 요청 pick이 없다 — 방금 읽은 최신본의 값(c.was)을 collab이 다시 견준다
       const fkSet = new Set<StdAlignWizardChange>(fk.changes);
       const wasBy = new Map(keep.map((p) => [`${p.kind}:${p.itemId}`, p.was]));
-      const req = bulkRequest({ areaId: area.id, ver, areaName: area.name, sysCode: area.systemCode, idemKey, actor, origin, basis: was, changes: mc, wasOf: (c) => (fkSet.has(c) ? c.was : wasBy.get(`${c.kind}:${c.itemId}`) ?? {}), needs: fk.needs, fp, review, source });
+      // T-P6-302c · D-188 4항 보정 — 용어를 쓰는 항목의 참조 서명을 같은 트랜잭션에서 한 번에 계산(collab은 받은 값을 쓴다)
+      const termIds = mc.flatMap((c) => { const t = c.fields.term?.after; return typeof t === 'string' && t ? [t] : []; });
+      const sigs = new Map((await readTermSigSources(tx, termIds)).map((s) => [s.term.id, termSigHash(s)]));
+      const req = bulkRequest({ areaId: area.id, ver, areaName: area.name, sysCode: area.systemCode, idemKey, actor, origin, basis: was, changes: mc, wasOf: (c) => (fkSet.has(c) ? c.was : wasBy.get(`${c.kind}:${c.itemId}`) ?? {}), needs: fk.needs, fp, review, source, sigs });
       return { kind: 'send', review, n: mc.length, req };
     }, RR);
     if (out.kind === 'done') return out.result;

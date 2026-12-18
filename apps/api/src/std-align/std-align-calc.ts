@@ -9,7 +9,7 @@ import {
   type StdAlignReviewItem, type StdAlignSummary, type StdAlignWizardAction, type StdAlignWizardChange, type StdAlignWizardPick, type StdAlignValue, type StdAlignValues, type StdJudgeCode, type StdJudgeCounts, type StdJudgeState, type StdReason,
   type StdStatus,
 } from '@neodb/domain';
-import { toDdlExtra, type BatchFailure, type BatchRequest, type BatchReviewItem, type EntitySnap, type RelationSnap } from '@neodb/model-doc';
+import { toDdlExtra, type BatchFailure, type BatchRequest, type BatchReviewItem, type EntitySnap, type RelationSnap, type TermSig } from '@neodb/model-doc';
 import {
   alignActions, attrRuleProblems, firstBlock, stdJudge, stdNaMatch, type AlignAttrRef,type CheckCtxInput, type JudgeDictInput, type ModelCheckModel, type StdAlignTerm, type StdAlignType, type StdJudgeRow,
 } from '@neodb/rules';
@@ -278,12 +278,18 @@ export type AlignNeeds = ReadonlyMap<StdAlignWizardChange, AlignAttrRef[]>;
 /** bulk payload — 바꿀 항목마다 was(pick 그대로) · set(after만) */
 export function bulkPayload(
   basis: JudgeBasis, changes: readonly StdAlignWizardChange[], wasOf: (c: StdAlignWizardChange) => StdAlignValues, needs: AlignNeeds = new Map(), source: AlignSource = 'align',
+  sigs: ReadonlyMap<string, TermSig> = new Map(),
 ): BulkAlignPayload {
-  const items: BulkAlignItem[] = changes.map((c) => ({
-    itemId: c.itemId, kind: c.kind, entityId: c.entityId, action: c.action, was: wasOf(c),
-    set: Object.fromEntries(Object.entries(c.fields).map(([k, v]) => [k, v!.after])) as Partial<Record<StdAlignField, StdAlignValue>>,
-    ...(needs.get(c)?.length ? { needs: needs.get(c)! } : {}),
-  }));
+  const items: BulkAlignItem[] = changes.map((c) => {
+    const set = Object.fromEntries(Object.entries(c.fields).map(([k, v]) => [k, v!.after])) as Partial<Record<StdAlignField, StdAlignValue>>;
+    // T-P6-302c · D-188 4항 보정 — 용어를 쓰는 항목(apply_term · relink 등)엔 그 용어의 참조 서명(적용 트랜잭션 안에서 읽은 판)
+    const sig = typeof set.term === 'string' ? sigs.get(set.term) : undefined;
+    return {
+      itemId: c.itemId, kind: c.kind, entityId: c.entityId, action: c.action, was: wasOf(c), set,
+      ...(needs.get(c)?.length ? { needs: needs.get(c)! } : {}),
+      ...(sig ? { sig } : {}),
+    };
+  });
   return { label: `${ALIGN_ACTS[source]} 직전 · ${items.length}건`, basis, items };
 }
 
@@ -294,6 +300,8 @@ export interface BulkRequestInput {
   source?: AlignSource;
   /** 자식 FK 변경이 기대는 속성(rules alignFkPlan needs) */
   needs?: AlignNeeds;
+  /** (T-P6-302c) 용어 id → 참조 서명 — 적용 트랜잭션 안에서 readTermSigSources + termSigHash로 만든 것 */
+  sigs?: ReadonlyMap<string, TermSig>;
   /** 요청 지문 · API 재검토 — 감사 after에 함께 남겨 결과 불명 뒤 재응답(지문 대조 · 같은 review)에 쓴다 */
   fp: string; review: readonly StdAlignReviewItem[];
 }
@@ -301,7 +309,7 @@ export interface BulkRequestInput {
 /** collab 묶음 요청(kind bulk) — 기준 순번 = 미리보기 기준 순번, 업무 상태 기대값 없음, 감사 문구 · requestKey는 API가 만든다 */
 export function bulkRequest(o: BulkRequestInput): BatchRequest<BulkAlignPayload> {
   const requestKey = alignRequestKey(o.areaId, o.ver, o.actor.id, o.idemKey);
-  const payload = bulkPayload(o.basis, o.changes, o.wasOf, o.needs, o.source);
+  const payload = bulkPayload(o.basis, o.changes, o.wasOf, o.needs, o.source, o.sigs);
   return {
     kind: 'bulk', requestKey, baseSeq: o.basis.srcSeq ?? 0,
     expect: { importBatchId: null, importBatchRev: null },

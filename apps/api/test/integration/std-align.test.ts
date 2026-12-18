@@ -17,7 +17,7 @@ import { StdAlignModule } from '../../src/std-align/std-align.module.js';
 import { loadWorkModel, openTermDocs } from '../../src/std-align/context.js';
 import { ALIGN_ACTS, alignFingerprint, alignRequestKey, applyChanges } from '../../src/std-align/std-align-calc.js';
 import { loadStdJudgeInput } from '../../src/model-versions/model-check.ctx.js';
-import { attrJudgeSig, entityJudgeSig, stdJudge } from '@neodb/rules';
+import { attrJudgeSig, entityJudgeSig, stdJudge, termSigHash } from '@neodb/rules';
 import { PW, addUser, appUrl, startApi, type Reply, type TestApi } from './api.js';
 import { startMigratedPg, type TestPg } from './pg.js';
 
@@ -430,6 +430,9 @@ describe('통합: 표준 맞추기(T-P2-503b)', () => {
       ['a1', 'apply_term', { phys: 'CUST_NO', len: 20, domain: 'D-1', term: 'T-1', s: 'ok' }],
       ['a3', 'keep_ex', { s: 'ex', why: '외부 연계 컬럼' }],
     ]);
+    // [F-696][D-188 4항 보정] apply_term 항목엔 용어 T-1의 참조 서명(API 계산 — 판 값: 용어 1 · 단어 없음 · 도메인 D-1 1 · 분류 · 그룹 없음), term을 쓰지 않는 처리엔 없음
+    expect(c.payload.items[0]!.sig).toEqual(termSigHash({ term: { id: 'T-1', ver: 1 }, words: [], dom: { id: 'D-1', ver: 1 } }));
+    expect(c.payload.items[1]).not.toHaveProperty('sig');
     expect(c.payload.items[0]!.was).toEqual(body.picks[0]!.was);
     expect(r.body).toMatchObject({ changeBatchId: expect.any(String), seqFrom: 100, seqTo: 100, applied: 2, review: [] });
     expect(r.body.counts).toMatchObject({ total: expect.any(Number), left: expect.any(Number) });
@@ -1492,6 +1495,10 @@ describe('통합: 표준 맞추기(T-P2-503b)', () => {
     expect(sent.map((x) => [x.entityId, x.itemId, x.action])).toEqual([['h1', 'hc', 'relink'], ['h2', 'ho', 'relink'], ['h3', 'hd', 'relink']]);
     expect(sent[1]).toMatchObject({ was: { name: '주문고객번호', t: 'N', len: 5 }, set: { t: 'V', len: 20, domain: 'D-1' }, needs: [{ entityId: 'h1', itemId: 'hc' }] });
     expect(sent[0]).not.toHaveProperty('needs');
+    // [F-696] relink(다시 연결) 항목엔 새 용어 T-1의 참조 서명 · term을 쓰지 않는 자식 FK 항목엔 없음
+    expect(sent[0]!.sig).toEqual(termSigHash({ term: { id: 'T-1', ver: 1 }, words: [], dom: { id: 'D-1', ver: 1 } }));
+    expect(sent[1]).not.toHaveProperty('sig');
+    expect(sent[2]).not.toHaveProperty('sig');
     // 가짜 collab은 문서를 바꾸지 않는다 — 미리보기 뒤 동료가 자식의 길이를 바꾼 경우
     const p2 = await preview('tmod', a, picks);
     await edit(a, (doc) => { attrsOf(doc, 'h2')!.get('ho')!.set('len', 9); });

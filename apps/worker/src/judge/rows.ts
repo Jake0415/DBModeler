@@ -3,6 +3,7 @@
 import { stdReasonOf } from '@neodb/domain';
 import type { JudgeAttrRow, JudgeEntityRow } from '@neodb/db';
 import { judgeInputSigs, type ModelCheckModel, type StdAlignTerm, type StdJudgeRow } from '@neodb/rules';
+import { compareTermSig, type TermSig } from '@neodb/model-doc';
 
 export interface ProjectedRows { attrs: JudgeAttrRow[]; entities: JudgeEntityRow[] }
 
@@ -22,6 +23,18 @@ function linkBasisChanged(code: string, linked: string | undefined, t: StdAlignT
   return code === 'OK' && !!linked && !!t && t.ver > 1 && !same(phys, t.abbr);
 }
 
+/**
+ * 저장 참조 서명 비교(T-P6-302c · D-188 5항 — F-696 · MD-50 · 51): 연결 칸(term)과 저장 서명(sig)이 있고 지금 서명(now — 같은 스냅샷에서 읽은 용어 판)이 있으면
+ * compareTermSig가 changed · relinked → true(연결된 모든 행 — 준수 행만이 아니라 T-DONE 등도), same → false(추정 쓰지 않음).
+ * 저장 서명이 없거나(옛 연결) 지금 서명이 없으면(용어 지움 · 서명 맵 없음) null — 호출자가 기존 처리(D-112 추정)를 쓴다.
+ */
+function sigVerdict(linked: string | undefined, saved: TermSig | undefined, now: ReadonlyMap<string, TermSig> | undefined): boolean | null {
+  const cur = linked ? now?.get(linked) : undefined;
+  if (!cur) return null;
+  const v = compareTermSig(saved, cur);
+  return v === 'none' ? null : v !== 'same';
+}
+
 type EntJudge = Pick<JudgeEntityRow, 'st' | 'code' | 'reason'>;
 /**
  * 투영 행 — 살아 있는(지운 표시 없음 · 참조 아님) 엔터티마다 entity_idx 한 행, 그 아래 살아 있는 속성마다 attr_idx 한 행(§13.1 liveItems).
@@ -29,7 +42,7 @@ type EntJudge = Pick<JudgeEntityRow, 'st' | 'code' | 'reason'>;
  *   term_id = extra 연결 용어, 없으면 같은 이름의 살아 있는 용어(judgeRefs와 같은 규칙) · domain_id = extra 도메인, 없으면 그 용어의 도메인. xt = null(F-482 — 602 몫).
  * - 엔터티: 판정 행(테이블명 없음 · 연결 신청 · MD-54 사유 — stdJudge entityTerms)이 있으면 그 값(사유는 행의 reason 먼저), 문제가 없어 행이 없으면 st · code · reason = null. term_id = extra 연결 엔터티 용어, 없으면 같은 이름의 살아 있는 엔터티 용어.
  */
-export function projectRows(rows: readonly StdJudgeRow[], model: ModelCheckModel, terms: readonly StdAlignTerm[], systemCode: string): ProjectedRows {
+export function projectRows(rows: readonly StdJudgeRow[], model: ModelCheckModel, terms: readonly StdAlignTerm[], systemCode: string, sigNow?: ReadonlyMap<string, TermSig>): ProjectedRows {
   // 판정은 (엔터티, 속성) 복합 키로 붙인다(TPG6F26-02 — 같은 속성 id가 두 엔터티에 있어도 마지막 판정이 다른 행에 붙지 않게)
   const byAttr = new Map<string, StdJudgeRow>();
   const ak = (e: string, a: string) => JSON.stringify([e, a]);
@@ -52,6 +65,7 @@ export function projectRows(rows: readonly StdJudgeRow[], model: ModelCheckModel
     const etid = ex.entities?.[e.id]?.term;
     const et = termOf('entity-term', e.name, etid);
     const judge: EntJudge = ej ? { st: ej.st, code: ej.code, reason: ej.reason ?? stdReasonOf(ej.code, true) } : { st: null, code: null, reason: null };
+    if (sigVerdict(etid, ex.entities?.[e.id]?.sig, sigNow)) judge.reason = 'link_basis_changed';
     entities.push({ itemId: e.id, systemCode, name: e.name, phys: e.phys ?? '', termId: etid ?? et?.id ?? null, ...judge, sig: sigs.entities[e.id] ?? null });
     for (const a of e.attrs) {
       if (a.del != null) continue;
@@ -62,10 +76,12 @@ export function projectRows(rows: readonly StdJudgeRow[], model: ModelCheckModel
       if (!j) continue;
       const x = ex.attrs?.[a.id];
       const t = termOf('term', a.name, x?.term);
+      const bySig = sigVerdict(x?.term, x?.sig, sigNow);
+      const basisChanged = bySig ?? linkBasisChanged(j.code, x?.term, t, a.phys ?? '');
       attrs.push({
         itemId: a.id, entId: e.id, name: a.name, phys: a.phys ?? '', t: a.type ?? null, len: a.len ?? null, scale: a.scale ?? null,
         termId: x?.term ?? t?.id ?? null, domainId: x?.domain ?? t?.domainId ?? null,
-        st: j.st, code: j.code, reason: linkBasisChanged(j.code, x?.term, t, a.phys ?? '') ? 'link_basis_changed' : stdReasonOf(j.code, false), cand: j.cand ?? null, s: x?.s ?? j.s, gone: !!j.gone, xt: null, sig: sigs.byEnt[e.id]?.[a.id] ?? null,
+        st: j.st, code: j.code, reason: basisChanged ? 'link_basis_changed' : stdReasonOf(j.code, false), cand: j.cand ?? null, s: x?.s ?? j.s, gone: !!j.gone, xt: null, sig: sigs.byEnt[e.id]?.[a.id] ?? null,
       });
     }
   }

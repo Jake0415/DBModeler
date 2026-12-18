@@ -1,7 +1,8 @@
 import { HttpStatus, Inject, Injectable } from '@nestjs/common';
 import { apiError, APPR_REVIEW_STEPS, DICT_KIND_NAME, DICT_KINDS, type Actor, type CommonCodeSummary, type DictKind, type DictLife, type DictSearchItem } from '@neodb/domain';
-import { canUser, capTotal, COMMON_CODE_RULE, chosungOf, visibleSystems, commonCodeSummary, listMatchName, codeValuesAt, dictRelated, dictUsageSplit, dictVersionFields, dictVersionValueRows } from '@neodb/rules';
-import { insertAudit, type DbTx } from '@neodb/db';
+import { canUser, capTotal, COMMON_CODE_RULE, chosungOf, visibleSystems, commonCodeSummary, listMatchName, codeValuesAt, dictRelated, dictUsageSplit, dictVersionFields, dictVersionValueRows, termSigHash } from '@neodb/rules';
+import { insertAudit, readTermSigSources, type DbTx } from '@neodb/db';
+import type { TermSig } from '@neodb/model-doc';
 import { sql } from 'drizzle-orm';
 import type { Pool } from 'pg';
 import { baseCtx } from '../auth/guards.js';
@@ -54,6 +55,8 @@ export interface DictSearchExtra {
   life?: DictLife;
   /** 도메인 행의 형식 — ‘{그룹} · 타입(길이)’(BH-dictionary-043) */
   domainFormat?: string;
+  /** 참조 서명(T-P6-302c · F-696) — kind=term 행에만 */
+  sig?: TermSig;
 }
 type BaseRow = { id: string; updated_at: Date | string; name: string; abbr: string; eng: string | null; description: string | null; synonyms: string[] | null; forbidden: string[] | null; enact_round: string | null; scope?: string | null; target_system?: string | null; group_name?: string | null; data_type?: string; length?: number | null; scale?: number | null };
 /** 금칙어 비교(목업 has · dict.sql forbiddenSql과 같은 비교) — 대소문자 무시 · 공백을 지운 값 */
@@ -190,7 +193,7 @@ export class DictService {
         `select id, updated_at, name, abbr, eng, description, synonyms, forbidden, enact_round, scope, target_system${kind === 'domain' ? ', data_type, length, scale, (select g.name from dict.domain_groups g where g.id = group_id) as group_name' : ''} from dict.${KIND_TABLE[kind].table} where id = any($1::text[])`, [ids]);
       for (const r of rows) base.set(`${kind}:${r.id}`, r);
     }
-    const [use, pend, lives] = await Promise.all([loadUseCounts(this.db, ctx, me, items), pendingForItems(this.db, ctx, me, items), loadLives(this.db, items)]);
+    const [use, pend, lives, sigs] = await Promise.all([loadUseCounts(this.db, ctx, me, items), pendingForItems(this.db, ctx, me, items), loadLives(this.db, items), this.termSigs(items)]);
     return page.map((it) => {
       const k = `${it.kind}:${it.id}`;
       const a = addOf.get(k);
@@ -202,9 +205,20 @@ export class DictService {
       const sysShown = (c: string | null | undefined) => (c && visibleSystems(ctx, me, 'model.view', [c]).length ? c : null);
       const scope = b?.scope === 'common' || b?.scope === 'system' ? { scope: b.scope as 'common' | 'system', targetSystem: b.scope === 'system' ? sysShown(b.target_system) : null } : {};
       const life = lives.get(k);
-      const more = { ...(b ? { eng: b.eng ?? '', enactRound: b.enact_round ?? '' } : {}), ...(life ? { life } : {}), ...(it.kind === 'domain' && b ? { domainFormat: domainFormatOf(b) } : {}) };
+      const sig = it.kind === 'term' ? sigs.get(it.id) : undefined;
+      const more = { ...(b ? { eng: b.eng ?? '', enactRound: b.enact_round ?? '' } : {}), ...(life ? { life } : {}), ...(it.kind === 'domain' && b ? { domainFormat: domainFormatOf(b) } : {}), ...(sig ? { sig } : {}) };
       return { ...it, updatedAt: iso(b?.updated_at ?? new Date(0)), use: use.get(k) ?? 0, ...p, forbidHit: q && b ? forbidHitOf(q, b) : null, ...scope, ...more };
     });
+  }
+
+  /**
+   * 쪽의 term 항목 참조 서명(T-P6-302c · D-188 4항 — F-696) — 용어 id를 모아 readTermSigSources 한 번(N+1 없음) + termSigHash.
+   * 화면이 용어를 연결할 때 이 값을 속성 sig로 그대로 기록한다. term 항목이 없으면 질의하지 않는다.
+   */
+  private async termSigs(items: readonly DictSearchItem[]): Promise<Map<string, TermSig>> {
+    const ids = items.filter((x) => x.kind === 'term').map((x) => x.id);
+    if (!ids.length) return new Map();
+    return new Map((await readTermSigSources(this.db, ids)).map((s) => [s.term.id, termSigHash(s)]));
   }
 
   /** 내가 올린 진행 중 추가 신청의 항목(st mine — F-1043). 신청자 본인 것만이라 열람 판정이 필요 없다 */

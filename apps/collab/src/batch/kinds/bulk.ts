@@ -9,8 +9,8 @@ import { sql } from 'drizzle-orm';
 import type * as Y from 'yjs';
 import { JUDGE_RULES_VER, alignWrites } from '@neodb/domain';
 import {
-  attrsOf, entitiesMap, isLive, setAttrStd, setEntityStd, toDdlExtra, toSnapshot,
-  type AttrStdMarks, type BatchReviewItem, type BulkAlignItem, type BulkAlignPayload, type BulkAlignValue, type DocStdStatus, type EntitySnap, type EntityStdMarks,
+  attrsOf, entitiesMap, isLive, isTermSig, setAttrStd, setEntityStd, toDdlExtra, toSnapshot,
+  type AttrStdMarks, type TermSig, type BatchReviewItem, type BulkAlignItem, type BulkAlignPayload, type BulkAlignValue, type DocStdStatus, type EntitySnap, type EntityStdMarks,
   type RelationSnap,
 } from '@neodb/model-doc';
 import { alignItemNow, alignStale, type ModelCheckModel } from '@neodb/rules';
@@ -43,6 +43,11 @@ const strOrNull = (it: BulkAlignItem, k: string, v: BulkAlignValue): string | nu
 const sizeOrNull = (it: BulkAlignItem, k: string, v: BulkAlignValue): number | null =>
   (v === null ? null : typeof v === 'number' && Number.isInteger(v) && v >= 0 ? v : bad(it, k, v));
 const flagOrNull = (it: BulkAlignItem, k: string, v: BulkAlignValue): boolean | null => (v === null || v === true ? v : bad(it, k, v));
+/**
+ * 쓸 용어 연결(term)에 붙일 참조 서명(T-P6-302c · D-188 4항 보정 — API가 계산해 it.sig로 실음). 연결 해제(term null) = null(sig 지움).
+ * 형식이 틀렸거나(isTermSig) 다른 용어의 서명 · 칸 없음이면 쓰지 않는다 = null — 지난 연결의 서명이 새 연결에 남지 않게(저장 서명 없음 → worker 추정 판정, D-112)
+ */
+const sigFor = (it: BulkAlignItem, term: string | null): TermSig | null => (term !== null && isTermSig(it.sig) && it.sig.term === term ? it.sig : null);
 
 /**
  * 속성 한 항목 쓰기 — 필드 ↔ 칸: name · phys · t(→ type) · len · scale · domain(→ dom) = 속성 맵 칸, term · s · doc(→ reqDoc) · cand · why = setAttrStd
@@ -60,7 +65,10 @@ function writeAttr(doc: Y.Doc, it: BulkAlignItem, a: Y.Map<unknown>, nowS: unkno
   if (has(s, 'scale')) base.push(['scale', sizeOrNull(it, 'scale', s.scale!)]);
   if (has(s, 'domain')) base.push(['dom', strOrNull(it, 'domain', s.domain!)]);
   const marks: AttrStdMarks = {};
-  if (has(s, 'term')) marks.term = strOrNull(it, 'term', s.term!);
+  if (has(s, 'term')) {
+    marks.term = strOrNull(it, 'term', s.term!);
+    marks.sig = sigFor(it, marks.term);
+  }
   if (has(s, 's')) marks.s = strOrNull(it, 's', s.s!) as DocStdStatus | null;
   if (has(s, 'doc')) marks.reqDoc = strOrNull(it, 'doc', s.doc!);
   if (has(s, 'cand')) marks.cand = flagOrNull(it, 'cand', s.cand!);
@@ -79,7 +87,10 @@ function writeEntity(doc: Y.Doc, it: BulkAlignItem, e: Y.Map<unknown>): void {
   if (has(s, 'name')) base.push(['name', strOf(it, 'name', s.name!)]);
   if (has(s, 'phys')) base.push(['phys', strOrNull(it, 'phys', s.phys!) ?? '']);
   const marks: EntityStdMarks = {};
-  if (has(s, 'term')) marks.term = strOrNull(it, 'term', s.term!);
+  if (has(s, 'term')) {
+    marks.term = strOrNull(it, 'term', s.term!);
+    marks.sig = sigFor(it, marks.term);
+  }
   if (has(s, 'doc')) marks.reqDoc = strOrNull(it, 'doc', s.doc!);
   if (has(s, 's')) marks.ex = s.s === 'ex' ? true : s.s === null ? null : bad(it, 's', s.s);
   if (has(s, 'why')) marks.exReason = strOrNull(it, 'why', s.why!);

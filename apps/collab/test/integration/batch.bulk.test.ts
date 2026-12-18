@@ -13,7 +13,7 @@ import {
   SCHEMA_VER, addEntity, addRelation, attrsOf, batchPath, canonicalize, createDoc, docName, toSnapshot,
   type BatchRequest, type BulkAlignItem, type BulkAlignPayload,
 } from '@neodb/model-doc';
-import { alignItemNow, checkpointRestoreRequestKey } from '@neodb/rules';
+import { alignItemNow, checkpointRestoreRequestKey, termSigHash } from '@neodb/rules';
 import { sql } from 'drizzle-orm';
 import type { DbTx } from '@neodb/db';
 import { bulkKind, modelOfSnapshot } from '../../src/batch/kinds/bulk.js';
@@ -453,6 +453,28 @@ describe('통합: 표준 맞추기 적용 묶음 bulk(T-P2-503c)', () => {
     // 그 뒤 사용자 편집도 계속 저장된다
     attrsOf(a.doc, 'e-cust')!.get('a-nm')!.set('desc', '뒤 편집');
     await waitFor(() => a.lastAckSeq >= base + 2, 10_000, '뒤 편집 저장');
+  });
+
+  it('[F-696][D-188] apply_term · relink · 엔터티 apply_term 항목의 sig(API 계산 값) — 문서 속성 · 엔터티 sig에 그대로(h 일치) · 형식 틀린 sig는 400', async () => {
+    const areaId = await area('맞추기-서명');
+    const a = await open('mod', areaId);
+    const sig = (term: string) => termSigHash({ term: { id: term, ver: 3 }, words: [{ id: 'W-1', ver: 2 }], dom: { id: 'd-nm', ver: 1 } });
+    const withSig = (it: BulkAlignItem, term: string): BulkAlignItem => ({ ...it, sig: sig(term) });
+    const r = await post(areaId, await bulkReq(areaId, [
+      withSig(item(a.doc, 'attr', 'a-nm', 'e-cust', 'apply_term', { name: '고객명', phys: 'CUST_NM', len: 100, domain: 'd-nm', term: 't-nm', s: 'ok', cand: null }), 't-nm'),
+      withSig(item(a.doc, 'attr', 'a-tel', 'e-cust', 'relink', { term: 't-tel', domain: 'd-tel' }), 't-tel'),
+      withSig(item(a.doc, 'entity', 'e-ord', 'e-ord', 'apply_term', { phys: 'TB_ORDER', term: 'et-ord' }), 'et-ord'),
+    ]));
+    expect(r.status, JSON.stringify(r.body)).toBe(200);
+    expect(r.body).toMatchObject({ applied: 3, review: [] });
+    await waitFor(() => attr(a.doc, 'e-cust', 'a-nm')?.sig !== undefined, 10_000, '적용 방송');
+    expect(attr(a.doc, 'e-cust', 'a-nm')).toMatchObject({ term: 't-nm', sig: sig('t-nm') });
+    expect(attr(a.doc, 'e-cust', 'a-tel')).toMatchObject({ term: 't-tel', sig: sig('t-tel') });
+    expect(ent(a.doc, 'e-ord')).toMatchObject({ term: 'et-ord', sig: sig('et-ord') });
+    expect(attr(a.doc, 'e-cust', 'a-nm')!.sig!.h).toBe(sig('t-nm').h);
+    const bad = await bulkReq(areaId, [item(a.doc, 'attr', 'a-nm', 'e-cust', 'apply_term', { term: 't-nm', s: 'ok' })]);
+    (bad.payload.items[0] as unknown as Record<string, unknown>).sig = { term: 't-nm' };
+    expect(await post(areaId, bad)).toMatchObject({ status: 400, body: { code: 'bad_request' } });
   });
 
   it('[MD-52] 형식이 틀린 payload(모르는 필드) — 400 bad_request', async () => {
