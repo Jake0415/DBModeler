@@ -437,8 +437,9 @@ describe('통합: org — 관리 변경 확인 요청 · 사업 · 기관 정보
     });
 
     it('[F-050][D-004] 승인 감사 쓰기 실패 → 500 · 프로필(이름 · 부서 · profile rev)도 요청(대기 · rev)도 그대로 — 프로필 변경과 요청 완료는 한 트랜잭션', async () => {
-      const before = await userRow(pg.db, 'tda');
-      const c = await req('POST', '/me/profile-request', { who: 'tda', idem: true, body: { name: 'F050새이름', org: 'F050부서', why: '개명' } });
+      // 앞 시험이 끝낸(거절 · 적용 안 함) 신청자 — 대기 요청 없음
+      const before = await userRow(pg.db, 'tpro');
+      const c = await req('POST', '/me/profile-request', { who: 'tpro', idem: true, body: { name: 'F050새이름', org: 'F050부서', why: '개명' } });
       expect(c.status, JSON.stringify(c.body)).toBe(201);
       const id = (c.body.request as { id: string }).id;
       await pg.owner.pool.query(`
@@ -452,14 +453,14 @@ describe('통합: org — 관리 변경 확인 요청 · 사업 · 기관 정보
       } finally {
         await pg.owner.pool.query('drop trigger it_f050_fail on audit.events; drop function audit.it_f050_fail();');
       }
-      const after = await userRow(pg.db, 'tda');
+      const after = await userRow(pg.db, 'tpro');
       expect({ name: after.name, org: after.org, profileRev: after.profileRev }).toEqual({ name: before.name, org: before.org, profileRev: before.profileRev });
       expect(await arRow(id)).toMatchObject({ status: 'wait', rev: 1, decidedAt: null, decidedBy: null });
-      expect((await acts('이름 · 부서 수정(본인 요청 승인)')).filter((x) => x.target.includes('(tda)'))).toEqual([]);
+      expect((await acts('이름 · 부서 수정(본인 요청 승인)')).filter((x) => x.target.includes('(tpro)'))).toEqual([]);
       // 감사가 고쳐지면 같은 요청을 다시 확인해 둘 다 함께 바뀐다
       const ok = await confirm('tadm2', id, 1);
       expect(ok.status, JSON.stringify(ok.body)).toBe(200);
-      expect(await userRow(pg.db, 'tda')).toMatchObject({ name: 'F050새이름', org: 'F050부서' });
+      expect(await userRow(pg.db, 'tpro')).toMatchObject({ name: 'F050새이름', org: 'F050부서' });
       expect(await arRow(id)).toMatchObject({ status: 'ok', rev: 2 });
     });
   });

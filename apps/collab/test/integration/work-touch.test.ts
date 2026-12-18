@@ -32,7 +32,7 @@ const workOf = async (area: string) => (await w.sql<WorkCols>(
   `select work_st, work_rev, work_start_at, work_done_at, work_done_by from model.model_versions where area_id = $1 and ver = 1`, [area]))[0]!;
 /** 작성 상태 감사(대상 = ‘<영역 이름> v<ver>’) — 이 파일은 PUT …/work를 부르지 않으므로 전체 0이어야 한다 */
 const workAudits = async (area: string) => (await w.sql<{ n: string }>(
-  `select count(*)::text as n from audit.events where act in ('작업 완료 표시', '작업 완료 풀기') and ($1 = '' and target not in ('완료저장 v1', '완료사이 v1') or target = (select name || ' v1' from catalog.areas where id::text = $1))`, [area]))[0]!.n;
+  `select count(*)::text as n from audit.events where act in ('작업 완료 표시', '작업 완료 풀기') and ($1 = '' and target not in ('완료저장 v1', '완료사이 v1', '완료감사실패 v1') or target = (select name || ' v1' from catalog.areas where id::text = $1))`, [area]))[0]!.n;
 const row = (seq: number, user = 'mod'): UpdateRow => ({ seq, userId: user, batchId: null, update: new Uint8Array([0, 0]), keys: [] });
 
 describe('첫 저장 = 작업 중(T-P2-G6F39)', () => {

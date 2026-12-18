@@ -269,7 +269,9 @@ describe('통합: 업무 영역 정리 · 30일 보관 만료 영구 삭제(T-P6
         req('POST', `/areas/${a}/purge`, { who: 'tadm', ifMatch: v, body: { confirm: true } }),
         req('POST', `/areas/${a}/revive`, { who: 'tadm', ifMatch: v }),
       ]);
-      expect([p.status, r.status].sort(), JSON.stringify([p.body, r.body])).toEqual([200, 409]);
+      // 이긴 쪽 하나만 200. 진 쪽 — 되살리기가 먼저면 영구 삭제는 낡은 rev 409, 영구 삭제가 먼저면 되살리기는 행이 없어 404
+      expect([p.status, r.status].filter((s) => s === 200), JSON.stringify([p.body, r.body])).toHaveLength(1);
+      expect(p.status === 200 ? [404, 409] : [409]).toContain(p.status === 200 ? r.status : p.status);
       const acts = (await audits(a)).map((x) => x.act);
       if (p.status === 200) {
         expect(await row(a)).toBeUndefined();

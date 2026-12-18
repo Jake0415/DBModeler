@@ -421,7 +421,9 @@ describe('통합: 시스템 정리 · 삭제 보관 · 코드 예약 · 시스�
       expect((await act(code, 'delete', 'tadm', await rev(code))).status).toBe(200);
       const v = await rev(code);
       const [p, r] = await Promise.all([act(code, 'purge', 'tadm', v, { confirm: true }), act(code, 'restore', 'tadm2', v)]);
-      expect([p.status, r.status].sort(), JSON.stringify([p.body, r.body])).toEqual([200, 409]);
+      // 이긴 쪽 하나만 200. 진 쪽 — 되살리기가 먼저면 영구 삭제는 낡은 rev 409, 영구 삭제가 먼저면 되살리기는 409(상태) 또는 행이 없어 404
+      expect([p.status, r.status].filter((s) => s === 200), JSON.stringify([p.body, r.body])).toHaveLength(1);
+      expect(p.status === 200 ? [404, 409] : [409]).toContain(p.status === 200 ? r.status : p.status);
       const rows = await pg.db.select({ deletedAt: SYS.deletedAt }).from(SYS).where(eq(SYS.code, code));
       const acts = (await audits(name)).map((x) => x.act);
       if (p.status === 200) {
