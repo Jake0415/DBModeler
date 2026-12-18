@@ -104,25 +104,6 @@ export function parseAreaHoldRequest(v: unknown): AreaHoldRequest | null {
   return { key: o.key, on: o.on, docs };
 }
 
-/**
- * 영역 상태 바뀜 알림(T-P6-407 · D-194 ② — 사용 중지 · 삭제 · 되살리기 · 다시 사용이 커밋된 뒤 api가 보낸다).
- * 경로 POST {COLLAB_RPC_PREFIX}/area-docs/state · 본문 AreaStateRequest · 응답 200 { docs: 다시 판정한 열린 문서 수 }.
- * collab은 그 영역의 열린 문서를 DB(영역 행)로 다시 읽어 조회 전용을 켜거나 끈다 — 본문은 알림일 뿐, 상태의 근거는 DB다.
- */
-export interface AreaStateRequest { areaId: string }
-export interface AreaStateReply { docs: number }
-export const areaStatePath = (prefix: string): string => `${prefix}/area-docs/state`;
-export function parseAreaStateRequest(v: unknown): AreaStateRequest | null {
-  const o = obj(v);
-  if (!o || !onlyKeys(o, ['areaId']) || !uuid(o.areaId)) return null;
-  return { areaId: o.areaId };
-}
-export function parseAreaStateReply(v: unknown): AreaStateReply | null {
-  const o = obj(v);
-  if (!o || typeof o.docs !== 'number' || !Number.isInteger(o.docs) || o.docs < 0) return null;
-  return { docs: o.docs };
-}
-
 /* ---------- 문서 변경 ---------- */
 
 const refOf = (e: YMap): EntityRef | null => {
