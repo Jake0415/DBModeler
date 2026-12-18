@@ -1031,6 +1031,31 @@ describe('통합: 확정 신청 · 모델 버전(T-P2-602)', () => {
       }
     });
 
+    it('[F-1167] 미리 검사(③ 검사) 뒤 · 저장 트랜잭션 전에 검수 기준이 막는 쪽으로 바뀌어 커밋됨 — 옛 기준으로 접수하지 않고 422 VALIDATION_MODEL_CHECK · 사본 · 결재 0', async () => {
+      const a = await mkArea('F1167-기준');
+      await edit(a, 1, goodModel(a, 1));
+      const savePol = (physMax: number) => pg.owner.db.transaction(async (tx) => {
+        const pb = defaultPolicyBody();
+        const ver = (await readRulePolicy(tx))?.ver ?? 3;
+        const r = await saveRulePolicy(tx, { expectVer: ver, body: { ...pb, model: { ...pb.model, entity: { ...pb.model.entity, phys: { ...pb.model.entity.phys, max: physMax } } } } as unknown as Record<string, unknown>, changes: [{ k: 'model', f: 'entity.phys', label: '엔터티 물리명', from: '30', to: String(physMax) }], what: '시험', why: 'F-1167 시험', by: 'tadm', byName: 'tadm' });
+        expect(r.ok).toBe(true);
+      });
+      // 검사(트랜잭션 밖)는 지금 기준(물리명 30자)으로 통과 — 커밋 트랜잭션의 첫 잠금 직전에 다른 트랜잭션이 기준(물리명 3자 — TB_EMP 막음)을 저장해 커밋
+      const hook = api.interleave('before', /from "catalog"\."systems".*for share/i, async () => { await savePol(3); });
+      try {
+        const r = await submit('tmod', a, 1, await body(a));
+        expect(hook.fired).toBe(true);
+        expect(r.status, JSON.stringify(r.body)).toBe(422);
+        expect(r.body).toMatchObject({ code: 'VALIDATION_MODEL_CHECK' });
+        expect(await snapCount(a)).toBe(0);
+        expect(await docCount(a)).toBe(0);
+        expect((await verRow(a)).state).toBe('edit');
+      } finally {
+        hook.off();
+        await savePol(30); // 기준을 기본 값으로 되돌린다(판은 지우지 않는다 — fixed_row)
+      }
+    });
+
     it('[TP3016-01][F-746] 제출 커밋 트랜잭션이 업무 잠금을 잡은 사이 같은 버전 가져오기 취소가 들어옴 — 잠금 순서(시스템 → 버전)가 같아 교착 없이 취소가 기다렸다 409 LOCK_HELD · 제출 201', async () => {
       const a = await mkArea('TP3016-교착');
       await edit(a, 1, goodModel(a, 1));
