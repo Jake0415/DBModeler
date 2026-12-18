@@ -50,10 +50,12 @@ COPY infra/nginx/neodb/ /etc/nginx/neodb/
 # 80 → 443 이동 포트 조각을 /tmp에 만들고 nginx로 바뀌는 진입 스크립트(TP119-03 — NEODB_HTTPS_PORT)
 COPY infra/nginx/web-entrypoint.sh /usr/local/bin/neodb-web-entrypoint
 COPY --from=build /app/apps/web/dist/ /usr/share/nginx/html/
+# 점검 페이지(T-P6-704 · BH-ops-status-034 ~ 036) — 화면 빌드와 다른 폴더(앱 번들 · API에 기대지 않는 정적 한 파일). nginx error_page 502 503 504가 내보낸다
+COPY infra/nginx/maintenance/maintenance.html /usr/share/nginx/maintenance/maintenance.html
 # 빌드 PC의 줄 끝과 무관하게 LF · 설정과 화면 파일은 root 소유 읽기만(실행 UID 101이 고칠 수 없다)
-RUN sed -i 's/\r$//' /etc/nginx/nginx.conf /etc/nginx/neodb/*.conf /usr/local/bin/neodb-web-entrypoint \
- && chown -R root:root /etc/nginx /usr/share/nginx/html /usr/local/bin/neodb-web-entrypoint \
- && chmod -R a-w,a+rX /etc/nginx /usr/share/nginx/html \
+RUN sed -i 's/\r$//' /etc/nginx/nginx.conf /etc/nginx/neodb/*.conf /usr/local/bin/neodb-web-entrypoint /usr/share/nginx/maintenance/maintenance.html \
+ && chown -R root:root /etc/nginx /usr/share/nginx/html /usr/share/nginx/maintenance /usr/local/bin/neodb-web-entrypoint \
+ && chmod -R a-w,a+rX /etc/nginx /usr/share/nginx/html /usr/share/nginx/maintenance \
  && chmod 0555 /usr/local/bin/neodb-web-entrypoint
 
 ARG VERSION=0.0.0-b00000000

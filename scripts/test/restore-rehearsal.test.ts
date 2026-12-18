@@ -1,6 +1,6 @@
 // [T-P1-15b] 복구 리허설 판정 · 기록(scripts/restore-rehearsal-lib.mjs) — T-P6-703. docker를 부르지 않는다.
 import { describe, expect, it } from 'vitest';
-import { PROPOSED, dbRefCheck, duration, formatRecord, parseSteps, parseSummary, rehearsalVerdict, stamp } from '../restore-rehearsal-lib.mjs';
+import { PROPOSED, dbRefCheck, dbRefPass, dbRefRows, duration, formatRecord, parseSteps, parseSummary, rehearsalVerdict, stamp } from '../restore-rehearsal-lib.mjs';
 
 describe('[T-P1-15b][I-06] 복구 리허설 판정 · 기록', () => {
   it('neodb.sh 시간 표시(@@ step · @@ restore-total)를 읽고 다른 줄은 무시한다', () => {
@@ -38,8 +38,8 @@ describe('[T-P1-15b][I-06] 복구 리허설 판정 · 기록', () => {
   it('DB 참조 파일 대조 판정(TP6703-05): 참조 0개면 ‘확인 안 됨’(통과 아님) · 체크섬 일치 · 누락 보고를 따로 본다', () => {
     const keys = { okKeys: ['exports/rehearsal/ref-ok-x.txt'], missingKey: 'exports/rehearsal/ref-gone-x.txt' };
     const okKey = keys.okKeys[0]!;
-    // 참조 0개 — 대조할 것이 없었음
-    expect(dbRefCheck('  ⑧ … SUMMARY ok=0 missing=0 changed=0 bad=0', keys)).toMatchObject({ match: 'todo', missing: 'todo' });
+    // 참조 0개 — 기대 키를 정한 리허설에서 대조 결과 0건은 기대 키가 빠진 것 → 실패(F-1873 · TP6703-RR2-02 — ‘아직 없음’으로 넘기지 않음)
+    expect(dbRefCheck('  ⑧ … SUMMARY ok=0 missing=0 changed=0 bad=0', keys)).toMatchObject({ match: 'fail', missing: 'fail' });
     // 요약 없음(대조 안 됨) → 실패
     expect(dbRefCheck('결과 없음', keys)).toMatchObject({ match: 'fail', missing: 'fail' });
     // 정상: 맞는 파일은 OK <키> · 지운 파일은 MISSING으로 보고
@@ -71,6 +71,36 @@ describe('[T-P1-15b][I-06] 복구 리허설 판정 · 기록', () => {
     expect(dbRefCheck(`OK ${okKey}\nOK exports/rehearsal/ref-ok-y.txt\nMISSING ${keys.missingKey}\nSUMMARY ok=2 missing=1 changed=0 bad=0`, two)).toMatchObject({ match: 'pass', missing: 'pass' });
     // 기대 키 목록이 비면 판정할 수 없음 → 실패
     expect(dbRefCheck(`MISSING ${keys.missingKey}\nSUMMARY ok=0 missing=1 changed=0 bad=0`, { okKeys: [], missingKey: keys.missingKey })).toMatchObject({ match: 'fail' });
+  });
+  // F-1873(TP6703-RR2-02) — 시점 복원 경로(단계 4의 두 행 → 전체 판정)와 --latest 경로(한 행)가 같은 판정. 0건 · 한 키 빠짐 · 정상
+  describe('DB 참조 대조 — 시점 복원 · --latest 두 경로 같은 판정(F-1873 · TP6703-RR2-02)', () => {
+    const keys = { okKeys: ['exports/rehearsal/ref-ok-x.txt'], missingKey: 'exports/rehearsal/ref-gone-x.txt' };
+    const okKey = keys.okKeys[0]!;
+    /** 시점 복원 경로: 단계 4의 두 행 + 나머지 단계는 모두 통과라고 둔다 → 리허설 전체 판정 */
+    const timePath = (text: string) => rehearsalVerdict([{ step: '3', status: 'pass' }, ...dbRefRows(dbRefCheck(text, keys), keys), { step: '7', status: 'pass' }]).ok;
+    /** --latest 경로: 그 행의 판정 */
+    const latestPath = (text: string) => dbRefPass(dbRefCheck(text, keys));
+    const cases: [string, string, boolean][] = [
+      ['대조 결과 0건(refOk · refGone 모두 빠짐)', '⑧ … SUMMARY ok=0 missing=0 changed=0 bad=0', false],
+      ['refOk 한 키 빠짐(다른 참조가 맞음)', `OK other/a.bin\nMISSING ${keys.missingKey}\nSUMMARY ok=1 missing=1 changed=0 bad=0`, false],
+      ['refGone 한 키 빠짐', `OK ${okKey}\nSUMMARY ok=1 missing=0 changed=0 bad=0`, false],
+      ['정상(refOk OK · refGone MISSING)', `OK ${okKey}\nMISSING ${keys.missingKey}\nSUMMARY ok=1 missing=1 changed=0 bad=0`, true],
+    ];
+    for (const [name, text, want] of cases) {
+      it(`${name} → 시점 복원 ${want ? '통과' : '실패'} · --latest ${want ? '통과' : '실패'}`, () => {
+        expect(timePath(text)).toBe(want);
+        expect(latestPath(text)).toBe(want);
+        // 두 행 어느 것도 ‘아직 없음’(통과로 세지 않지만 전체를 실패시키지도 않음)이 되지 않는다
+        expect(dbRefRows(dbRefCheck(text, keys), keys).map((r) => r.status).every((s) => s === 'pass' || s === 'fail')).toBe(true);
+      });
+    }
+    it('시점 복원 행 — 단계 4 · 이름 · 근거(refGone 보고 여부)', () => {
+      const rows = dbRefRows(dbRefCheck(`OK ${okKey}\nMISSING ${keys.missingKey}\nSUMMARY ok=1 missing=1 changed=0 bad=0`, keys), { ...keys, suffix: ' · 요약 없음' });
+      expect(rows.map((r) => [r.step, r.status])).toEqual([['4', 'pass'], ['4', 'pass']]);
+      expect(rows[0]!.name).toMatch(/① 정상 복구 — refOk/);
+      expect(rows[0]!.detail).toMatch(/ · 요약 없음$/);
+      expect(rows[1]!.detail).toContain(`MISSING ${keys.missingKey} 보고됨`);
+    });
   });
   it('시간 표기 · 기록 파일 시각', () => {
     expect(duration(3723)).toBe('1시간 2분 3초');

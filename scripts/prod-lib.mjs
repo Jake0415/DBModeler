@@ -826,6 +826,23 @@ export function checkNginxConf(files) {
   checkHeaders('443 server', headersOf([]));
   for (const l of locations) if (find(l.children, 'add_header').length) checkHeaders(`위치 ${l.match}`, headersOf(l.children));
 
+  // 점검 페이지(T-P6-704 · BH-ops-status-034 ~ 036) — api에 닿지 못하면(502 · 503 · 504) 상태 코드 그대로 정적 한 파일. 오류 처리로만 닿고(internal) · 앱 번들과 다른 폴더 · 캐시 안 함
+  {
+    const w = '점검 페이지';
+    const ep = find(sv, 'error_page').find((d) => d.args.at(-1) === '/maintenance.html');
+    if (!ep || !['502', '503', '504'].every((c) => ep.args.includes(c))) bad(w, 'server에 error_page 502 503 504 /maintenance.html이 없습니다 — api에 닿지 못할 때 점검 안내가 나오지 않습니다');
+    else if (ep.args.some((a) => a.startsWith('='))) bad(w, `error_page가 상태 코드를 바꿉니다(${ep.args.join(' ')}) — ‘=’ 없이 써서 502 · 503 · 504 그대로 내보냅니다`);
+    const ml = loc((m) => m === '= /maintenance.html');
+    if (!ml) bad(w, 'location = /maintenance.html이 없습니다 — error_page가 가리킬 정적 파일 위치');
+    else {
+      if (!one(ml.children, 'internal')) bad(w, 'location = /maintenance.html에 internal이 없습니다 — 오류 처리로만 닿아야 합니다(바깥에서 직접 부르면 404)');
+      const mroot = argsOf(ml.children, 'root')?.[0];
+      if (mroot !== '/usr/share/nginx/maintenance') bad(w, `root가 /usr/share/nginx/maintenance가 아닙니다(지금 ${mroot ?? '없음'}) — 화면 빌드(앱 번들)와 다른 폴더에 둡니다(web.Dockerfile)`);
+      const cc = headersOf(ml.children)['cache-control'];
+      if (!(cc && /\bno-store\b/.test(cc.value) && cc.always)) bad(w, 'Cache-Control "no-store" always가 없습니다 — 오류 상태의 안내를 브라우저 · 프록시가 저장하지 않게 합니다');
+    }
+  }
+
   // 본문 상한 — 기본 2MB 이하, 업로드 위치만 25MB
   const maxBody = toBytes(argsOf(sv, 'client_max_body_size')?.[0] ?? argsOf(h, 'client_max_body_size')?.[0] ?? '1m');
   if (!(maxBody > 0 && maxBody <= 2 * MIB)) bad('443', `기본 client_max_body_size가 2m 이하가 아닙니다(지금 ${argsOf(sv, 'client_max_body_size')?.[0] ?? '없음'})`);

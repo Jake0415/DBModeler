@@ -127,7 +127,19 @@ prune_list() {
 # <<< prune_list
 
 # >>> manifest_compare
+# 16진 이름 → 경로(F-1872) — $1 = 이름 바이트의 16진(소문자 · 짝수 길이 · 00 없음). 결과는 변수 _hp(명령 치환이 끝 줄바꿈을 지우므로 표준 출력이 아님).
+# 꼴이 아니면 반환 1. 바이트마다 8진 이스케이프(\ooo)로 바꿔 printf 형식으로 — % · \ 글자가 형식에 들어가지 않는다
+hex_path() {
+  case "$1" in ''|*[!0-9a-f]*) return 1 ;; esac
+  [ $((${#1} % 2)) = 0 ] || return 1
+  _hp_f=$(printf '%s\n' "$1" | awk '{ for (i = 1; i <= length($0); i += 2) { b = substr($0, i, 2); if (b == "00") exit 1
+    v = (index("0123456789abcdef", substr(b, 1, 1)) - 1) * 16 + index("0123456789abcdef", substr(b, 2, 1)) - 1; printf "\\%03o", v } }') || return 1
+  # shellcheck disable=SC2059 # 형식은 위에서 만든 8진 이스케이프뿐
+  _hp=$(printf "${_hp_f}x") || return 1
+  _hp=${_hp%x}
+}
 # 파일 대조 — $1 = manifest(JSONL 한 줄에 하나: {"key":"<파일 뿌리 기준 상대 경로>","bytes":<크기|null>,"sha256":"<64자>"}) · $2 = 파일 뿌리.
+# 이름에 허용 글자(영문 · 숫자 · . _ / -) 밖 글자가 있으면 key 대신 {"keyhex":"<이름 바이트 16진>",…} — 결과 줄의 키는 hex:<16진>(F-1872).
 # 줄마다 결과: MISSING <키>(없음 · 일반 파일 아님 · 링크) · CHANGED <키>(크기 또는 sha256 다름 — 크기 null이면 sha256만) · BAD <줄 번호>(꼴이 아님 · 뿌리 밖 경로 — 열지 않음).
 # $3 = list-ok면 맞은 파일도 OK <키>로 낸다(DB 참조 대조 — 키별 판정용, TP6703-RR1-04).
 # 마지막 줄 SUMMARY ok=… missing=… changed=… bad=… · 반환 0 = 모두 맞음, 1 = 모두 실제로 비교했고 하나라도 다름,
@@ -137,14 +149,21 @@ manifest_compare() {
   while IFS= read -r _mc_line || [ -n "$_mc_line" ]; do
     _mc_ln=$((_mc_ln + 1))
     [ -n "$_mc_line" ] || continue
-    _mc_p=$(printf '%s\n' "$_mc_line" | sed -n 's/^{"key":"\([A-Za-z0-9._\/-]*\)","bytes":\([0-9][0-9]*\|null\),"sha256":"\([0-9a-f]\{64\}\)"}$/\3 \2 \1/p')
+    _mc_p=$(printf '%s\n' "$_mc_line" | sed -n -e 's/^{"key":"\([A-Za-z0-9._\/-]*\)","bytes":\([0-9][0-9]*\|null\),"sha256":"\([0-9a-f]\{64\}\)"}$/\3 \2 K\1/p' \
+      -e 's/^{"keyhex":"\([0-9a-f]*\)","bytes":\([0-9][0-9]*\|null\),"sha256":"\([0-9a-f]\{64\}\)"}$/\3 \2 H\1/p')
     if [ -z "$_mc_p" ]; then printf 'BAD %s\n' "$_mc_ln"; _mc_bd=$((_mc_bd + 1)); continue; fi
     _mc_sha=${_mc_p%% *}
     _mc_r=${_mc_p#* }
     _mc_by=${_mc_r%% *}
-    _mc_key=${_mc_r#* }
-    case "/$_mc_key/" in *//*|*/../*|*/./*) printf 'BAD %s\n' "$_mc_ln"; _mc_bd=$((_mc_bd + 1)); continue ;; esac
-    _mc_f="$2/$_mc_key"
+    _mc_kv=${_mc_r#* }
+    case "$_mc_kv" in
+      K*) _mc_key=${_mc_kv#K}; _mc_path=$_mc_key ;;
+      *) _mc_key="hex:${_mc_kv#H}"
+         if ! hex_path "${_mc_kv#H}"; then printf 'BAD %s\n' "$_mc_ln"; _mc_bd=$((_mc_bd + 1)); continue; fi
+         _mc_path=$_hp ;;
+    esac
+    case "/$_mc_path/" in *//*|*/../*|*/./*) printf 'BAD %s\n' "$_mc_ln"; _mc_bd=$((_mc_bd + 1)); continue ;; esac
+    _mc_f="$2/$_mc_path"
     if [ -L "$_mc_f" ] || [ ! -f "$_mc_f" ]; then printf 'MISSING %s\n' "$_mc_key"; _mc_mi=$((_mc_mi + 1)); continue; fi
     if [ "$_mc_by" != null ]; then
       _mc_sz=$(stat -c %s "$_mc_f") || { printf 'neodb-backup: 대조 실행 실패 — 크기를 읽지 못함: %s\n' "$_mc_key" >&2; return 2; }
@@ -164,39 +183,57 @@ manifest_compare() {
 }
 # <<< manifest_compare
 
-# manifest 쓰기 — $1 = 스냅샷 data 폴더 · $2 = 출력 파일. 허용 글자(영문 · 숫자 · . _ / -) 밖 이름은 넣지 못해 건너뛰고 수를 알린다(앱 파일 키는 이 글자만 쓴다).
-# 완성될 때만 $2가 생긴다(TP6703-03): 임시 파일에 쓰고 → 열거(find) · 크기 · 해시 · 쓰기 단계마다 종료 코드 확인 → 행 수 = 열거한 파일 수 - 이름으로 건너뛴 수 검증 → 원자적 이름 바꾸기.
+# manifest 쓰기 — $1 = 스냅샷 data 폴더 · $2 = 출력 파일. 모든 파일을 넣는다(F-1872 · TP6703-RR2-01 — 건너뛰는 이름 없음):
+# 허용 글자(영문 · 숫자 · . _ / -)만인 이름은 {"key":"…"}, 그 밖(공백 · 줄바꿈 · 한글 등)은 {"keyhex":"<이름 바이트 16진>"} — 대조(manifest_compare)가 같은 형식으로 읽는다.
+# 이름은 NUL 구분(find -print0)으로 받아 16진 바이트(od)로 바꾼 뒤 한 줄에 하나로 — 이름 속 줄바꿈 · 공백이 목록을 깨지 않는다.
+# 완성될 때만 $2가 생긴다(TP6703-03): 임시 파일에 쓰고 → 열거 · 가공 · 크기 · 해시 · 쓰기 단계마다 종료 코드 확인 → 실제 행 수 = 원본 파일 수(따로 센 값) 검증 → 원자적 이름 바꾸기.
 # 하나라도 실패하면 임시 파일을 지우고 이유를 표준 오류로 · 반환 1($2 없음 — 호출자는 게시 · 보관 정리를 하지 않는다)
 write_manifest() {
-  _wm_skip=0
-  _wm_fail() { rm -f "$2.list" "$2.tmp"; printf 'neodb-backup: manifest를 만들지 못했습니다 — %s\n' "$1" >&2; return 1; }
+  _wm_fail() { rm -f "$2.list" "$2.list0" "$2.list.x" "$2.list.p" "$2.list.s" "$2.tmp"; printf 'neodb-backup: manifest를 만들지 못했습니다 — %s\n' "$1" >&2; return 1; }
   # 원본 파일 수 — 목록 가공과 따로 센다(파일마다 점 하나 — 이름에 줄바꿈이 있어도 하나로 셈, TP6703-RR1-02)
   _wm_dots=$(cd "$1" && find . -type f -printf .) || { _wm_fail "파일 수 세기(find) 실패" "$2"; return 1; }
   case "$_wm_dots" in *[!.]*) _wm_fail "파일 수 세기 결과가 꼴이 아님" "$2"; return 1 ;; esac
   _wm_n=${#_wm_dots}
-  # 열거 → 가공(앞 ./ 떼기) → 정렬: 파이프 없이 단계마다 종료 상태를 본다(한 단계가 일부만 내고 실패해도 잡는다)
-  ( cd "$1" && find . -type f -print ) > "$2.list" || { _wm_fail "파일 열거(find) 실패" "$2"; return 1; }
-  sed 's|^\./||' "$2.list" > "$2.list.p" || { rm -f "$2.list.p"; _wm_fail "목록 가공(sed) 실패" "$2"; return 1; }
-  LC_ALL=C sort "$2.list.p" > "$2.list.s" || { rm -f "$2.list.p" "$2.list.s"; _wm_fail "목록 정렬 실패" "$2"; return 1; }
+  # 열거(NUL 구분) → 16진 바이트(od) → 가공(이름마다 한 줄: K <이름> | H <16진>, 앞 ./ 떼기) → 정렬: 파이프 없이 단계마다 종료 상태를 본다
+  ( cd "$1" && find . -type f -print0 ) > "$2.list0" || { _wm_fail "파일 열거(find) 실패" "$2"; return 1; }
+  od -An -v -tx1 "$2.list0" > "$2.list.x" || { _wm_fail "목록 읽기(od) 실패" "$2"; return 1; }
+  # 허용 글자: 0-9(30-39) · A-Z(41-5a) · a-z(61-7a) · -(2d) · .(2e) · /(2f) · _(5f). 00으로 끝나지 않은 마지막 조각(잘린 목록)은 X 줄 → 아래에서 실패
+  awk 'BEGIN { for (i = 32; i < 127; i++) ch[sprintf("%02x", i)] = sprintf("%c", i) }
+    function emit() { if (substr(cur, 1, 4) == "2e2f") cur = substr(cur, 5); else { print "X"; cur = ""; return }
+      if (cur == "") { print "X"; return }
+      safe = 1; s = ""
+      for (j = 1; j <= length(cur); j += 2) { b = substr(cur, j, 2)
+        if (!((b >= "30" && b <= "39") || (b >= "41" && b <= "5a") || (b >= "61" && b <= "7a") || b == "2d" || b == "2e" || b == "2f" || b == "5f")) { safe = 0; break }
+        s = s ch[b] }
+      if (safe) print "K " s; else print "H " cur
+      cur = "" }
+    { for (i = 1; i <= NF; i++) { if ($i == "00") emit(); else cur = cur $i } }
+    END { if (cur != "") print "X" }' "$2.list.x" > "$2.list.p" || { _wm_fail "목록 가공(awk) 실패" "$2"; return 1; }
+  rm -f "$2.list0" "$2.list.x"
+  LC_ALL=C sort "$2.list.p" > "$2.list.s" || { _wm_fail "목록 정렬 실패" "$2"; return 1; }
   rm -f "$2.list.p"
-  mv "$2.list.s" "$2.list" || { rm -f "$2.list.s"; _wm_fail "목록 이름 바꾸기 실패" "$2"; return 1; }
+  mv "$2.list.s" "$2.list" || { _wm_fail "목록 이름 바꾸기 실패" "$2"; return 1; }
   _wm_ln=$(grep -c '' "$2.list") || [ "$?" = 1 ] || { _wm_fail "목록 행 수를 읽지 못함" "$2"; return 1; }
   [ "${_wm_ln:-0}" = "$_wm_n" ] || { _wm_fail "가공한 목록 ${_wm_ln:-0}줄 ≠ 원본 파일 ${_wm_n}개" "$2"; return 1; }
   : > "$2.tmp" || { _wm_fail "임시 파일을 만들지 못함" "$2"; return 1; }
-  while IFS= read -r _wm_k; do
-    case "$_wm_k" in ''|*[!A-Za-z0-9._/-]*) _wm_skip=$((_wm_skip + 1)); continue ;; esac
-    _wm_b=$(stat -c %s "$1/$_wm_k") || { _wm_fail "크기를 읽지 못함: $_wm_k" "$2"; return 1; }
-    _wm_h=$(sha256sum < "$1/$_wm_k") || { _wm_fail "해시 계산 실패: $_wm_k" "$2"; return 1; }
+  while IFS= read -r _wm_l; do
+    case "$_wm_l" in
+      'K '?*) _wm_k=${_wm_l#K }; _wm_p=$_wm_k; _wm_field=key ;;
+      'H '?*) _wm_k=${_wm_l#H }; hex_path "$_wm_k" || { _wm_fail "목록 줄 꼴이 아님(16진 이름): $_wm_k" "$2"; return 1; }; _wm_p=$_hp; _wm_field=keyhex ;;
+      *) _wm_fail "목록 줄 꼴이 아님(잘린 목록): $_wm_l" "$2"; return 1 ;;
+    esac
+    _wm_b=$(stat -c %s "$1/$_wm_p") || { _wm_fail "크기를 읽지 못함: $_wm_k" "$2"; return 1; }
+    _wm_h=$(sha256sum < "$1/$_wm_p") || { _wm_fail "해시 계산 실패: $_wm_k" "$2"; return 1; }
     _wm_h=${_wm_h%% *}
     case "$_wm_h" in *[!0-9a-f]*|'') _wm_fail "해시 꼴이 아님: $_wm_k" "$2"; return 1 ;; esac
     [ "${#_wm_h}" = 64 ] || { _wm_fail "해시 꼴이 아님: $_wm_k" "$2"; return 1; }
-    printf '{"key":"%s","bytes":%s,"sha256":"%s"}\n' "$_wm_k" "$_wm_b" "$_wm_h" >> "$2.tmp" || { _wm_fail "쓰기 실패: $_wm_k" "$2"; return 1; }
+    printf '{"%s":"%s","bytes":%s,"sha256":"%s"}\n' "$_wm_field" "$_wm_k" "$_wm_b" "$_wm_h" >> "$2.tmp" || { _wm_fail "쓰기 실패: $_wm_k" "$2"; return 1; }
   done < "$2.list"
+  # 게시 조건: 실제로 쓴 행 수 = 원본 파일 수(건너뛴 수를 더하지 않는다 — TP6703-RR2-01). 다르면 게시 · 보관 정리 전에 실패
   _wm_rows=$(grep -c '' "$2.tmp") || [ "$?" = 1 ] || { _wm_fail "manifest 행 수를 읽지 못함" "$2"; return 1; }
-  [ "$((${_wm_rows:-0} + _wm_skip))" = "$_wm_n" ] || { _wm_fail "행 수 ${_wm_rows:-0} + 건너뜀 $_wm_skip ≠ 파일 $_wm_n개" "$2"; return 1; }
+  [ "${_wm_rows:-0}" = "$_wm_n" ] || { _wm_fail "manifest 행 수 ${_wm_rows:-0} ≠ 원본 파일 ${_wm_n}개" "$2"; return 1; }
   rm -f "$2.list"
   mv "$2.tmp" "$2" || { _wm_fail "이름 바꾸기 실패" "$2"; return 1; }
-  [ "$_wm_skip" = 0 ] || say "경고 — manifest에 넣지 못한 파일 $_wm_skip개(허용 글자 밖 이름) — 스냅샷에는 들어 있다"
   return 0
 }
 snap_names() { ls -1 "$SNAPS" 2>/dev/null | grep -E '^[0-9]{8}T[0-9]{6}Z$' | LC_ALL=C sort; }

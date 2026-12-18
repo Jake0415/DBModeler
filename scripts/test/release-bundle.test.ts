@@ -107,6 +107,7 @@ describe('[T-P1-15a] 묶음 만들기 — 내용 · 해시 · 누락 이미지 �
     const rel = paths.map((p) => p.slice(TOP.length + 1));
     for (const f of [`images/neodb-web_${TAG}.tar`, `images/neodb-api_${TAG}.tar`, `images/neodb-postgres_${TAG}.tar`, 'images/DIGESTS',
       'install/compose.prod.yml', 'install/neodb.sh', 'install/.env.example', 'install/nginx/nginx.conf', 'install/postgres/postgresql.conf',
+      'install/nginx/neodb/maintenance-headers.conf', 'install/nginx/maintenance/maintenance.html',
       'tools/scripts/prod-secrets.mjs', 'tools/scripts/prod-lib.mjs', 'tools/scripts/prod-run-lib.mjs', 'tools/scripts/prod-edge-lib.mjs',
       'db/migrations/0000_last_oracle.sql', 'db/migrations/meta/_journal.json', 'db/rollback/0001-down.sql', 'db/seed/seed.ts',
       'docs/INSTALL.md', 'docs/UPGRADE.md', 'docs/NOTICE.md', 'docs/RELEASE.md', 'release-manifest.json', 'SHA256SUMS', 'SIGNATURE-NONE.txt']) expect(rel).toContain(f);

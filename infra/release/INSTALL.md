@@ -176,7 +176,7 @@ sudo NEODB_SIGN_PUBKEY=/etc/neodb/release-pub.pem NEODB_REQUIRE_SIGNATURE=1 sh n
 |---|---|---|
 | WAL 보관 | `neodb-postgres` 안 pgBackRest 2.60.1 `archive-push`(`archive_command`) | 쓰는 대로 + 적어도 15분마다(`archive_timeout = 900`) 저장소로. 저장소에 못 보내면 WAL이 `pg_wal`에 쌓였다가 다음 시도에 간다 |
 | DB 백업 | 일시 서비스 `neodb-backup`(`neodb/backup`) | 전체(일요일) · 차등(다른 날) · 끝나면 보관 기간 지난 것 정리(전체 4개 · 차등 14개 — 4주 · 2주) · 시작 전 `check`(WAL 보관이 실제로 되는지) |
-| 파일 스냅샷 | 같은 서비스(앱 UID 1000) | 업로드 · 산출물(`/data/files`, 받는 중 `tmp/` 제외)을 `rsync --link-dest`로 하루 스냅샷 + `manifest.jsonl`(키 · 크기 · sha256) — 30일 + 최근 12개월 달마다 마지막 하나 보관 |
+| 파일 스냅샷 | 같은 서비스(앱 UID 1000) | 업로드 · 산출물(`/data/files`, 받는 중 `tmp/` 제외)을 `rsync --link-dest`로 하루 스냅샷 + `manifest.jsonl`(키 · 크기 · sha256 — 모든 파일, 영문 · 숫자 · `. _ / -` 밖 글자가 든 이름은 `keyhex`(이름 바이트 16진). 행 수가 파일 수와 다르면 게시 · 보관 정리 없이 실패) — 30일 + 최근 12개월 달마다 마지막 하나 보관 |
 | 저장소 | 볼륨 `neodb-backup-repo`(`/var/lib/pgbackrest`: `pg/` · `files/` · `status/`) | DB 백업은 **aes-256-cbc 암호화**. 파일 스냅샷은 도구가 암호화하지 않는다 — 저장소 쪽 암호화(기관 저장소 · 디스크 암호화)에 맡긴다 |
 | 저장소 키 | 비밀 파일 `neodb-secret-backup-cipher`(UID 999 · 0400) | install이 없으면 만든다. **잃으면 백업을 열 수 없다** |
 
