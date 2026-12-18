@@ -136,11 +136,11 @@ export class AreaLifeService {
       .where(and(eq(AREA.systemCode, system), eq(AREA.name, name), ...(except ? [ne(AREA.id, except)] : []))).limit(1);
     return r ?? null;
   }
-  private async audit(tx: DbTx, actor: Actor | null, origin: WriteOrigin | null, a: { act: string; target: string; why: string; sysCode: string; before?: Record<string, unknown> | null; after?: Record<string, unknown> | null }, verb: string) {
+  private async audit(tx: DbTx, actor: Actor | null, origin: WriteOrigin | null, a: { act: string; target: string; why: string; sysCode: string; before?: Record<string, unknown> | null; after?: Record<string, unknown> | null }, verb: string, sysActor: { id: string; name: string } | null = null) {
     if (actor && origin) return this.catalog.audit(tx, actor, origin, { ...a, kind: 'admin', before: (a.before ?? null) as never, after: (a.after ?? null) as never }, verb);
     try {
-      // 실행자 없음 = 자동 영구 삭제(T-P6-405 · D-190) — 감사 한 사람 ‘시스템’(목업 audOf who 시스템 · whoId system)
-      await insertAudit(tx, { actor: { ...AREA_AUTO_PURGE_ACTOR }, ip: null, kind: 'admin', act: a.act, target: a.target, why: a.why, sysCode: a.sysCode, before: (a.before ?? null) as never, after: (a.after ?? null) as never });
+      // 실행자 없음 — sysActor(자동 영구 삭제는 AREA_AUTO_PURGE_ACTOR · T-P6-405 · D-190), 그 밖(작업본 복구 등)은 지금처럼 null
+      await insertAudit(tx, { actor: sysActor ? { ...sysActor } : null, ip: null, kind: 'admin', act: a.act, target: a.target, why: a.why, sysCode: a.sysCode, before: (a.before ?? null) as never, after: (a.after ?? null) as never });
     } catch {
       throw fail('SERVER_AUDIT_FAILED', { verb });
     }
@@ -254,7 +254,7 @@ export class AreaLifeService {
     if (un.length) {
       await this.audit(tx, by?.actor ?? null, by?.origin ?? null, {
         act: AREA_LIFE_AUDIT.unassign, target: tgt(a), why: `영역을 영구 삭제해 할당 ${un.length}건을 지움`, sysCode: a.systemCode, before: { users: un.map((x) => x.u).sort() }, after: null,
-      }, '영구 삭제하');
+      }, '영구 삭제하', AREA_AUTO_PURGE_ACTOR);
     }
     await lockVersionsThenHeads(tx, a.id);
     try {
@@ -266,7 +266,7 @@ export class AreaLifeService {
     await this.audit(tx, by?.actor ?? null, by?.origin ?? null, by
       ? { act: AREA_LIFE_AUDIT.purge, target: tgt(a), why: `삭제(30일 보관) 중 즉시 영구 삭제 · 예정일 ${pd} · 엔터티 ${use.ents}개와 작업 내용 영구 삭제`, sysCode: a.systemCode, before: { name: a.name, system: a.systemCode, purgeDate: pd }, after: null }
       : { act: AREA_LIFE_AUDIT.auto_purge, target: tgt(a), why: `삭제(30일 보관) 기간 만료 · 예정일 ${pd} · 엔터티 ${use.ents}개와 작업 내용 영구 삭제(자동)`, sysCode: a.systemCode, before: { name: a.name, system: a.systemCode, purgeDate: pd }, after: null },
-    '영구 삭제하');
+    '영구 삭제하', AREA_AUTO_PURGE_ACTOR); // by 없음 = 자동 — 감사 한 사람 ‘시스템’(T-P6-405 · D-190)
     return { areaId: a.id, name: a.name, systemCode: a.systemCode };
   }
 
