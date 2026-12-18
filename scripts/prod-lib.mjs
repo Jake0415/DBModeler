@@ -829,9 +829,35 @@ export function checkNginxConf(files) {
   // 점검 페이지(T-P6-704 · BH-ops-status-034 ~ 036) — api에 닿지 못하면(502 · 503 · 504) 상태 코드 그대로 정적 한 파일. 오류 처리로만 닿고(internal) · 앱 번들과 다른 폴더 · 캐시 안 함
   {
     const w = '점검 페이지';
-    const ep = find(sv, 'error_page').find((d) => d.args.at(-1) === '/maintenance.html');
-    if (!ep || !['502', '503', '504'].every((c) => ep.args.includes(c))) bad(w, 'server에 error_page 502 503 504 /maintenance.html이 없습니다 — api에 닿지 못할 때 점검 안내가 나오지 않습니다');
-    else if (ep.args.some((a) => a.startsWith('='))) bad(w, `error_page가 상태 코드를 바꿉니다(${ep.args.join(' ')}) — ‘=’ 없이 써서 502 · 503 · 504 그대로 내보냅니다`);
+    // TP6704-01 · 04 §8.3: 문서 요청(index.html)만 준비 확인(auth_request → 내부 /readyz) → 실패면 503 점검 페이지. API는 HTML이 아니라 503 JSON
+    if (find(sv, 'error_page').some((d) => d.args.at(-1) === '/maintenance.html')) bad(w, 'server에 error_page …/maintenance.html이 있습니다 — /api/ 응답(연결 실패 502 · 504)이 HTML이 됩니다. API는 503 JSON(@api_unavailable)을 유지하고 점검 페이지는 location = /index.html에만 둡니다');
+    const sep = find(sv, 'error_page').find((d) => d.args.at(-1) === '@api_unavailable');
+    if (!sep || !['502', '503', '504'].every((c) => sep.args.includes(c))) bad(w, 'server에 error_page 502 503 504 = @api_unavailable이 없습니다 — api에 닿지 못할 때 API 요청이 503 JSON(SERVER_UNAVAILABLE)을 받지 못합니다');
+    if (!loc((m) => m === '@api_unavailable')) bad(w, 'location @api_unavailable(503 JSON SERVER_UNAVAILABLE · Retry-After)이 없습니다');
+    const idx = loc((m) => m === '= /index.html');
+    if (!idx) bad(w, 'location = /index.html이 없습니다 — 문서 요청의 준비 확인 · 점검 페이지를 둘 곳');
+    else {
+      const ar = argsOf(idx.children, 'auth_request')?.[0];
+      if (ar !== '/_neodb_ready') bad(w, `location = /index.html에 auth_request /_neodb_ready가 없습니다(지금 ${ar ?? '없음'}) — api가 내려가도 화면이 200으로 열려 점검 페이지가 나오지 않습니다`);
+      const iep = find(idx.children, 'error_page').find((d) => d.args.at(-1) === '/maintenance.html');
+      if (!iep || !['500', '502', '503', '504'].every((c) => iep.args.includes(c)) || !iep.args.includes('=503')) bad(w, `location = /index.html의 error_page가 500 502 503 504 =503 /maintenance.html이 아닙니다(지금 ${iep?.args.join(' ') ?? '없음'}) — 준비 확인 실패(500)를 503 점검 페이지로 내보냅니다`);
+    }
+    const rl = loc((m) => m === '= /_neodb_ready');
+    if (!rl) bad(w, 'location = /_neodb_ready(준비 확인 내부 위치)가 없습니다');
+    else {
+      if (!one(rl.children, 'internal')) bad(w, 'location = /_neodb_ready에 internal이 없습니다 — 바깥에서 준비 상태(/readyz)를 부를 수 있습니다');
+      if (argsOf(rl.children, 'proxy_pass')?.[0] !== 'http://neodb_api/readyz') bad(w, `location = /_neodb_ready가 api /readyz를 확인하지 않습니다(지금 ${argsOf(rl.children, 'proxy_pass')?.[0] ?? '없음'})`);
+      if (argsOf(rl.children, 'proxy_pass_request_body')?.[0] !== 'off') bad(w, 'location = /_neodb_ready에 proxy_pass_request_body off가 없습니다 — 준비 확인에 요청 본문을 보내지 않습니다');
+      for (const [k, max] of [['proxy_connect_timeout', 2], ['proxy_read_timeout', 3]]) {
+        const v = argsOf(rl.children, k)?.[0];
+        const sec = v && /^\d+s?$/.test(v) ? Number.parseInt(v, 10) : NaN;
+        if (!(sec > 0 && sec <= max)) bad(w, `location = /_neodb_ready의 ${k}가 ${max}s 이하가 아닙니다(지금 ${v ?? '없음 — nginx 기본 60s'}) — api가 멈추면 화면 열기가 오래 멈춥니다`);
+      }
+    }
+    for (const l of locations) {
+      if (l.match === '= /index.html') continue;
+      if (one(l.children, 'auth_request')) bad(w, `위치 ${l.match}에 auth_request가 있습니다 — 준비 확인은 문서 요청(location = /index.html)만 합니다(/api/ · /assets/ · /collab은 그대로)`);
+    }
     const ml = loc((m) => m === '= /maintenance.html');
     if (!ml) bad(w, 'location = /maintenance.html이 없습니다 — error_page가 가리킬 정적 파일 위치');
     else {

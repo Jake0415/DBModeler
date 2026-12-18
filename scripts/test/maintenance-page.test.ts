@@ -75,23 +75,64 @@ describe('[T-P6-704] 점검 페이지 파일 — 목업 그대로 · 한 파일(
   });
 });
 
-describe('[T-P6-704] nginx — error_page 502 503 504 /maintenance.html(상태 코드 유지) · internal · 캐시 안 함', () => {
-  it('저장소 설정은 위반 0 · 443 server에 error_page 502 503 504 /maintenance.html · 위치 = /maintenance.html은 internal · 점검 폴더 · no-store', () => {
+// TP6704-01(리뷰 1 높음): 문서 요청(처음 화면 열기 · 새로 고침 · SPA 경로 → index.html)은 정적 200이라 api가 내려가도 점검 페이지가 뜨지 않았다.
+// 운영 설계 04 §8.3: 문서 요청 → 정적 점검 페이지(503) · API 요청 → 구조화된 503 JSON(SERVER_UNAVAILABLE · retryAfter 30) · 열린 화면 → 상단 띠.
+// 그래서 index.html을 내보내는 위치만 auth_request로 api /readyz(내부 위치)를 확인하고, 실패면 503 점검 페이지. /api/ · /assets/ · /collab은 그대로.
+const DOC_EP = 'error_page 500 502 503 504 =503 /maintenance.html;';
+const API_EP = 'error_page 502 503 504 = @api_unavailable;';
+describe('[T-P6-704] nginx — 문서 요청만 준비 확인(auth_request → 내부 /readyz) · 실패면 503 점검 페이지 · API는 503 JSON · internal · 캐시 안 함', () => {
+  it('저장소 설정은 위반 0 · index.html 위치에 auth_request + error_page =503 /maintenance.html · 준비 위치는 internal · /readyz · 짧은 시간 제한', () => {
     expect(checkNginxConf(files())).toEqual([]);
     const conf = files()[MAIN]!;
-    expect(conf).toMatch(/\n {8}error_page 502 503 504 \/maintenance\.html;\n/);
+    expect(conf).toMatch(/location = \/index\.html \{\n\s+expires epoch;\n\s+auth_request \/_neodb_ready;\n\s+error_page 500 502 503 504 =503 \/maintenance\.html;\n\s+\}/);
+    expect(conf).toMatch(/location = \/_neodb_ready \{\n\s+internal;\n[\s\S]*?proxy_pass http:\/\/neodb_api\/readyz;\n[\s\S]*?\}/);
+    const ready = /location = \/_neodb_ready \{([\s\S]*?)\n {8}\}/.exec(conf)?.[1] ?? '';
+    for (const d of ['proxy_pass_request_body off;', 'proxy_set_header Content-Length "";', 'proxy_connect_timeout 2s;', 'proxy_read_timeout 3s;']) expect(ready).toContain(d);
     expect(conf).toMatch(/location = \/maintenance\.html \{\n\s+internal;\n\s+root \/usr\/share\/nginx\/maintenance;\n\s+include \/etc\/nginx\/neodb\/maintenance-headers\.conf;\n\s+\}/);
   });
-  it('error_page가 없으면 위반(점검 페이지가 나오지 않음)', () => {
-    expect(checkNginxConf(mutate(MAIN, /\n\s+error_page 502 503 504 \/maintenance\.html;/, ''))).toEqual(expect.arrayContaining([expect.stringMatching(/점검 페이지.*error_page 502 503 504/)]));
+  it('API는 HTML이 아니라 503 JSON — server error_page는 @api_unavailable(SERVER_UNAVAILABLE · detail.retryAfter 30 · Retry-After 30) · server에 /maintenance.html 없음', () => {
+    const conf = files()[MAIN]!;
+    const tls = conf.slice(conf.indexOf('listen 8443'), conf.indexOf('listen 8082'));
+    expect(tls).toMatch(/\n {8}error_page 502 503 504 = @api_unavailable;\n/);
+    expect(tls).not.toMatch(/\n {8}error_page [^\n]*\/maintenance\.html;/);
+    const au = /location @api_unavailable \{([\s\S]*?)\n {8}\}/.exec(tls)?.[1] ?? '';
+    expect(au).toContain('include /etc/nginx/neodb/security-headers.conf;');
+    expect(au).toContain('add_header Retry-After 30 always;');
+    expect(au).toContain('default_type application/json;');
+    const body = /return 503 '([^']+)';/.exec(au)?.[1] ?? '';
+    expect(JSON.parse(body)).toEqual({ code: 'SERVER_UNAVAILABLE', message: expect.stringMatching(/^요청을 처리하지 못했습니다\. .+ 잠시 후 다시 시도하세요$/), detail: { retryAfter: 30 } });
   });
-  it('상태 코드를 바꾸면(=200 · =) 위반 — 오류 상태 그대로 내보낸다', () => {
-    for (const to of ['error_page 502 503 504 =200 /maintenance.html;', 'error_page 502 503 504 = /maintenance.html;']) {
-      expect(checkNginxConf(mutate(MAIN, 'error_page 502 503 504 /maintenance.html;', to)), to).toEqual(expect.arrayContaining([expect.stringMatching(/점검 페이지.*상태 코드/)]));
+  it('index.html 위치에 auth_request가 없으면 위반(api가 내려가도 화면이 200으로 열림)', () => {
+    expect(checkNginxConf(mutate(MAIN, /\n\s+auth_request \/_neodb_ready;/, ''))).toEqual(expect.arrayContaining([expect.stringMatching(/점검 페이지.*index\.html.*auth_request/)]));
+  });
+  it('준비 위치가 internal이 아니거나 /readyz가 아니면 위반(바깥에 준비 상태를 내보냄 · 다른 곳을 확인)', () => {
+    expect(checkNginxConf(mutate(MAIN, /(location = \/_neodb_ready \{\n)\s+internal;\n/, '$1'))).toEqual(expect.arrayContaining([expect.stringMatching(/점검 페이지.*_neodb_ready.*internal/)]));
+    expect(checkNginxConf(mutate(MAIN, 'proxy_pass http://neodb_api/readyz;', 'proxy_pass http://neodb_api/healthz;'))).toEqual(expect.arrayContaining([expect.stringMatching(/점검 페이지.*readyz/)]));
+    expect(checkNginxConf(mutate(MAIN, 'location = /_neodb_ready {', 'location = /_neodb_ready2 {'))).toEqual(expect.arrayContaining([expect.stringMatching(/점검 페이지.*_neodb_ready/)]));
+  });
+  it('준비 확인 시간 제한이 없거나 길면(연결 2s · 읽기 3s 초과) 위반 — 화면 열기가 오래 멈춤', () => {
+    expect(checkNginxConf(mutate(MAIN, 'proxy_read_timeout 3s;\n            proxy_send_timeout 3s;', 'proxy_send_timeout 3s;'))).toEqual(expect.arrayContaining([expect.stringMatching(/점검 페이지.*proxy_read_timeout/)]));
+    expect(checkNginxConf(mutate(MAIN, 'proxy_connect_timeout 2s;', 'proxy_connect_timeout 10s;'))).toEqual(expect.arrayContaining([expect.stringMatching(/점검 페이지.*proxy_connect_timeout/)]));
+  });
+  it('index.html 위치의 error_page가 없거나 500이 빠지거나 =503이 아니면 위반(준비 확인 실패 = 500 → 503 점검)', () => {
+    expect(checkNginxConf(mutate(MAIN, `\n            ${DOC_EP}`, ''))).toEqual(expect.arrayContaining([expect.stringMatching(/점검 페이지.*index\.html.*error_page/)]));
+    for (const to of ['error_page 502 503 504 =503 /maintenance.html;', 'error_page 500 502 503 504 /maintenance.html;', 'error_page 500 502 503 504 =200 /maintenance.html;']) {
+      expect(checkNginxConf(mutate(MAIN, DOC_EP, to)), to).toEqual(expect.arrayContaining([expect.stringMatching(/점검 페이지.*index\.html.*error_page/)]));
     }
   });
-  it('502 · 503 · 504 중 하나라도 빠지면 위반', () => {
-    expect(checkNginxConf(mutate(MAIN, 'error_page 502 503 504 /maintenance.html;', 'error_page 502 504 /maintenance.html;'))).toEqual(expect.arrayContaining([expect.stringMatching(/점검 페이지.*error_page 502 503 504/)]));
+  it('server에 /maintenance.html error_page를 두면 위반(/api/ 응답이 HTML이 됨) · @api_unavailable이 없으면 위반', () => {
+    expect(checkNginxConf(mutate(MAIN, API_EP, 'error_page 502 503 504 /maintenance.html;'))).toEqual(expect.arrayContaining([expect.stringMatching(/점검 페이지.*server.*\/api\/.*JSON/)]));
+    expect(checkNginxConf(mutate(MAIN, `\n        ${API_EP}`, ''))).toEqual(expect.arrayContaining([expect.stringMatching(/점검 페이지.*@api_unavailable/)]));
+  });
+  it('/api/ · /assets/ · /collab · location /에 auth_request를 두면 위반 — 문서 요청만 준비 확인', () => {
+    for (const [from, to] of [
+      ['location /api/ {\n', 'location /api/ {\n            auth_request /_neodb_ready;\n'],
+      ['location /assets/ {\n            try_files $uri =404;\n            expires max;', 'location /assets/ {\n            auth_request /_neodb_ready;\n            try_files $uri =404;\n            expires max;'],
+      ['location /collab {\n', 'location /collab {\n            auth_request /_neodb_ready;\n'],
+      ['try_files $uri $uri/ /index.html;\n', 'try_files $uri $uri/ /index.html;\n            auth_request /_neodb_ready;\n'],
+    ] as const) {
+      expect(checkNginxConf(mutate(MAIN, from, to)), from).toEqual(expect.arrayContaining([expect.stringMatching(/점검 페이지.*auth_request.*문서 요청/)]));
+    }
   });
   it('internal이 없으면 위반(바깥에서 /maintenance.html을 직접 열 수 있음)', () => {
     expect(checkNginxConf(mutate(MAIN, /(location = \/maintenance\.html \{\n)\s+internal;\n/, '$1'))).toEqual(expect.arrayContaining([expect.stringMatching(/점검 페이지.*internal/)]));
