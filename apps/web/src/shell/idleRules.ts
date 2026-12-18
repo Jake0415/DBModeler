@@ -177,6 +177,14 @@ export function claimOnce(s: Store, key: string): boolean {
   return true;
 }
 /** 로그아웃 — 표지와 공유 시각을 지운다 */
+/**
+ * 잠금(AUTO_KEY) 안에서 자동 확인을 차지한다(R31) — 차지(공유 기록 쓰기) 전에 still(그 입력이 아직 마지막이고 5분 상한 안인가)을
+ * 다시 본다(F-1330 · R51: 잠금 대기가 길어지면 진입 때의 검사는 낡는다). 지금도 보낼 수 있고 이 탭이 차지했으면 send.
+ */
+export function claimAuto(s: Store, key: string, send: () => void, still: () => boolean): void {
+  if (still() && claimOnce(s, key)) send();
+}
+
 export function endSession(s: Clearable): void {
   dropShared(s);
   try {
@@ -212,7 +220,7 @@ export interface IdleHooks {
    * 탭 사이에서 key(세션 표지:마지막 공유 입력 시각)마다 한 번만 send를 부른다(R31 — 다른 탭이 이미 보냈으면 부르지 않는다).
    * 없으면 이 탭에서 바로 보낸다.
    */
-  confirmOnce?: (key: string, send: () => void) => void;
+  confirmOnce?: (key: string, send: () => void, still: () => boolean) => void;
   /** 세션 남은 시간 값(T-P4-304 — 서버 SessionTiming). 없으면 기본값(30분 · 25분 알림) */
   timing?: () => IdleTiming;
   /** 이 탭의 다른 확인(모델 화면 활동 요청 등)이 답을 기다리는 중 — 알림 전 입력 확인은 보내지 않는다(F-1346 — 같은 입력에 겹쳐 보내지 않게). 없으면 늘 아니라고 본다 */
@@ -305,10 +313,12 @@ export function idleWatch(h: IdleHooks): IdleWatch {
     heldInput = 0;
     // 대기 마감을 넘긴 답 — 타이머보다 먼저 처리돼도 성공이어도 만료(입력을 활동 시각으로 반영하기 전에 — R41)
     const now = h.now();
-    if (held && overdue(now) && now >= waitUntil) return end('idle');
+    // 요청별 수락은 보낼 때 정한 마감만 본다(F-1329 · R41) — 다른 탭 활동(공유 입력 시각)은 세션 유지(overdue) 판단에만 쓴다
+    const late = held > 0 && now >= waitUntil;
+    if (late && overdue(now)) return end('idle');
     if (r === 'fail') {
       failAt = h.now(); // 아무 시각도 갱신하지 않는다 — 알림은 남고, 다음 입력에서 다시
-    } else {
+    } else if (!late) {
       if (held > last) {
         last = held;
         share(held);
@@ -334,10 +344,12 @@ export function idleWatch(h: IdleHooks): IdleWatch {
     // 탭 사이에서도 한 번(R31 — 세션 표지:마지막 공유 입력 시각을 공유 기록으로 차지한 탭만 보낸다)
     if (!warned && !pinging && confirmedFor !== input && inputIdle >= CONFIRM_MS && inputIdle < CONFIRM_UNTIL_MS && input > touchedAt() - SEEN_LAG_MS) {
       confirmedFor = input;
+      // 잠금을 기다린 뒤에도 다시 본다(F-1330 · R51) — 그사이 새 입력이 들어왔거나 5분 상한을 넘겼으면 공유 기록 · 요청 없이 그만둔다
+      const still = () => !done && !pinging && !warned && latest() === input && h.now() - input < CONFIRM_UNTIL_MS;
       const send = () => {
-        if (!done && !pinging && !warned) ping();
+        if (still()) ping();
       };
-      if (h.confirmOnce) h.confirmOnce(`${h.session?.() ?? ''}:${input}`, send);
+      if (h.confirmOnce) h.confirmOnce(`${h.session?.() ?? ''}:${input}`, send, still);
       else send();
     }
     const idle = now - base();
