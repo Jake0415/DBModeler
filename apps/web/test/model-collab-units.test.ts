@@ -624,6 +624,31 @@ describe('접속 · 저장 ACK(BH-model-029 · TP2406w-01)', () => {
     expect(t.st()).toMatchObject({ unsaved: 3, save: { kind: 'err', why: '서버 저장 실패', retry: true } });
     expect(t.session.keepSource!()).not.toBeNull();
   });
+  it('[TP6404-RR3-02][BH-model-036] 창이 열린 채 서버가 재시작해도 선행 변경을 동기화 응답에 합치지 않는다', () => {
+    const t = setup();
+    const a = t.conn();
+    t.srv.accept(a);
+    const b = createSession({ doc: new Y.Doc(), name: NAME, makeLink: t.srv.makeLink }).session;
+    t.srv.accept();
+    t.srv.maxUpdateBytes = 1 << 20;
+    t.srv.deferAcks = true;
+    const cust = entitiesMap(b.doc).get('e-cust') as Y.Map<unknown>;
+    cust.set('note', 'a'.repeat(540_000));
+    cust.set('desc', 'b'.repeat(540_000));
+    t.session.deferSave!(true);
+    t.edit('창 안 설명');
+    b.close();
+    t.srv.restart();
+    t.srv.close(a, '');
+    vi.advanceTimersByTime(BACKOFF[0]!);
+    t.srv.accept(a.destroyed ? t.conn() : a);
+    expect(t.srv.rejects).toEqual([]);
+    expect(t.st().unsaved).toBe(1);
+    t.session.deferSave!(false);
+    expect((a.destroyed ? t.conn() : a).delivered.every((f) => f.payload.byteLength <= (1 << 20))).toBe(true);
+    expect(t.srvDesc()).toBe('창 안 설명');
+    expect(t.st()).toMatchObject({ unsaved: 0, save: { kind: 'ok' } });
+  });
   it('[BH-model-029] 다른 사람 편집은 미저장 · 보낸 수에 세지 않고 화면에 반영', () => {
     const t = setup();
     t.srv.accept();
