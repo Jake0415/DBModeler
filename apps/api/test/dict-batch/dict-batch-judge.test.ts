@@ -68,20 +68,21 @@ describe('[T-P3-114] 큰 묶음 재판정', () => {
     for (const x of ['new', 'chg', 'same', 'waitSame', 'waitDiff', 'conflict', 'pick', 'pre', 'err', 'X-NAMEDUP', 'X-DUPID', 'X-ZERO', 'T-UNKWORD', 'CV-DUP', 'CV-LEN', 'auto:word', 'auto:domain', 'auto:term', 'three:word', 'three:domain', 'three:term']) expect([...seen], x).toContain(x);
   }, 60_000);
 
-  it('[T-P3-114][TP3114-02] 사전에 저장된 도메인 이름이 계산 이름과 다를 때(금액N15,2 ↔ 금액N15_2) — 자동 병합이 저장된 이름으로 검사해도 전체 판정과 같다', () => {
+  // F-1140 뒤로 허용 기호(',' · '_')로 만든 저장 이름은 그대로 보존되어 계산 이름과 같아진다 — 계산 이름과 다른 저장 이름은 허용 기호가 아닌 것(금액N15.2)으로 본다
+  it('[T-P3-114][TP3114-02] 사전에 저장된 도메인 이름이 계산 이름과 다를 때(금액N15,2 ↔ 금액N15.2) — 자동 병합이 저장된 이름으로 검사해도 전체 판정과 같다', () => {
     const file = { dg: '금액', type: 'N', len: '15', scale: '2', desc: '고친 설명' };
     const at = (name: string, desc: string) => ({ ...file, name, desc });
-    const inputs: DictRowInput[] = [{ kind: 'domain', n: 1, r: 2, values: file, itemId: 'D-1', itemVer: 1, cur: { id: 'D-1', ver: 2, values: at('금액N15_2', '설명') }, base: at('금액N15,2', '설명') }];
+    const inputs: DictRowInput[] = [{ kind: 'domain', n: 1, r: 2, values: file, itemId: 'D-1', itemVer: 1, cur: { id: 'D-1', ver: 2, values: at('금액N15.2', '설명') }, base: at('금액N15,2', '설명') }];
     const ctx: DictBatchCtx = {
       dict: [
-        { id: 'D-1', kind: 'domain', name: '금액N15_2', abbr: '', ver: 2, status: 'active' },
-        { id: 'D-2', kind: 'domain', name: '금액N15_2', abbr: '', ver: 1, status: 'active' },
-        { id: 'W-1', kind: 'word', name: '금액', abbr: 'AMT', ver: 1, status: 'active', forbid: ['금액N15_2'] },
+        { id: 'D-1', kind: 'domain', name: '금액N15.2', abbr: '', ver: 2, status: 'active' },
+        { id: 'D-2', kind: 'domain', name: '금액N15.2', abbr: '', ver: 1, status: 'active' },
+        { id: 'W-1', kind: 'word', name: '금액', abbr: 'AMT', ver: 1, status: 'active', forbid: ['금액N15.2'] },
       ],
       policy: defaultCheckPolicy(), types: TYPES, classes: CLASSES, groups: [{ id: 'g1', name: '식별', active: true }],
     };
     const full = classifyDictRows(inputs, ctx);
-    expect(full[0]!.merged).toEqual([expect.objectContaining({ field: 'name', cur: '금액N15_2' })]);
+    expect(full[0]!.merged).toEqual([expect.objectContaining({ field: 'name', cur: '금액N15.2' })]);
     expect(full[0]!.probs?.join(' ')).toContain('같은 이름이 사전에 있음(D-2)');
     expect(judgeBatchRows(inputs, ctx)).toEqual(full);
   });

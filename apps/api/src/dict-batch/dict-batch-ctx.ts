@@ -37,10 +37,11 @@ export async function currentBasis(q: Q, o: { lock?: boolean } = {}): Promise<{ 
 
 /** 도메인 이름 후보 — 정책의 소수점 기호로 만든 이름, 다르면 쉼표로 만든 이름도(이미 있는 항목은 옛 기호 이름일 수 있다) */
 const domainNames = (v: DictRowValuesR, pol: CheckPolicy | undefined): string[] => [...new Set([domainNameOf(v, pol), domainNameOf(v)])];
-/** 행의 도메인 이름 — rules classifyDictRow가 정하는 이름과 같다(이미 있는 항목이 쉼표 이름이면 그대로) */
+/** 행의 도메인 이름 — rules classifyDictRow(rowDomainName)가 정하는 이름과 같다: 이미 있는 항목이 허용 소수점 기호(',' · '_') 중 하나로 만든 같은 이름이면 그대로(F-1140 · TP6G6B67-01) */
 const domainRowName = (x: DictRowInput, pol: CheckPolicy | undefined): string => {
-  const old = domainNameOf(x.values);
-  return x.cur?.values.name === old ? old : domainNameOf(x.values, pol);
+  const cur = x.cur?.values.name;
+  const kept = cur !== undefined && ([',', '_'] as const).some((s) => cur === domainNameOf(x.values, { naming: { scaleSep: s } as CheckPolicy['naming'] }));
+  return kept ? cur : domainNameOf(x.values, pol);
 };
 
 /**

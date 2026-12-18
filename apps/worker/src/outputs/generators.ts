@@ -214,6 +214,13 @@ const xOf = (x: DdlExtra | undefined, sec: Sec, id: string) => ((x as Record<str
 /** F-1137 — 속성의 extra 칸 값. 기본값(def)은 속성 자신의 defaultValue가 먼저(rules ddl defOf와 같은 규칙 — extra는 속성 id 열쇠라 두 엔터티가 같은 id면 섞인다) */
 const xVal = (a: GenAttr, x: DdlExtra | undefined, k: string) => (k === 'def' && a.defaultValue != null ? a.defaultValue : xOf(x, 'attrs', a.id)?.[k]);
 const xOne = (x: DdlExtra | undefined, sec: Sec, id: string) => { const v = xOf(x, sec, id); return v ? { [sec]: { [id]: v } } : {}; };
+/** 속성 변경 여부를 볼 extra — defaultValue가 있으면 extra def는 쓰이지 않으므로 비교에서 뺀다(xVal과 같은 규칙 — TP6G6B67-02) */
+const xAttr = (x: DdlExtra | undefined, a: GenAttr) => {
+  const v = xOf(x, 'attrs', a.id);
+  if (!v || a.defaultValue == null || !('def' in v)) return xOne(x, 'attrs', a.id);
+  const { def: _def, ...rest } = v;
+  return Object.keys(rest).length ? { attrs: { [a.id]: rest } } : {};
+};
 type DiffIn = Parameters<typeof modelDiffCount>[0];
 const diffOf = (a: unknown, b: unknown) => modelDiffCount(a as DiffIn, b as DiffIn);
 
@@ -243,7 +250,7 @@ export function changeLogSheets(prev: GenModel | null, cur: GenModel, fromVer: n
       const o = pa.get(a.id);
       if (!o) { rows.push(['추가', `${e.name}.${a.name}`, '속성 추가']); continue; }
       const shell = { ...e, attrs: [] };
-      if (!diffOf({ entities: [{ ...shell, attrs: [o] }], relations: [], extra: xOne(xA, 'attrs', a.id) }, { entities: [{ ...shell, attrs: [a] }], relations: [], extra: xOne(xB, 'attrs', a.id) }).chgA) continue;
+      if (!diffOf({ entities: [{ ...shell, attrs: [o] }], relations: [], extra: xAttr(xA, o) }, { entities: [{ ...shell, attrs: [a] }], relations: [], extra: xAttr(xB, a) }).chgA) continue;
       const at = `${e.name}.${a.name}`;
       const n = rows.length;
       for (const [k, l] of ATTR_F) if (show(attrVal(o, k)) !== show(attrVal(a, k))) rows.push(['변경', at, `${l} ${show(attrVal(o, k))} → ${show(attrVal(a, k))}`]);
