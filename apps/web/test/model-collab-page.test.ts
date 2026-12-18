@@ -199,6 +199,19 @@ describe('끊김 · 재연결(BH-model-129 · 130)', () => {
 });
 
 describe('쓰기 거부 · 저장 실패(BH-model-030 · 031)', () => {
+  it('[F-1176] reject CONFLICT_STATE(사용 중지한 타입) = 기본 ‘저장 실패’가 아니라 타입 중지 문구(api 거절과 같음) · 저장 표시 ‘사용 중지한 타입’', async () => {
+    const { fh } = await open();
+    fh.accept();
+    await ready();
+    fh.run((s) => (s.rejectNext = 'CONFLICT_STATE'));
+    fireEvent.click(node('e-cust'));
+    key('ArrowDown', { shiftKey: true });
+    expect($('#savest')!.textContent).toBe('저장 안 됨 · 사용 중지한 타입');
+    await waitFor(() =>
+      expect(toasts()).toContain('저장하지 않았습니다. 사용 중지한 타입입니다. 목록을 새로고침하세요 — 이 편집은 화면에만 반영했고 이 브라우저에도 보관하지 못했습니다 — 편집은 이 화면에만 있습니다'),
+    );
+    expect(toasts().some((t) => t.includes('(저장 실패)'))).toBe(false);
+  });
   it('[BH-model-030][ARCH-13.1][F-105] reject = 저장 안 됨 · 이유 · 거부 토스트 + [새로고침] · 연결 끊음 · 이후 편집은 이유 토스트로 막힘', async () => {
     const { fh } = await open();
     fh.accept();
