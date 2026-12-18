@@ -1389,6 +1389,24 @@ describe('state 알림 · 닫기 사유(BH-model-028 · 033 · 034 · 035 · 037
     expect(t.st().lock).toEqual({ reason: 'confirmed' });
     expect(t.st().save.kind).toBe('ok');
   });
+  it('[BH-model-035][F-1837] 열린 뒤 state areaClosed(off · deleted) = 영역 정리됨 잠김(미저장 편집은 보관 대상) · 처음 열 때 정리된 영역은 잠김 아님(조회 전용으로 연다)', () => {
+    const t = setup();
+    t.srv.accept();
+    t.conn().feed.notice({ t: 'state', state: 'edit', readOnly: true, areaClosed: 'off' });
+    expect(t.st().lock).toEqual({ reason: 'area-gone' });
+    const d = setup();
+    d.srv.accept();
+    d.conn().feed.notice({ t: 'state', state: 'edit', readOnly: true, areaClosed: 'deleted' });
+    expect(d.st().lock).toEqual({ reason: 'area-gone' });
+    // 처음 접속부터 정리된 영역(BH-model-527 · D-194) — 잠김이 아니라 조회 전용
+    const f = setup();
+    f.conn().open = true;
+    f.conn().feed.synced();
+    f.conn().feed.notice({ t: 'state', state: 'edit', readOnly: true, areaClosed: 'off' });
+    expect(f.st().conn).toBe('online');
+    expect(f.st().lock).toBeUndefined();
+    expect(f.st().readOnly).not.toBeNull();
+  });
   it('[BH-model-037] edit 중 readOnly로 바뀜(저장 실패 아님) = 포트 조회 전용 이유 · 다시 풀리면 해제', () => {
     const t = setup();
     t.srv.accept();

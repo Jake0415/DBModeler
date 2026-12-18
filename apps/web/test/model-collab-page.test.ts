@@ -310,6 +310,30 @@ describe('상태 알림 · 닫기 사유(BH-model-028 · 033 · 034 · 035 · 43
     fh.close('not-found');
     await waitFor(() => expect(toasts()).toContain('이 업무 영역이 다른 곳에서 삭제되거나 사용 중지되었습니다 — 최신 상태로 다시 여세요'));
   });
+  it('[BH-model-035][F-1837] 열린 뒤 state areaClosed(사용 중지) + 미저장 편집 = 서버에 쓰지 않음 토스트 · 저장 표시 ‘영역 정리됨’ · 편집 막음', async () => {
+    const { fh } = await open();
+    fh.accept();
+    await ready();
+    fh.run((s) => (s.deferAcks = true)); // 커밋 전에 영역 정리 — ACK 없음
+    fireEvent.click(node('e-cust'));
+    key('ArrowDown', { shiftKey: true });
+    fh.run((s) => {
+      s.closeArea('off');
+      s.pending = [];
+    });
+    await waitFor(() => expect(toasts()).toContain('이 업무 영역이 다른 곳에서 삭제되거나 사용 중지되어 서버에 저장하지 않았습니다 — 이 브라우저에도 보관하지 못했습니다 — 편집은 이 화면에만 있습니다'));
+    expect($('#savest')!.textContent).toBe('저장 안 됨 · 영역 정리됨');
+    fireEvent.click(node('e-cust'));
+    key('Delete');
+    expect($('[role="dialog"]')).toBeNull();
+  });
+  it('[BH-model-035][F-1837] 열린 뒤 state areaClosed(삭제) · 미저장 없음 = 영역 정리 안내', async () => {
+    const { fh } = await open();
+    fh.accept();
+    await ready();
+    fh.run((s) => s.closeArea('deleted'));
+    await waitFor(() => expect(toasts()).toContain('이 업무 영역이 다른 곳에서 삭제되거나 사용 중지되었습니다 — 최신 상태로 다시 여세요'));
+  });
   it('[BH-model-034] session-expired = 로그인으로(만료 표시 · 돌아올 곳)', async () => {
     const { fh } = await open();
     fh.close('session-expired');
