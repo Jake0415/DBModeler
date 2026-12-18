@@ -1890,3 +1890,5 @@
 | F-1889 | [T-P6-405 리뷰 1 TP6405-05] catalog.openapi.json:703 areasGet 설명 — 영구 삭제 404에 권한 판정 조건(담당 시스템 범위 계정은 403) 명시, areasList 제외 대상을 deleted로 좁힘(off는 목록에 포함) | 낮음 | G6 | 열림 |
 | F-1890 | [T-P6-405 재리뷰 1 RR1-01 참고] collab store.ts:165 — sweep이 만료 후보를 읽은 뒤 영역 삭제가 먼저 커밋되면 releaseExpired가 보관 상태를 다시 확인하지 않아 고정 해제 · 감사 · 알림을 남김(기존 경합). 해제 트랜잭션에서 삭제와 같은 잠금 순서로 보관 상태 재확인 | 중간 | G6 | 열림 |
 | F-1891 | [T-P6-704 재리뷰 1 RR1-03 참고] nginx.conf:158 — location = /index.html 자체 error_page로 서버 수준 413 = @too_large 상속이 끊김(/index.html 직접 큰 본문 호출 시 기본 413 HTML). 그 위치에 413 = @too_large 명시 | 낮음 | G6 | 열림 |
+| F-1892 | [속도] [T-P6-704 재리뷰 2 RR2-01] nginx.conf:176 — 문서 준비 확인(/readyz) 503이 공유 upstream neodb_api 실패로 세어져 두 API가 기본 10초 /api/ · /api/healthz에서 빠질 수 있음. 준비 확인 전용 upstream(실패 기록 분리)으로 → T-P6-705 | 높음 | P6 · G6 | 열림 |
+| F-1893 | [T-P6-704 재리뷰 2 RR2-02 참고] scripts/prod-lib.mjs:876 checkNginxConf가 proxy_next_upstream_timeout을 짧게(1s) 낮춰도 위반 0 — 현재 값 6s 요구 · 짧은 값 거부 단위 시험 → T-P6-705 | 중간 | P6 · G6 | 열림 |

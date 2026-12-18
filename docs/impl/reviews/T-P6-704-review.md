@@ -38,3 +38,20 @@ F-1872는 NUL 열거, `keyhex` 기록·복원 대조, 행 수 검증과 해시 �
 
 ### 판정(조정자)
 - TP6704-01 고침. RR1-01 · 02는 수정 1이 만든 회귀(높음) → 수정 2(도구 작업 마지막, docs/impl/specs/T-P6-704-fix2.md). RR1-03 낮음 → F-1891. 수정 1 리허설 통과(통과 20 · 실패 0 · 아직 없음 1).
+
+## 재리뷰 2(Sol medium, 2026-12-18) — 6d7bcefa
+
+치명 0 · 높음 1 · 중간 1 · 낮음 0
+
+**[TP6704-RR2-01] 높음 · [infra/nginx/nginx.conf:176](/C:/Users/ysh/orca/workspaces/DBModeler/t-p3-103/infra/nginx/nginx.conf:176)**  
+동시에 들어온 문서 요청이 서로 다른 API에서 첫 `/readyz` 응답으로 503을 받으면, 두 API가 모두 공유 upstream에서 기본 10초 동안 제외될 수 있습니다. 그 사이 DB가 복구되어 한 API가 요청을 처리할 수 있어도 `/api/`는 연결 대상이 없어 503을 반환합니다. DB를 사용하지 않는 `/api/healthz`도 같은 upstream을 사용해 영향을 받습니다. 운영 설계 §8.3은 한쪽이 실패하면 다른 쪽으로 전환하도록 요구합니다. 준비 확인 전용 upstream을 두고 해당 확인의 실패 기록을 `/api/`와 분리하세요. [운영 설계 §8.3](/C:/Users/ysh/orca/workspaces/DBModeler/t-p3-103/docs/arch/04-ops-self-check-plan.md:181) · [nginx 실패 판정과 제외 시간](https://nginx.org/en/docs/http/ngx_http_upstream_module.html#server)
+
+**[TP6704-RR2-02] [참고] 중간 · [scripts/prod-lib.mjs:876](/C:/Users/ysh/orca/workspaces/DBModeler/t-p3-103/scripts/prod-lib.mjs:876)**  
+`checkNginxConf`는 재시도 제한을 `1s`로 낮춰도 위반 0건을 반환합니다. 첫 API가 1초를 넘겨 503을 반환하면 정상인 두 번째 API를 시도할 수 없습니다. 메모리에서 설정값만 바꿔 검사 누락을 확인했습니다. 검사에 현재 설정인 `6s`를 요구하고 짧은 제한을 거부하는 단위 시험을 추가하세요. [nginx 재시도 시간 제한](https://nginx.org/en/docs/http/ngx_http_proxy_module.html#proxy_next_upstream_timeout)
+
+**이전 지적** · RR1-01 고침(첫 API의 503에서 두 번째 API로 재시도) · RR1-02 고침(문서 한도 분리 및 초과 시 429 JSON 반환).
+
+**검증** · 관련 단위 시험 89건 통과, 58건 필터 제외. 첫 실행에 Docker 호출 시험이 포함됐으나 `EPERM`으로 차단되어 컨테이너는 시작되지 않았습니다. 실제 nginx 확인과 `release-bundle`은 G6 확인 항목입니다. 파일 변경은 없습니다.
+
+### 판정(조정자)
+- RR1-01 · 02 고침. RR2-01 높음은 수정 2가 만든 회귀지만 도구 작업 수정 2회 끝 → 속도 규칙 2로 채택(D-192) · F-1892 [속도] · 후속 T-P6-705. RR2-02 → F-1893. 실제 nginx 확인 · release-bundle은 G6.
