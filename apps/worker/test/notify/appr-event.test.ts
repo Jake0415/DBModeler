@@ -71,5 +71,7 @@ describe('[ARCH-13.5] 처리기 묶기 · 정리 작업 · 화면 갱신 신호'
   it('화면 갱신 신호 채널 · 모양(apps/api notify/signal.ts와 같은 문자열)', () => {
     expect(EVENTS_CHANNEL).toBe('neodb_events');
     expect(JSON.parse(encodeChanged('work', 'A'))).toEqual({ t: 'changed', what: 'work', id: 'A' });
+    // [F-1159] 공통표준 worker 반영이 쓰는 사전 바뀜 신호 — api sendEventsSignal과 같은 모양
+    expect(JSON.parse(encodeChanged('dict', '*'))).toEqual({ t: 'changed', what: 'dict', id: '*' });
   });
 });
