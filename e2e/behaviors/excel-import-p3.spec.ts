@@ -758,3 +758,24 @@ test('올리기 응답이 일시 오류(503)면 같은 키로 다시 보내 열 
   await c.dispose();
   expect(list.items.filter((b) => b.fileName === '일시오류.xlsx').map((b) => b.id)).toEqual([id]);
 });
+
+test('[F-987] town(사전 신청 권한 없음) — 조회 전용 배너 · 결과 검토 단계에 [다음](신청 준비) DOM 없음', async ({ page, accountAuth }) => {
+  await login(page, accountAuth, 'town');
+  await toReview(page, '단어', 'town조회.xlsx', await smallXlsx(WORD_HEAD, [[`${M}town`, 'WTWN', 'town word', '조회 전용']]));
+  await expect(page.locator('#ro-banner')).toContainText('사전 신청 권한이 없어');
+  await expect(page.locator('#hint')).toContainText('조회 전용');
+  await expect(page.locator('#next'), '[신청 준비] 없음').toHaveCount(0);
+});
+
+test('[F-987] tda(excel.viewall) — 1단계 최근 업로드는 who=all로 묻는다 · tmodin은 who=me', async ({ page, accountAuth }) => {
+  const whoOf = (p: Page) => p.waitForRequest((r) => r.method() === 'GET' && new URL(r.url()).pathname === '/api/v1/dict-batches').then((r) => new URL(r.url()).searchParams.get('who'));
+  await login(page, accountAuth, 'tda');
+  const tda = whoOf(page);
+  await page.goto('/excel-import?kind=단어');
+  expect(await tda).toBe('all');
+  await expect(page.locator('#recent')).toBeVisible();
+  await login(page, accountAuth, 'tmodin');
+  const me = whoOf(page);
+  await page.goto('/excel-import?kind=단어');
+  expect(await me).toBe('me');
+});
