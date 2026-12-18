@@ -51,6 +51,28 @@ export function setUnread(qc: QueryClient, who: string, n: unknown): void {
 /** SSE가 알린 변화의 차례 — 목록을 읽는 사이에 올랐으면 그 응답은 옛 것일 수 있다 */
 let streamSeq = 0;
 const RELOAD_MAX = 5;
+/** 한 번 열린 목록이 옛 답 때문에 다시 읽는 전체 횟수(첫 조회 + 뒤따른 무효화) — SSE가 계속 겹쳐도 여기서 멈춘다(TP6G6B4-04). SSE 줄은 putItem이 따로 넣는다 */
+const CHAIN_MAX = 10;
+/** 목록(사용자 · 칩)마다 옛 답이 이어지는 동안 쓴 읽기 수 — 새 답(옛 것 아님)이나 새로 만든 목록(패널을 새로 엶)이면 0부터 */
+const chains = new Map<string, number>();
+const chainKey = (who: string, chip: unknown) => `${who}\n${String(chip)}`;
+/** SSE가 준 줄(받은 차례와 함께) — 상한에 닿아 옛 답을 그대로 넣을 때 그 사이 온 줄을 빠뜨리지 않게 */
+const recent: Array<{ seq: number; who: string; item: Notification }> = [];
+const RECENT_MAX = 100;
+/** 읽기 시작(seq) 뒤 SSE로 온 줄을 첫 쪽 맨 위에 합친다 */
+function withRecent(p: NotificationPage, who: string, chip: NotifyChip, seq: number): NotificationPage {
+  const kinds = notifyChipKinds(chip) as readonly string[] | null;
+  let items = p.items;
+  for (const r of recent) if (r.who === who && r.seq > seq && (!kinds || kinds.includes(r.item.kind))) items = mergeItem(items, r.item);
+  return items === p.items ? p : { ...p, items };
+}
+/** 옛 답이라 목록을 다시 읽는다(첫 조회의 뒤따름 · 읽는 중 온 SSE) — 상한에 닿은 목록은 다시 읽지 않는다 */
+function relist(qc: QueryClient, who: string, chip?: NotifyChip): void {
+  void qc.invalidateQueries({
+    queryKey: chip ? notifyKeys.list(who, chip) : notifyKeys.lists(who),
+    predicate: (q) => (chains.get(chainKey(who, q.queryKey[3])) ?? 0) < CHAIN_MAX,
+  });
+}
 
 /** SSE(ready · notification · read)가 준 안 읽음 수 */
 export function streamUnread(qc: QueryClient, who: string, n: unknown): void {
@@ -76,14 +98,24 @@ export function useNotifyList(chip: NotifyChip) {
     initialPageParam: null,
     queryFn: async ({ pageParam, signal }) => {
       // 읽는 사이에 SSE 신호가 왔으면 다시 읽는다 — 첫 조회는 무효화해도 다시 시작되지 않는다(TanStack: 자료가 없는 조회는 취소하지 않음)
+      const ck = chainKey(me.id, chip);
+      // 자료가 없는 목록(패널을 새로 엶)이면 횟수를 처음부터 — 다시 읽기 · 다음 쪽은 세던 수를 잇는다
+      if (pageParam === null && qc.getQueryData(notifyKeys.list(me.id, chip)) === undefined) chains.set(ck, 0);
       for (let i = 1; ; i++) {
         const seq = streamSeq;
+        // 보내기 전에 센다 — 읽는 중 온 SSE가 이 조회를 취소하고 새로 읽어도 그 읽기까지 상한에 든다
+        const used = (chains.get(ck) ?? 0) + 1;
+        chains.set(ck, used);
         const p = await fetchPage(api, chip, pageParam, 50, signal);
         const stale = seq !== streamSeq;
-        if (stale && i < RELOAD_MAX && !signal.aborted && gateNow() === 'open') continue;
+        const more = stale && used < CHAIN_MAX && !signal.aborted && gateNow() === 'open';
+        if (more && i < RELOAD_MAX) continue;
+        if (!stale) chains.set(ck, 0);
         if (pageParam === null && !stale && !signal.aborted) setUnread(qc, me.id, p.unread);
         // F-1121 — 다시 읽기를 다 써도 옛 답이면(안 읽음 수는 SSE 값 그대로) 이 답을 넣은 뒤 한 번 더 읽는다 — 자료가 생긴 조회는 무효화로 다시 시작된다
-        if (stale && !signal.aborted && gateNow() === 'open') setTimeout(() => void qc.invalidateQueries({ queryKey: notifyKeys.list(me.id, chip) }), 0);
+        if (more) setTimeout(() => relist(qc, me.id, chip), 0);
+        // 상한에 닿아 옛 답을 넣는다 — 읽는 사이 SSE로 온 줄은 합쳐 둔다(TP6G6B4-04)
+        else if (stale && pageParam === null) return withRecent(p, me.id, chip, seq);
         return p;
       }
     },
@@ -103,12 +135,14 @@ const editLists = (qc: QueryClient, who: string, f: (d: Pages, chip: NotifyChip)
 /** SSE가 준 알림 한 줄을 읽어 둔 목록 맨 위에 — 읽는 중인 목록은 이 줄이 빠진 답일 수 있어 다시 읽는다 */
 export function putItem(qc: QueryClient, who: string, item: Notification): void {
   const racing = qc.isFetching({ queryKey: notifyKeys.lists(who) }) > 0;
+  recent.push({ seq: streamSeq, who, item });
+  if (recent.length > RECENT_MAX) recent.shift();
   editLists(qc, who, (d, chip) => {
     const kinds = notifyChipKinds(chip);
     if (kinds && !(kinds as readonly string[]).includes(item.kind)) return d;
     return { ...d, pages: d.pages.map((p, i) => (i === 0 ? { ...p, items: mergeItem(p.items, item) } : p)) };
   });
-  if (racing) void qc.invalidateQueries({ queryKey: notifyKeys.lists(who) });
+  if (racing) relist(qc, who);
 }
 
 /** 화면의 줄을 읽음으로 */

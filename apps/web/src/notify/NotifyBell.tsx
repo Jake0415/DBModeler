@@ -14,8 +14,8 @@ import { failureSentence } from '../session/failure';
 import { ME_QUERY_KEY } from '../session/sessionIdentity';
 import { BellIcon } from '../shell/icons';
 import { useShellDialogs } from '../shell/ShellDialogs';
-import { CROSS_ACTOR_TEXT } from '../shell/ShellWatch';
-import { useToast, useToastCtl } from '../shell/Toast';
+import { CROSS_ACTOR_TEXT, CROSS_ACTOR_TOAST } from '../shell/ShellWatch';
+import { useToast } from '../shell/Toast';
 import { useGate } from './gate';
 import { hrefTarget } from './rules';
 import { flatItems, markLocal, notifyKeys, setUnread, useNotifyList, useUnread } from './useNotify';
@@ -124,9 +124,7 @@ function Panel({ chip, setChip, close }: { chip: NotifyChip; setChip: (c: Notify
 export function NotifyBell() {
   const me = useMeData();
   const qc = useQueryClient();
-  const { show, dismiss } = useToastCtl();
-  /** 계정 전환 안내 — 종을 다시 누르면 앞의 것을 닫고 새로 띄운다(F-1121 — 같은 토스트가 쌓이지 않게) */
-  const crossToast = useRef(0);
+  const toast = useToast();
   const unread = useUnread();
   const gate = useGate();
   const [want, setOpen] = useState(false);
@@ -162,10 +160,8 @@ export function NotifyBell() {
     };
   }, [open]);
   const toggle = () => {
-    if (gate === 'switched') {
-      if (crossToast.current) dismiss(crossToast.current);
-      crossToast.current = show(CROSS_ACTOR_TEXT, 'danger', [{ label: '새로고침', fn: () => window.location.reload() }]);
-    }
+    // 계정 전환 안내 — 감시(CrossTabWatch)가 띄운 것과 같은 이름이라 늘 하나만(F-1121 · TP6G6B4-02)
+    if (gate === 'switched') toast(CROSS_ACTOR_TEXT, 'danger', [{ label: '새로고침', fn: () => window.location.reload() }], { key: CROSS_ACTOR_TOAST });
     if (gate !== 'open') return;
     // 닫혀 있던 동안의 목록은 옛 것 — 열 때마다 새로 읽는다
     if (!open) qc.removeQueries({ queryKey: notifyKeys.lists(me.id), type: 'inactive' });
