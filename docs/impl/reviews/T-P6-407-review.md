@@ -33,3 +33,8 @@
 
 ### 판정(조정자)
 - TP6407-01(높음 — 안전망 확인과 최종 쓰기 사이 경합)은 막는 실패 → 수정 1(opus-5-5 medium): 저장 트랜잭션 안에서 영역 행을 잠가(FOR SHARE) 상태를 확인 — 정리 커밋과 쓰기 순서 보장. TP6407-02 → F-1900, TP6407-03 → F-1901. 리뷰어 환경 EPERM · 컨테이너 없음으로 못 돌린 통합 · E2E는 작업자 실행 결과로 보고 수정 1 제출에서 다시.
+
+## 수정 1(opus-5-5 medium — c35780a5 RED · bc3fca97 GREEN)
+- Store.saveBatch 트랜잭션 첫 문장에서 catalog.areas 행 FOR SHARE → off · 삭제 · 행 없음이면 AreaClosedError(넣기 0). 잠금 순서 영역 → 버전(API lockArea → lockVersions와 같음). DocCtl은 거절을 받아 applyAreaState(조회 전용 · 상태 알림) 뒤 메모리 문서 invalidate(4409). beforeHandleMessage 확인은 빠른 거절로 남김.
+- 보고: typecheck · lint 통과, vitest apps/collab 403/0/0, 통합 collab.server 30 + collab 통합 17파일 모두 통과, E2E p6-bypass 11 통과, 커버리지 area-state 100% · doc-ctl 83.3% · store.ts 바꾼 줄은 통합으로만(단위 24%). 기존 work-touch 2건(닫힌 영역 저장 성공 단언)을 거절 · 행 0으로 강화.
+- 지시 위반 자진 보고: ① src를 먼저 고쳤다가 스크래치로 옮기고 시험을 먼저 커밋해 RED 확인 후 되돌려 놓음(RED 커밋에서 실패 확인은 됨 — 순서 위반, 결과 영향 없음 → 수용) ② 통합 여러 파일을 메모리 5GB 미만(최저 1.4GB)에서 연달아 실행 — 모두 통과, 다른 작업 영향 보고 없음 → 수용, 다음 지시서에 다시 강조.
