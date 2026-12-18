@@ -106,4 +106,42 @@ describe('[F-696][D-188] bulk sig 기록', () => {
     bulkKind.build(d2, req([item(d2, 'entity', 'e-cust', 'apply_term', { phys: 'TB_CUST2' }, SIG('et-other'))]), CTX);
     expect(entSig(d2)).toEqual(SIG('et-cust', 'c'.repeat(64)));
   });
+
+  // 수정 2 [TP6302c-RR1-01] — 같은 대상이 묶음에 두 번: set.term 없는 항목은 쓰는 순간의 연결 용어로 서명을 비교한다(묶음 시작 시점 값 아님)
+  it('[TP6302c-RR1-01] 속성 두 항목 — ① T-A → T-B 뒤 ② set.term 없음 · T-A 서명은 쓰지 않는다 / T-B 서명이면 갱신', () => {
+    const d = doc0();
+    setAttrStd(d, 'e-cust', 'a-nm', { term: 't-a', sig: SIG('t-a', 'c'.repeat(64)) });
+    bulkKind.build(d, req([
+      item(d, 'attr', 'a-nm', 'apply_term', { term: 't-b', s: 'ok' }, SIG('t-b')),
+      item(d, 'attr', 'a-nm', 'apply_term', { phys: 'CUST_NM' }, SIG('t-a', 'd'.repeat(64))),
+    ]), CTX);
+    expect(toDdlExtra(toSnapshot(d)).attrs?.['a-nm']).toMatchObject({ term: 't-b' });
+    expect(attrSig(d, 'a-nm')).toEqual(SIG('t-b'));
+    const d2 = doc0();
+    setAttrStd(d2, 'e-cust', 'a-nm', { term: 't-a', sig: SIG('t-a', 'c'.repeat(64)) });
+    bulkKind.build(d2, req([
+      item(d2, 'attr', 'a-nm', 'apply_term', { term: 't-b', s: 'ok' }, SIG('t-b')),
+      item(d2, 'attr', 'a-nm', 'apply_term', { phys: 'CUST_NM' }, SIG('t-b', 'd'.repeat(64))),
+    ]), CTX);
+    expect(toDdlExtra(toSnapshot(d2)).attrs?.['a-nm']).toMatchObject({ term: 't-b' });
+    expect(attrSig(d2, 'a-nm')).toEqual(SIG('t-b', 'd'.repeat(64)));
+  });
+  it('[TP6302c-RR1-01] 엔터티 두 항목 — ① T-A → T-B 뒤 ② set.term 없음 · T-A 서명은 쓰지 않는다 / T-B 서명이면 갱신', () => {
+    const d = doc0();
+    setEntityStd(d, 'e-cust', { term: 'et-a', sig: SIG('et-a', 'c'.repeat(64)) });
+    bulkKind.build(d, req([
+      item(d, 'entity', 'e-cust', 'apply_term', { term: 'et-b' }, SIG('et-b')),
+      item(d, 'entity', 'e-cust', 'apply_term', { phys: 'TB_CUST2' }, SIG('et-a', 'd'.repeat(64))),
+    ]), CTX);
+    expect(toDdlExtra(toSnapshot(d)).entities?.['e-cust']).toMatchObject({ term: 'et-b' });
+    expect(entSig(d)).toEqual(SIG('et-b'));
+    const d2 = doc0();
+    setEntityStd(d2, 'e-cust', { term: 'et-a', sig: SIG('et-a', 'c'.repeat(64)) });
+    bulkKind.build(d2, req([
+      item(d2, 'entity', 'e-cust', 'apply_term', { term: 'et-b' }, SIG('et-b')),
+      item(d2, 'entity', 'e-cust', 'apply_term', { phys: 'TB_CUST2' }, SIG('et-b', 'd'.repeat(64))),
+    ]), CTX);
+    expect(toDdlExtra(toSnapshot(d2)).entities?.['e-cust']).toMatchObject({ term: 'et-b' });
+    expect(entSig(d2)).toEqual(SIG('et-b', 'd'.repeat(64)));
+  });
 });

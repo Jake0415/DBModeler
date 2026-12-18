@@ -56,13 +56,18 @@ const sigFor = (it: BulkAlignItem, term: string | null): TermSig | null => (term
  * 지금 사유(nowWhy — 옛 칸 값)를 새 칸에 쓴다(목업 model.html 2784 · 2785 — 상태와 사유를 함께 저장). 옛 칸은 그대로 둔다(목업도 지우지 않음).
  */
 /**
- * 수정 1(TP6302c-02): 같은 용어를 다시 적용하면 term이 set에 없다 — 용어를 쓰는 처리(apply_term · relink)이고 받은 sig가 지금 연결 용어(nowTerm)의 것이면 새 서명을 쓴다.
+ * 수정 1(TP6302c-02): 같은 용어를 다시 적용하면 term이 set에 없다 — 용어를 쓰는 처리(apply_term · relink)이고 받은 sig가 지금 연결 용어의 것이면 새 서명을 쓴다.
  * 형식 틀림 · 다른 용어 서명 · 칸 없음이면 쓰지도 지우지도 않는다(연결이 그대로라 저장 서명도 그대로 — keep 원칙).
+ * 수정 2(TP6302c-RR1-01): 지금 연결 용어는 쓰는 그 순간 대상 맵(target)의 term에서 읽는다 — 같은 대상이 묶음에 두 번 들어 앞 항목이 용어를 바꿨으면
+ * 바뀐 용어로 비교한다(묶음 시작 시점 값으로 비교하면 term=T-B에 sig.term=T-A가 남는다).
  */
-const keepTermSig = (it: BulkAlignItem, nowTerm: string | null): TermSig | null =>
-  (it.action === 'apply_term' || it.action === 'relink') && it.sig !== undefined ? sigFor(it, nowTerm) : null;
+const keepTermSig = (it: BulkAlignItem, target: Y.Map<unknown>): TermSig | null => {
+  if ((it.action !== 'apply_term' && it.action !== 'relink') || it.sig === undefined) return null;
+  const term = target.get('term');
+  return sigFor(it, typeof term === 'string' && term ? term : null);
+};
 
-function writeAttr(doc: Y.Doc, it: BulkAlignItem, a: Y.Map<unknown>, nowS: unknown, nowWhy: unknown, nowTerm: string | null): void {
+function writeAttr(doc: Y.Doc, it: BulkAlignItem, a: Y.Map<unknown>, nowS: unknown, nowWhy: unknown): void {
   const s = it.set;
   const base: Array<[string, unknown]> = [];
   if (has(s, 'name')) base.push(['name', strOf(it, 'name', s.name!)]);
@@ -76,7 +81,7 @@ function writeAttr(doc: Y.Doc, it: BulkAlignItem, a: Y.Map<unknown>, nowS: unkno
     marks.term = strOrNull(it, 'term', s.term!);
     marks.sig = sigFor(it, marks.term);
   } else {
-    const g = keepTermSig(it, nowTerm);
+    const g = keepTermSig(it, a);
     if (g) marks.sig = g;
   }
   if (has(s, 's')) marks.s = strOrNull(it, 's', s.s!) as DocStdStatus | null;
@@ -91,7 +96,7 @@ function writeAttr(doc: Y.Doc, it: BulkAlignItem, a: Y.Map<unknown>, nowS: unkno
 }
 
 /** 엔터티 한 항목 쓰기 — name · phys = 엔터티 맵 칸, term · doc(→ reqDoc) · s('ex' ↔ ex: true · null = 지움) · why(→ exReason) = setEntityStd */
-function writeEntity(doc: Y.Doc, it: BulkAlignItem, e: Y.Map<unknown>, nowTerm: string | null): void {
+function writeEntity(doc: Y.Doc, it: BulkAlignItem, e: Y.Map<unknown>): void {
   const s = it.set;
   const base: Array<[string, unknown]> = [];
   if (has(s, 'name')) base.push(['name', strOf(it, 'name', s.name!)]);
@@ -101,7 +106,7 @@ function writeEntity(doc: Y.Doc, it: BulkAlignItem, e: Y.Map<unknown>, nowTerm: 
     marks.term = strOrNull(it, 'term', s.term!);
     marks.sig = sigFor(it, marks.term);
   } else {
-    const g = keepTermSig(it, nowTerm);
+    const g = keepTermSig(it, e);
     if (g) marks.sig = g;
   }
   if (has(s, 'doc')) marks.reqDoc = strOrNull(it, 'doc', s.doc!);
@@ -162,7 +167,7 @@ export const bulkKind: BatchKindHandler = {
       return m ? alignItemNow(m, 'attr', it.itemId) : null;
     };
     const skipped = new Map<string, BatchReviewItem>();
-    const todo: Array<{ it: BulkAlignItem; target: Y.Map<unknown>; nowS: unknown; nowWhy: unknown; nowTerm: string | null }> = [];
+    const todo: Array<{ it: BulkAlignItem; target: Y.Map<unknown>; nowS: unknown; nowWhy: unknown }> = [];
     for (const it of p.items) {
       // 그 처리가 쓰지 않는 필드는 받지 않는다(rules alignChanges는 alignWrites 안에서만 set을 만든다)
       const writes = new Set<string>(alignWrites(it.kind, it.action));
@@ -174,8 +179,7 @@ export const bulkKind: BatchKindHandler = {
         if (!skipped.has(it.itemId)) skipped.set(it.itemId, { id: it.itemId, kind: it.kind, why: verdict });
         continue;
       }
-      const nowTerm = now!.term;
-      todo.push({ it, target: target!, nowS: now!.s ?? null, nowWhy: now!.why ?? null, nowTerm: typeof nowTerm === 'string' && nowTerm ? nowTerm : null });
+      todo.push({ it, target: target!, nowS: now!.s ?? null, nowWhy: now!.why ?? null });
     }
     // F-052 — 묶음 단위: 재검토로 남은 속성에 기대는 항목(자식 FK)은 함께 남긴다. 더 남길 것이 없을 때까지(항목 순서와 무관)
     const keyOf = (x: { entityId: string; itemId: string }) => JSON.stringify([x.entityId, x.itemId]);
@@ -199,8 +203,8 @@ export const bulkKind: BatchKindHandler = {
     if (todo.length) {
       doc.transact(() => {
         for (const t of todo) {
-          if (t.it.kind === 'entity') writeEntity(doc, t.it, t.target, t.nowTerm);
-          else writeAttr(doc, t.it, t.target, t.nowS, t.nowWhy, t.nowTerm);
+          if (t.it.kind === 'entity') writeEntity(doc, t.it, t.target);
+          else writeAttr(doc, t.it, t.target, t.nowS, t.nowWhy);
         }
       });
     }
