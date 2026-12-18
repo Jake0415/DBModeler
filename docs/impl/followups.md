@@ -1898,3 +1898,5 @@
 | F-1897 | [T-P6-951 P6A-2] 사용 중지(off) 영역을 담당 모델러가 공동 편집으로 고침 — collab store.ts:52 · doc-ctl.ts:260 deleted만 readOnly(areaOpenNotice off = 조회 전용) — D-194 | 높음 | T-P6-407(P6) | 작업 중 |
 | F-1898 | [T-P6-407 자진 보고] 영역 상태 알림 RPC 형(/internal/v1/area-docs/state)을 apps/collab area-state.ts · apps/api area-doc.port.ts 두 곳에 둠(worktree node_modules가 main packages dist를 가리켜 packages/model-doc 추가를 되돌림) — 병합 뒤 packages로 옮기기 | 낮음 | P6 G6 | 열림 |
 | F-1899 | [T-P6-407 범위 밖 보고] collab은 시스템 행 상태(사용 중지 · 삭제 30일 보관)를 보지 않음 — 시스템을 정리해도 그 시스템 영역 문서가 편집 가능할 수 있음(P6A-1 · 2와 같은 꼴, 미확인). 407 병합 뒤 재현 확인 → 맞으면 후속 작업(readTarget에 시스템 상태 · system-life 알림) | 높음(후보) | T-P6-407 병합 뒤(P6) | 열림 |
+| F-1900 | [T-P6-407 리뷰 1 TP6407-02 참고] e2e/rbac/p6-bypass.spec.ts:549 — P6A-1 시험이 readOnly 알림만으로 대기를 끝내고 시간 초과를 무시 → 판정 전 연결을 닫아도 통과 가능. 해당 편집의 read-only 거부를 받은 뒤 ACK 0 · 미반영 확인, 응답 없으면 실패 | 중간 | P6 G6 | 열림 |
+| F-1901 | [T-P6-407 리뷰 1 TP6407-03 참고] apps/web modelRules.ts:102 — 삭제 · 사용 중지 영역을 연 채 다른 세션이 되살리면 collab readOnly false가 와도 화면은 옛 lifeState로 편집 도구 잠김 유지. 편집 가능 알림 때 영역 조회 갱신 | 중간 | P6 G6 | 열림 |
