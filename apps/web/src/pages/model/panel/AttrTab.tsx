@@ -500,6 +500,58 @@ export function AttrTab({ ctx, entity: e }: { ctx: ModelCtx; entity: EntitySnap 
   );
 }
 
+/**
+ * 기본값 칸(#ag-def) — 칸을 떠나면 저장, Esc는 되돌림, Enter는 저장.
+ * 검사 실패(save가 null) → 기존 값 복원 + aria-invalid="true" + 포커스를 돌려준다(목업 model.html 1097),
+ * 저장에 성공하면 aria-invalid를 푼다(목업 1111). 다른 속성을 고르면 새로 그려져 풀린다(AttrDetail key).
+ */
+export function DefInput({ saved, save }: { saved: string; save(raw: string): string | null }) {
+  const [def, setDef] = useState(saved);
+  const [bad, setBad] = useState(false);
+  const skip = useRef(false);
+  const ref = useRef<HTMLInputElement>(null);
+  return (
+    <div className="field">
+      <label htmlFor="ag-def">
+        기본값 <span className="faint">— DDL DEFAULT</span>
+      </label>
+      <input
+        ref={ref}
+        className="input mono"
+        id="ag-def"
+        placeholder="예: 'N' · SYSDATE · 0"
+        value={def}
+        aria-invalid={bad || undefined}
+        onChange={(ev) => setDef(ev.target.value)}
+        onKeyDown={(ev) => {
+          if (ev.key === 'Escape') {
+            skip.current = true;
+            setDef(saved);
+            ev.currentTarget.blur();
+          }
+          if (ev.key === 'Enter') ev.currentTarget.blur();
+        }}
+        onBlur={() => {
+          if (skip.current) {
+            skip.current = false;
+            return;
+          }
+          const v = save(def);
+          if (v === null) {
+            setDef(saved);
+            setBad(true);
+            // 칸을 떠나는 포커스 이동(Tab · 클릭)이 끝난 뒤에 돌려준다
+            setTimeout(() => ref.current?.focus(), 0);
+            return;
+          }
+          setDef(v);
+          setBad(false);
+        }}
+      />
+    </div>
+  );
+}
+
 function AttrDetail(p: {
   ctx: ModelCtx;
   e: EntitySnap;
@@ -521,12 +573,10 @@ function AttrDetail(p: {
 }) {
   const { ctx, e, a, ro } = p;
   const [desc, setDesc] = useState(a.desc);
-  const [def, setDef] = useState(a.defaultValue ?? '');
   const [len, setLen] = useState(a.len === null ? '' : String(a.len));
   const [scale, setScale] = useState(a.scale === null ? '' : String(a.scale));
   const [exOpen, setExOpen] = useState(false);
   const skipDesc = useRef(false);
-  const skipDef = useRef(false);
   const grp = e.attrs.filter((x) => x.pk === a.pk);
   const gi = grp.indexOf(a);
   const ln = hooks.keyOps.nnLock(e, a, ctx.items);
@@ -548,19 +598,18 @@ function AttrDetail(p: {
     p.onLive(`${f === 'scale' ? '소수점' : lenLabel} ${r.value ?? '없음'} · ${t?.full ?? a.type ?? ''}${t?.warn ? ` · ${t.warn}` : ''}`);
     if (t?.warn && (xt || r.value !== null)) ctx.actions.toast(t.warn, 'info');
   };
-  const saveDef = (raw: string) => {
+  /** 기본값 저장 — 실패면 위험 토스트 뒤 null(칸 복원 · 오류 표시는 DefInput), 성공이면 칸에 보일 값 */
+  const saveDef = (raw: string): string | null => {
     const r = normalizeDefault(raw, a.type);
     if (!r.ok) {
       ctx.actions.toast(r.toast, 'danger');
-      setDef(a.defaultValue ?? '');
-      return false;
+      return null;
     }
     if (r.toast) ctx.actions.toast(r.toast, 'info');
-    setDef(r.value);
-    if (r.value === (a.defaultValue ?? '') || !ctx.actions.guard()) return true;
+    if (r.value === (a.defaultValue ?? '') || !ctx.actions.guard()) return r.value;
     ed.setAttr(ctx.doc, e.id, a.id, { defaultValue: r.value });
     p.onLive('기본값 저장됨');
-    return true;
+    return r.value;
   };
   /** 도메인 칸 — 표준 도메인 이름, 또는 ‘@<약어>’ 표준 외 타입(목업 agEdit 27 · 1074) */
   const pick = (v: string) => {
@@ -790,33 +839,7 @@ function AttrDetail(p: {
               }}
             />
           </div>
-          <div className="field">
-            <label htmlFor="ag-def">
-              기본값 <span className="faint">— DDL DEFAULT</span>
-            </label>
-            <input
-              className="input mono"
-              id="ag-def"
-              placeholder="예: 'N' · SYSDATE · 0"
-              value={def}
-              onChange={(ev) => setDef(ev.target.value)}
-              onKeyDown={(ev) => {
-                if (ev.key === 'Escape') {
-                  skipDef.current = true;
-                  setDef(a.defaultValue ?? '');
-                  ev.currentTarget.blur();
-                }
-                if (ev.key === 'Enter') ev.currentTarget.blur();
-              }}
-              onBlur={() => {
-                if (skipDef.current) {
-                  skipDef.current = false;
-                  return;
-                }
-                saveDef(def);
-              }}
-            />
-          </div>
+          <DefInput saved={a.defaultValue ?? ''} save={saveDef} />
         </>
       )}
       <AttrCode ctx={ctx} e={e} a={a} ro={ro} />

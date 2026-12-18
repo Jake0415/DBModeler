@@ -29,8 +29,9 @@ describe('F-783 PH-R04 기본값 칸 오류 표시', () => {
     expect(inp.getAttribute('aria-invalid')).toBeNull();
     inp.focus();
     fireEvent.change(inp, { target: { value: 'abc' } });
-    fireEvent.blur(inp);
-    document.querySelector<HTMLButtonElement>('#next')!.focus();
+    // Tab처럼 포커스가 다음 칸으로 옮겨 가며 blur
+    act(() => document.querySelector<HTMLButtonElement>('#next')!.focus());
+    expect(document.activeElement?.id).toBe('next');
     act(() => {
       vi.runAllTimers();
     });
