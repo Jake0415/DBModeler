@@ -30,3 +30,24 @@
 
 치명 0 · 높음 2 · 중간 3 · 낮음 0
 - 조정자 판정: 막는 실패 = 01 · 02(높음) → 수정 1(opus medium, 도구 · 운영 작업이라 수정 최대 2회). 03 ~ 05 → F-1938 ~ F-1940(중간).
+
+## 재리뷰 1(gpt-6.2-sol medium, 2026-12-19) — 수정 1 커밋 02b58c19 · 324b2155
+
+치명 0 · 높음 3 · 중간 1 · 낮음 0
+
+**TP6G7E-01 미해결.** `sync-roles`는 설치된 판의 `DIGESTS`로 이미지를 확인하고 기존 비밀 파일의 내용을 보존합니다. 첫 역할 맞춤이 실패하면 전체 기동 전에 종료 1과 재실행 안내를 내며, `install`의 기존 설치 홈 거부도 유지합니다. 아래 세 경로는 수정이 필요합니다.
+
+**TP6G7E-02 부분 해결.** `neodb_ops_worker` 연결로 `count(id)`를 읽고 호환 범위를 벗어나면 장애로 판정합니다. `10-roles.sql`의 추가 권한은 `drizzle`의 `USAGE`와 기록 테이블의 `id` 열 `SELECT`로 제한됩니다. 기록이 없으면 권한 부여를 건너뛰며, 권한 거부와 기타 읽기 오류는 연결 문자열이나 원본 오류 없이 구분합니다. 운영 연결이 없는 경우에는 점검 결과에 사유가 남지 않습니다.
+
+**[TP6G7E-RR1-01] 높음 · 기존 설치에 역할 맞춤이 적용되지 않아도 성공으로 기록합니다.** G7E 이전 설치에서는 설치된 비밀 생성 도구와 Compose 설정에 운영 역할용 비밀 연결이 없고, 그 판의 PostgreSQL 이미지 안 SQL에도 운영 역할 로그인 설정이 없습니다. 새 `sync-roles`를 실행해도 해당 설치 산출물을 그대로 사용하므로, 서비스가 정상 기동하면 역할이 적용되지 않은 채 완료를 기록할 수 있습니다. 수정 지시서 1항에 맞춰 지원하는 기존 설치에서 현재 역할 설정을 적용하는 경로를 마련하고, 완료를 기록하기 전에 운영 역할의 로그인과 `id` 읽기 권한을 확인해야 합니다. [infra/neodb.sh:1006](/C:/Users/ysh/orca/workspaces/DBModeler/t-p3-105/infra/neodb.sh:1006) · [infra/neodb.sh:1029](/C:/Users/ysh/orca/workspaces/DBModeler/t-p3-105/infra/neodb.sh:1029)
+
+**[TP6G7E-RR1-02] 높음 · TLS 준비 중 멈춘 설치를 이어서 끝낼 수 없습니다.** `install`은 게시를 마친 뒤 TLS 사본을 만들고 권한을 설정합니다. 그 사이에 중단되면 `install`은 기존 홈을 거부하고, `sync-roles`는 TLS 사본을 준비하지 않은 채 기동합니다. 수정 지시서 1항의 재개 경로에서 신뢰 경계를 통과한 TLS 원본으로 빠진 사본을 준비하고, 미완료된 소유권·권한 설정도 마칠 수 있어야 합니다. [infra/neodb.sh:724](/C:/Users/ysh/orca/workspaces/DBModeler/t-p3-105/infra/neodb.sh:724) · [infra/neodb.sh:1035](/C:/Users/ysh/orca/workspaces/DBModeler/t-p3-105/infra/neodb.sh:1035)
+
+**[TP6G7E-RR1-03] 높음 · 마이그레이션 뒤 역할 맞춤이 실패해도 전체 서비스가 이미 떠 있습니다.** 수정 1은 전체 기동과 준비 확인 뒤 두 번째 역할 맞춤을 실행합니다. 이 단계가 실패하면 종료 1을 반환할 때 서비스는 이미 요청을 받을 수 있습니다. 수정 지시서 1항의 실패 조건을 지키려면 DB와 일회성 마이그레이션을 먼저 실행하고, 필요한 역할 맞춤을 모두 확인한 뒤 앱과 워커를 기동해야 합니다. [infra/neodb.sh:1018](/C:/Users/ysh/orca/workspaces/DBModeler/t-p3-105/infra/neodb.sh:1018)
+
+**[TP6G7E-RR1-04] 중간 · 후속 · 운영 연결 없음이 버전 점검 결과에 표시되지 않습니다.** `runOpsCheck`는 운영 연결이 없으면 경고 로그만 남기고 측정 전에 종료합니다. 따라서 측정 함수에 추가한 ‘확인 안 됨’ 사유는 실제 정기 점검에서 쓰이지 않고 이전 버전 점검 결과가 남을 수 있습니다. 기존 DB 권한을 유지하면서 상태 조회에서 점검 중단과 연결 없음 사유를 표시하고, 정기 점검 진입점 기준으로 검증해야 합니다. [apps/worker/src/ops/ops-jobs.ts:85](/C:/Users/ysh/orca/workspaces/DBModeler/t-p3-105/apps/worker/src/ops/ops-jobs.ts:85) · [apps/worker/src/ops/measure.ts:157](/C:/Users/ysh/orca/workspaces/DBModeler/t-p3-105/apps/worker/src/ops/measure.ts:157)
+
+`64808e8d..324b2155`를 정적 검토했고 `git diff --check`는 통과했습니다. 이번 재리뷰에서는 DB 통합 테스트와 실제 Docker 설치를 실행하지 않았습니다.
+
+치명 0 · 높음 3 · 중간 1 · 낮음 0
+- 조정자 판정(도구 · 운영 작업 마지막 회차 — 범위 축소): RR1-03 · RR1-01의 거짓 성공 기록 → 수정 2(opus medium). RR1-01의 옛 판 설치 올리기(판 올리기 명령 자체가 없음 — 별도 기능) → F-1950(높음 · [속도]), RR1-02 TLS 준비 중 멈춘 설치 이어 하기 → F-1951(높음 · [속도]), RR1-04 → F-1952(중간). 수정 2 뒤에도 막는 실패가 남으면 원인 점검 없이 조정자 결정(채택 · 범위 축소).

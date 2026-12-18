@@ -1948,3 +1948,6 @@
 | F-1947 | T-P6-G6R3 재리뷰 1 | TP6G6R3-RR1-01 | 중간(조정자가 높음 → 중간) | e2e/fixtures/scenario-db.ts:225 | 질의 뒤 c.end()가 멈추면 상한 실패 뒤에도 pg 연결이 열린 채 남음 — 연결이 닫힐 때까지 중단 리스너 유지 · 기한 뒤 소켓 강제 닫기 | 열림 · [속도] 처리 시점 P6 G7 |
 | F-1948 | T-P6-G6R3 재리뷰 1 | TP6G6R3-RR1-02 | 중간(조정자가 높음 → 중간) | apps/web/src/pages/model/ModelFlowBand.tsx:108 | cancelQueries(exact)가 같은 키의 다른 활성 관찰자 조회까지 취소(지금 사용처 한 곳) — 남은 활성 관찰자가 있으면 취소 안 함 | 열림 · [속도] 처리 시점 P6 G7 |
 | F-1949 | T-P6-G6R3 재리뷰 1 | TP6G6R3-RR1-03 | 중간 | e2e/fixtures/scenario-db.ts:285 | 기한 확인 전에 null을 no-api로 반환 — 결과 반환 전 공통 기한 검사 | 열림 · [속도] 처리 시점 P6 G7 |
+| F-1950 | T-P6-G7E 재리뷰 1 | TP6G7E-RR1-01(일부) | 높음 | infra/neodb.sh:1006 | G7E 이전 판 설치에는 운영 역할(neodb_ops_worker) 비밀 · compose · SQL 설정이 없어 sync-roles로 올릴 수 없음 — 판 올리기(upgrade) 명령에서 새 판 역할 설정 적용 · 확인 | 열림 · [속도] 처리 시점 P6 G7(판 올리기 기능 · 없으면 결정 기록) |
+| F-1951 | T-P6-G7E 재리뷰 1 | TP6G7E-RR1-02 | 높음 | infra/neodb.sh:724 · 1035 | install이 게시 뒤 TLS 사본 · 권한 설정 중 멈추면 install은 기존 홈 거부 · sync-roles는 TLS 사본 없이 기동 — 이어 하기에서 신뢰 경계를 통과한 원본으로 빠진 사본 · 소유권 · 권한 마치기 | 열림 · [속도] 처리 시점 P6 G7 |
+| F-1952 | T-P6-G7E 재리뷰 1 | TP6G7E-RR1-04 | 중간 | apps/worker/src/ops/ops-jobs.ts:85 | runOpsCheck가 운영 연결 없음이면 경고 로그만 남기고 측정 전 종료 — 상태 조회에 점검 중단 · 연결 없음 사유 표시 | 열림 · [속도] 처리 시점 P6 G7 |
