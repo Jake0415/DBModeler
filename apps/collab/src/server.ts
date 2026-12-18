@@ -34,6 +34,7 @@ import { MoveRecovery, pgMoveLocks } from './batch/move-recover.js';
 import { MoveHolds } from './move-hold.js';
 import type { BatchKindHandler } from './batch/types.js';
 import { readSecrets, startRpc, type RpcServer } from './rpc/server.js';
+import { areaStateRoute } from './area-state.js';
 import { editRoutes } from './edit/route.js';
 import type { EditDeps } from './edit/run.js';
 import { settleEntityTerms } from './edit/settle.js';
@@ -213,7 +214,8 @@ export async function startCollab(cfg: CollabConfig, log: (msg: string) => void 
         throw deny('load-failed', 4500);
       }
       if (!vrow) throw deny('not-found', 4404);
-      ctl.deleted = vrow.deleted === true; // DB가 근거 — 되살렸으면 풀리고, 지웠으면 모든 연결 조회 전용(blockReason)
+      // DB가 근거 — 되살렸으면 풀리고, 지웠거나 사용 중지면 모든 연결 조회 전용(blockReason · T-P6-407 — 바뀌었으면 열린 연결에도 알림)
+      ctl.applyAreaState({ deleted: vrow.deleted === true, off: vrow.off === true }, today);
       if (vrow.state === ctl.state && !(vrow.state === 'edit' && (vrow.freezeKey !== null) !== (ctl.frozen?.source === 'db'))) break;
       if (i >= 2) throw deny('load-failed', 4500);
       await freeze.resync(documentName);
@@ -229,7 +231,7 @@ export async function startCollab(cfg: CollabConfig, log: (msg: string) => void 
       if (!ok) throw deny('review-hidden', 4403);
       if (ctl.reviewEpoch === epoch) ctx.reviewOk = epoch;
     }
-    return { readOnly: a.readOnly || ctl.state !== 'edit' || ctl.dead || ctl.shuttingDown || ctl.saveFailed || ctl.deleted };
+    return { readOnly: a.readOnly || ctl.state !== 'edit' || ctl.dead || ctl.shuttingDown || ctl.saveFailed || ctl.deleted || ctl.off };
   }
 
   /**
@@ -401,7 +403,7 @@ export async function startCollab(cfg: CollabConfig, log: (msg: string) => void 
       sessionChecked.set(row!.sessionId, checkedAt);
       const ctx: Ctx = {
         actor: v.actor, userId: v.actor.id, sessionId: row!.sessionId, rev: v.rev, expiresAt: v.expiresAt,
-        areaId: name.areaId, ver: name.ver, systemCode: target.systemCode, state: target.state, deleted: target.deleted,
+        areaId: name.areaId, ver: name.ver, systemCode: target.systemCode, state: target.state, deleted: target.deleted, off: target.off,
       };
       // 문서를 먼저 적재한다(등록은 아직) — 적재에 걸리는 시간 동안 온 회수 · 로그아웃 · 역할 변경을 아래 재판정이 본다.
       // 재판정 중에는 이 문서를 쓰는 중으로 센다(수정 3 TP2403R2-01 — 다른 연결이 거부돼도 내리지 않는다).
@@ -438,6 +440,7 @@ export async function startCollab(cfg: CollabConfig, log: (msg: string) => void 
       const ctl = new DocCtl(documentName, document, ctx.areaId, ctx.ver, ctx.systemCode, ctx.state, store, cfg);
       ctl.moveGuard = (keys) => moveHolds.blocked(documentName, keys) !== null; // T-P5-103 이동 중 막기
       ctl.deleted = ctx.deleted === true; // 삭제 보관 영역 — 첫 연결 등록 전부터 조회 전용(T-P6-405)
+      ctl.off = ctx.off === true; // 사용 중지 영역도 같다(T-P6-407 · D-194 ①)
       gateDocSends(ctl, document); // 보내는 순간의 문(TP2602c-R2-01) — 첫 연결 등록 전에
       try {
         const r = await ctl.load();
@@ -512,6 +515,14 @@ export async function startCollab(cfg: CollabConfig, log: (msg: string) => void 
       // 세션 행(로그아웃 · 토큰 교체) — 쓰기 메시지는 매번, 그 밖은 확인한 지 sessionCheckMs가 지났을 때. 쓰기 구간 밖이라 기다려도 된다
       const stale = Date.now() - (sessionChecked.get(ctx.sessionId) ?? 0) > cfg.sessionCheckMs;
       if ((stale || isWriteMessage(update)) && !(await sessionStillThere(ctx.sessionId, ctx.userId))) throw deny(closeReason(ctx, ctx.systemCode, today) ?? goneWhy(ctx.userId, today), 4401);
+      // 안전망(T-P6-407 · D-194 ②) — 쓰기 메시지마다 영역 정리 상태를 DB로 다시 본다: api 알림이 없거나(COLLAB_RPC_URL 없음 · collab 꺼짐) 늦어도
+      // 사용 중지 · 삭제 뒤의 쓰기는 이어지는 쓰기 판정(beforeSync blockReason)이 read-only로 거부한다. 영역 행 기본 키 한 번 — 쓰기마다 하는 세션 행 확인과 같은 비용.
+      // 이것은 빠른 거절이다 — 이 확인과 저장 사이에 정리가 커밋되면 저장 트랜잭션(Store.saveBatch 영역 행 FOR SHARE)이 거절한다(최종 판단 · TP6407-01)
+      if (ctl && isWriteMessage(update)) {
+        let s: Awaited<ReturnType<Store['readAreaState']>>;
+        try { s = await store.readAreaState(ctl.areaId); } catch { throw deny('load-failed', 4500); } // 못 읽으면 거부(fail closed)
+        ctl.applyAreaState(s, todayStr());
+      }
     },
 
     // ── 쓰기 게이트 ──
@@ -746,7 +757,7 @@ export async function startCollab(cfg: CollabConfig, log: (msg: string) => void 
   } else {
     rpc = await startRpc({
       host: cfg.rpcHost, port: cfg.rpcPort, secretFile: cfg.rpcSecretFile, log,
-      routes: [batchRoute({ ...edits, kinds, moveHolds }), moveRoute({ ...edits, kinds, moveHolds, moveRecovery: recovery }), areaHoldRoute({ ...edits, moveHolds }), ...editRoutes(edits), ...freezeRoutes(freeze, () => shuttingDown, log)],
+      routes: [batchRoute({ ...edits, kinds, moveHolds }), moveRoute({ ...edits, kinds, moveHolds, moveRecovery: recovery }), areaHoldRoute({ ...edits, moveHolds }), areaStateRoute({ ctls, store, log }), ...editRoutes(edits), ...freezeRoutes(freeze, () => shuttingDown, log)],
     });
     log(`[collab] 내부 RPC 듣는 중 ${cfg.rpcHost}:${rpc.port}`);
   }

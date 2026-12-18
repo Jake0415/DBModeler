@@ -65,9 +65,19 @@
       }
     },
     "area.manage": {
-      "surface": null,
-      "phase": "P4",
-      "why": "업무 영역 옮기기 · 복제 · 사용 중지 · 삭제 API가 아직 없다(openapi에 area.manage operation 0건)"
+      "phase": "P6",
+      "surface": {
+        "spec": "e2e/rbac/p6-matrix.spec.ts",
+        "api": {
+          "method": "POST",
+          "path": "/api/v1/areas/{areaId}/cleanup",
+          "note": "Admin만 — 사용 중지 · 삭제(30일 보관). 같은 파일이 다시 사용 · 되살리기 · 영구 삭제 · 옮기기 미리보기도 본다(거부 403 FORBIDDEN)"
+        },
+        "screen": {
+          "path": "/system",
+          "note": "시스템 홈 보관함 — Admin 아니면 [다시 사용] · [되살리기] · [영구 삭제] 없음(R-17)"
+        }
+      }
     },
     "model.submit": {
       "phase": "P2",

@@ -21,6 +21,11 @@ import {
 } from '@neodb/model-doc';
 
 export const AREA_DOC_PORT = Symbol('AREA_DOC_PORT');
+/** 영역 상태 바뀜 알림 기한(ms) — 알림은 API 응답 뒤가 아니라 응답 전에 기다리므로 짧게(T-P6-407) */
+export const AREA_STATE_NOTIFY_TIMEOUT_MS = 2_000;
+/** 영역 상태 바뀜 알림 경로(collab area-state.ts AREA_STATE_PATH와 같음 — 시험이 본다) · 본문 { areaId } · 응답 200 { docs } */
+export const AREA_STATE_PATH = `${COLLAB_RPC_PREFIX}/area-docs/state`;
+const stateReplyOk = (v: unknown): boolean => !!v && typeof v === 'object' && Number.isInteger((v as { docs?: unknown }).docs) && ((v as { docs: number }).docs >= 0);
 
 /** 속성 하나의 타입 바꾸기 — 대상 DBMS 매핑으로 바꾼 값(len · scale null = 칸 지움) */
 export interface AreaRetype { entityId: string; attrId: string; type: string; len: number | null; scale: number | null }
@@ -53,6 +58,11 @@ export interface AreaDocPort {
   retype(req: AreaRetypeRequest, requestId: string): Promise<AreaRetypeReply>;
   cloneDoc(req: AreaCloneRequest, requestId: string): Promise<AreaCloneReply>;
   revert(req: AreaRevertRequest, requestId: string): Promise<{ restored: number }>;
+  /**
+   * 영역 상태 바뀜 알림(T-P6-407 · D-194 ② — 사용 중지 · 다시 사용 · 삭제 · 되살리기 · 영구 삭제 커밋 뒤). collab이 그 영역 열린 문서를 DB로 다시 판정한다.
+   * 실패는 부르는 쪽이 로그만 남긴다(API 응답을 막지 않음 — collab은 쓰기를 받을 때 영역 상태를 다시 본다). 없으면(시험 가짜 포트) 알리지 않는다
+   */
+  areaChanged?(areaId: string, requestId: string): Promise<void>;
 }
 
 /**
@@ -95,14 +105,14 @@ export class CollabAreaDocPort implements AreaDocPort {
     }
   }
 
-  private async post(path: string, body: unknown, requestId: string): Promise<Sent> {
+  private async post(path: string, body: unknown, requestId: string, timeoutMs = this.o.timeoutMs): Promise<Sent> {
     const secret = this.secret();
     if (!secret) {
       (this.o.log ?? ((m: string) => console.error(m)))(`[api] collab 내부 RPC 비밀 파일을 읽을 수 없습니다(${this.o.secretFile}) — 설정 오류`);
       return { status: 401, body: null };
     }
     const ac = new AbortController();
-    const timer = setTimeout(() => ac.abort(), this.o.timeoutMs);
+    const timer = setTimeout(() => ac.abort(), timeoutMs);
     try {
       const res = await (this.o.fetch ?? fetch)(`${this.o.url.replace(/\/+$/, '')}${path}`, {
         method: 'POST', signal: ac.signal, body: JSON.stringify(body),
@@ -153,6 +163,12 @@ export class CollabAreaDocPort implements AreaDocPort {
       const code = parseBatchFailure(r.body)?.code ?? null;
       throw new AreaDocPortError(`작업본 편집 막기 ${on ? '걸기' : '풀기'} 실패(${r.status || '전송'})`, 'area_doc_failed', r.status || null, failKindOf(r.status, code), code);
     }
+  }
+
+  async areaChanged(areaId: string, requestId: string): Promise<void> {
+    // 알림은 짧게 기다린다(API 응답 지연 상한) — 묶음 기한과 따로
+    const r = await this.post(AREA_STATE_PATH, { areaId }, requestId, Math.min(this.o.timeoutMs, AREA_STATE_NOTIFY_TIMEOUT_MS));
+    if (r.status !== 200 || !stateReplyOk(r.body)) throw new AreaDocPortError(`영역 상태 알림 실패(${r.status || '전송'})`, 'area_doc_failed', r.status || null, failKindOf(r.status, parseBatchFailure(r.body)?.code ?? null));
   }
 
   async retype(q: AreaRetypeRequest, requestId: string): Promise<AreaRetypeReply> {

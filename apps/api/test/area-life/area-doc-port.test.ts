@@ -4,7 +4,8 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { describe, expect, it } from 'vitest';
 import { parseBatchRequest } from '@neodb/model-doc';
-import { AreaDocPortError, CollabAreaDocPort, areaDocPortFromEnv } from '../../src/area-life/area-doc.port.js';
+import { AREA_STATE_PATH as COLLAB_AREA_STATE_PATH } from '../../../collab/src/area-state.js';
+import { AREA_STATE_NOTIFY_TIMEOUT_MS, AREA_STATE_PATH, AreaDocPortError, CollabAreaDocPort, areaDocPortFromEnv } from '../../src/area-life/area-doc.port.js';
 
 const A = '00000000-0000-4000-8000-0000000000a1';
 const B = '00000000-0000-4000-8000-0000000000b1';
@@ -100,5 +101,31 @@ describe('T-P6-303 CollabAreaDocPort', () => {
     expect(areaDocPortFromEnv({ COLLAB_RPC_URL: ' ' })).toBeNull();
     expect(areaDocPortFromEnv({ COLLAB_RPC_URL: 'http://collab:7000' })).toBeInstanceOf(CollabAreaDocPort);
     expect(() => areaDocPortFromEnv({ COLLAB_RPC_URL: 'http://c', COLLAB_BATCH_CLIENT_TIMEOUT_MS: '0' })).toThrow(/COLLAB_BATCH_CLIENT_TIMEOUT_MS/);
+  });
+});
+
+describe('T-P6-407 · D-194 ② CollabAreaDocPort.areaChanged — 영역 상태 바뀜 알림', () => {
+  it('경로 = collab AREA_STATE_PATH(같음) · 본문 { areaId } · 비밀 · X-Request-Id, 200 { docs }이면 끝', async () => {
+    const { p, calls } = port([{ status: 200, body: { docs: 1 } }]);
+    await p.areaChanged(A, 'rid-s');
+    expect(AREA_STATE_PATH).toBe(COLLAB_AREA_STATE_PATH);
+    expect(calls[0]!.url).toBe(`http://collab:7000${AREA_STATE_PATH}`);
+    expect(calls[0]!.url).toBe('http://collab:7000/internal/v1/area-docs/state');
+    expect(calls[0]!.body).toEqual({ areaId: A });
+    expect(calls[0]!.headers).toMatchObject({ 'X-NeoDB-Rpc-Secret': 'sekret', 'X-Request-Id': 'rid-s' });
+  });
+  it('200 아님 · 형식 틀림 · 전송 실패는 AreaDocPortError(부르는 쪽이 로그만) — 다시 보내지 않는다', async () => {
+    for (const a of [{ status: 503 }, { status: 404, body: { code: 'not_found' } }, { status: 200, body: { docs: -1 } }, { status: 200, body: null }, 'throw' as const]) {
+      const { p, calls } = port([a]);
+      await expect(p.areaChanged(A, 'r')).rejects.toBeInstanceOf(AreaDocPortError);
+      expect(calls).toHaveLength(1);
+    }
+  });
+  it('알림 기한은 묶음 기한보다 짧다(AREA_STATE_NOTIFY_TIMEOUT_MS) — 응답이 없으면 그 안에 실패', async () => {
+    const fetchFn = ((_u: string, init: { signal: AbortSignal }) => new Promise((_r, rej) => { init.signal.addEventListener('abort', () => rej(new Error('abort'))); })) as unknown as typeof fetch;
+    const slow = new CollabAreaDocPort({ url: 'http://collab:7000', secretFile, timeoutMs: 60_000, fetch: fetchFn, log: () => undefined });
+    const t0 = Date.now();
+    await expect(slow.areaChanged(A, 'r')).rejects.toBeInstanceOf(AreaDocPortError);
+    expect(Date.now() - t0).toBeLessThan(AREA_STATE_NOTIFY_TIMEOUT_MS + 1_000);
   });
 });

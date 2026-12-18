@@ -9,13 +9,18 @@ import { loadSessionById, type SessionRow, type UserRow } from './auth/session.j
 import { sourceEntity, type FoundSource, type RefWant } from './ref-source.js';
 import { isDoing, touchWork } from './work.js';
 import { secAuditInputs, type SecChange } from './sec-audit.js';
+import { AreaClosedError } from './area-state.js';
 
 /** 버전 행 + 고정 칸(0009) */
 /** 열기 대상 — deleted = 삭제(30일 보관) 영역(held로 읽었을 때만 참일 수 있다 · T-P6-405) */
-export type HeldTarget = DocTarget & { deleted: boolean };
+export type HeldTarget = DocTarget & { deleted: boolean; off: boolean };
+/** 영역 행의 정리 상태(T-P6-407 · D-194) — off = 사용 중지(삭제도 off), deleted = 삭제(30일 보관). 둘 다 조회 전용 */
+export interface AreaState { off: boolean; deleted: boolean }
 export interface VersionRow {
   /** 삭제(30일 보관) 영역 — held로 읽었을 때만 참일 수 있다(T-P6-405) */
   deleted?: boolean;
+  /** 사용 중지 영역(T-P6-407 · D-194 ① — 조회 전용) */
+  off?: boolean;
   systemCode: string; state: DocTarget['state'];
   frozenSeq: number | null; frozenHash: string | null; frozenAt: Date | null; frozenBy: string | null; freezeKey: string | null; freezeExpiresAt: Date | null;
 }
@@ -49,18 +54,26 @@ export class Store {
    */
   async readTarget(areaId: string, ver: number, o: { held?: boolean } = {}): Promise<HeldTarget | null> {
     const r = await this.pool.query(
-      `select a.system_code, v.state, a.deleted_at is not null as deleted from catalog.areas a join model.model_versions v on v.area_id = a.id
+      `select a.system_code, v.state, a.deleted_at is not null as deleted, a.off_at is not null as off from catalog.areas a join model.model_versions v on v.area_id = a.id
         where a.id = $1 and v.ver = $2${o.held ? '' : ' and a.deleted_at is null'}`,
       [areaId, ver],
     );
-    const row = r.rows[0] as { system_code: string; state: DocTarget['state']; deleted: boolean } | undefined;
-    return row ? { systemCode: row.system_code, state: row.state, deleted: row.deleted === true } : null;
+    const row = r.rows[0] as { system_code: string; state: DocTarget['state']; deleted: boolean; off: boolean } | undefined;
+    return row ? { systemCode: row.system_code, state: row.state, deleted: row.deleted === true, off: row.off === true } : null;
+  }
+
+  /** 영역 정리 상태(T-P6-407 · D-194 ② — 알림 · 쓰기 때 다시 본다). 행이 없으면(영구 삭제) null */
+  async readAreaState(areaId: string): Promise<AreaState | null> {
+    const r = await this.pool.query(`select deleted_at is not null as deleted, off_at is not null as off from catalog.areas where id = $1`, [areaId]);
+    const row = r.rows[0] as { deleted: boolean; off: boolean } | undefined;
+    return row ? { deleted: row.deleted === true, off: row.off === true } : null;
   }
 
   /** 버전 행 + 고정 칸(T-P2-602c — 알림을 받으면 · 고정 요청 · 적재 때 다시 읽는다). 없거나 지운 영역이면 null. o.held는 readTarget과 같음 */
   async readVersion(areaId: string, ver: number, o: { held?: boolean } = {}): Promise<VersionRow | null> {
     const r = await this.pool.query(
-      `select a.system_code, v.state, v.frozen_seq, v.frozen_hash, v.frozen_at, v.frozen_by, v.freeze_key, v.freeze_expires_at, a.deleted_at is not null as deleted
+      `select a.system_code, v.state, v.frozen_seq, v.frozen_hash, v.frozen_at, v.frozen_by, v.freeze_key, v.freeze_expires_at, a.deleted_at is not null as deleted,
+              a.off_at is not null as off
          from catalog.areas a join model.model_versions v on v.area_id = a.id where a.id = $1 and v.ver = $2${o.held ? '' : ' and a.deleted_at is null'}`,
       [areaId, ver],
     );
@@ -68,6 +81,7 @@ export class Store {
     if (!x) return null;
     return {
       deleted: x.deleted === true,
+      off: x.off === true,
       systemCode: x.system_code as string, state: x.state as DocTarget['state'],
       frozenSeq: x.frozen_seq === null ? null : Number(x.frozen_seq), frozenHash: x.frozen_hash as string | null,
       frozenAt: x.frozen_at as Date | null, frozenBy: x.frozen_by as string | null, freezeKey: x.freeze_key as string | null,
@@ -214,7 +228,11 @@ export class Store {
   /** 갱신 여러 행 + 항목 변경 + (있으면) 체크포인트를 한 트랜잭션으로. 같은 순번이 이미 있으면 예외(seqConflict로 가린다) */
   async saveBatch(areaId: string, ver: number, rows: readonly UpdateRow[], cp?: CheckpointRow): Promise<void> {
     await this.db.transaction(async (tx) => {
-      // 버전 행 잠금을 가장 먼저 잡는다(잠금 순서) — 작성 상태 기록(work.ts). 사람의 편집이 없는 저장(서버 보정만)은 기록하지 않는다
+      // 영역 행을 가장 먼저 FOR SHARE로 잠그고 정리 상태를 본다(TP6407-01 · D-194 ②의 최종 판단) — 사용 중지 · 삭제 · 영구 삭제면 아무것도 넣지 않고 거절(ACK 없음).
+      // api 정리(area-life lockArea FOR UPDATE → lockVersions)와 같은 순서(영역 → 버전)라 교착이 없다. 정리가 먼저 커밋되면 여기서 거절, 저장이 먼저면 정리가 커밋까지 기다린다
+      const [a] = (await tx.execute(sql`select deleted_at is not null as deleted, off_at is not null as off from catalog.areas where id = ${areaId}::uuid for share`)).rows as Array<{ deleted: boolean; off: boolean }>;
+      if (!a || a.deleted === true || a.off === true) throw new AreaClosedError(a ? { deleted: a.deleted === true, off: a.off === true } : null);
+      // 그다음 버전 행 잠금(잠금 순서) — 작성 상태 기록(work.ts). 사람의 편집이 없는 저장(서버 보정만)은 기록하지 않는다
       const by = rows.findLast((r) => r.userId !== null)?.userId;
       // 이미 작업 중이면 잠그지 않는다(TP3013-05)
       const doing = by ? await isDoing(tx, areaId, ver) : false;

@@ -206,6 +206,41 @@ describe('통합: 업무 영역 정리 · 30일 보관 만료 영구 삭제(T-P6
     expect(left).toMatchObject({ expired: true, leftText: '보관 기간 지남 — Admin 확인 필요' });
   });
 
+  it('[P6A-1][T-P6-407][D-194] 사용 중지 · 다시 사용 · 삭제 · 되살리기 · 영구 삭제는 커밋 뒤 collab에 영역 상태 바뀜을 알린다 — 알림 실패 · 포트 없음도 200', async () => {
+    const a = await newArea('상태알림');
+    const seen: Array<{ areaId: string; off: boolean | null; deleted: boolean | null }> = [];
+    let failNotify = false;
+    fakePort();
+    docs.port!.areaChanged = async (areaId) => {
+      // 알림 시점에 DB가 이미 커밋되어 있어야 한다(다른 연결로 읽어 확인)
+      const row = (await pg.owner.db.select({ off: AREA.off, deletedAt: AREA.deletedAt }).from(AREA).where(eq(AREA.id, areaId)))[0];
+      seen.push({ areaId, off: row ? row.off : null, deleted: row ? row.deletedAt !== null : null });
+      if (failNotify) throw new Error('collab 꺼짐(시험)');
+    };
+    expect((await cleanup(a, 'off', '잠시 중지', 'tadm', await rev(a))).status).toBe(200);
+    expect(seen).toEqual([{ areaId: a, off: true, deleted: false }]); // 수정 전은 알림 없음
+    expect((await req('POST', `/areas/${a}/restore`, { who: 'tadm', ifMatch: await rev(a) })).status).toBe(200);
+    expect(seen[1]).toEqual({ areaId: a, off: false, deleted: false });
+    expect((await cleanup(a, 'delete', '', 'tadm', await rev(a))).status).toBe(200);
+    expect(seen[2]).toEqual({ areaId: a, off: true, deleted: true });
+    expect((await req('POST', `/areas/${a}/revive`, { who: 'tadm', ifMatch: await rev(a) })).status).toBe(200);
+    expect(seen[3]).toEqual({ areaId: a, off: false, deleted: false });
+    // 알림이 실패해도 API 응답은 성공(로그만 — collab 안전망이 쓰기를 막는다)
+    failNotify = true;
+    expect((await cleanup(a, 'delete', '', 'tadm', await rev(a))).status).toBe(200);
+    expect(seen[4]).toEqual({ areaId: a, off: true, deleted: true });
+    expect((await req('POST', `/areas/${a}/purge`, { who: 'tadm', ifMatch: await rev(a), body: { confirm: true } })).status).toBe(200);
+    expect(seen[5]).toEqual({ areaId: a, off: null, deleted: null }); // 영구 삭제 — 행 없음
+    // 막힌 요청(409)은 알리지 않는다
+    const b = await newArea('상태알림나');
+    const n = seen.length;
+    expect((await req('POST', `/areas/${b}/restore`, { who: 'tadm', ifMatch: await rev(b) })).status).toBe(409);
+    expect(seen.length).toBe(n);
+    // 포트 없음(COLLAB_RPC_URL 없음) — 그대로 200
+    docs.port = null;
+    expect((await cleanup(b, 'off', '포트 없음', 'tadm', await rev(b))).status).toBe(200);
+  });
+
   it('[BH-system-070] 영구 삭제 — 확인 없으면 400 · 삭제 상태 아니면 409 · user_areas 정리(감사 unassign) · 행 없음 · 감사 purge', async () => {
     const a = await newArea('영구삭제영역');
     expect(err(await req('POST', `/areas/${a}/purge`, { who: 'tadm', ifMatch: await rev(a), body: { confirm: true } }))).toEqual([409, 'CONFLICT_STATE', 'not_deleted']);
