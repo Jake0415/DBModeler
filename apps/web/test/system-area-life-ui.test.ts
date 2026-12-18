@@ -309,11 +309,11 @@ const OFF_ITEM = archItem({ id: 'x-off', name: '옛인사', state: 'off', why: '
 const DEL_ITEM = archItem({ id: 'x-del', name: '옛회계', state: 'deleted', verState: 'edit', purgeDate: '2027-01-01', leftText: '14일 남음' });
 function setupLife(
   who: string,
-  o: { kind?: 'off' | 'delete'; cleanup?: () => Ans; path?: string; bulkRun?: () => Ans; archSys?: () => { name: string; state: 'live' | 'off' | 'deleted' }; lifePost?: (act: string) => Ans | null; sysOff?: boolean } = {},
+  o: { kind?: 'off' | 'delete'; cleanup?: () => Ans; path?: string; bulkRun?: () => Ans; archSys?: () => { name: string; state: 'live' | 'off' | 'deleted' }; lifePost?: (act: string) => Ans | null; sysOff?: boolean; offCodes?: string[] } = {},
 ) {
   const f = fakeCatalog(meOf(who), [ERP, RQMS, NOMO], [area({ id: 'a1', name: '인사관리', owner: 'tmod', ownerName: '시험 모델러(외주)' })]);
   // 이미 사용 중지된 시스템(상단 목록에서 빠짐 · 설정 › 시스템 상태 off)으로 시작
-  if (o.sysOff) f.life.ERP = { state: 'off', deletedAt: null, deletedByName: null, purgeAt: null };
+  for (const code of o.offCodes ?? (o.sysOff ? ['ERP'] : [])) f.life[code] = { state: 'off', deletedAt: null, deletedByName: null, purgeAt: null };
   const kind = o.kind ?? 'off';
   const responder: Responder = (url, init) => {
     const u = new URL(url, 'http://x');
@@ -334,6 +334,12 @@ function setupLife(
       if (m === 'GET') f.sent.push({ url, method: m, body: undefined, headers: new Headers(init.headers) });
       return { status: 200, body: { deleted: [DEL_ITEM], holdDays: 30, off: [OFF_ITEM], system: o.archSys?.() ?? { name: '통합ERP', state: 'live' } } };
     }
+    // 다른 시스템의 보관함 — 영역 id가 겹치지 않게(r-off · r-del)
+    if (u.pathname === '/api/v1/systems/RQMS/areas/archive') {
+      if (m === 'GET') f.sent.push({ url, method: m, body: undefined, headers: new Headers(init.headers) });
+      const st = f.life.RQMS?.state === 'off' ? 'off' : 'live';
+      return { status: 200, body: { deleted: [{ ...DEL_ITEM, id: 'r-del', name: '옛요구' }], holdDays: 30, off: [{ ...OFF_ITEM, id: 'r-off', name: '옛검토' }], system: { name: '요구사항관리', state: st } } };
+    }
     if (u.pathname === '/api/v1/areas/a1/move-preview') return { status: 200, body: preview(u.searchParams.get('target') ?? 'NOMO') };
     if (u.pathname === '/api/v1/systems/ERP/areas/bulk-plan') return { status: 200, body: plan(u.searchParams.get('target') ?? 'NOMO') };
     if (u.pathname === '/api/v1/systems/ERP/areas/bulk' && m === 'POST') {
@@ -342,8 +348,8 @@ function setupLife(
     }
     return f.responder(url, init);
   };
-  renderApp(o.path ?? '/system?system=ERP&area=a1&act=off', responder);
-  return f;
+  const r = renderApp(o.path ?? '/system?system=ERP&area=a1&act=off', responder);
+  return Object.assign(f, { go: r.go });
 }
 
 describe('사용 중지 · 삭제(30일 보관) 창', () => {
@@ -492,6 +498,24 @@ describe('보관함 — 다시 사용 · 되살리기 · 영구 삭제', () => {
         expect(await toastText(LIFE_ROLE_CHANGED)).toBeTruthy();
         expect(screen.queryByText(why, { selector: '.toast *' })).toBeNull();
         expect(sentOf(f, 'POST', `/api/v1/areas/${act === 'restore' ? 'x-off' : 'x-del'}/${act}`)).toHaveLength(0);
+      });
+    }
+    for (const [label, offCodes] of [['사용 중지된 두 시스템', ['ERP', 'RQMS']], ['켜진 두 시스템', []]] as const) {
+      it(`[TP6410-RR1-01] ${label} B → A로 옮겨 A 보관함의 영구 삭제 확인창을 연 뒤 뒤로 가기(B) — 확인창 없음 · A 영역 삭제 요청 없음(BH-system-070)`, async () => {
+        const f = setupLife('tadm', { path: '/system?system=RQMS', offCodes: [...offCodes], archSys: () => ({ name: '통합ERP', state: offCodes.length ? 'off' : 'live' }) });
+        await waitFor(() => expect(document.getElementById('arch-r-del')).not.toBeNull());
+        f.go('/system?system=ERP');
+        await waitFor(() => expect(document.getElementById('sys-name')?.textContent).toBe('통합ERP'));
+        // 사용 중지 시스템은 목록을 다시 읽어 판정한 뒤 안내 홈으로 바뀐다 — 그 홈이 된 뒤에 누른다
+        if (offCodes.length) await screen.findByRole('note');
+        fireEvent.click(await waitFor(() => within(document.getElementById('arch-x-del')!).getByRole('button', { name: '영구 삭제' })));
+        await dlg('‘옛회계’ 영구 삭제');
+        f.go(-1);
+        await waitFor(() => expect(document.getElementById('sys-name')?.textContent).toBe('요구사항관리'));
+        await waitFor(() => expect(document.getElementById('arch-r-del')).not.toBeNull());
+        expect(screen.queryByRole('dialog')).toBeNull();
+        expect(document.getElementById('ap-go')).toBeNull();
+        expect(sentOf(f, 'POST', '/api/v1/areas/x-del/purge')).toHaveLength(0);
       });
     }
   });
