@@ -1921,3 +1921,4 @@
 | F-1920 | T-P6-G6B8 재리뷰 1 | TP6G6B8-RR1-02 | 중간 | packages/db/src/judge-store.ts:326 | 큰 사전 경로에서 같은 단어 정규식을 후보마다 다시 생성 — 6만 번 13ms → 1.23초 · 패턴 1.8MB → 7.6MB. 단어별 한 번 생성 · 재사용 + 성능 시험 | 열림 · [속도] 처리 시점 G7 전 |
 | F-1921 | T-P6-G6B4 재리뷰 3 | TP6G6B4-RR3-01 | 중간 | apps/web/src/notify/useNotify.ts:92 | 다음 쪽 요청 전에 SSE로 온 id가 다음 쪽 응답과 겹치면 캐시에 두 건 · 화면은 첫 쪽 안 읽음 값 — 쪽 사이 중복 제거 · 읽음 보존(기존 문제) | 열림 · [속도] 처리 시점 G7 전 |
 | F-1922 | T-P6-G6B4 재리뷰 3 | TP6G6B4-RR3-02 | 중간 | apps/web/src/notify/useNotify.ts:85 | '모두 읽음' 성공 때 캐시에 없던 알림이 지연된 조회 응답으로 안 읽음 표시(BH-_shell-035) — 성공한 upTo 범위를 진행 중 조회 결과에도(기존 문제) | 열림 · [속도] 처리 시점 G7 전 |
+| F-1923 | T-P6-G6R1 재리뷰 2 | TP6G6R1-RR2-01 | 중간 | apps/web/src/pages/model/phys/physSync.ts:125 | GET phys-basis가 200 {}(basis 누락)이면 기준 없음으로 보고 POST expectHash null — basis === null일 때만 기준 없음, 누락은 보류 + [다시 불러오기](기존 경계) | 열림 · [속도] 처리 시점 G7 전 |
