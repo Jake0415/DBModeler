@@ -40,6 +40,8 @@ const NONE: readonly SyncDiffItem[] = [];
 const TAKE_MS = 600;
 /** 처음 기준 요청의 기한 — 넘으면 요청만 취소하고 편집 보류는 유지한다(D-183). 시험에서 줄일 수 있게 객체로 둔다 */
 export const physStart = { ms: 10_000 };
+/** 저장된 기준을 읽는 사이 화면이 닫혔거나 계정이 바뀜 */
+const GONE = Symbol('gone');
 
 export interface PhysSyncInput {
   api: ApiClient;
@@ -136,8 +138,11 @@ export function usePhysSync(p: PhysSyncInput): PhysSync {
     setHeld(false);
     setTimedOut(false);
   };
-  /** 이 버전에 이미 저장된 기준(TP6G6R1-01) — 기한 안에 못 읽거나 화면 · 계정이 바뀌면 undefined */
-  const savedNow = async () => {
+  /**
+   * 이 버전에 이미 저장된 기준(TP6G6R1-01) — 기준 없음 null · 기한 안에 못 읽음(오류 · 기한 초과) undefined ·
+   * 그사이 화면이 닫혔거나 계정이 바뀌면 GONE(TP6G6R1-RR1-02)
+   */
+  const savedNow = async (): Promise<Awaited<ReturnType<typeof savedPhysBasis>> | typeof GONE> => {
     busy.current = true;
     const ep = identityEpochNow();
     const { p: x } = live.current;
@@ -146,7 +151,7 @@ export function usePhysSync(p: PhysSyncInput): PhysSync {
     try {
       const late = new Promise<undefined>((done) => (timer = setTimeout(() => (ac.abort(), done(undefined)), physStart.ms)));
       const h = await Promise.race([savedPhysBasis(x.api, x.areaId, x.ver, ac.signal), late]);
-      return identityEpochNow() !== ep || x.closed() ? undefined : h;
+      return identityEpochNow() !== ep || x.closed() ? GONE : h;
     } finally {
       clearTimeout(timer);
       busy.current = false;
@@ -158,11 +163,22 @@ export function usePhysSync(p: PhysSyncInput): PhysSync {
     starting.current = true;
     setHeld(true);
     setTimedOut(false);
-    // 기한을 넘긴 첫 요청을 서버가 끝냈을 수 있다 — 이미 저장된 기준이 있으면 새 요청(expectHash null → 409) 없이 보류를 푼다(TP6G6R1-01)
+    // 기한을 넘긴 첫 요청을 서버가 끝냈을 수 있다 — 이미 저장된 기준이 있으면 새 요청(expectHash null → 409) 없이 확인한다(TP6G6R1-01)
     if (retry) {
       const saved = await savedNow();
       if (!starting.current) return; // 그사이 문서로 기준이 도착해 이미 풀림
-      if (saved) return release();
+      // 화면이 닫혔으면 재시도를 끝낸다 — 닫힌 화면에서 새 기준을 저장하지 않는다(TP6G6R1-RR1-02)
+      if (saved === GONE && live.current.p.closed()) return void (starting.current = false);
+      // 계정이 바뀜 · 조회 오류 · 기한 초과 — 기준 없음이 확인되지 않았으니 새 요청 없이 보류와 [다시 불러오기]를 유지한다(D-183 결정 3)
+      if (saved === GONE || saved === undefined) return setTimedOut(true);
+      if (saved) {
+        // 저장된 기준이 지금 문서와 같을 때만 푼다(대기 0 — autoTake와 같은 규칙). 다르면(다른 탭의 편집 뒤 기준) 문서가 그 변경과 pm을 받을 때 푼다(TP6G6R1-RR1-01)
+        if (saved.model && !syncListOf(live.current.p.items, saved.model).length) return release();
+        return setTimedOut(true);
+      }
+      // 기준 없음(null)이 확인됨 — 같은 화면에서 지금도 편집할 수 있을 때만 새 요청
+      const { p: y } = live.current;
+      if (!y.on || !y.editable) return setTimedOut(true);
     }
     const result = await run(null, undefined, physStart.ms);
     if (!starting.current) return;

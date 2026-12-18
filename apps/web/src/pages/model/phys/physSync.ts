@@ -114,13 +114,15 @@ export async function loadPhysBasis(api: ApiClient, areaId: string, ver: number,
 }
 
 /**
- * 이 버전에 이미 저장된 기준의 해시 — 기준 없음 null · 읽지 못함(오류 · 취소) undefined.
- * 처음 기준 요청이 기한을 넘긴 뒤 서버 저장은 끝났을 수 있어 [다시 불러오기]가 새 요청 전에 확인한다(TP6G6R1-01)
+ * 이 버전에 이미 저장된 기준(해시 · 본문) — 기준 없음 null · 읽지 못함(오류 · 취소) undefined.
+ * 처음 기준 요청이 기한을 넘긴 뒤 서버 저장은 끝났을 수 있어 [다시 불러오기]가 새 요청 전에 확인한다(TP6G6R1-01).
+ * 본문은 지금 문서와 대조하는 데 쓴다 — 본문 없이 온 기준은 model null(TP6G6R1-RR1-01)
  */
-export async function savedPhysBasis(api: ApiClient, areaId: string, ver: number, signal?: AbortSignal): Promise<string | null | undefined> {
+export async function savedPhysBasis(api: ApiClient, areaId: string, ver: number, signal?: AbortSignal): Promise<{ hash: string; model: PhysBase | null } | null | undefined> {
   try {
     const r = await api.call('modelVersionsGetPhysBasis', { path: { areaId, ver }, ...(signal ? { signal } : {}) });
-    return r.ok ? (r.data.basis?.hash ?? null) : undefined;
+    if (!r.ok) return undefined;
+    return r.data.basis ? { hash: r.data.basis.hash, model: (r.data.model as unknown as PhysBase | null) ?? null } : null;
   } catch {
     return undefined;
   }
