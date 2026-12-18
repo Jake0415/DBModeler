@@ -3,7 +3,8 @@
 //  · 동시성: 사용 중지 트랜잭션이 잠금을 쥔 채 진행 중일 때 저장 → 저장은 기다린다(ACK 없음) → 중지 커밋 뒤 거절(행 0) · 교착 없음
 //  · 타입을 쓰지 않는 저장은 잠금을 기다리지 않는다
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
-import { addAttribute, addEntity, docName, setAttr } from '@neodb/model-doc';
+import * as Y from 'yjs';
+import { addAttribute, addEntity, docName, entitiesMap, setAttr } from '@neodb/model-doc';
 import { startCollab, type CollabServer } from '../../src/server.js';
 import { TestClient, waitFor } from './client.js';
 import { startWorld, type World } from './setup.js';
@@ -23,6 +24,17 @@ async function newType(ab: string, name: string) {
   await w.sql(`insert into types.logical_types (ab, name, arg, kind, status) values ($1, $2, '', 'add', '사용')`, [ab, name]);
 }
 const savedAcks = (c: TestClient) => c.of('ack').length;
+/** DB 갱신을 모두 재생한 문서의 속성 타입(중복 없음 · 정렬) */
+async function serverTypes(area: string): Promise<string[]> {
+  const doc = new Y.Doc();
+  for (const u of await w.sql<{ update: Buffer }>(`select update from model.ydoc_updates where area_id = $1 order by ver, seq`, [area])) Y.applyUpdate(doc, new Uint8Array(u.update));
+  const out = new Set<string>();
+  entitiesMap(doc).forEach((e) => {
+    const attrs = e.get('attrs');
+    if (attrs instanceof Y.Map) attrs.forEach((a) => { const t = a instanceof Y.Map ? a.get('type') : undefined; if (typeof t === 'string') out.add(t); });
+  });
+  return [...out].sort();
+}
 
 beforeAll(async () => {
   w = await startWorld();
@@ -42,12 +54,13 @@ describe('F-1176 중지 타입 저장 잠금', () => {
     const area = await w.newArea('HR', '중지타입저장');
     const c = await connectSynced(docName(area, 1));
     // 사용 중 타입 — 저장된다
-    const a0 = savedAcks(c);
+    const a0 = c.acked;
     addEntity(c.doc, { id: 'e-t1', name: '타입엔터티' });
     const aid = addAttribute(c.doc, 'e-t1', { name: '사용속성', type: 'QZB' });
-    await waitFor(() => savedAcks(c) > a0, 5000, '사용 타입 저장 ACK');
+    await waitFor(() => c.acked >= a0 + 2, 5000, '사용 타입 저장 ACK(엔터티 · 속성 갱신 둘)'); // 두 갱신이 따로 저장될 수 있다
     const n0 = await rows(area);
     expect(n0).toBeGreaterThan(0);
+    expect(await serverTypes(area)).toEqual(['QZB']);
     // 새 속성에 중지 타입
     addAttribute(c.doc, 'e-t1', { name: '중지속성', type: 'QZA' });
     await waitFor(() => c.of('reject').length > 0, 5000, '중지 타입 새 속성 거부');
@@ -61,6 +74,7 @@ describe('F-1176 중지 타입 저장 잠금', () => {
     await waitFor(() => c2.of('reject').length > 0, 5000, '타입 바꿈 거부');
     expect(c2.of('reject')[0]).toMatchObject({ reason: 'CONFLICT_STATE', detail: { entityId: 'e-t1', reason: 'retired' } });
     expect(await rows(area)).toBe(n0);
+    expect(await serverTypes(area), 'DB 갱신에 중지 타입 없음').toEqual(['QZB']);
   });
 
   it('[F-1176] 동시성 — 사용 중지 트랜잭션(types.rules 배타 잠금)이 진행 중일 때의 저장은 기다렸다가 중지 커밋 뒤 거절(행 0 · ACK 없음) · 교착 없음 · 타입 없는 저장은 기다리지 않음', async () => {
