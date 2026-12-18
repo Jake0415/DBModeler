@@ -4,12 +4,39 @@
 // 시점 = before_restore · change_batches kind = restore · 업무 상태 = 원래 묶음 undone_by = 새 묶음 id · 가져오기 묶음 행 applied → undone · rev + 1.
 import { sql } from 'drizzle-orm';
 import * as Y from 'yjs';
-import { deleteEntity, entitiesMap, isLive, relationsMap, type BatchRequest, type DelMark, type RestorePayload } from '@neodb/model-doc';
+import { deleteEntity, entitiesMap, isLive, memosMap, relationsMap, viewsMap, type BatchRequest, type DelMark, type RestorePayload } from '@neodb/model-doc';
 import { BatchError, type BatchKindHandler, type ReviewKind } from '../types.js';
 import { replyOf, rowsOf } from './shared.js';
 
 const payloadOf = (req: BatchRequest): RestorePayload => req.payload as RestorePayload;
 type M = Y.Map<unknown>;
+
+/**
+ * (TP6302-02) build 전에 DB에서 읽는 근거 — 취소할 가져오기 묶음(change_batches = payload.changeBatchId)이 실제로 쓴 항목 키(item_changes).
+ * 보기 지움 대상을 그 묶음이 만든 보기로 한정한다(imp 칸만 보면 사용자가 복제 · 수정한 보기 등 다른 보기의 같은 표지도 지울 수 있다). 없으면 보기를 지우지 않는다.
+ */
+export interface RestorePrepared { madeKeys: string[] }
+
+/**
+ * F-1672 · TP6302-02: 취소로 지울 가져온 테이블 보기 — ① 그 가져오기 묶음이 실제로 만든 보기(item_changes 근거 + imp = 가져오기 묶음 id)
+ * ② 살아 있음 ③ 취소 뒤 살아 있는 엔터티가 위치에 하나도 없음 ④ 그 보기에 살아 있는 메모가 없음(메모만 남은 보기를 지우면 메모에 닿을 수 없다).
+ * 사용자가 다른 엔터티를 놓았거나 일부만 취소한 보기 · 메모가 있는 보기는 그대로 둔다.
+ */
+function viewsToDrop(doc: Y.Doc, imp: string | null | undefined, made: ReadonlySet<string>, removedEnts: ReadonlySet<string>): string[] {
+  if (!imp || made.size === 0) return [];
+  const ents = entitiesMap(doc);
+  const liveAfter = (eid: string) => !removedEnts.has(eid) && isLive(ents.get(eid));
+  const memoViews = new Set<unknown>();
+  memosMap(doc).forEach((m) => { if (m instanceof Y.Map && isLive(m)) memoViews.add(m.get('view')); });
+  const out: string[] = [];
+  viewsMap(doc).forEach((v, vid) => {
+    if (!made.has(vid) || !(v instanceof Y.Map) || v.get('imp') !== imp || !isLive(v) || memoViews.has(vid)) return;
+    const pos = v.get('pos');
+    if (pos instanceof Y.Map && [...(pos as M).keys()].some(liveAfter)) return;
+    out.push(vid);
+  });
+  return out.sort();
+}
 
 export const restoreKind: BatchKindHandler = {
   kind: 'restore',
@@ -24,7 +51,17 @@ export const restoreKind: BatchKindHandler = {
     return cb?.undone_by ? replyOf(q, cb.undone_by) : null;
   },
 
-  build(doc, req, ctx) {
+  async prepare(q, req): Promise<RestorePrepared> {
+    const p = payloadOf(req);
+    // 그 묶음의 순번 구간 안에서만 찾는다((area_id, ver, seq) 색인 — batch_id만으로는 영역 전체를 훑는다)
+    const rows = rowsOf<{ k: string }>(await q.execute(sql`select distinct ic.item_key as k from model.change_batches cb
+      join model.item_changes ic on ic.area_id = cb.area_id and ic.ver = cb.ver and ic.seq >= cb.seq_from and ic.seq <= coalesce(cb.seq_to, cb.seq_from)
+        and ic.batch_id = cb.id
+      where cb.id = ${p.changeBatchId}`));
+    return { madeKeys: rows.map((r) => r.k) };
+  },
+
+  build(doc, req, ctx, prepared) {
     const p = payloadOf(req);
     const ents = entitiesMap(doc), rels = relationsMap(doc);
     const remove = new Set(p.removeIds);
@@ -43,6 +80,9 @@ export const restoreKind: BatchKindHandler = {
       if (am instanceof Y.Map) (am as Y.Map<M>).forEach((_a, aid) => watch.set(aid, 'attr'));
     }
     rels.forEach((r, id) => { if (removedEnts.has(String(r.get('from'))) || removedEnts.has(String(r.get('to')))) watch.set(id, 'relation'); });
+    // TP6302-02: 지울 보기도 동료 편집 보호 대상 — baseSeq 뒤 그 보기(이름 · 배치 · 위치)를 고쳤으면 공통 흐름이 409 plan_changed(review kind view)로 알리고 지우지 않는다
+    const dropViews = viewsToDrop(doc, req.expect.importBatchId, new Set((prepared as RestorePrepared | undefined)?.madeKeys ?? []), removedEnts);
+    for (const vid of dropViews) watch.set(vid, 'view');
     doc.transact(() => {
       for (const id of removedEnts) if (isLive(ents.get(id))) deleteEntity(doc, id, { by: mark.by, at: mark.at, grp: mark.grp });
       for (const id of remove) {
@@ -54,6 +94,9 @@ export const restoreKind: BatchKindHandler = {
         const a = (ents.get(eid)!.get('attrs') as Y.Map<M>).get(id);
         if (isLive(a)) a.set('del', mark);
       }
+      // T-P6-302 F-1672: 그 가져오기 묶음이 만든 보기는 취소 뒤 살아 있는 엔터티 · 메모가 없으면 같은 grp로 지운다(viewsToDrop). 보기 id는 removeIds 밖(api 계산 그대로).
+      const views = viewsMap(doc);
+      for (const vid of dropViews) views.get(vid)!.set('del', mark);
     });
     return {
       createdIds: [], linkedRelIds: [], review: [], watch, fileHash: null, checkpointLabel: '엑셀 가져오기 취소 전',

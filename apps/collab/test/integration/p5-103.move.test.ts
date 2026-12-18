@@ -153,7 +153,8 @@ describe('통합: 엔터티 영역 이동 · 참조 가져오기 · 자동 배�
       });
       try {
         const first = await submit(src, tgt, key);
-        expect([first.status, first.body.detail]).toEqual([409, { reason: 'collab_unavailable' }]);
+        // T-P6-205 F-1754(ba18017c): 커밋 뒤 응답 유실(되돌림 503 아님) = 결과 불명 → 같은 Idempotency-Key로 다시(retry same_key)
+        expect([first.status, first.body.detail]).toEqual([409, { reason: 'collab_unavailable', retry: 'same_key' }]);
       } finally { lost.mockRestore(); }
       const stored = await batches(src, tgt);
       const scope = createHash('sha256').update(`mod:${key}`).digest('hex').slice(0, 32);
@@ -274,7 +275,8 @@ describe('통합: 엔터티 영역 이동 · 참조 가져오기 · 자동 배�
       });
       try {
         const first = await submit(src, tgt, key);
-        expect([first.status, first.body.detail]).toEqual([409, { reason: 'collab_unavailable' }]);
+        // T-P6-205 F-1754(ba18017c): 참조 처리 뒤 응답 유실 = 결과 불명 → retry same_key
+        expect([first.status, first.body.detail]).toEqual([409, { reason: 'collab_unavailable', retry: 'same_key' }]);
       } finally { lost.mockRestore(); load.mockRestore(); beforeIn = null; }
       const main = await batches(src, tgt), refs = await batches(followed.areaId, deferred.areaId);
       expect(main).toHaveLength(2);

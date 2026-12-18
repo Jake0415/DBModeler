@@ -89,10 +89,19 @@ export const isAttrSec = (v: unknown): v is AttrSecurity => {
     && (o.basis === null || textWithin(o.basis, PRIVACY_LIMITS.basis)) && textWithin(o.why, PRIVACY_LIMITS.why);
 };
 
-/** `sec` 쓰기 값 — null · undefined · 지정이 없는 값 = 칸 없음, 형식이 틀리면 던짐 */
+const SEC_KEYS = ['basis', 'enc', 'kind', 'why'];
+/** 지정이 없는 sec(kind · enc 모두 null) — 나머지 모양(네 칸뿐 · 근거 null 또는 상한 안 글 · 사유 상한 안 글)도 맞을 때만(F-1195-03) */
+const isEmptySec = (v: unknown): boolean => {
+  if (!v || typeof v !== 'object' || Array.isArray(v)) return false;
+  const o = v as Record<string, unknown>;
+  return o.kind === null && o.enc === null && Object.keys(o).sort().join(',') === SEC_KEYS.join(',')
+    && (o.basis === null || textWithin(o.basis, PRIVACY_LIMITS.basis)) && textWithin(o.why, PRIVACY_LIMITS.why);
+};
+
+/** `sec` 쓰기 값 — null · undefined · 지정이 없는 값 = 칸 없음, 형식이 틀리면 던짐(빈 지정도 모양이 틀리면 던짐 — 형식 검사가 먼저, F-1195-03) */
 export function secValue(v: AttrSecurity | null | undefined): AttrSecurity | undefined {
   if (v === undefined || v === null) return undefined;
-  if (typeof v === 'object' && v.kind === null && v.enc === null) return undefined;
+  if (isEmptySec(v)) return undefined;
   if (!isAttrSec(v)) throw new Error(`개인정보 직접 지정은 구분 · 암호화 · 근거(${PRIVACY_LIMITS.basis}자까지) · 사유(${PRIVACY_LIMITS.why}자까지)여야 합니다`);
   return { kind: v.kind, enc: v.enc, basis: v.basis, why: v.why };
 }

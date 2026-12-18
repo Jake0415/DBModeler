@@ -35,23 +35,104 @@ const MSG: Record<IssueCode, string> = {
   'lib-modified': '공통 엔터티 라이브러리 등록은 [라이브러리에 등록] · [등록 해제]로만 바꿀 수 있습니다',
 };
 
+/**
+ * 형식 손상의 값 지문(F-1195-01) — 그 칸에 든 값. 기준선에 같은 자리 손상이 있어도 값이 바뀌었으면 새로 쓴 값이므로 새 손상이다
+ * (예전에는 자리만 보아 이미 틀린 칸에 다른 틀린 값을 쓰면 통과했다). Issue 모양(밖으로 나가는 값)은 그대로 두려고 따로 둔다.
+ */
+const valPrints = new WeakMap<Issue, string>();
+
+/**
+ * 타입을 구분하는 값 지문(TP6302-01) — Yjs가 담을 수 있는 값 종류마다 다른 표기: undefined · null · 참거짓 · 수(NaN · ±Infinity · -0 구분) · bigint · 글 ·
+ * Uint8Array · 배열 · 객체(키 정렬) · Y 공유 타입(종류 + 내용). JSON.stringify처럼 NaN과 null을 같게 만들거나 bigint에서 던지지 않는다.
+ * 지문을 만들 수 없는 값(순환 · 함수 · 심볼 등 — 갱신으로는 오지 않고 로컬 문서에만 생길 수 있음)은 TypeError — valPrint가 받아 처리한다.
+ */
+function typedPrint(v: unknown, seen: Set<object>): string {
+  if (v === undefined) return 'u';
+  if (v === null) return 'n';
+  switch (typeof v) {
+    case 'boolean': return v ? 't' : 'f';
+    case 'number': return Object.is(v, -0) ? 'd-0' : `d${String(v)}`;
+    case 'bigint': return `i${String(v)}`;
+    case 'string': return `s${JSON.stringify(v)}`;
+    case 'object': break;
+    default: throw new TypeError(`지문을 만들 수 없는 값(${typeof v})`);
+  }
+  const o = v as object;
+  if (seen.has(o)) throw new TypeError('지문을 만들 수 없는 값(순환)');
+  seen.add(o);
+  try {
+    if (o instanceof Y.AbstractType) return sharedPrint(o, seen);
+    if (o instanceof Uint8Array) return `b${Array.from(o, (x) => x.toString(16).padStart(2, '0')).join('')}`;
+    if (Array.isArray(o)) return `[${o.map((x) => typedPrint(x, seen)).join(',')}]`;
+    const proto = Object.getPrototypeOf(o) as unknown;
+    if (proto !== Object.prototype && proto !== null) throw new TypeError('지문을 만들 수 없는 값(일반 객체 아님)');
+    const r = o as Record<string, unknown>;
+    return `{${Object.keys(r).sort().map((k) => `${JSON.stringify(k)}:${typedPrint(r[k], seen)}`).join(',')}}`;
+  } finally {
+    seen.delete(o);
+  }
+}
+
+/**
+ * Y 공유 타입 지문(TP6302-RR1-01) — toJSON()으로 내리지 않고 원본 자식을 재귀로 본다(중첩 공유 타입 ↔ 일반 값 교체가 드러나게).
+ * 종류는 하위 클래스 먼저: XmlHook(⊂ Map) · XmlText(⊂ Text) · XmlElement(⊂ XmlFragment). 그 밖 종류는 지문 불가(TypeError).
+ */
+function sharedPrint(o: Y.AbstractType<unknown>, seen: Set<object>): string {
+  const mapBody = (m: Y.Map<unknown>) => `{${Array.from(m.keys()).sort().map((k) => `${JSON.stringify(k)}:${typedPrint(m.get(k), seen)}`).join(',')}}`;
+  const kids = (xs: unknown[]) => `[${xs.map((x) => typedPrint(x, seen)).join(',')}]`;
+  const textBody = (t: Y.Text) => `[${(t.toDelta() as Array<{ insert?: unknown; attributes?: unknown }>)
+    .map((d) => `${typedPrint(d.insert, seen)}@${typedPrint(d.attributes, seen)}`).join(',')}]`;
+  if (o instanceof Y.XmlHook) return `YH${JSON.stringify(o.hookName)}:${mapBody(o)}`;
+  if (o instanceof Y.Map) return `YM:${mapBody(o)}`;
+  if (o instanceof Y.XmlText) return `YXT:${textBody(o)}`;
+  if (o instanceof Y.Text) return `YT:${textBody(o)}`;
+  if (o instanceof Y.XmlElement) {
+    const at = o.getAttributes() as Record<string, unknown>;
+    const attrs = `{${Object.keys(at).sort().map((k) => `${JSON.stringify(k)}:${typedPrint(at[k], seen)}`).join(',')}}`;
+    return `YE${JSON.stringify(o.nodeName)}:${attrs}${kids(o.toArray())}`;
+  }
+  if (o instanceof Y.XmlFragment) return `YF:${kids(o.toArray())}`;
+  if (o instanceof Y.Array) return `YA:${kids(o.toArray())}`;
+  throw new TypeError('지문을 만들 수 없는 값(알 수 없는 공유 타입)');
+}
+
+let unprintable = 0;
+/**
+ * 형식 손상 값의 지문. 지문을 만들 수 없으면(TP6302-01) 던지지 않고 매번 다른 표지를 돌려준다 — 그 칸은 정형 형식 오류(Issue)로 남고,
+ * 기준선 · 옛 값 근거의 어떤 지문과도 같지 않아 언제나 새 손상(거절)이다.
+ */
+function valPrint(v: unknown): string {
+  try {
+    return typedPrint(v, new Set());
+  } catch {
+    unprintable += 1;
+    return `!${unprintable}`;
+  }
+}
+
 class Collector {
   readonly issues: Issue[] = [];
-  add(code: IssueCode, path: string, detail?: string, ref?: string): void {
+  add(code: IssueCode, path: string, detail?: string, ref?: string): Issue {
     const issue: Issue = { code, path, message: detail ? `${MSG[code]} — ${detail}` : MSG[code] };
     if (ref !== undefined) issue.ref = ref;
     this.issues.push(issue);
+    return issue;
+  }
+  /** 형식 손상 + 그 값 지문 */
+  bad(path: string, v: unknown): void {
+    const print = valPrint(v);
+    valPrints.set(this.add('format', path, print.startsWith('!') ? '값을 읽을 수 없습니다' : undefined), print);
   }
   /** 있으면 형식 확인, 없으면(undefined) 통과 */
   opt(m: YMap, key: string, ok: (v: unknown) => boolean, path: string): void {
     const v = m.get(key);
-    if (v !== undefined && !ok(v)) this.add('format', `${path}.${key}`);
+    if (v !== undefined && !ok(v)) this.bad(`${path}.${key}`, v);
   }
   /** 반드시 있고 형식이 맞아야 함 */
   req(m: YMap, key: string, ok: (v: unknown) => boolean, path: string): void {
     const v = m.get(key);
     if (v === undefined || v === null) this.add('missing-field', `${path}.${key}`);
-    else if (!ok(v)) this.add('format', `${path}.${key}`);
+    else if (!ok(v)) this.bad(`${path}.${key}`, v);
   }
 }
 
@@ -245,6 +326,7 @@ const key = (i: Issue) => `${i.code}|${i.path}|${i.ref ?? ''}`;
 function stable(v: unknown): string {
   if (Array.isArray(v)) return `[${v.map(stable).join(',')}]`;
   if (v && typeof v === 'object') return `{${Object.keys(v).sort().map((k) => `${JSON.stringify(k)}:${stable((v as Record<string, unknown>)[k])}`).join(',')}}`;
+  if (typeof v === 'bigint') return `${String(v)}n`; // TP6302-01: JSON.stringify는 bigint에서 던진다(갱신으로 올 수 있는 값)
   return JSON.stringify(v) ?? 'null';
 }
 /**
@@ -380,6 +462,8 @@ export interface StructureBaseline {
   subs?: Map<string, string>;
   /** TP5403-01: 엔터티별 lib 칸 지문(칸 없으면 없음) — 일반 편집의 등록 · 해제를 막는 기준 */
   libs?: Map<string, string>;
+  /** T-P6-302 F-1195-01: 기준선 형식 손상의 값 지문(손상 키 → 값) — 같은 자리라도 값이 바뀌면 새 손상 */
+  vals?: Map<string, string>;
 }
 
 /**
@@ -410,6 +494,26 @@ export interface ValidateOptions {
    * 근거 = 같은 묶음 흐름이 저장한 변경 전 값(area_retype 감사 after.undo). 다른 묶음 · 사용자 갱신은 넘기지 않는다.
    */
   refRevert?: ReadonlyArray<{ id: string; ref: { area: string; id: string; ver?: number } }>;
+  /**
+   * (T-P6-302 · F-1195-02) 시점 되돌리기의 옛 값 근거 — 형식 손상 경로 → 그 시점 값 지문(checkpointRestoreValues). 새로 쓴 값이 형식에 맞지 않아도
+   * **같은 경로 · 같은 값**이면(그 시점에 실제로 있던 값으로 되돌림 — 예: 500자 상한 전에 쓴 사유) 새 손상으로 세지 않는다.
+   * 기본은 없음(새로 쓰는 값은 항상 검사). checkpoint_restore 묶음만 넘긴다.
+   */
+  restoreValues?: ReadonlyMap<string, string>;
+}
+
+/**
+ * 시점 스냅샷의 엔터티 · 속성 칸 값 지문(형식 손상 경로와 같은 모양 — entities.<id>.<칸> · entities.<id>.attrs.<속성 id>.<칸>).
+ * ValidateOptions.restoreValues로 넘긴다(F-1195-02).
+ */
+export function checkpointRestoreValues(entities: ReadonlyArray<{ id: string; attrs: ReadonlyArray<{ id: string }> }>): Map<string, string> {
+  const out = new Map<string, string>();
+  for (const e of entities) {
+    const ep = `entities.${e.id}`;
+    for (const [k, v] of Object.entries(e)) if (k !== 'attrs' && v !== undefined) out.set(`${ep}.${k}`, valPrint(v));
+    for (const a of e.attrs) for (const [k, v] of Object.entries(a)) if (v !== undefined) out.set(`${ep}.attrs.${a.id}.${k}`, valPrint(v));
+  }
+  return out;
 }
 
 /** 참조 사본의 ref만 허락한 이전 값으로 돌아갔나(area_revert) — ref 밖 내용 그대로 */
@@ -465,7 +569,10 @@ export function structureBaseline(doc: Y.Doc): StructureBaseline {
     if (e.get('sub') !== undefined) subs.set(id, stable(e.get('sub')));
     if (e.get('lib') !== undefined) libs.set(id, stable(e.get('lib')));
   });
-  return { keys: new Set(checkStructure(doc).map(key)), refs, refOrig, subs, libs };
+  const issues = checkStructure(doc);
+  const vals = new Map<string, string>();
+  for (const i of issues) { const v = valPrints.get(i); if (v !== undefined) vals.set(key(i), v); }
+  return { keys: new Set(issues.map(key)), refs, refOrig, subs, libs, vals };
 }
 
 /** TP5403-01: 기준선 뒤 lib 칸이 바뀐(새로 생김 · 값 바뀜 · 지움) 엔터티 id(정렬) — 지운 엔터티 · 새 엔터티 포함(새 엔터티에 lib를 실어 등록하는 것도 막는다) */
@@ -524,10 +631,12 @@ export function newIssuesSince(base: StructureBaseline, after: Y.Doc, opts: Vali
     });
     for (const id of [...ents.keys()].sort()) {
       const a = ents.get(id);
-      if (base.refs.has(id) || !(a instanceof Y.Map) || !isLiveMap(a)) continue;
+      // T-P6-302 F-1711: 지운 상태로 들어온 새 사본도 내용을 대조한다 — 저장되면 기준선에 들어가 뒤의 되살림(del 지움)은 entityPrint가 del을 빼므로
+      // 대조 없이 통과한다(TP5412-01 newRefAreas와 같은 이유 — 첫 저장 때 판정). 중복은 살아 있는 사본끼리만 센다(지운 사본은 목록에 없음).
+      if (base.refs.has(id) || !(a instanceof Y.Map)) continue;
       const r = refOf(a) as { area?: unknown; id?: unknown } | null;
       if (r === null) continue;
-      const dup = typeof r === 'object' && (seen.get(JSON.stringify([r.area, r.id])) ?? 0) > 1;
+      const dup = isLiveMap(a) && typeof r === 'object' && (seen.get(JSON.stringify([r.area, r.id])) ?? 0) > 1;
       if (dup || !newRefAllowed(a, here, opts.refSources)) c.add('ref-modified', `entities.${id}`);
     }
   }
@@ -535,7 +644,19 @@ export function newIssuesSince(base: StructureBaseline, after: Y.Doc, opts: Vali
   if (opts.libChange !== true) {
     for (const id of libChangedIds(base, after)) if (!opts.libChange?.includes(id)) c.add('lib-modified', `entities.${id}.lib`);
   }
-  return [...checkStructure(after).filter((i) => !base.keys.has(key(i))), ...c.issues];
+  return [...checkStructure(after).filter((i) => isNewIssue(base, i, opts.restoreValues)), ...c.issues];
+}
+
+/**
+ * 기준선 뒤 새 손상인가 — 기준선에 없던 자리, 또는 같은 자리라도 형식 손상의 값이 바뀜(새로 쓴 값 — F-1195-01).
+ * 단, 시점 되돌리기가 넘긴 옛 값 근거(restoreValues)와 같은 경로 · 같은 값이면 새 손상이 아니다(F-1195-02).
+ */
+function isNewIssue(base: StructureBaseline, i: Issue, restore: ReadonlyMap<string, string> | undefined): boolean {
+  const k = key(i), now = valPrints.get(i);
+  if (now !== undefined && restore?.get(i.path) === now) return false;
+  if (!base.keys.has(k)) return true;
+  const was = base.vals?.get(k);
+  return now !== undefined && was !== undefined && now !== was;
 }
 
 /**

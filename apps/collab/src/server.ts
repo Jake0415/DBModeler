@@ -18,7 +18,8 @@ import { canView, judgeAccess, rulesCtx } from './access.js';
 import { originAllowed } from './auth/origin.js';
 import { RevocationListener, type UserState } from './auth/revocation.js';
 import { SESSION_COOKIE, judgeSession, loadSession, loadSessionById, parseCookie, toActor, todayStr, userDenyReason, userRevoked, type SessionRow } from './auth/session.js';
-import { dbUrlWithTimeout, type CollabConfig } from './config.js';
+import { COLLAB_DB_POOL_MAX, dbUrlWithTimeout, type CollabConfig } from './config.js';
+import { RefReadLimit } from './ref-read-limit.js';
 import { hasPending } from './complete.js';
 import { DocCtl, connId, type Conn, type Ctx } from './doc-ctl.js';
 import type { FoundSource, RefWant } from './ref-source.js';
@@ -85,8 +86,10 @@ export async function startCollab(cfg: CollabConfig, log: (msg: string) => void 
   // DB 작업 실행 기한(수정 4 TP2403R3-02) — 연결마다 statement_timeout. 기한을 넘긴 문장은 서버가 취소하고(57014) 그 약속은 오류로 끝난다 →
   // 저장 흐름은 멈춘 확인 조회 · 체크포인트 넣기를 비우고 같은 순번 범위 · 같은 체크포인트로 다시 시도한다(동시 확인 조회 1 이하는 그대로).
   // F-495: 연결 시작 매개변수로 싣는다 — 연결마다 SET을 보내고 실패를 삼키면 그 연결이 기한 없이 쓰였다. 이제 값이 틀리면 연결이 실패해 풀이 버린다
-  const { db, pool } = createDb(dbUrlWithTimeout(cfg.databaseUrl, cfg.dbStatementTimeoutMs), 8);
+  const { db, pool } = createDb(dbUrlWithTimeout(cfg.databaseUrl, cfg.dbStatementTimeoutMs), COLLAB_DB_POOL_MAX);
   const store = new Store(db, pool);
+  // (T-P6-302 · F-1143) 참조 사본 갱신의 원본 읽기 — 프로세스 전체 동시 수 상한(넘치면 차례 대기, 대기열 가득 · 기한 넘김은 load-failed)
+  const refReads = new RefReadLimit({ max: cfg.refReadMax, waitMs: cfg.refReadWaitMs, queueMax: cfg.refReadQueueMax });
   // (TP6301-03 · F-1616) 이동 키 DB 잠금 전용 풀 — 이동 하나가 끝날 때까지 연결 하나를 쥐므로 묶음 트랜잭션 풀과 나눈다(동시 이동이 묶음 연결을 다 차지하지 않게)
   const lockPool = createDb(dbUrlWithTimeout(cfg.databaseUrl, cfg.dbStatementTimeoutMs), 8).pool;
   const ctls = new Map<string, DocCtl>();
@@ -617,7 +620,7 @@ export async function startCollab(cfg: CollabConfig, log: (msg: string) => void 
             await waitGate();
             let r: Awaited<ReturnType<Store['refSources']>>;
             try {
-              r = await store.refSources(wants, ctx.sessionId, (u, sys) => canView(toActor(u), sys, todayStr()));
+              r = await refReads.run(() => store.refSources(wants, ctx.sessionId, (u, sys) => canView(toActor(u), sys, todayStr())));
             } catch {
               ctl.countReject('load-failed');
               throw deny('load-failed', 4500);

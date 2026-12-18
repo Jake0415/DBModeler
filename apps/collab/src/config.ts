@@ -71,7 +71,16 @@ export interface CollabConfig {
   freezeMemoryTtlMs: number;
   /** 고정 만료 정리 주기(D-040 ③) — 기본 MODEL_FREEZE_SWEEP_SEC(60초) */
   freezeSweepMs: number;
+  /** (T-P6-302 · F-1143) 참조 사본 갱신의 원본 읽기 프로세스 전체 동시 수 — 기본 2(묶음 · 저장 풀 COLLAB_DB_POOL_MAX 8 가운데), 1 ~ 풀 크기 */
+  refReadMax: number;
+  /** 원본 읽기 차례 대기 최대 시간 — 기본 5초(넘으면 load-failed로 닫고 클라이언트가 다시 붙어 재시도) */
+  refReadWaitMs: number;
+  /** 원본 읽기 대기 요청 수 상한 — 기본 100(0이면 자리가 없을 때 바로 거절) */
+  refReadQueueMax: number;
 }
+
+/** collab 묶음 · 저장 DB 풀 연결 수(server.ts) — 원본 읽기 동시 수 상한의 최대값 */
+export const COLLAB_DB_POOL_MAX = 8;
 
 /** PostgreSQL 기한 설정값(int4 ms) 상한 — 넘는 값은 SET이 실패하므로 설정을 읽을 때 거부한다(F-495) */
 export const PG_TIMEOUT_MAX_MS = 2_147_483_647;
@@ -153,5 +162,8 @@ export function loadConfig(env: Env = process.env): CollabConfig {
     checkNewRefs: ['1', 'true', 'on'].includes((env.COLLAB_CHECK_NEW_REFS ?? '').trim().toLowerCase()),
     freezeMemoryTtlMs: num(env, 'COLLAB_FREEZE_MEMORY_TTL_MS', modelFreezeTtlSec(env.MODEL_FREEZE_TTL_SEC) * 1000, 1, PG_TIMEOUT_MAX_MS),
     freezeSweepMs: num(env, 'COLLAB_FREEZE_SWEEP_MS', MODEL_FREEZE_SWEEP_SEC * 1000, 1, PG_TIMEOUT_MAX_MS),
+    refReadMax: num(env, 'COLLAB_REF_READ_MAX', 2, 1, COLLAB_DB_POOL_MAX),
+    refReadWaitMs: num(env, 'COLLAB_REF_READ_WAIT_MS', 5_000, 1, PG_TIMEOUT_MAX_MS),
+    refReadQueueMax: num(env, 'COLLAB_REF_READ_QUEUE_MAX', 100, 0),
   };
 }

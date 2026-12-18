@@ -29,10 +29,15 @@ export const importLowName = (s: string): string => s.normalize('NFC').trim().to
 export interface ImportStdMark { s: DocStdStatus; term?: string }
 /** 판정 맵 키 — 논리명 + 물리명(대소문자 무시, importLowName). 목업 import.html 145줄 stdOf(n, p)는 이름 · 물리명을 함께 본다(D-182) */
 export const importStdKey = (logical: string, phys: string): string => `${logical}\u0000${importLowName(phys)}`;
+/**
+ * 가져오기 표준 판정이 낼 수 있는 값(T-P6-302 · F-1729) — 목업 stdOf(n, p)는 ok(용어 일치) · comb(단어 조합) · unreg(미등록)만 낸다.
+ * ex(예외) · req(요청) · na(해당 없음)는 사람이 편집에서 다는 표시라 가져오기 본문에 오면 형식 거절.
+ */
+export const IMPORT_STD_STATUSES = ['ok', 'comb', 'unreg'] as const;
 const isImportStdMark = (m: unknown): m is ImportStdMark => {
   if (!m || typeof m !== 'object' || Array.isArray(m)) return false;
   const { s, term } = m as { s?: unknown; term?: unknown };
-  if (!isDocStdStatus(s)) return false;
+  if (!isDocStdStatus(s) || !(IMPORT_STD_STATUSES as readonly string[]).includes(s)) return false;
   return term === undefined || (s === 'ok' && typeof term === 'string' && term.length > 0);
 };
 /** 판정 맵 검사(빌더 · collab 본문 검사가 같이 쓴다) — 값마다 { s, term? }, term은 ok에만 */
