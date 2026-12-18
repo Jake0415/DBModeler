@@ -11,13 +11,14 @@
  * 5. 바구니 저장이 실패하면(용량) 담았다고 표시하지 않는다(다음에 다시 시도).
  * 6. 표지는 이 브라우저에만 있다 — 다른 브라우저에서 이미 다시 신청한 항목(더 나중에 올린 내 문서에 같은 항목 · 회수 제외)은 담지 않고 표지만 남긴다(T-P3-049).
  * 7. 복원은 비동기라 목록 · 상세를 기다리는 사이 사용자가 바구니를 고칠 수 있다(TP6G7C2-02) — 바구니에 이미 있는 같은 항목은 바구니 쪽을 그대로 두고
- *    (4의 합치기 대신 — 반려 값이 사용자가 새로 담은 값을 덮지 않게), 복원 시작 뒤 바구니가 비워졌으면(비우기 · 신청) 이번에는 담지 않는다(mergeRestored).
+ *    (4의 합치기 대신 — 반려 값이 사용자가 새로 담은 값을 덮지 않게), 복원 시작 뒤 바구니에서 줄이 빠졌으면(빼기 · 비우기 · 신청) 이번에는 담지 않는다
+ *    (mergeRestored · watchBasketRemoval — 빈 바구니에서 시작해 담았다가 뺀 것도, TP6G7C2-RR1-01).
  */
 import { useEffect } from 'react';
 import type { ApprovalDetail, ApprovalItem, ApprovalSummary } from '@neodb/api-client';
 import type { useApi } from '../../../context';
 import { addRows, sameRow, type Basket, type BasketRow } from './basket';
-import { basketSnapshot, saveBasketNow } from './basketStore';
+import { basketSnapshot, saveBasketNow, watchBasketRemoval } from './basketStore';
 import { redoRows } from './redo';
 
 export const RESTORE_DAYS = 30;
@@ -98,6 +99,16 @@ export function mergeRestored(cur: Basket, base: Basket, rows: readonly BasketRo
 /** 한 번 돌기 —담은 행 수 · 그 문서 번호. 계정이 바뀌었거나(alive false) 중간에 실패하면 그때까지 담은 것만 표지에 남긴다 */
 export async function restoreOnce(api: ReturnType<typeof useApi>, uid: string, s: Storage, now: Date, alive: () => boolean): Promise<{ n: number; ids: string[] }> {
   // 복원 시작 때 바구니(규칙 7) — 목록 · 상세를 기다리는 사이 사용자가 바꾼 것은 덮지 않는다
+  // 시작 바구니와 견주기만으로는 빈 바구니에서 시작해 담았다가 뺀 것을 모른다 — 바뀔 때마다 줄이 빠졌는지 지켜본다(TP6G7C2-RR1-01)
+  const watch = watchBasketRemoval(uid);
+  try {
+    return await restoreRun(api, uid, s, now, alive, watch.removed);
+  } finally {
+    watch.stop();
+  }
+}
+
+async function restoreRun(api: ReturnType<typeof useApi>, uid: string, s: Storage, now: Date, alive: () => boolean, removed: () => boolean): Promise<{ n: number; ids: string[] }> {
   let base = basketSnapshot(uid);
   const L = await api.call('approvalsList', { query: { box: 'mine', type: 'dict', limit: 200 } });
   if (!L.ok || !alive()) return { n: 0, ids: [] };
@@ -137,7 +148,8 @@ export async function restoreOnce(api: ReturnType<typeof useApi>, uid: string, s
     // 다시 올렸는지 모르면 담지 않는다 — 표지도 남기지 않아 다음에 다시 본다
     if (failed) continue;
     if (back.length) {
-      // 규칙 7 — 복원 시작 뒤 바구니가 비워졌으면(비우기 · 신청) 이번에는 그만둔다(남은 문서도 — 표지 없음, 다음에 다시)
+      // 규칙 7 — 복원 시작 뒤 바구니에서 줄이 빠졌으면(빼기 · 비우기 · 신청) 이번에는 그만둔다(남은 문서도 — 표지 없음, 다음에 다시)
+      if (removed()) break;
       const m = mergeRestored(basketSnapshot(uid), base, redoRows(back, why, d.id));
       if (!m) break;
       const { added } = m;
