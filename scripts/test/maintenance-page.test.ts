@@ -262,6 +262,13 @@ describe('[T-P6-705] 준비 확인 전용 upstream(F-1892) · 넘길 시간 · �
     expect(checkNginxConf(mutate(MAIN, /\n\s+proxy_next_upstream_tries 2;/, ''))).toEqual(expect.arrayContaining([expect.stringMatching(/점검 페이지.*proxy_next_upstream_tries/)]));
     expect(checkNginxConf(mutate(MAIN, 'proxy_next_upstream_tries 2;', 'proxy_next_upstream_tries 0;'))).toEqual(expect.arrayContaining([expect.stringMatching(/점검 페이지.*proxy_next_upstream_tries/)]));
   });
+  it('TP6705-01 · F-1893 준비 확인 시도 수는 정확히 2 — 3 · 20은 위반 1건, 2는 위반 0(api 두 대 · 넘길 시간 6s와 맞물림)', () => {
+    const triesBad = (conf: Record<string, string>) => checkNginxConf(conf).filter((v) => /점검 페이지.*proxy_next_upstream_tries/.test(v));
+    for (const n of ['3', '20', '1']) {
+      expect(triesBad(mutate(MAIN, 'proxy_next_upstream_tries 2;', `proxy_next_upstream_tries ${n};`)), n).toHaveLength(1);
+    }
+    expect(triesBad(files())).toHaveLength(0);
+  });
   it('F-1891 index.html 위치에 error_page 413 = @too_large가 있다 · 없으면 위반(자체 error_page로 server 것을 물려받지 않음 → 기본 413 HTML)', () => {
     expect(block(files()[MAIN]!, '= \\/index\\.html')).toContain('error_page 413 = @too_large;');
     expect(checkNginxConf(mutate(MAIN, /\n\s+error_page 413 = @too_large;(\n\s+error_page 429 = @rate_limited;\n\s+auth_request)/, '$1')))

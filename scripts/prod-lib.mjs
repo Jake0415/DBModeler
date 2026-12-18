@@ -890,7 +890,8 @@ export function checkNginxConf(files) {
       const nu = argsOf(rl.children, 'proxy_next_upstream') ?? [];
       if (nu.includes('off') || !['error', 'timeout', 'http_502', 'http_503', 'http_504'].every((c) => nu.includes(c))) bad(w, `location = /_neodb_ready의 proxy_next_upstream이 error timeout http_502 http_503 http_504가 아닙니다(지금 ${nu.join(' ') || '없음 — nginx 기본 error timeout'}) — 한 api가 준비 안 됨(503)이면 다른 api가 준비돼도 점검 페이지가 나옵니다`);
       const tries = argsOf(rl.children, 'proxy_next_upstream_tries')?.[0];
-      if (!(tries && /^\d+$/.test(tries) && Number(tries) >= 2)) bad(w, `location = /_neodb_ready의 proxy_next_upstream_tries가 2 이상이 아닙니다(지금 ${tries ?? '없음'}) — api 두 대를 모두 확인합니다`);
+      // TP6705-01 · F-1893: 정확히 2 — api 두 대를 한 번씩. 3 이상이면 넘길 시간 6s(연결 2s + 읽기 3s) 안에서 같은 api를 다시 시도하는 셈이고, 1 · 0(제한 없음)은 두 번째 api를 못 보거나 끝없이 넘긴다
+      if (tries !== '2') bad(w, `location = /_neodb_ready의 proxy_next_upstream_tries가 2가 아닙니다(지금 ${tries ?? '없음'}) — api 두 대를 한 번씩 확인합니다(넘길 시간 6s와 맞물림)`);
       const nto = argsOf(rl.children, 'proxy_next_upstream_timeout')?.[0];
       const ntoSec = nto && /^\d+s?$/.test(nto) ? Number.parseInt(nto, 10) : NaN;
       // F-1893: 짧으면(1s 등) 첫 api가 멈췄을 때(연결 2s + 읽기 3s) 두 번째 api를 시도하지 못한다 — 6s 그대로(길면 화면 열기가 오래 멈춘다)
