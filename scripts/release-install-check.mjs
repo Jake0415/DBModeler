@@ -313,10 +313,10 @@ exit $s
   const imgs = inside("docker images --format '{{.Repository}}:{{.Tag}}' | sort");
   const list = imgs.stdout.trim().split('\n').filter(Boolean);
   check('망 분리', '안쪽 이미지 = 묶음의 3개뿐(원격에서 받은 것 없음)', list.length === 3 && list.every((x) => /^neodb\/(api|postgres|web):/.test(x)), list.join(', '));
-  // 비밀 파일 — 정확한 이름 11개 · 이름별 기대 UID(SECRET_UIDS: 1000 api · 999 postgres · 101 nginx · ro · backup 평문 0) · 0400 · 수집 명령 종료 코드(TP115A-08)
+  // 비밀 파일 — 정확한 이름 12개 · 이름별 기대 UID(SECRET_UIDS: 1000 api · 999 postgres · 저장소 복호화 키 · 101 nginx · ro · backup 평문 0) · 0400 · 수집 명령 종료 코드(TP115A-08)
   const perms = inside("set -e; cd /opt/neodb/secrets; for f in $(ls -A); do stat -c '%a %u %n' \"$f\"; done");
   const own = secretOwners(perms);
-  check('비밀', `비밀 파일 11개 — 정확한 이름 · 이름별 기대 UID · 0400 ${own.matched}/${own.total} 일치`, own.ok, own.detail);
+  check('비밀', `비밀 파일 12개 — 정확한 이름 · 이름별 기대 UID · 0400 ${own.matched}/${own.total} 일치`, own.ok, own.detail);
   const tlsAfter = inside(tlsStat).stdout.trim();
   check('비밀', 'TLS 원본(/etc/pki/neodb) 그대로 — 소유 · 권한 · 크기 · 시각 · 내용 해시(사본만 101 · 0400)', tlsBefore !== '' && tlsBefore === tlsAfter,
     `원본 ${tlsAfter.split('\n').slice(0, 2).map((l) => l.split(' ').slice(0, 2).join(' ')).join(' · ')}`);

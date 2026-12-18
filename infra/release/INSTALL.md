@@ -192,7 +192,7 @@ sudo NEODB_SIGN_PUBKEY=/etc/neodb/release-pub.pem NEODB_REQUIRE_SIGNATURE=1 sh n
 4. **[사람 몫 — G7 확인 · F-259] 백업 저장소 위치**: `neodb-backup-repo` 볼륨을 서버와 **다른 장애 영역**(기관 백업 저장소 — NFS · SMB 마운트 등)에 둔다. 저장소에는 서버 계정과 분리된 **삭제 제한 사본**(보관 잠금 · 별도 자격)을 둔다. 예비 장비 · DNS 전환 담당자를 정한다.
    - 자리: 저장소 종류 · 마운트 경로 · 삭제 제한 방식 · 담당자 = ________ (기관 결정 뒤 적는다)
    - 볼륨을 다른 곳에 둘 때도 처음 모양(`pg/`·`status/` = UID 999, `files/` = UID 1000)을 맞춘다: `install -d -o 999 -g 999 <뿌리> <뿌리>/pg <뿌리>/status && install -d -o 1000 -g 1000 -m 0750 <뿌리>/files`.
-5. 상태: `docker compose -p neodb logs backup`(install · up 때 상태 확인 출력) · `$NEODB_HOME/history`의 backup 줄 · 저장소 `status/last-backup`(마지막 DB 백업 · WAL 보관 지연). Admin ‘시스템 상태’ 표시 · 알림은 아직 없다(API · 화면 작업 몫).
+5. 상태: `$DC logs backup`(§7의 `DC` — `-p` · `--env-file` · `-f`를 neodb.sh와 같게. install · up 때 상태 확인 출력) · `$NEODB_HOME/history`의 backup 줄 · 저장소 `status/last-backup`(마지막 DB 백업 · WAL 보관 지연). Admin ‘시스템 상태’ 표시 · 알림은 아직 없다(API · 화면 작업 몫).
 
 ### 복원 (같은 장비 · 새 장비)
 1. 새 장비면 묶음을 설치한다(`neodb.sh install` — §3). 같은 장비면 이 단계를 건너뛴다.
