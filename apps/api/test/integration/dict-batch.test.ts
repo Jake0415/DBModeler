@@ -3,7 +3,7 @@ import os from 'node:os';
 import path from 'node:path';
 import ExcelJS from 'exceljs';
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
-import { and, eq, like, sql, type SQL } from 'drizzle-orm';
+import { and, eq, inArray, like, sql, type SQL } from 'drizzle-orm';
 import { saveRulePolicy, schema } from '@neodb/db';
 import { defaultPolicyBody, type DictRowValues, type Role } from '@neodb/domain';
 import { ApprovalsService } from '../../src/approvals/approvals.service.js';
@@ -804,6 +804,61 @@ describe('통합: 사전 엑셀 일괄 API(T-P3-103)', () => {
     });
     expect(blocked).toBe('55P03');
   }, 120_000);
+
+  /**
+   * TP6G7C2-01 — 사업 종료 ‖ 같은 사업 외주 모델러의 일괄 신청(선행 문서 = 같은 사업 다른 외주 모델러의 검토 중 신청).
+   * 사업 종료는 IAM 사용자 잠금(배타) → 대상이 신청한 문서 FOR UPDATE → 대상 계정 행 FOR UPDATE(TP4102-02). 일괄 신청은 실행자 행 FOR SHARE → 선행 문서 FOR SHARE라,
+   * 일괄 신청이 결재 전이와 같은 IAM 공유 잠금을 맨 앞(실행자 재검사 전)에 잡지 않으면 역순 교착이 된다. 신청이 실행자 행을 쥔 채(선행 문서 잠금 전) 사업 종료를 시작하고,
+   * 그 요청이 이 신청 세션을 실제로 기다리는지(pg_blocking_pids) 확인한 뒤 신청을 계속한다 — 둘 다 끝나야 한다(교착 40P01 · 409 · 500 없음).
+   */
+  it('[TP6G7C2-01][TP4102-02][F-1131] 사업 종료 ‖ 같은 사업 외주 모델러의 일괄 신청(선행 문서 대기) — 사업 종료는 신청 커밋까지 기다리고 둘 다 끝난다(교착 없음)', async () => {
+    const k = 'QPC', x = '타종료교착';
+    await pg.owner.pool.query("insert into catalog.systems (code, name, dbms, schema_name) values ('ERP', 'ERP', 'Oracle', 'ERP') on conflict do nothing");
+    const pc = await req('POST', '/projects', { who: 'tadm', idem: `pj-${k}`, body: { name: '종료교착', vendor: '용역사', kind: 'out', from: '2026-01-01', to: '2099-12-31', systems: ['ERP'] } });
+    expect(pc.status, JSON.stringify(pc.body)).toBe(201);
+    const pj = pc.body.id as string;
+    for (const [uid, out] of [['tpout', true], ['tpout2', true], ['tpheir', false]] as const) {
+      await addUser(pg.db, { id: uid, roles: ['modeler'] });
+      await pg.db.update(schema.users).set({ name: `시험 ${uid}`, ...(out ? { kind: 'out', until: '2099-12-31', projectId: pj } : {}) } as never).where(eq(schema.users.id, uid));
+      await pg.db.insert(schema.userSystems).values({ userId: uid, systemCode: 'ERP' });
+      const r = await api.login(uid, PW);
+      expect(r.status, uid).toBe(200);
+      ck[uid] = r.cookie!;
+    }
+    const bk = await req('POST', '/approvals', { who: 'tpout2', idem: `bk-${k}`, body: { type: 'dict', basket: `bk-${k}`, title: x, why: '먼저', items: [{ key: 'a', kind: 'word', op: 'add', name: x, abbr: `${k}A`, after: { eng: 'first' } }] } });
+    expect(bk.status, JSON.stringify(bk.body)).toBe(201);
+    const doc = bk.body.id as string;
+    const u = await upload('tpout', { kind: 'word', mode: 'init' }, { name: `${k}.xlsx`, data: await xlsxOf(['단어명', '영문약어명', '영문명', '설명'], [[x, `${k}X`, 'second', ''], [`${x}나머지`, `${k}Z`, 'other', '']]) });
+    expect(u.status, JSON.stringify(u.body)).toBe(202);
+    const id = u.body.id as string;
+    expect(await work(id)).toBe('ready');
+    const rows = (await req('GET', `/dict-batches/${id}/rows`, { who: 'tpout' })).body as { items: Array<{ st: string }> };
+    expect(rows.items.map((r) => r.st)).toEqual(['waitDiff', 'new']);
+    const plan = await req('GET', `/dict-batches/${id}/plan`, { who: 'tpout' });
+    expect(plan.status, JSON.stringify(plan.body)).toBe(200);
+    const rev = ((await req('GET', `/dict-batches/${id}`, { who: 'tpout' })).body.batch as { rev: number }).rev;
+    const cp = await req('GET', `/projects/${pj}/close-plan`, { who: 'tadm' });
+    expect(cp.status, JSON.stringify(cp.body)).toBe(200);
+    const orig = ApprovalsService.prototype.createDict;
+    let close: Promise<Reply> = Promise.resolve({ status: 0, body: {} } as Reply);
+    const spy = vi.spyOn(ApprovalsService.prototype, 'createDict').mockImplementationOnce(async function (this: ApprovalsService, ...a: Parameters<typeof orig>) {
+      // 신청 트랜잭션 안 — 실행자 행(FOR SHARE)을 쥔 채, 선행 문서 잠금(docLock) 전. 사업 종료가 이 세션을 실제로 기다릴 때까지
+      const holder = Number(((await a[3].tx!.execute(sql`select pg_backend_pid() as pid`)) as unknown as { rows: Array<{ pid: number }> }).rows[0]!.pid);
+      close = req('POST', `/projects/${pj}/close`, { who: 'tadm', idem: `cl-${k}`, ifMatch: (cp.body.project as { rev: number }).rev, body: { pick: ['tpout', 'tpout2'], heir: 'tpheir', why: '사업 종료' } });
+      await untilLockWait(holder);
+      return orig.apply(this, a);
+    });
+    const t0 = Date.now();
+    const sb = await req('POST', `/dict-batches/${id}/submit`, { who: 'tpout', ifMatch: rev, idem: `s-${k}`, body: { token: plan.body.token, why: '일괄 신청', ackWarn: true } }).finally(() => spy.mockRestore());
+    const cl = await close;
+    expect(Date.now() - t0).toBeLessThan(20_000);
+    expect(sb.status, JSON.stringify(sb.body)).toBe(201);
+    expect(cl.status, JSON.stringify(cl.body)).toBe(200);
+    // 신청이 먼저 커밋됐다 — 보류는 검토 중 선행 문서를 기다리고, 사업 종료는 그 뒤에 두 계정을 중지했다
+    const HD = schema.dictBatchHolds;
+    expect(await pg.db.select({ n: HD.n, waitDoc: HD.waitDoc }).from(HD).where(eq(HD.batchId, id))).toEqual([{ n: 1, waitDoc: doc }]);
+    expect((await pg.db.select({ id: schema.users.id, st: schema.users.status }).from(schema.users).where(inArray(schema.users.id, ['tpout', 'tpout2'])).orderBy(schema.users.id)).map((r) => r.st)).toEqual(['stopped', 'stopped']);
+  }, 60_000);
 
   it('[T-P3-045][BH-uploads-027] 일부만 끝났으면 — 새 묶음을 만들고 신청 가능 · 아직 대기 수를 답하며, 남은 행은 그 문서가 끝나면 새 묶음에서 풀린다', async () => {
     const first = async (k: string, x: string) => {
