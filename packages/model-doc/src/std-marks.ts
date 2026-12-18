@@ -3,7 +3,7 @@
 // 칸 규칙: 객체에 키가 없으면 그 칸은 그대로, 키가 있고 값이 null · undefined · 빈 문자열 · 빈 목록이면 칸을 지운다(스냅샷에서 빠짐).
 import * as Y from 'yjs';
 import { entitiesMap, relationsMap, type YMap } from './doc.js';
-import { flagValue, ixValue, sigValue, stdValue, strValue, uksValue } from './mark-values.js';
+import { flagValue, isTermSig, ixValue, sigValue, stdValue, strValue, uksValue } from './mark-values.js';
 import { isLive } from './snapshot.js';
 import { newId, type DocStdStatus, type EntitySnap, type IndexSnap, type RelationSnap, type TermSig } from './schema.js';
 
@@ -107,7 +107,7 @@ export function clearExclusive(doc: Y.Doc, xg: string): string[] {
 
 /**
  * 판정 입력 — @neodb/rules DdlExtra와 구조가 같은 모양(rules 타입을 가져오지 않는다 — model-doc은 @neodb/*에 의존하지 않음).
- * attrs[속성 id] = { def(← defaultValue) · s · exReason · reqDoc · term · domain(← dom) · cand · naReason } · entities[엔터티 id] = { uks · reqDoc · term · ex · exReason } · relations[관계 id] = { noFk }.
+ * attrs[속성 id] = { def(← defaultValue) · s · exReason · reqDoc · term · domain(← dom) · cand · naReason · sig } · entities[엔터티 id] = { uks · reqDoc · term · ex · exReason · sig } · relations[관계 id] = { noFk }.
  * domain · cand · naReason · ex · exReason(T-P2-503c)은 rules alignItemNow(표준 맞추기 비교 · 503 bulk)가 extra에서 읽는다.
  * 값이 하나도 없는 항목 · 묶음은 생략한다.
  * 속성 id는 엔터티 안에서만 고유하다(문서 검증) — 두 엔터티 이상에 같은 속성 id가 있으면 attrs[id]가 어느 속성 것인지 알 수 없으므로
@@ -116,8 +116,9 @@ export function clearExclusive(doc: Y.Doc, xg: string): string[] {
  * 사전(attrs · entities · relations)은 프로토타입 없는 객체다(F-561 — `__proto__` · `constructor` 같은 id도 제 칸이 되고, 없는 id를 읽으면 undefined).
  */
 export interface DocDdlExtra {
-  attrs?: Record<string, { def?: string; s?: DocStdStatus; exReason?: string; reqDoc?: string; term?: string; domain?: string; cand?: true; naReason?: string }>;
-  entities?: Record<string, { uks?: string[][]; reqDoc?: string; term?: string; ex?: true; exReason?: string }>;
+  /** sig(T-P6-302b · D-188) — 연결 당시 참조 서명(사본). 서명 없는 옛 연결은 칸 없음 */
+  attrs?: Record<string, { def?: string; s?: DocStdStatus; exReason?: string; reqDoc?: string; term?: string; domain?: string; cand?: true; naReason?: string; sig?: TermSig }>;
+  entities?: Record<string, { uks?: string[][]; reqDoc?: string; term?: string; ex?: true; exReason?: string; sig?: TermSig }>;
   relations?: Record<string, { noFk?: string }>;
 }
 
@@ -129,6 +130,9 @@ function pick<T extends object>(o: T): T | null {
   return n ? out : null;
 }
 
+/** 서명 사본 — 형식이 틀린 값(손댄 문서)은 칸 없음으로(읽기에서 던지지 않는다) */
+const sigCopy = (v: unknown): TermSig | undefined => (isTermSig(v) ? sigValue(v) : undefined);
+
 /** 스냅샷(또는 liveItems) → DdlExtra 모양. 602(BE)가 stdJudge · ddl 입력 model.extra로 넣는다 */
 export function toDdlExtra(snap: { entities: readonly EntitySnap[]; relations: readonly RelationSnap[] }): DocDdlExtra {
   const dict = <V>(): Record<string, V> => Object.create(null) as Record<string, V>;
@@ -138,11 +142,11 @@ export function toDdlExtra(snap: { entities: readonly EntitySnap[]; relations: r
   const seen = new Set<string>(), dup = new Set<string>();
   for (const e of snap.entities) for (const a of e.attrs) (seen.has(a.id) ? dup : seen).add(a.id);
   for (const e of snap.entities) {
-    const em = pick({ uks: e.uks?.map((g) => [...g]), reqDoc: e.reqDoc, term: e.term, ex: e.ex, exReason: e.exReason });
+    const em = pick({ uks: e.uks?.map((g) => [...g]), reqDoc: e.reqDoc, term: e.term, ex: e.ex, exReason: e.exReason, sig: sigCopy(e.sig) });
     if (em) entities[e.id] = em;
     for (const a of e.attrs) {
       if (dup.has(a.id)) continue;
-      const am = pick({ def: a.defaultValue, s: a.s, exReason: a.exReason, reqDoc: a.reqDoc, term: a.term, domain: a.dom ?? undefined, cand: a.cand, naReason: a.naReason });
+      const am = pick({ def: a.defaultValue, s: a.s, exReason: a.exReason, reqDoc: a.reqDoc, term: a.term, domain: a.dom ?? undefined, cand: a.cand, naReason: a.naReason, sig: sigCopy(a.sig) });
       if (am) attrs[a.id] = am;
     }
   }

@@ -14,10 +14,15 @@ import { sha256Hex } from './snapshot-hash.js';
  * - 표준 표시 s(extra.attrs[id].s) — 같은 속성 id가 두 엔터티 이상이면 표시를 읽지 않는다(dupA)
  * - s = ok일 때 연결 용어 term(okTerm) · s = ex일 때 사유가 있는지(exReason.trim()) · s = req일 때 연결 신청 문서 reqDoc(linkState)
  *   (투영 reason linkBasisChanged가 읽는 물리명 · term도 위에 들어 있다)
+ * - 저장한 참조 서명 sig.h(extra.attrs[id].sig — T-P6-302b · D-188 5항, 표준 상태와 상관없이) — 있을 때만 끝에 더한다
  * 엔터티 행이 담는 칸: 이름 · 테이블명(noPhys · 투영 entityReasonOf) · 연결 신청 문서 reqDoc · 엔터티 용어 term(투영 termOf).
  * 지운 · 참조 엔터티와 지운 속성은 판정 행이 없으므로 지문도 없다.
  */
-export interface JudgeSigMark { s?: string | null; term?: string | null; exReason?: string | null; reqDoc?: string | null }
+export interface JudgeSigMark {
+  s?: string | null; term?: string | null; exReason?: string | null; reqDoc?: string | null;
+  /** T-P6-302b · D-188 5항: 저장한 참조 서명 — h를 지문에 넣는다(다시 연결하면 재판정). 없으면 옛 지문 그대로 */
+  sig?: { h: string } | null;
+}
 
 /**
  * 지문 = 정규화한 입력(JSON 배열)의 SHA-256 앞 32자(16진수, TPG6F26-01). 원문(신청 문서 ID · 이름 · 용어 id)을 응답에 싣지 않는다 — 열람 불가 문서 ID가 sig로 새지 않게.
@@ -28,11 +33,14 @@ const sig = (v: ReadonlyArray<string | boolean | null>): string => sha256Hex(JSO
 /** 속성 행 지문 — mark = 그 속성의 표준 표시(같은 id가 여러 엔터티에 있으면 undefined로 — std-judge dupA) */
 export function attrJudgeSig(entName: string, a: { name: string; phys?: string | null }, mark: JudgeSigMark | null | undefined): string {
   const s = mark?.s ?? null;
+  const h = typeof mark?.sig?.h === 'string' ? mark.sig.h : null;
   return sig([
     'a', entName, a.name, a.phys ?? '', s,
     s === 'ok' ? (mark?.term ?? null) : null,
     s === 'ex' ? !!mark?.exReason?.trim() : null,
     s === 'req' ? (mark?.reqDoc ?? null) : null,
+    // 저장 서명이 있을 때만 칸을 더한다 — 서명 없는 옛 연결의 지문(이미 저장한 투영 행)이 바뀌지 않게
+    ...(h !== null ? [h] : []),
   ]);
 }
 

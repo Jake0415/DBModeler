@@ -5,9 +5,9 @@ import * as Y from 'yjs';
 import { addAttr, addEntity, addMemo, addView, attrsOf, entitiesMap, lastOrd, memosMap, viewsMap, type YMap } from './doc.js';
 import { transactAtomic } from './atomic.js';
 import type { AttrSecurity } from '@neodb/domain';
-import { codeIdValue, isAttrSec, secValue, strValue } from './mark-values.js';
+import { codeIdValue, isAttrSec, isTermSig, secValue, sigValue, strValue } from './mark-values.js';
 import { canonicalize, entityOrder, isLive } from './snapshot.js';
-import { newId, type AttrInput, type DelMark } from './schema.js';
+import { newId, type AttrInput, type DelMark, type TermSig } from './schema.js';
 
 /** ‘전체’ 보기의 예약 id · 이름(목업 2712줄 `{ id: 'all', n: '전체' }`) — 물리 배치(406c)는 `phys` */
 export const ALL_VIEW = 'all';
@@ -107,21 +107,26 @@ export type AttrPatch = Partial<Pick<Required<AttrInput>, 'name' | 'phys' | 'typ
   /** T-P3-802 개인정보 직접 지정 · 코드 그룹 연결 — null(codeId는 빈 글도)이면 키를 지운다 */
   sec?: AttrSecurity | null;
   codeId?: string | null;
+  /** T-P6-302b 연결 당시 참조 서명(D-188 4항 — term과 함께 쓴다, 연결 해제 = null) — null이면 키를 지운다 */
+  sig?: TermSig | null;
 };
 
-/** sec · codeId를 쓸 값으로(형식이 틀리면 던짐 — 문서는 그대로). 객체 값은 내용이 같으면 쓰지 않도록 따로 본다 */
-interface AttrFields { plain: Record<string, unknown>; own: ReadonlyArray<readonly ['sec' | 'codeId', AttrSecurity | string | undefined]> }
+type OwnKey = 'sec' | 'codeId' | 'sig';
+type OwnVal = AttrSecurity | TermSig | string | undefined;
+/** sec · codeId · sig를 쓸 값으로(형식이 틀리면 던짐 — 문서는 그대로). 객체 값은 내용이 같으면 쓰지 않도록 따로 본다 */
+interface AttrFields { plain: Record<string, unknown>; own: ReadonlyArray<readonly [OwnKey, OwnVal]> }
 function attrFieldsOf(p: AttrPatch): AttrFields {
-  const { sec, codeId, ...plain } = p;
-  const own: Array<readonly ['sec' | 'codeId', AttrSecurity | string | undefined]> = [];
+  const { sec, codeId, sig, ...plain } = p;
+  const own: Array<readonly [OwnKey, OwnVal]> = [];
   if (sec !== undefined) own.push(['sec', secValue(sec)]);
   if (codeId !== undefined) own.push(['codeId', codeIdValue(codeId)]);
+  if (sig !== undefined) own.push(['sig', sigValue(sig)]);
   return { plain, own };
 }
 function sameOwn(a: YMap, k: string, v: unknown): boolean {
   if (v === undefined) return !a.has(k);
   const cur = a.get(k);
-  return cur === v || (isAttrSec(cur) && canonicalize(cur) === canonicalize(v));
+  return cur === v || ((isAttrSec(cur) || isTermSig(cur)) && canonicalize(cur) === canonicalize(v));
 }
 /** 속성 칸 쓰기 — 바뀐 칸이 있었나 */
 function patchAttr(a: YMap, f: AttrFields): boolean {
