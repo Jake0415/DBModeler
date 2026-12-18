@@ -382,7 +382,7 @@ describe('판정 투영(0013)', () => {
   }
 
   it('[T-P3-114][F-1125] 그리스 끝 시그마 — 큰 사전(단어 200개 넘음)과 작은 사전(정규식 하나) 모두 ΟΔΟΣ · οδος · οδοσ를 이름 앞 · 가운데 · 끝 어디서나 같은 묶음으로 찾는다(실제 DB ~* · 시험 컨테이너 기본 로캘)', async () => {
-    const lc = (await app.pool.query<{ lc_ctype: string }>('show lc_ctype')).rows[0]!.lc_ctype;
+    const lc = (await app.pool.query<{ lc_ctype: string }>('select datctype lc_ctype from pg_database where datname = current_database()')).rows[0]!.lc_ctype;
     console.log(`[judge] 시험 DB lc_ctype = ${lc}`);
     await sigmaSets(app);
   }, 60_000);
@@ -399,7 +399,7 @@ describe('판정 투영(0013)', () => {
       try { await migrate(o.db, { migrationsFolder: migrations }); } finally { await o.pool.end(); }
       c = createDb(pg.uri('neodb_app', name), 2);
       // 이 DB가 정말 로캘 C인지 — ASCII 밖 대소문자를 접지 않는다(F-1125 처음 수정의 ΟΔΟ[σςΣ]가 οδοσ를 놓친 까닭)
-      const q = (await c.pool.query<{ lc_ctype: string; greek: boolean; ascii: boolean }>("select current_setting('lc_ctype') lc_ctype, 'οδοσαβ' ~* 'ΟΔΟΣ' greek, 'abc' ~* 'ABC' ascii")).rows[0]!;
+      const q = (await c.pool.query<{ lc_ctype: string; greek: boolean; ascii: boolean }>("select (select datctype from pg_database where datname = current_database()) lc_ctype, 'οδοσαβ' ~* 'ΟΔΟΣ' greek, 'abc' ~* 'ABC' ascii")).rows[0]!;
       expect(q).toEqual({ lc_ctype: 'C', greek: false, ascii: true });
       await sigmaSets(c);
     } finally {
