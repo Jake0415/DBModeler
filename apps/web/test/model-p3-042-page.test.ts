@@ -95,6 +95,16 @@ describe('최근 연 엔터티 — 지금 보기에 없는 것', () => {
     await o.router.navigate('/model?area=a1&focus=e-ord');
     await waitFor(() => expect($('#sel-info')!.textContent).toBe('선택: 주문'));
   });
+  it('[F-1173][BH-model-009] focus 없는 주소를 거쳐 다른 엔터티를 고른 뒤 뒤로 가기로 같은 ?focus=에 돌아와도 그 엔터티를 연다(TP6G6B3-01)', async () => {
+    const o = await openModel('/model?area=a1&focus=e-cust', sampleSnapshot());
+    await waitFor(() => expect($('#sel-info')!.textContent).toBe('선택: 고객'));
+    await o.router.navigate('/model?area=a1');
+    fireEvent.click($('#n-e-ord')!);
+    await waitFor(() => expect($('#sel-info')!.textContent).toBe('선택: 주문'));
+    await o.router.navigate(-1);
+    await waitFor(() => expect(o.router.state.location.search).toBe('?area=a1&focus=e-cust'));
+    await waitFor(() => expect($('#sel-info')!.textContent).toBe('선택: 고객'));
+  });
 });
 
 describe('참조 갱신 — 화면', () => {
