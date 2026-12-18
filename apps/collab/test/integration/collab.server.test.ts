@@ -223,6 +223,49 @@ describe('T-P6-407 · D-194 — 공동 편집이 영역 사용 중지 · 삭제�
     expect(await rows(area)).toBe(2);
   });
 
+  it('[P6A-1][T-P6-407] 수정 1 TP6407-01 — 쓰기의 영역 상태 확인 뒤 · 저장 전에 삭제 · 사용 중지가 (알림 없이) 커밋되면 저장 트랜잭션이 거절한다 — 갱신 행 0 · ACK 0 · 조회 전용, 되살리기 · 다시 사용 뒤 쓰기는 저장', async () => {
+    for (const [kind, closeSql] of [['삭제', delSql], ['중지', offSql]] as const) {
+      const area = await w.newArea('HR', `저장경합${kind}`);
+      const c = (await connect('mod', docName(area, 1))).client;
+      expect(c.readOnly).toBe(false);
+      // 시험 갈고리 — 이 영역의 저장(Store.saveBatch)만 붙든다. 쓰기 메시지의 영역 상태 확인(beforeHandleMessage)은 이미 지났다(live)
+      const orig = app.store.saveBatch;
+      let inSave = false;
+      const entered = () => { inSave = true; };
+      let release!: () => void;
+      const gate = new Promise<void>((r) => { release = r; });
+      app.store.saveBatch = async (a, ver, rs, cp) => {
+        if (a === area) { entered(); await gate; }
+        return orig.call(app.store, a, ver, rs, cp);
+      };
+      const acked = c.acked;
+      try {
+        addEntity(c.doc, { id: 'e-race', name: `확인 뒤 ${kind}` });
+        await waitFor(() => inSave, 5000, `${kind} — 저장 시작`);
+        await w.sql(closeSql, [area]); // collab에 알리지 않는다(COLLAB_RPC_URL 없음 · 알림 실패와 같은 상황)
+        release();
+        await waitFor(() => c.readOnly === true, 5000, `${kind} — 저장 거절 뒤 조회 전용`); // 수정 전은 저장 · ACK(조회 전용 아님)
+        await waitFor(() => c.closeReasons.includes('owner-conflict'), 5000, `${kind} — 거절된 편집이 남은 메모리 문서를 내림`);
+      } finally {
+        app.store.saveBatch = orig;
+        release();
+      }
+      expect(c.acked).toBe(acked);
+      expect(await rows(area)).toBe(0);
+      c.destroy();
+      // 되살리기 · 다시 사용 — 새 연결은 DB 문서(거절된 편집 없음)를 받고 쓰기가 저장된다
+      await w.sql(liveSql, [area]);
+      const c2 = (await connect('mod', docName(area, 1))).client;
+      expect(c2.readOnly).toBe(false);
+      expect(c2.doc.getMap('entities').has('e-race')).toBe(false);
+      const acked2 = c2.acked;
+      addEntity(c2.doc, { id: 'e-after', name: `${kind} 풀린 뒤 편집` });
+      await waitFor(() => c2.acked > acked2, 5000, `${kind} 풀린 뒤 저장`);
+      expect(await rows(area)).toBe(1);
+      c2.destroy();
+    }
+  });
+
   describe('영역 상태 바뀜 알림(내부 RPC area-docs/state)', () => {
     const SECRET = 'area-state-407-secret';
     let srv: CollabServer;

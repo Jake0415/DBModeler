@@ -1,7 +1,11 @@
 // T-P6-407 · D-194 — 영역 상태 바뀜 알림 경로(area-state.ts) · DocCtl.applyAreaState · blockReason(off 조회 전용)
-import { describe, expect, it } from 'vitest';
-import { AREA_STATE_PATH, areaStateRoute, parseAreaStateRequest, refreshAreaDocs, runAreaState } from '../src/area-state.js';
-import { DocCtl } from '../src/doc-ctl.js';
+import { Document } from '@hocuspocus/server';
+import { describe, expect, it, vi } from 'vitest';
+import { parseNotice } from '@neodb/model-doc';
+import { AREA_STATE_PATH, AreaClosedError, areaStateRoute, parseAreaStateRequest, refreshAreaDocs, runAreaState } from '../src/area-state.js';
+import { loadConfig } from '../src/config.js';
+import { DocCtl, type Conn } from '../src/doc-ctl.js';
+import type { Store } from '../src/store.js';
 
 const A = '00000000-0000-4000-8000-0000000000a1';
 const B = '00000000-0000-4000-8000-0000000000b1';
@@ -74,4 +78,54 @@ describe('T-P6-407 DocCtl.applyAreaState · blockReason', () => {
     expect(ctl.deleted && ctl.off).toBe(true);
     expect(conn.readOnly).toBe(true);
   });
+});
+
+describe('T-P6-407 수정 1 TP6407-01 — 저장 트랜잭션이 영역 정리로 거절(AreaClosedError)', () => {
+  const AREA = '00000000-0000-4000-8000-000000000407';
+  const cfg = loadConfig({ DATABASE_URL: 'postgres://x@y/z', COLLAB_RETRY_BASE_MS: '10', COLLAB_RETRY_MAX_MS: '20', COLLAB_SAVE_OP_TIMEOUT_MS: '200', COLLAB_CHECKPOINT_EVERY: '100000', COLLAB_SAVE_FAIL_MS: '600000' });
+  const until = async (p: () => boolean, ms = 2000) => { const t = Date.now(); while (!p()) { if (Date.now() - t > ms) throw new Error('시간 초과'); await new Promise((r) => setTimeout(r, 5)); } };
+
+  for (const [kind, s] of [['사용 중지', { off: true, deleted: false }], ['삭제', { off: true, deleted: true }], ['영구 삭제(행 없음)', null]] as const) {
+    it(`[P6A-1] ${kind} — ACK · 반영 순번 없이 다시 판정(조회 전용 · state 알림) 뒤 문서를 내린다(거절된 편집이 남은 메모리 문서) · 다시 시도 · 커밋 확인 조회 없음`, async () => {
+      const calls = { save: 0, read: 0 };
+      const store = {
+        async saveBatch() { calls.save++; throw new AreaClosedError(s); },
+        async readUpdates() { calls.read++; return []; },
+        async insertCheckpoint() { /* 보지 않음 */ },
+        async load() { return { cp: null, ups: [] }; },
+        async baseSnapshot() { return null; },
+        async lastDailyFirst() { return null; },
+      } as unknown as Store;
+      const doc = new Document(`model:${AREA}:1`);
+      const ctl = new DocCtl(doc.name, doc, AREA, 1, 'HR', 'edit', store, cfg);
+      ctl.attach();
+      const got: string[] = [];
+      const closed: number[] = [];
+      const conn = {
+        readOnly: false,
+        context: { actor: { id: 'mod', roles: ['modeler'], systems: ['HR'], kind: 'in', status: 'active', until: null } },
+        sendStateless: (p: string) => { const n = parseNotice(p); got.push(n?.t === 'state' ? `state:${String(n.readOnly)}` : String(n?.t)); },
+        close: (e: { code: number }) => { closed.push(e.code); },
+      };
+      vi.spyOn(ctl, 'connections').mockReturnValue([conn as unknown as Conn]);
+      (doc as unknown as { getConnections: () => unknown[] }).getConnections = () => [conn];
+      try {
+        doc.getMap('entities').set('e-race', 1);
+        await until(() => ctl.dead);
+        expect(calls.save).toBe(1);
+        expect(calls.read).toBe(0); // 트랜잭션 안에서 되돌린 거절 — 커밋 여부가 분명하다
+        expect(ctl.off).toBe(true);
+        expect(ctl.deleted).toBe(s === null || s.deleted);
+        expect(conn.readOnly).toBe(true);
+        expect(got).toContain('state:true');
+        expect(got.filter((t) => t === 'ack' || t === 'seq')).toEqual([]);
+        expect(closed).toEqual([4409]);
+        expect(ctl.pendingUpdates).toBe(0);
+        await new Promise((r) => setTimeout(r, 50));
+        expect(calls.save).toBe(1); // 다시 시도하지 않는다
+      } finally {
+        ctl.dispose();
+      }
+    });
+  }
 });
