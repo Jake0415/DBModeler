@@ -199,6 +199,7 @@
 | [D-188](decisions/D-188-f696-term-sig.md) | F-696 참조 서명 구조(그룹 rev 제외 · termSigHash · readTermSigSources · 일괄 sig는 API 계산 BulkAlignItem.sig) · 302b/c/d로 나눔 | 사후 검토 |
 | [D-189](decisions/D-189-p6-703-adopt.md) | 703 도구 작업 수정 2 뒤 재리뷰 2 높음 2 채택 · 병합 → F-1872 · 1873(T-P6-704) | 사후 검토 |
 | [D-190](decisions/D-190-p6-405-held-area-audit-actor.md) | 보관 중 영역 조회 전용 열기(areasGet 200 + lifeState · collab readOnly) · 자동 영구 삭제 감사 한 사람 id 'system' · 작은 계약을 405에서 함께 | 사후 검토 |
+| [D-191](decisions/D-191-p6-404-pre-restore-simplify.md) | T-P6-404 선행 변경 복원 단순화(범위 축소) — pre 기준 차이 한 프레임만, 1 MiB 초과 · 의존 누락이면 보관 + 복구 사본 + 저장 실패 안내(원래 송신 단위 장부 경로 삭제) · 새 wire 모든 송신이 같은 복원을 거침 | 사후 검토 |
 
 ## 이어서 할 일 (2026-12-02 세션 정리)
 > 새 세션은 이 절부터 읽는다. 기준 커밋은 git log 맨 위.
