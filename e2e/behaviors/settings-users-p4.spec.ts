@@ -139,10 +139,13 @@ test.describe('설정 › 사용자(T-P4-104)', () => {
       expect(r.status(), `인증 방식 ${data.mode} 저장 ${await r.text()}`).toBe(200);
     };
     const before = await read();
+    // SSO만이면 로그인 화면이 ID · 비밀번호를 받지 않는다 — 먼저 로그인하고 나서 방식을 바꾼 뒤 다시 연다
+    await open(page, auth, 'tadm', '/settings#users');
     const env = mockIdpSsoEnv('saml');
     await put({ mode: 'sso', sso: { protocol: 'saml', entryUrl: env.entryUrl, issuer: env.NEODB_SSO_ISSUER, spEntityId: env.NEODB_SSO_SP_ENTITY_ID, idClaim: env.NEODB_SSO_ID_CLAIM }, breakGlassNets: [] });
     try {
-      await open(page, auth, 'tadm', '/settings#users');
+      await page.reload();
+      await page.waitForLoadState('networkidle');
       await expect(page.locator('#au-mode button.on')).toHaveText('SSO만');
       await page.getByRole('button', { name: '사용자 등록' }).click();
       await expect(page.locator('#pn-acct h2')).toHaveText('사용자 등록');
