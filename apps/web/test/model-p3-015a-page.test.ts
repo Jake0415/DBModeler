@@ -414,6 +414,24 @@ describe('지운 항목 완전히 지우기(BH-model-514 · 516) · 지운 사�
     await waitFor(() => expect(of('POST', 'trash/purge').length).toBe(2));
     expect((of('POST', 'trash/purge')[1]!.body as { itemKeys: string[] }).itemKeys.slice().sort()).toEqual(['A:e-cust:a-amt', 'E:e-prod']);
   });
+  it('[F-1160] ‘바뀜’ 뒤 문서가 최신 묶음까지 오지 않은 중간 상태여도 그 키로 보내지 않는다 — 지금 문서의 묶음으로 다시 보이고, 따라오면 다시 확인해 지움', async () => {
+    const { ok, of, control } = await trash({ purge: (n) => (n === 1 ? CHANGED(['E:e-prod', 'A:e-cust:a-amt', 'E:e-ord'], 2) : undefined) });
+    const dlg = () => screen.getByRole('dialog', { name: '완전히 지우기' });
+    ok();
+    await waitFor(() => expect($('#wk-purge-again')).toBeTruthy());
+    // 최신 묶음(3개) 가운데 하나만 먼저 도착 — 옛 묶음도 최신 묶음도 아니다
+    act(() => control.remote((d) => void (attrsOf(d, 'e-cust')!.get('a-amt') as Y.Map<unknown>).set('del', { at: '2026-12-01T00:00:00Z', by: 'u-x', grp: 'gx' })));
+    ok();
+    expect(of('POST', 'trash/purge').length).toBe(1);
+    await waitFor(() => expect(dlg().textContent).toContain('엔터티 1 · 속성 1'));
+    act(() => control.remote((d) => void ((d.getMap('entities') as Y.Map<Y.Map<unknown>>).get('e-ord') as Y.Map<unknown>).set('del', { at: '2026-12-01T00:00:00Z', by: 'u-x', grp: 'gx' })));
+    ok(); // 창을 연 뒤 다른 저장이 왔으니 다시 보인다 — 보내지 않음
+    expect(of('POST', 'trash/purge').length).toBe(1);
+    await waitFor(() => expect(dlg().textContent).toContain('엔터티 2 · 속성 1'));
+    ok();
+    await waitFor(() => expect(of('POST', 'trash/purge').length).toBe(2));
+    expect((of('POST', 'trash/purge')[1]!.body as { itemKeys: string[] }).itemKeys.slice().sort()).toEqual(['A:e-cust:a-amt', 'E:e-ord', 'E:e-prod']);
+  });
   it('[TP315A-03] 응답보다 더 새 문서를 이미 받았으면 지금 문서의 묶음으로 다시 보여 준다 · 묶음이 사라졌으면 닫는다', async () => {
     const t = await trash({ purge: (n) => (n === 1 ? CHANGED(['E:e-prod', 'E:e-cust'], 2) : undefined) });
     t.ok();
