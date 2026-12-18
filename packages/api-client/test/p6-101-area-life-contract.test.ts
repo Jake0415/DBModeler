@@ -119,6 +119,14 @@ describe('T-P6-101 업무 영역 정리 조각 — 계약 검사 · operation ·
     }
   });
 
+  it('[F-1904 · D-196] 보관함 응답에 영역 시스템 이름 · 상태(화면이 [다시 사용] · [되살리기]를 흐리게 + 이유)', () => {
+    const s = doc.components.schemas.AreaArchive as { required?: string[]; properties?: Record<string, unknown> };
+    expect(s.required).toContain('system');
+    expect(valid('AreaArchive', { off: [], deleted: [], holdDays: 30, system: { name: '인사관리', state: 'off' } })).toBe(true);
+    expect(valid('AreaArchive', { off: [], deleted: [], holdDays: 30 })).not.toBe(true);
+    expect(valid('AreaArchive', { off: [], deleted: [], holdDays: 30, system: { name: '인사관리', state: 'stopped' } })).not.toBe(true);
+  });
+
   it('쓰기는 409 CONFLICT_STALE_REVISION(If-Match) · SESSION_ACTOR_MISMATCH · SERVER_AUDIT_FAILED를 x-errors에 둔다', () => {
     for (const e of OPS.filter((x) => x.params.includes('IfMatch'))) expect(opOf(e.id)['x-errors'], e.id).toContain('CONFLICT_STALE_REVISION');
     for (const e of OPS.filter((x) => x.params.includes('ActorId'))) {

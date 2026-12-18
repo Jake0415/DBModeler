@@ -1291,6 +1291,8 @@ describe('통합: 업무 영역 정리 · 30일 보관 만료 영구 삭제(T-P6
     const stop = await req('POST', '/systems/SOFFX/stop', { who: 'tadm', ifMatch: await sysRev('SOFFX') });
     expect(stop.status, JSON.stringify(stop.body)).toBe(200);
     expect((await pg.db.select({ off: SYS.off }).from(SYS).where(eq(SYS.code, 'SOFFX')))[0]!.off).toBe(true);
+    // 보관함 응답이 시스템 이름 · 상태를 준다(화면 흐리게 + 이유)
+    expect((await req('GET', '/systems/SOFFX/areas/archive', { who: 'tadm' })).body.system).toEqual({ name: '중지시스템확인', state: 'off' });
     // D-196: 408이 기록한 지금 동작(둘 다 200)을 바꾼다 — 시스템을 함께 켜지 않고 409로 막는다(목업 areaActWhy → areaSysOffWhy)
     const beforeA = await row(a), beforeD = await row(d), auditsA = await audits(a), auditsD = await audits(d);
     const restored = await req('POST', `/areas/${a}/restore`, { who: 'tadm', ifMatch: await rev(a) });
@@ -1315,6 +1317,7 @@ describe('통합: 업무 영역 정리 · 30일 보관 만료 영구 삭제(T-P6
     // 시스템을 다시 사용하면(설정 › 시스템 — 별도 동작) 그대로 200
     const resume = await req('POST', '/systems/SOFFX/resume', { who: 'tadm', ifMatch: await sysRev('SOFFX') });
     expect(resume.status, JSON.stringify(resume.body)).toBe(200);
+    expect((await req('GET', '/systems/SOFFX/areas/archive', { who: 'tadm' })).body.system).toEqual({ name: '중지시스템확인', state: 'live' });
     expect((await req('POST', `/areas/${a}/restore`, { who: 'tadm', ifMatch: await rev(a) })).status).toBe(200);
     expect((await req('POST', `/areas/${d}/revive`, { who: 'tadm', ifMatch: await rev(d) })).status).toBe(200);
     expect(await row(a)).toMatchObject({ off: false, deletedAt: null });

@@ -306,7 +306,10 @@ const archItem = (o: Partial<AreaArchiveItem>): AreaArchiveItem => ({
 });
 const OFF_ITEM = archItem({ id: 'x-off', name: '옛인사', state: 'off', why: '중복 정리' });
 const DEL_ITEM = archItem({ id: 'x-del', name: '옛회계', state: 'deleted', verState: 'edit', purgeDate: '2027-01-01', leftText: '14일 남음' });
-function setupLife(who: string, o: { kind?: 'off' | 'delete'; cleanup?: () => Ans; path?: string; bulkRun?: () => Ans } = {}) {
+function setupLife(
+  who: string,
+  o: { kind?: 'off' | 'delete'; cleanup?: () => Ans; path?: string; bulkRun?: () => Ans; archSys?: () => { name: string; state: 'live' | 'off' | 'deleted' }; lifePost?: (act: string) => Ans | null } = {},
+) {
   const f = fakeCatalog(meOf(who), [ERP, RQMS, NOMO], [area({ id: 'a1', name: '인사관리', owner: 'tmod', ownerName: '시험 모델러(외주)' })]);
   const kind = o.kind ?? 'off';
   const responder: Responder = (url, init) => {
@@ -322,9 +325,12 @@ function setupLife(who: string, o: { kind?: 'off' | 'delete'; cleanup?: () => An
       rec();
       if (c[2] === 'cleanup') return o.cleanup ? o.cleanup() : { status: 200, body: { purgeDate: '2027-01-02' } };
       if (c[2] === 'cleanup-requests') return { status: 200, body: { kind, message: 'ok', to: 1 } };
-      return { status: 200, body: {} };
+      return o.lifePost?.(c[2]!) ?? { status: 200, body: {} };
     }
-    if (u.pathname === '/api/v1/systems/ERP/areas/archive') return { status: 200, body: { deleted: [DEL_ITEM], holdDays: 30, off: [OFF_ITEM] } };
+    if (u.pathname === '/api/v1/systems/ERP/areas/archive') {
+      if (m === 'GET') f.sent.push({ url, method: m, body: undefined, headers: new Headers(init.headers) });
+      return { status: 200, body: { deleted: [DEL_ITEM], holdDays: 30, off: [OFF_ITEM], system: o.archSys?.() ?? { name: '통합ERP', state: 'live' } } };
+    }
     if (u.pathname === '/api/v1/areas/a1/move-preview') return { status: 200, body: preview(u.searchParams.get('target') ?? 'NOMO') };
     if (u.pathname === '/api/v1/systems/ERP/areas/bulk-plan') return { status: 200, body: plan(u.searchParams.get('target') ?? 'NOMO') };
     if (u.pathname === '/api/v1/systems/ERP/areas/bulk' && m === 'POST') {
@@ -395,6 +401,76 @@ describe('보관함 — 다시 사용 · 되살리기 · 영구 삭제', () => {
     fireEvent.click(within(document.getElementById('arch-x-off')!).getByRole('button', { name: /다시 사용/ }));
     expect(await toastText(restoreDoneText('옛인사'))).toBeTruthy();
     expect(sentOf(f, 'POST', '/api/v1/areas/x-off/restore')[0]!.headers.get('if-match')).toBe('1');
+  });
+  describe('[F-1904 · D-196] 시스템이 사용 중지 · 삭제면 [다시 사용] · [되살리기] 흐리게 + 이유(목업 system.html sysDim · areaSysOffWhy)', () => {
+    const OFF_R = '시스템 ‘통합ERP’이(가) 사용 중지돼 있어 이 영역을 다시 사용할 수 없습니다 — 설정 › 시스템에서 시스템을 먼저 다시 사용하세요';
+    const OFF_V = '시스템 ‘통합ERP’이(가) 사용 중지돼 있어 이 영역을 되살릴 수 없습니다 — 설정 › 시스템에서 시스템을 먼저 다시 사용하세요';
+    const DEL_R = '시스템 ‘통합ERP’이(가) 삭제(30일 보관)돼 있어 이 영역을 다시 사용할 수 없습니다 — 설정 › 시스템에서 시스템을 먼저 되살리세요';
+    const DEL_V = '시스템 ‘통합ERP’이(가) 삭제(30일 보관)돼 있어 이 영역을 되살릴 수 없습니다 — 설정 › 시스템에서 시스템을 먼저 되살리세요';
+    const btnOf = (row: string, name: RegExp) => within(document.getElementById(row)!).getByRole('button', { name }) as HTMLButtonElement;
+    const dimmed = (b: HTMLButtonElement, why: string) => {
+      expect(b.getAttribute('aria-disabled')).toBe('true');
+      expect(b.classList.contains('disabled')).toBe(true);
+      expect(b.title).toBe(why);
+      const d = document.getElementById(b.getAttribute('aria-describedby') ?? '');
+      expect(d?.textContent).toBe(why);
+      expect(d?.classList.contains('sr-only')).toBe(true);
+    };
+    const open = async (state: 'off' | 'deleted', who = 'tadm') => {
+      const f = setupLife(who, { path: '/system?system=ERP', archSys: () => ({ name: '통합ERP', state }) });
+      await waitFor(() => expect(document.getElementById('arch-x-off')).not.toBeNull());
+      return f;
+    };
+    it('사용 중지 — 두 버튼 흐리게 · title · aria-describedby(낭독) = 목업 문구, 누르면 같은 문구 알림(danger) · 요청 없음', async () => {
+      const f = await open('off');
+      const r = btnOf('arch-x-off', /다시 사용/), v = btnOf('arch-x-del', /되살리기/);
+      dimmed(r, OFF_R);
+      dimmed(v, OFF_V);
+      expect([r.getAttribute('aria-describedby'), v.getAttribute('aria-describedby')]).toEqual(['why-restore-x-off', 'why-revive-x-del']);
+      fireEvent.click(r);
+      const t1 = await toastText(OFF_R);
+      expect(t1.closest('.toast')?.getAttribute('role')).toBe('alert');
+      fireEvent.click(v);
+      expect(await toastText(OFF_V)).toBeTruthy();
+      expect(sentOf(f, 'POST', '/api/v1/areas/x-off/restore')).toHaveLength(0);
+      expect(sentOf(f, 'POST', '/api/v1/areas/x-del/revive')).toHaveLength(0);
+      // [영구 삭제]는 시스템 상태와 상관없이 그대로
+      expect(within(document.getElementById('arch-x-del')!).getByRole('button', { name: /영구 삭제/ }).getAttribute('aria-disabled')).toBeNull();
+    });
+    it('삭제(30일 보관) — 문구 끝이 ‘되살리세요’', async () => {
+      await open('deleted');
+      dimmed(btnOf('arch-x-off', /다시 사용/), DEL_R);
+      dimmed(btnOf('arch-x-del', /되살리기/), DEL_V);
+    });
+    it('[BH-system-056] 권한 없는 사용자(모델러)는 시스템이 꺼져 있어도 버튼 숨김 그대로', async () => {
+      await open('off', 'tmod');
+      expect(within(document.getElementById('arch-x-off')!).queryByRole('button', { name: /다시 사용/ })).toBeNull();
+      expect(within(document.getElementById('arch-x-del')!).queryByRole('button', { name: /되살리기/ })).toBeNull();
+    });
+    it('켜진 시스템 — 흐리게 아님(aria-disabled · title 없음)', async () => {
+      await openArch();
+      for (const b of [btnOf('arch-x-off', /다시 사용/), btnOf('arch-x-del', /되살리기/)]) {
+        expect(b.getAttribute('aria-disabled')).toBeNull();
+        expect(b.classList.contains('disabled')).toBe(false);
+        expect(b.title).toBe('');
+      }
+    });
+    it('열어 둔 사이 시스템이 꺼짐 — 서버 409 system_off 문구 알림 · 보관함을 다시 읽어 흐리게', async () => {
+      let state: 'live' | 'off' = 'live';
+      const f = setupLife('tadm', {
+        path: '/system?system=ERP',
+        archSys: () => ({ name: '통합ERP', state }),
+        lifePost: (a) => (a === 'restore' ? { status: 409, body: { code: 'CONFLICT_STATE', message: OFF_R, detail: { reason: 'system_off' } } } : null),
+      });
+      await waitFor(() => expect(document.getElementById('arch-x-off')).not.toBeNull());
+      const reads = sentOf(f, 'GET', '/api/v1/systems/ERP/areas/archive').length;
+      state = 'off';
+      fireEvent.click(btnOf('arch-x-off', /다시 사용/));
+      expect(await toastText(OFF_R)).toBeTruthy();
+      await waitFor(() => expect(sentOf(f, 'GET', '/api/v1/systems/ERP/areas/archive').length).toBeGreaterThan(reads));
+      await waitFor(() => dimmed(btnOf('arch-x-off', /다시 사용/), OFF_R));
+      dimmed(btnOf('arch-x-del', /되살리기/), OFF_V);
+    });
   });
   it('[BH-system-069] [되살리기] → 완료 알림', async () => {
     await openArch();
