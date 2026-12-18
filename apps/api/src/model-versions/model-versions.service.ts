@@ -22,7 +22,7 @@ import {
   baseBody, docAtSeq, docsOfSnapshots, metaOf, notifyVersion, openModelDocId, snapRow, snapRowsByHash, snapRowsByIds, versionRow, versionRows, type SnapRow, type VersionRow,
 } from './model-versions.sql.js';
 import { filterItemRows, snapshotItemRows, type SnapshotItemRow } from './snapshot-items.js';
-import { runSubmit } from './submit-flow.js';
+import { checkBlocked, runSubmit, stdUnjudged } from './submit-flow.js';
 import { docVisibleOf, snapshotDocAccess } from './visible-doc.js';
 import { WORK_ACTION, WORK_AUDIT_WHY, workSetOutcome } from './work-state.js';
 
@@ -480,6 +480,16 @@ export class ModelVersionsService {
         await tx.execute(sql`select pg_advisory_xact_lock(hashtextextended(${'appr:doc-id'}, 0))`);
         const { ctx, policy } = await loadRulesCtx(tx);
         if (!canUser(ctx, me, 'model.submit', { area: p.area.id })) throw fail('FORBIDDEN_STALE_PERMISSION');
+        // F-1167 — 검사(③ 트랜잭션 밖)와 저장 사이에 검수 기준이 바뀌었으면 지금 기준으로 다시 검사한다. 기준 저장(rules-policy save — 배타 잠금)과
+        // 공유 잠금으로 커밋까지 직렬화(이 잠금은 시스템 · 버전 · 사용자 행 뒤 — 기준 저장은 그 행들을 잡지 않아 교착하지 않는다)
+        await tx.execute(sql`select pg_advisory_xact_lock_shared(hashtext(${'policy.rules'}))`);
+        const polNow = await loadCheckPolicy(tx);
+        let run = c.run;
+        if (polNow.ver !== c.run.policy.ver) {
+          run = await runModelCheck(tx, b.model, polNow, p.system.dbms, { areaId: p.area.id, savepoint: true, phys: await physModelFor(tx, p.area.id, b.body) });
+          if (!run.result.stdJudged) throw stdUnjudged();
+          if (run.result.block > 0) throw checkBlocked(blockedDetailOf(run.result));
+        }
         // 영역 상태 다시 읽기(TP6202-02) — 업무 영역 정리(area-life: 영역 행 → 버전 행 FOR UPDATE → 이력 다시 모음)와 버전 행에서 직렬화된다.
         // 정리가 먼저 커밋했으면(사용 중지 · 삭제 보관) 신청하지 않는다 — ‘삭제 보관 + 결재 중’이 함께 커밋되지 않게.
         // 세션 · 권한 재검사 뒤에 본다(TP6202-RR1-02) — 영역 중지와 세션 회수가 함께 커밋됐으면 기존 계약대로 401 SESSION_REVOKED가 앞선다.
@@ -501,10 +511,10 @@ export class ModelVersionsService {
         const [snap] = await tx.insert(SNAP).values({
           areaId: p.area.id, ver: v.ver, hash: b.hash, body: b.body, seq: f.seq, typeRulesVer: await readTypeRuleVer(tx),
           namingTemplateId: p.system.namingTemplateId, namingTemplateVer: p.system.namingTemplateVer, schemaName: sysNow?.schemaName ?? p.system.schemaName,
-          baseVer: baseS ? baseS.ver : null, baseHash: baseS ? baseS.hash : null, origin: 'submit', checkVer: c.run.policy.ver, by: me.id,
+          baseVer: baseS ? baseS.ver : null, baseHash: baseS ? baseS.hash : null, origin: 'submit', checkVer: run.policy.ver, by: me.id,
         }).returning({ id: SNAP.id });
         const baseModel = baseS ? checkModelOf(baseS.body) : null;
-        const meta = submitMetaOf(b.model, c.run, baseModel, p.system.dbms);
+        const meta = submitMetaOf(b.model, run, baseModel, p.system.dbms);
         const id = await nextApprDocId(tx);
         await tx.insert(D).values({
           id, type: 'model', step: 'da', line, systemCode: p.area.systemCode, policyVer: policy.ver, req: me.id, cc: p.input.cc,
@@ -518,7 +528,7 @@ export class ModelVersionsService {
         }).where(and(eq(MV.areaId, p.area.id), eq(MV.ver, v.ver)));
         await this.audit(tx, me, p.origin.ip, {
           sysCode: p.area.systemCode, act: SUBMIT_ACT, target: `${p.input.title}(${id})`, why: p.input.why,
-          after: { type: 'model', area: p.area.id, ver: v.ver, seq: f.seq, hash: snapHashLabel(b.hash), line: line.join(' → '), policyVer: policy.ver, checkVer: c.run.policy.ver },
+          after: { type: 'model', area: p.area.id, ver: v.ver, seq: f.seq, hash: snapHashLabel(b.hash), line: line.join(' → '), policyVer: policy.ver, checkVer: run.policy.ver },
         }, '확정 신청');
         await putOutbox(tx, { bizKey: `appr:${id}:1:notify`, topic: 'appr.notify', payload: { docId: id, act: 'submit', from: null, to: 'da', rev: 1, req: me.id } });
         await notifyVersion(tx, { areaId: p.area.id, ver: v.ver, event: 'review', state: 'review', seq: f.seq, hash: b.hash, docId: id });
