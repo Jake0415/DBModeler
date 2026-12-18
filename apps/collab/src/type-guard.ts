@@ -5,6 +5,7 @@
 //  · 저장 트랜잭션(Store.saveBatch): 판정 뒤 · 커밋 전에 중지가 커밋되는 틈 — types.rules를 공유 자문 잠금으로 잡고 다시 보고, 중지면 TypeRetiredError(아무것도 넣지 않음).
 // ‘쓴다’ = 살아 있는 속성의 type 칸(축약)이 이 갱신에서 생김 · 바뀜 · 되살아남. 참조 사본(ref — 다른 영역 확정본 복사)은 새로 쓰는 것이 아니다(D-110 — 이미 쓰던 곳은 그대로).
 // 수정 1 TP6G7B-02: dom 칸(도메인명)도 쓴다 — api usedAnywhere와 같은 규칙(type 축약 또는 parseDomName(dom)의 축약).
+// 수정 2 TP6G7B-RR1-01: 기존 속성은 바뀐 칸만 본다(type만 바뀌면 type, dom만이면 dom). 새로 만들거나 되살린 속성은 두 칸 모두.
 // 수정 1 TP6G7B-03: 서버 묶음(시점 되돌리기 · 가져오기 · 표준 맞추기 등)도 같은 판정을 묶음 트랜잭션에서 한다(batch/tx.ts).
 import * as Y from 'yjs';
 import { parseDomName } from '@neodb/rules';
@@ -45,12 +46,13 @@ const isRefCopy = (ent: Y.Map<unknown>): boolean => {
 export function typeUsesOfTransaction(tr: Y.Transaction): TypeUse[] {
   const out = new Map<string, TypeUse>();
   const ents = tr.doc.getMap('entities');
-  const put = (ent: Y.Map<unknown>, entityId: string, attr: unknown, attrId: string): void => {
+  // only = 기존 속성에서 바뀐 칸만(수정 2 TP6G7B-RR1-01 — D-110대로 옛 중지 축약명이 남은 속성에서 다른 칸만 바꿔도 거절하지 않게). 없음 = 새로 만들거나 되살린 속성 — 두 칸 모두
+  const put = (ent: Y.Map<unknown>, entityId: string, attr: unknown, attrId: string, only?: { type: boolean; dom: boolean }): void => {
     if (!(attr instanceof Y.Map) || !live(attr) || !live(ent) || isRefCopy(ent)) return;
     const t = attr.get('type');
-    if (typeof t === 'string' && t !== '') out.set(`${entityId}\u0000${attrId}\u0000t`, { entityId, attrId, type: t });
+    if ((only?.type ?? true) && typeof t === 'string' && t !== '') out.set(`${entityId}\u0000${attrId}\u0000t`, { entityId, attrId, type: t });
     const d = attr.get('dom');
-    if (typeof d === 'string' && d !== '') out.set(`${entityId}\u0000${attrId}\u0000u`, { entityId, attrId, dom: d });
+    if ((only?.dom ?? true) && typeof d === 'string' && d !== '') out.set(`${entityId}\u0000${attrId}\u0000u`, { entityId, attrId, dom: d });
   };
   const all = (ent: unknown, entityId: string): void => {
     if (!(ent instanceof Y.Map)) return;
@@ -77,12 +79,13 @@ export function typeUsesOfTransaction(tr: Y.Transaction): TypeUse[] {
       }
       continue;
     }
-    // 속성 하나 — type · dom 칸 바뀜 · 되살림
+    // 속성 하나 — type · dom 칸 바뀜(바뀐 칸만) · 되살림(두 칸 모두)
     if (!subs.has('type') && !subs.has('dom') && !subs.has('del')) continue;
     const attrs: unknown = m._item.parent;
     if (!(attrs instanceof Y.Map) || !attrs._item || attrs._item.parentSub !== 'attrs') continue;
     const ent: unknown = attrs._item.parent;
-    if (ent instanceof Y.Map && ent._item?.parent === ents && ent._item.parentSub !== null) put(ent, ent._item.parentSub, m, m._item.parentSub);
+    const only = subs.has('del') ? undefined : { type: subs.has('type'), dom: subs.has('dom') };
+    if (ent instanceof Y.Map && ent._item?.parent === ents && ent._item.parentSub !== null) put(ent, ent._item.parentSub, m, m._item.parentSub, only);
   }
   // 순서: 엔터티 id · 속성 id · type 먼저
   return [...out.entries()].sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0)).map(([, u]) => u);
