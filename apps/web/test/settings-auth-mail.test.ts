@@ -296,3 +296,37 @@ describe('설정 › 사용자 · 역할 — 인증 방식 막대', () => {
     expect($('#u-q')).not.toBeNull();
   });
 });
+
+// TP6G6B5-03 · BH-settings-088(목업 settings.html 633줄) — 사용자 등록 안내는 기관 인증 방식을 따른다: SSO만이면 이 시스템의 비밀번호를 만들지 않는다
+describe('[TP6G6B5-03][BH-settings-088] 사용자 등록 — 인증 방식별 비밀번호 안내', () => {
+  const SSO_TEXT = 'SSO 계정으로 만듭니다 — 이 시스템의 비밀번호는 만들지 않습니다.';
+  const PW_TEXT = '비밀번호는 관리자가 정하지 않습니다. 등록하면 임시 비밀번호(12자)가 만들어져 한 번만 보입니다.';
+  const openNew = async (policy: AuthPolicy) => {
+    const s = server({ policy });
+    renderApp('/settings#users', s.responder, '2026-12-07');
+    await screen.findByRole('group', { name: '인증 방식' });
+    fireEvent.click(await screen.findByRole('button', { name: '사용자 등록' }));
+    await waitFor(() => expect($('#pn-acct h2')?.textContent).toBe('사용자 등록'));
+    return s;
+  };
+  const caption = () => $('#pn-acct .banner .caption')?.textContent ?? '';
+
+  it('[TP6G6B5-03][BH-settings-088] SSO만 — ‘SSO 계정으로 만듭니다 — 이 시스템의 비밀번호는 만들지 않습니다.’ · 임시 비밀번호 안내 없음', async () => {
+    await openNew({ ...POLICY, mode: 'sso', sso: { protocol: 'saml', entryUrl: 'https://sso.kda.local' } as AuthPolicy['sso'] });
+    await waitFor(() => expect(caption()).toBe(SSO_TEXT));
+    expect($('#pn-acct')!.textContent).not.toContain('임시 비밀번호');
+    expect($('#pn-acct .banner .caption b')?.textContent).toBe('SSO 계정');
+  });
+
+  it('[TP6G6B5-03][BH-settings-088] ID · 비밀번호(로컬 허용) — 임시 비밀번호(12자) 한 번만 안내', async () => {
+    await openNew(POLICY);
+    await waitFor(() => expect(caption()).toContain(PW_TEXT));
+    expect(caption()).not.toContain('SSO 계정');
+  });
+
+  it('[TP6G6B5-03][BH-settings-088] ID · 비밀번호 + SSO(선택) — 로컬도 허용하므로 임시 비밀번호 안내', async () => {
+    await openNew({ ...POLICY, mode: 'both', sso: { protocol: 'saml', entryUrl: 'https://sso.kda.local' } as AuthPolicy['sso'] });
+    await waitFor(() => expect(caption()).toContain(PW_TEXT));
+    expect(caption()).not.toContain('SSO 계정');
+  });
+});
