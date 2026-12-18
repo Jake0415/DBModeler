@@ -1044,6 +1044,13 @@ export function createSession(init: SessionInit): { session: ModelSession; feed:
           Y.applyUpdate(pre, Y.encodeStateAsUpdate(ui));
         }
       } else {
+        // 보류 편집도 확인 안 된 보류 프레임도 없으면 선행 복원 상태를 정리한다 — 다음 창은 그때 문서를 기준으로(RR5-01).
+        // 창 전 미송신 편집(unsent · rateHeld)은 그대로 보내진다 — 기준이 ui라 서버에 없는 것은 모두 실린다
+        if (!waitList.length && !flat([...queue, ...inflight]).some((s) => s.kind === 'deferred')) {
+          pre?.destroy();
+          pre = null;
+          needsPre = false;
+        }
         // 풀면 창을 열기 전 편집(unsent)부터, 이어서 붙잡은 편집을 하나씩 — 지금 보낼 수 없으면 보낼 수 있을 때(재접속 · 복구 뒤) 같은 순서로
         pump();
       }
