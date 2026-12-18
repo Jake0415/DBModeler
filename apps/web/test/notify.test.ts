@@ -420,6 +420,44 @@ describe('SSE 구독', () => {
     expect(cross()).toBe(once);
   });
 
+  it('[F-1121 · TP6G6B4-02] 계정 전환 안내 토스트는 전환 직후 · 종 첫 클릭 뒤 · 반복 클릭 뒤 모두 정확히 1개', async () => {
+    const other = new BroadcastChannel('neodb-cross-tab');
+    open('/mypage');
+    await ready(0);
+    const cross = () => screen.queryAllByRole('alert').filter((x) => x.textContent?.includes('다른 탭에서 사용자가 바뀌었습니다')).length;
+    other.postMessage({ kind: 'actor', id: 'tmodin' });
+    await waitFor(() => expect(FakeES.live).toHaveLength(0));
+    other.close();
+    await waitFor(() => expect(cross()).toBe(1));
+    fireEvent.click(await bell());
+    await settle();
+    expect(cross()).toBe(1);
+    for (let i = 0; i < 3; i++) fireEvent.click(await bell());
+    await settle();
+    expect(cross()).toBe(1);
+  });
+
+  it('[F-1121 · TP6G6B4-04] 목록 답마다 SSE 알림이 계속 겹쳐도 다시 읽기는 상한에서 멈춘다', async () => {
+    const { f, gets } = open('/mypage', { items: [note('1')] });
+    await ready(1);
+    let n = 1;
+    f.onList = () => {
+      if (n >= 60) return;
+      n++;
+      f.items = [note(String(n), { title: `새 ${n}` }), ...f.items];
+      FakeES.last.emit('notification', { item: f.items[0], unread: n });
+    };
+    fireEvent.click(await bell());
+    await waitFor(() => expect(rows().length).toBeGreaterThan(1));
+    for (let i = 0; i < 5; i++) await settle();
+    const after = gets('/api/v1/notifications');
+    expect(after).toBeLessThanOrEqual(10);
+    for (let i = 0; i < 5; i++) await settle();
+    expect(gets('/api/v1/notifications')).toBe(after);
+    // SSE로 온 줄은 목록에 반영돼 있다
+    expect(rows()[0]!.querySelector('.t')!.textContent).toBe(`새 ${n}`);
+  });
+
   it('TOO_MANY로 밀려난 탭 — 다시 보이기만 해서는 묻지 않고, 그 뒤 실제 입력이 있을 때 한 번', async () => {
     const { gets } = open('/mypage', { items: [note('1')] });
     await ready(0);
