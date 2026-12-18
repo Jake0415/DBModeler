@@ -846,7 +846,8 @@ export function createSession(init: SessionInit): { session: ModelSession; feed:
           return;
         }
         const held = heldSince(ui, n.sv);
-        const why = n.reason === 'read-only' ? lockWhy() : '저장 실패';
+        // CONFLICT_STATE = 사용 중지한 타입을 쓰는 편집(F-1176 — collab이 api 타입 중지 거절과 같은 코드로 거부)
+        const why = n.reason === 'read-only' ? lockWhy() : n.reason === 'CONFLICT_STATE' ? '사용 중지한 타입' : '저장 실패';
         failWait(why);
         end({ held, save: save('err', why) });
         events.emit({ t: 'rejected', reason: n.reason as RejectReason, why });
