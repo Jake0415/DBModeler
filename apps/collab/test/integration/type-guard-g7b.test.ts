@@ -206,28 +206,28 @@ describe('F-1176 중지 타입 저장 잠금', () => {
   });
 
   it('[TP6G7B-RR1-01] 옛 중지 축약명이 남은 기존 속성(D-110) — 도메인만 바꿈 · 지움은 저장, 같은 속성의 type을 다른 중지 타입으로 = reject retired', async () => {
-    await newType('QZH', 'G7B옛중지');
-    await newType('QZI', 'G7B또중지');
-    await newType('QZJ', 'G7B옛중지옆사용');
+    await newType('QZK', 'G7B옛중지');
+    await newType('QZL', 'G7B또중지');
+    await newType('QZM', 'G7B옛중지옆사용');
     const area = await w.newArea('HR', '옛중지축약명');
     const c = await connectSynced(docName(area, 1));
     const a0 = c.acked;
     addEntity(c.doc, { id: 'e-o1', name: '옛타입엔터티' });
-    const aid = addAttribute(c.doc, 'e-o1', { name: '옛속성', type: 'QZH', dom: '코드QZH' });
+    const aid = addAttribute(c.doc, 'e-o1', { name: '옛속성', type: 'QZK', dom: '코드QZK' });
     await waitFor(() => c.acked >= a0 + 2, 5000, '사용 중일 때 저장(갱신 둘)');
     // 사용 중지(D-110 — 이미 쓰던 속성에는 옛 축약명이 남는다)
-    await w.sql(`update types.logical_types set status = '중지' where ab in ('QZH', 'QZI')`);
+    await w.sql(`update types.logical_types set status = '중지' where ab in ('QZK', 'QZL')`);
     const n0 = await rows(area);
     const a1 = c.acked;
     setAttr(c.doc, 'e-o1', aid, { dom: '' });
     await waitFor(() => c.acked >= a1 + 1, 5000, '도메인만 지움 저장 ACK');
     expect(await rows(area)).toBe(n0 + 1);
     const a2 = c.acked;
-    setAttr(c.doc, 'e-o1', aid, { dom: '명QZJ' });
+    setAttr(c.doc, 'e-o1', aid, { dom: '명QZM' });
     await waitFor(() => c.acked >= a2 + 1, 5000, '도메인만 바꿈 저장 ACK');
     expect(await rows(area)).toBe(n0 + 2);
     expect(c.of('reject')).toEqual([]);
-    setAttr(c.doc, 'e-o1', aid, { type: 'QZI' });
+    setAttr(c.doc, 'e-o1', aid, { type: 'QZL' });
     await waitFor(() => c.of('reject').length > 0, 5000, 'type을 다른 중지 타입으로 거부');
     expect(c.of('reject')[0]).toMatchObject({ reason: 'CONFLICT_STATE', detail: { entityId: 'e-o1', reason: 'retired' } });
     expect(await rows(area)).toBe(n0 + 2);
