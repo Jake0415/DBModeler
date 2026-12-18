@@ -1404,7 +1404,7 @@ describe('state 알림 · 닫기 사유(BH-model-028 · 033 · 034 · 035 · 037
     f.conn().feed.synced();
     f.conn().feed.notice({ t: 'state', state: 'edit', readOnly: true, areaClosed: 'off' });
     expect(f.st().conn).toBe('online');
-    expect(f.st().lock).toBeUndefined();
+    expect(f.st().lock).toBeNull();
     expect(f.st().readOnly).not.toBeNull();
   });
   it('[BH-model-037] edit 중 readOnly로 바뀜(저장 실패 아님) = 포트 조회 전용 이유 · 다시 풀리면 해제', () => {

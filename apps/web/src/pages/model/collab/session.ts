@@ -866,7 +866,12 @@ export function createSession(init: SessionInit): { session: ModelSession; feed:
         if (!everOnline) roStart = n.readOnly;
         else if (prevRO === false && n.readOnly) roStart = false;
         stateSeen = true;
-        if (n.state !== 'edit' && (baseline ?? 'edit') === 'edit' && !state.lock && (everOnline || baseline === 'edit')) {
+        if (n.areaClosed && everOnline && !state.lock) {
+          // 열린 뒤 영역이 다른 곳에서 사용 중지 · 삭제됨(F-1837 · BH-model-035 · D-194) — collab은 조회 전용으로 알린다. 미확인 편집은 보관 대상(서버에 쓰지 않음).
+          // 처음 접속부터 정리된 영역은 잠김이 아니라 조회 전용으로 연다(BH-model-527)
+          failWait(LOCK_WHY['area-gone']);
+          set({ ...lockNow('area-gone'), readOnly: null });
+        } else if (n.state !== 'edit' && (baseline ?? 'edit') === 'edit' && !state.lock && (everOnline || baseline === 'edit')) {
           failWait(LOCK_WHY[n.state]);
           set({ ...lockNow(n.state), readOnly: null });
         } else {
