@@ -188,7 +188,7 @@ describe('T-P6-408 · D-195 — 공동 편집이 시스템 사용 중지 · 삭�
         let acked = c2.acked;
         addEntity(c2.doc, { id: 'e-live', name: '다시 켠 뒤 편집' });
         await waitFor(() => c2.acked > acked, 5000, '다시 켠 뒤 저장');
-        expect(await rows(area)).toBe(1);
+        expect(await rows(area), `${kind} ${JSON.stringify(c2.notices)}`).toBe(1);
         // 연결을 연 채 시스템이 꺼짐(알림 없음) — 다음 쓰기는 영역 상태 확인(안전망)에서 거부
         await w.sql(closeSql, [SYS]);
         acked = c2.acked;
