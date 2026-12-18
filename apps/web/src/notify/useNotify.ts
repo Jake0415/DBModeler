@@ -59,13 +59,6 @@ const chainKey = (who: string, chip: unknown) => `${who}\n${String(chip)}`;
 /** SSE가 준 줄(받은 차례와 함께) — 상한에 닿아 옛 답을 그대로 넣을 때 그 사이 온 줄을 빠뜨리지 않게 */
 const recent: Array<{ seq: number; who: string; item: Notification }> = [];
 const RECENT_MAX = 100;
-/** 읽기 시작(seq) 뒤 SSE로 온 줄을 첫 쪽 맨 위에 합친다 */
-function withRecent(p: NotificationPage, who: string, chip: NotifyChip, seq: number): NotificationPage {
-  const kinds = notifyChipKinds(chip) as readonly string[] | null;
-  let items = p.items;
-  for (const r of recent) if (r.who === who && r.seq > seq && (!kinds || kinds.includes(r.item.kind))) items = mergeItem(items, r.item);
-  return items === p.items ? p : { ...p, items };
-}
 /** 조회가 돌려준 쪽 → 그 응답을 물은 때의 차례 — 캐시에 넣을 때 한 번 쓰고 지운다 */
 const fetched = new WeakMap<NotificationPage, number>();
 /**
@@ -74,7 +67,7 @@ const fetched = new WeakMap<NotificationPage, number>();
  * 그 사이 putItem이 넣은 줄이 첫 쪽에서 빠진다 — 첫 쪽 · 다음 쪽 응답 모두 여기서 보정한다.
  * 이번 결과에 든 새 쪽 가운데 가장 이른 차례 뒤에 온 줄만 합친다(setQueryData로 넣는 값은 새 쪽이 없어 그대로).
  */
-function withFetched(d: Pages | undefined, who: string, chip: NotifyChip): Pages | undefined {
+function withFetched(d: Pages | undefined, old: Pages | undefined, who: string, chip: NotifyChip): Pages | undefined {
   if (!d?.pages?.length) return d;
   let since: number | undefined;
   for (const p of d.pages) {
@@ -84,8 +77,27 @@ function withFetched(d: Pages | undefined, who: string, chip: NotifyChip): Pages
     since = since === undefined ? s : Math.min(since, s);
   }
   if (since === undefined) return d;
-  const first = withRecent(d.pages[0]!, who, chip, since);
-  return first === d.pages[0] ? d : { ...d, pages: [first, ...d.pages.slice(1)] };
+  const kinds = notifyChipKinds(chip) as readonly string[] | null;
+  const missing = new Map<string, Notification>();
+  for (const r of recent) if (r.who === who && r.seq > since && (!kinds || kinds.includes(r.item.kind))) missing.set(r.item.id, r.item);
+
+  // 요청 뒤 캐시에서 읽은 줄은 옛 응답이나 SSE로 다시 안 읽음이 되지 않게 한다.
+  const read = new Map<string, string>();
+  for (const p of old?.pages ?? []) for (const x of p.items) if (x.readAt) read.set(x.id, x.readAt);
+  const keepRead = (x: Notification) => {
+    const readAt = read.get(x.id);
+    return !x.readAt && readAt ? { ...x, readAt } : x;
+  };
+  // 다음 쪽에 이미 있는 줄도 그 자리에 둔다(TP6G6B4-RR2-01).
+  const pages = d.pages.map((p) => {
+    for (const x of p.items) missing.delete(x.id);
+    return read.size ? { ...p, items: p.items.map(keepRead) } : p;
+  });
+  const first = pages[0]!;
+  let items = first.items;
+  for (const x of missing.values()) items = mergeItem(items, keepRead(x));
+  if (items !== first.items) pages[0] = { ...first, items };
+  return { ...d, pages };
 }
 /** 옛 답이라 목록을 다시 읽는다(첫 조회의 뒤따름 · 읽는 중 온 SSE) — 상한에 닿은 목록은 다시 읽지 않는다 */
 function relist(qc: QueryClient, who: string, chip?: NotifyChip): void {
@@ -140,7 +152,7 @@ export function useNotifyList(chip: NotifyChip) {
         return p;
       }
     },
-    structuralSharing: (old, data) => replaceEqualDeep(old, withFetched(data as Pages | undefined, me.id, chip)),
+    structuralSharing: (old, data) => replaceEqualDeep(old, withFetched(data as Pages | undefined, old as Pages | undefined, me.id, chip)),
     getNextPageParam: (p) => p.nextCursor,
     retry: false,
     refetchOnWindowFocus: false,
@@ -162,6 +174,7 @@ export function putItem(qc: QueryClient, who: string, item: Notification): void 
   editLists(qc, who, (d, chip) => {
     const kinds = notifyChipKinds(chip);
     if (kinds && !(kinds as readonly string[]).includes(item.kind)) return d;
+    if (!item.readAt && d.pages.some((p) => p.items.some((x) => x.id === item.id && x.readAt))) return d;
     return { ...d, pages: d.pages.map((p, i) => (i === 0 ? { ...p, items: mergeItem(p.items, item) } : p)) };
   });
   if (racing) relist(qc, who);
