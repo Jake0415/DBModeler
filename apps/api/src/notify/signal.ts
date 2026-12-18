@@ -1,6 +1,6 @@
 import { sql } from 'drizzle-orm';
 import type { DbTx } from '@neodb/db';
-import { SSE_CHANGED } from '@neodb/domain';
+import { SSE_CHANGED, SSE_DICT_ID } from '@neodb/domain';
 import type { Db } from '../common/db.provider.js';
 
 /**
@@ -27,7 +27,8 @@ export function decodeEventsSignal(payload: string): EventsSignal | null {
   try { v = JSON.parse(payload) as Record<string, unknown>; } catch { return null; }
   if (!v || typeof v !== 'object') return null;
   const str = (x: unknown): x is string => typeof x === 'string' && x.length > 0 && x.length <= 200;
-  if (v.t === 'changed' && (SSE_CHANGED as readonly unknown[]).includes(v.what) && str(v.id)) return { t: 'changed', what: v.what as ChangedWhat, id: v.id };
+  // 사전 바뀜(F-1159)은 식별자 없는 고정 id만 — 항목을 실은 신호는 버린다(내용 없이 종류만)
+  if (v.t === 'changed' && (SSE_CHANGED as readonly unknown[]).includes(v.what) && str(v.id) && (v.what !== 'dict' || v.id === SSE_DICT_ID)) return { t: 'changed', what: v.what as ChangedWhat, id: v.id };
   if ((v.t === 'read' || v.t === 'session') && str(v.userId)) return { t: v.t, userId: v.userId };
   return null;
 }

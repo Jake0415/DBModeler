@@ -35,10 +35,11 @@ export async function purgeTrash(deps: EditDeps, q: CollabPurgeRequest): Promise
   const r = await runEdit<CollabPurgeReply>(deps, q, {
     refuse,
     replay: (tx) => replayOf(tx, q),
-    async plan(_tx, doc) {
+    async plan(_tx, doc, lastSeq) {
+      // 바뀜 · 없음은 판정한 문서의 저장 순번(lastSeq)과 함께(F-1160) — 화면이 그 순번까지 따라오면 같은 묶음을 본다
       const g = trashGroupOf(doc, q.grp);
-      if (!g) return { reply: refuse('group_gone') };
-      if (!trashGroupSame(q.itemKeys, g.now.itemKeys)) return { reply: refuse('group_changed', g.now) };
+      if (!g) return { reply: { ...refuse('group_gone'), seq: lastSeq } };
+      if (!trashGroupSame(q.itemKeys, g.now.itemKeys)) return { reply: { ...refuse('group_changed', g.now), seq: lastSeq } };
       purgeItems(doc, g.items);
       const id = randomUUID(), at = new Date(), group = headOf(g.now);
       return {

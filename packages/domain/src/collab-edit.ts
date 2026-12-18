@@ -127,7 +127,8 @@ export type CollabPurgeRefusal = (typeof COLLAB_PURGE_REFUSALS)[number];
 export type CollabReflectRefusal = (typeof COLLAB_REFLECT_REFUSALS)[number];
 export type CollabPurgeReply =
   | { ok: true; seq: number; at: string; changeBatchId: string; group: TrashPurgedGroup; replayed: boolean }
-  | { ok: false; reason: CollabPurgeRefusal; group: TrashGroupNow | null };
+  /** seq(F-1160 · 선택) = 바뀜 · 없음을 판정한 문서의 저장 순번 — 화면이 그 순번까지 따라오면 group과 같은 묶음을 본다 */
+  | { ok: false; reason: CollabPurgeRefusal; group: TrashGroupNow | null; seq?: number };
 
 /** 물리 반영 기준(model-doc PhysBasis와 같은 칸) — hash = 반영 시점 스냅샷(@neodb/db model.phys_bases) */
 export interface PhysBasisInfo { n: number; hash: string; at: string; by: string }
@@ -188,7 +189,9 @@ export function parseCollabPurgeReply(v: unknown): CollabPurgeReply | null {
   if (o.ok === true) return purged && count(o.seq) && iso(o.at) && uuid(o.changeBatchId) && typeof o.replayed === 'boolean' ? { ok: true, seq: o.seq, at: o.at, changeBatchId: o.changeBatchId, group: purged, replayed: o.replayed } : null;
   if (o.ok !== false || !inList(COLLAB_PURGE_REFUSALS, o.reason)) return null;
   const group = groupOf(o.group);
-  return o.reason === 'group_changed' && !group ? null : { ok: false, reason: o.reason, group };
+  if (o.seq !== undefined && !count(o.seq)) return null;
+  if (o.reason === 'group_changed' && !group) return null;
+  return { ok: false, reason: o.reason, group, ...(o.seq !== undefined ? { seq: o.seq as number } : {}) };
 }
 
 export function parseCollabReflectRequest(v: unknown): CollabReflectRequest | null {

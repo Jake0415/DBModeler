@@ -22,8 +22,8 @@ export interface PurgeReq {
   /** Idempotency-Key */
   key: string;
 }
-/** changed의 group = 서버의 최신 묶음(409 detail.group) */
-export type PurgeResult = { kind: 'done' | 'gone' | 'actor' } | { kind: 'changed'; group: TrashGroup | null } | { kind: 'fail'; text: string };
+/** changed의 group = 서버의 최신 묶음(409 detail.group) · seq = 그 묶음을 판정한 저장 순번(detail.seq — 있을 때만, F-1160) */
+export type PurgeResult = { kind: 'done' | 'gone' | 'actor' } | { kind: 'changed'; group: TrashGroup | null; seq?: number } | { kind: 'fail'; text: string };
 type Raw = Awaited<ReturnType<typeof purgeTrash>>;
 
 export const purgeTrash = (api: ApiClient, q: PurgeReq) =>
@@ -34,7 +34,9 @@ export function purgeResultOf(r: Raw): PurgeResult {
   if (actorRefused(r)) return { kind: 'actor' };
   if (r.error.code === 'CONFLICT_STALE_REVISION') {
     const d = r.error.detail as Partial<TrashStaleConflict['detail']> | undefined;
-    return d?.reason === 'gone' ? { kind: 'gone' } : { kind: 'changed', group: d?.group ?? null };
+    if (d?.reason === 'gone') return { kind: 'gone' };
+    const seq = d?.seq;
+    return { kind: 'changed', group: d?.group ?? null, ...(typeof seq === 'number' && Number.isSafeInteger(seq) && seq >= 0 ? { seq } : {}) };
   }
   return { kind: 'fail', text: failureSentence('완전히 지우지 않았습니다', r.status > 0 && r.status < 500 ? r.error : undefined) };
 }

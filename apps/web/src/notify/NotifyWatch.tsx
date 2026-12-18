@@ -28,6 +28,8 @@ function reloadApprovals(qc: QueryClient, docId?: string): void {
 
 /** 사전은 결재로만 바뀐다 — 모델 화면에 떠 있는 표준 연결 판정(사전에서 삭제된 용어)을 다시 읽는다(T-P3-015a · BH-model-536) */
 const reloadDictLinks = (qc: QueryClient) => void qc.invalidateQueries({ queryKey: [DICT_LINKS_KEY] });
+/** 사전 바뀜(changed dict)을 묶는 시간 — 한 결재의 반영 신호가 서버 프로세스마다 · 잇달아 와도 다시 읽기는 한 번 */
+const DICT_DEBOUNCE_MS = 300;
 
 /**
  * 떠 있는 영역(작성 상태 · 잠금)을 다시 읽는다. 조회를 무효화하지 않고 따로 읽어 성공했을 때만 넣는다 —
@@ -55,6 +57,15 @@ export function NotifyWatch() {
   const who = me.id;
   useEffect(() => {
     let offVisible = () => {};
+    // 사전 바뀜 묶기(F-1159) — 첫 신호에서 DICT_DEBOUNCE_MS 뒤 한 번(그 사이 온 신호는 같은 한 번에 담긴다)
+    let dictTimer: ReturnType<typeof setTimeout> | null = null;
+    const dictSoon = (fn: () => void) => {
+      if (dictTimer) return;
+      dictTimer = setTimeout(() => {
+        dictTimer = null;
+        fn();
+      }, DICT_DEBOUNCE_MS);
+    };
     // 패널을 닫고(NotifyBell) · 진행 중이던 목록 조회를 끊고 · 늦은 응답을 버린다
     const shut = (why: 'checking' | 'switched') => {
       setGate(why);
@@ -98,6 +109,8 @@ export function NotifyWatch() {
             whenActive('dict-links', () => reloadDictLinks(qc));
           }
           else if (d.what === 'work' || d.what === 'model') whenActive(`area:${id}`, () => reloadAreas(api, qc, id));
+          // 사전 바뀜(F-1159 — 식별자 없음) — 결재를 볼 수 없어도 모델 화면의 표준 연결 판정(연결 끊김)을 다시 읽는다. 잇단 신호는 묶어서 한 번
+          else if (d.what === 'dict') dictSoon(() => whenActive('dict-links', () => reloadDictLinks(qc)));
         }
         return true;
       },
@@ -138,6 +151,7 @@ export function NotifyWatch() {
       stop();
       offCross();
       offVisible();
+      if (dictTimer) clearTimeout(dictTimer);
       dropWhenActive();
       setGate('open');
     };

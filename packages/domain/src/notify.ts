@@ -328,8 +328,14 @@ export function jobDoneText(o: Omit<JobDonePayload, 'run'>): NotifyText {
 /** GET /api/v1/events 이벤트 이름 — 본문 · 규칙은 계약 조각 notify.openapi.json */
 export const SSE_EVENTS = ['ready', 'notification', 'read', 'changed', 'bye'] as const;
 export type SseEvent = (typeof SSE_EVENTS)[number];
-/** changed.what — 다시 읽을 것(결재함 · 작성 상태 · 모델 잠금) */
-export const SSE_CHANGED = ['approvals', 'work', 'model'] as const;
+/**
+ * changed.what — 다시 읽을 것(결재함 · 작성 상태 · 모델 잠금 · 사전).
+ * dict(F-1159) = 사전 항목이 결재로 확정(반영)됨 — 그 결재를 볼 수 없는 사람의 열린 모델 화면도 표준 연결 판정(연결 끊김)을 다시 읽게 한다.
+ * 무엇이 바뀌었는지는 싣지 않는다(id = SSE_DICT_ID 고정 — 사전은 dict.view로 모두 볼 수 있는 자료라 받는 사람 범위를 넓히지 않는다).
+ */
+export const SSE_CHANGED = ['approvals', 'work', 'model', 'dict'] as const;
+/** changed.what = dict의 id — 식별자 없음(고정 값) */
+export const SSE_DICT_ID = '*';
 /**
  * ready를 받을 때마다(처음 · 다시 붙음 · 서버 LISTEN 복구) 화면이 다시 읽을 것 — changed는 id가 없어 다시 보내지 않으므로
  * 끊긴 사이의 변경은 이것으로만 따라잡는다. 화면에 떠 있는 것만 읽으면 된다

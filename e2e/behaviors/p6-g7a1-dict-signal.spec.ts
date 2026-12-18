@@ -71,7 +71,7 @@ async function approveAll(d1: Doc): Promise<void> {
   let d = d1;
   for (let i = 0; i < 5 && d.step !== 'done'; i++) {
     const who = d.step === 'da' ? 'tda' : d.step === 'biz' ? 'tbiz' : 'town';
-    const r = await (await as(who)).post(`/api/v1/approvals/${d.id}/approve`, { headers: { 'If-Match': String(d.rev) }, data: {} });
+    const r = await (await as(who)).post(`/api/v1/approvals/${d.id}/approve`, { headers: { 'If-Match': String(d.rev) }, data: { why: 'G7A1 시험 승인' } }); // 신청자 본인 승인(tda)은 사유가 필요하다
     expect(r.status(), `${who} 승인 — ${await r.text()}`).toBe(200);
     d = (await r.json()) as Doc;
   }

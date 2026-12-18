@@ -57,19 +57,22 @@ export function parseReflect(v: unknown): ReflectInput {
 }
 
 /** collab 거부 사유 → 응답 오류(계약 조각 TrashPurgeConflict · PhysReflectConflict). state = 지금 버전 상태(not_edit), group = 지금 묶음(group_changed) */
-export function collabRefusalError(reason: CollabPurgeRefusal | CollabReflectRefusal, o: { action: string; state: string | null; group: TrashGroupNow | null }): AppError {
+export function collabRefusalError(reason: CollabPurgeRefusal | CollabReflectRefusal, o: { action: string; state: string | null; group: TrashGroupNow | null; seq?: number }): AppError {
   const code = collabEditErrorOf(reason);
   switch (reason) {
     case 'not_edit': return fail(code, { action: o.action }, { detail: { reason, state: o.state } });
     case 'review': return fail(code, undefined, { detail: { reason } });
     case 'revoked': return fail(code, undefined, { detail: { reason: 'stale' } });
     case 'key_reused': return fail(code, { label: '요청' }, { detail: { reason: 'idempotency_key_reused' } });
-    case 'group_gone': return fail(code, undefined, { detail: { reason: 'gone', group: null } });
-    case 'group_changed': return fail(code, undefined, { detail: { reason: 'changed', group: o.group } });
+    // seq(F-1160) — collab이 판정한 저장 순번이 있을 때만(화면의 확인 기준)
+    case 'group_gone': return fail(code, undefined, { detail: { reason: 'gone', group: null, ...seqOf(o.seq) } });
+    case 'group_changed': return fail(code, undefined, { detail: { reason: 'changed', group: o.group, ...seqOf(o.seq) } });
     case 'basis_changed': return fail(code, undefined, { detail: { reason } });
     default: return fail(code);
   }
 }
+
+const seqOf = (seq: number | undefined) => (seq === undefined ? {} : { seq });
 
 /** requestKeyOf = 이미 실행한 요청이면 보관 확인을 건너뛸 멱등 키, check = 실행자 재검사보다 앞서 하는 명령별 DB 확인 */
 interface ReadyOptions { requestKeyOf?: (areaId: string) => string; check?: (tx: DbTx, areaId: string) => Promise<void> }
@@ -99,7 +102,7 @@ export class ModelEditService {
       areaId: r.area.id, ver, grp: body.grp, itemKeys: body.itemKeys, requestKey: trashPurgeRequestKey(r.area.id, ver, r.actor.id, key),
       actor: r.actor, origin: this.originOf(origin), audit: { sysName: r.system.name, areaName: r.area.name },
     }, origin.requestId), r, 'purgeTrash');
-    if (!reply.ok) throw await this.refused(r, PURGE, reply.reason, reply.group);
+    if (!reply.ok) throw await this.refused(r, PURGE, reply.reason, reply.group, reply.seq);
     return { seq: reply.seq, at: reply.at, group: reply.group };
   }
 
@@ -171,8 +174,8 @@ export class ModelEditService {
     }
   }
 
-  private async refused(r: Ready, action: Action, reason: CollabPurgeRefusal | CollabReflectRefusal, group: TrashGroupNow | null): Promise<AppError> {
+  private async refused(r: Ready, action: Action, reason: CollabPurgeRefusal | CollabReflectRefusal, group: TrashGroupNow | null, seq?: number): Promise<AppError> {
     const [v] = reason === 'not_edit' ? await this.db.select({ state: MV.state }).from(MV).where(and(eq(MV.areaId, r.area.id), eq(MV.ver, r.ver))) : [];
-    return collabRefusalError(reason, { action: action.state, state: v?.state ?? null, group });
+    return collabRefusalError(reason, { action: action.state, state: v?.state ?? null, group, ...(seq === undefined ? {} : { seq }) });
   }
 }
