@@ -42,3 +42,14 @@ T-P6-302c 재리뷰 1 · `1a550f47` → `48c7ae19` · 10개 파일
 
 ### 조정자 판정
 - 01 고침. RR1-01 높음(이번 수정이 만든 회귀 — 같은 속성 두 번 든 묶음) → 수정 2(opus-5-5 medium). RR1-02 [참고] → F-1886.
+
+## 재리뷰 2(Sol medium, 2026-12-18) — c777454c
+
+치명 0 · 높음 0 · 중간 0 · 낮음 0 — 통과
+
+**TP6302c-RR1-01 고침.** `c777454c`에서 `set.term`이 없는 항목은 서명을 기록하기 직전에 대상 맵의 현재 `term`을 읽고, `sig.term`과 일치할 때만 서명을 기록합니다. 같은 속성이나 엔터티가 묶음에 두 번 들어와도 앞 항목이 바꾼 용어를 기준으로 비교합니다. [bulk.ts](/C:/Users/ysh/orca/workspaces/DBModeler/t-p3-102/apps/collab/src/batch/kinds/bulk.ts:64)
+
+**검증** `git diff --check`와 표적 단위 테스트 11개가 통과했습니다. 속성·엔터티 각각에서 이전 용어의 서명은 건너뛰고 현재 용어의 서명은 갱신하는 사례를 확인했습니다. DB 통합 시험은 미실행입니다. [bulk-sig-302c.test.ts](/C:/Users/ysh/orca/workspaces/DBModeler/t-p3-102/apps/collab/test/bulk-sig-302c.test.ts:111)
+
+### 판정(조정자)
+- 통과. RR1-01 고침. 302d(535834df)와 함께 병합 → G4.
