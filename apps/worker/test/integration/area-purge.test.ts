@@ -82,7 +82,7 @@ describe('[BH-system-071] 업무 영역 자동 영구 삭제(catalog.areas_purge
     expect(Object.fromEntries(r.skipped.map((x) => [x.areaId, x.reason]))).toEqual({ [review]: 'review', [conf]: 'has_history', [docd]: 'has_history', [reffed]: 'has_history' });
     expect(await exists(gone)).toBe(false);
     expect((await sql('select 1 from iam.user_areas where area_id = $1', [gone])).rowCount).toBe(0);
-    expect((await audits(gone)).map((a) => [a.act, a.actor_id])).toEqual([[AREA_LIFE_AUDIT.unassign, null], [AREA_LIFE_AUDIT.auto_purge, null]]);
+    expect((await audits(gone)).map((a) => [a.act, a.actor_id])).toEqual([[AREA_LIFE_AUDIT.unassign, 'system'], [AREA_LIFE_AUDIT.auto_purge, 'system']]); // T-P6-405 · D-190 AREA_AUTO_PURGE_ACTOR
     for (const id of [early, review, conf, docd, reffed]) {
       expect(await exists(id), id).toBe(true);
       expect((await audits(id)).map((a) => a.act), id).not.toContain(AREA_LIFE_AUDIT.auto_purge);

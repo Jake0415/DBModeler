@@ -208,11 +208,12 @@ export async function startCollab(cfg: CollabConfig, log: (msg: string) => void 
     let vrow: Awaited<ReturnType<Store['readVersion']>> = null;
     for (let i = 0; ; i++) {
       try {
-        vrow = await store.readVersion(ctx.areaId, ctx.ver);
+        vrow = await store.readVersion(ctx.areaId, ctx.ver, { held: true }); // 삭제 보관 영역도 읽는다 — 조회 전용(T-P6-405)
       } catch {
         throw deny('load-failed', 4500);
       }
       if (!vrow) throw deny('not-found', 4404);
+      ctl.deleted = vrow.deleted === true; // DB가 근거 — 되살렸으면 풀리고, 지웠으면 모든 연결 조회 전용(blockReason)
       if (vrow.state === ctl.state && !(vrow.state === 'edit' && (vrow.freezeKey !== null) !== (ctl.frozen?.source === 'db'))) break;
       if (i >= 2) throw deny('load-failed', 4500);
       await freeze.resync(documentName);
@@ -228,7 +229,7 @@ export async function startCollab(cfg: CollabConfig, log: (msg: string) => void 
       if (!ok) throw deny('review-hidden', 4403);
       if (ctl.reviewEpoch === epoch) ctx.reviewOk = epoch;
     }
-    return { readOnly: a.readOnly || ctl.state !== 'edit' || ctl.dead || ctl.shuttingDown || ctl.saveFailed };
+    return { readOnly: a.readOnly || ctl.state !== 'edit' || ctl.dead || ctl.shuttingDown || ctl.saveFailed || ctl.deleted };
   }
 
   /**
@@ -392,14 +393,15 @@ export async function startCollab(cfg: CollabConfig, log: (msg: string) => void 
       const v = judgeSession(token, row, Date.now(), today, cfg.sessionIdleMin);
       if ('reason' in v) throw deny(v.reason, 4401);
       const name = parseDocName(documentName);
-      const target = name ? await store.readTarget(name.areaId, name.ver) : null;
+      // 삭제(30일 보관) 영역도 열람 범위 안이면 연다 — 조회 전용(T-P6-405 · D-190 · BH-model-527)
+      const target = name ? await store.readTarget(name.areaId, name.ver, { held: true }) : null;
       const a = judgeAccess(v.actor, target, today);
       if ('deny' in a || !name || !target) throw deny('not-found', 4404);
       revocation.track(v.actor.id);
       sessionChecked.set(row!.sessionId, checkedAt);
       const ctx: Ctx = {
         actor: v.actor, userId: v.actor.id, sessionId: row!.sessionId, rev: v.rev, expiresAt: v.expiresAt,
-        areaId: name.areaId, ver: name.ver, systemCode: target.systemCode, state: target.state,
+        areaId: name.areaId, ver: name.ver, systemCode: target.systemCode, state: target.state, deleted: target.deleted,
       };
       // 문서를 먼저 적재한다(등록은 아직) — 적재에 걸리는 시간 동안 온 회수 · 로그아웃 · 역할 변경을 아래 재판정이 본다.
       // 재판정 중에는 이 문서를 쓰는 중으로 센다(수정 3 TP2403R2-01 — 다른 연결이 거부돼도 내리지 않는다).
@@ -435,6 +437,7 @@ export async function startCollab(cfg: CollabConfig, log: (msg: string) => void 
       if (ctx.doc !== undefined) throw deny('load-failed', 4500);
       const ctl = new DocCtl(documentName, document, ctx.areaId, ctx.ver, ctx.systemCode, ctx.state, store, cfg);
       ctl.moveGuard = (keys) => moveHolds.blocked(documentName, keys) !== null; // T-P5-103 이동 중 막기
+      ctl.deleted = ctx.deleted === true; // 삭제 보관 영역 — 첫 연결 등록 전부터 조회 전용(T-P6-405)
       gateDocSends(ctl, document); // 보내는 순간의 문(TP2602c-R2-01) — 첫 연결 등록 전에
       try {
         const r = await ctl.load();
@@ -448,7 +451,7 @@ export async function startCollab(cfg: CollabConfig, log: (msg: string) => void 
       ctls.set(documentName, ctl);
       // 고정 칸 · 상태는 DB가 근거(D-040 ① · §13.1 재시작 안전) — 적재 때 버전 행을 다시 읽어 고정 · 상태를 맞춘다. 못 읽으면 적재 실패(fail closed)
       try {
-        await freeze.apply(ctl, await store.readVersion(ctx.areaId, ctx.ver));
+        await freeze.apply(ctl, await store.readVersion(ctx.areaId, ctx.ver, { held: ctl.deleted }));
       } catch (e) {
         ctls.delete(documentName);
         ctl.dispose();

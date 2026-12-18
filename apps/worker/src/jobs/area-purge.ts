@@ -9,7 +9,7 @@ import { and, asc, desc, eq, isNotNull, sql } from 'drizzle-orm';
 import * as Y from 'yjs';
 import { insertAudit, latestCheckpoint, schema, updatesAfter, type Db, type DbTx } from '@neodb/db';
 import {
-  APPR_DONE_STEPS, AREA_LIFE_AUDIT, AREA_PURGE_HISTORY_POLICY_DEFAULT, AREA_PURGE_HISTORY_POLICY_ENV, AREA_PURGE_JOB, AREA_PURGE_JOB_CRON, holdExpired, holdPurgeDate,
+  APPR_DONE_STEPS, AREA_AUTO_PURGE_ACTOR, AREA_LIFE_AUDIT, AREA_PURGE_HISTORY_POLICY_DEFAULT, AREA_PURGE_HISTORY_POLICY_ENV, AREA_PURGE_JOB, AREA_PURGE_JOB_CRON, holdExpired, holdPurgeDate,
   type AreaUse,
 } from '@neodb/domain';
 import { liveItems } from '@neodb/model-doc';
@@ -107,14 +107,15 @@ export async function purgeExpiredAreas(db: Db, at: Date, log?: Logger): Promise
         const target = `${a.name} (${a.id})`;
         const un = await tx.delete(UA).where(eq(UA.areaId, a.id)).returning({ u: UA.userId });
         if (un.length) {
-          await insertAudit(tx, { actor: null, ip: null, kind: 'admin', act: AREA_LIFE_AUDIT.unassign, target, why: `영역을 영구 삭제해 할당 ${un.length}건을 지움`, sysCode: a.systemCode, before: { users: un.map((x) => x.u).sort() }, after: null });
+          await insertAudit(tx, { actor: { ...AREA_AUTO_PURGE_ACTOR }, ip: null, kind: 'admin', act: AREA_LIFE_AUDIT.unassign, target, why: `영역을 영구 삭제해 할당 ${un.length}건을 지움`, sysCode: a.systemCode, before: { users: un.map((x) => x.u).sort() }, after: null });
         }
         // F-575: 버전 → 판정 머리 순서로 잠근 뒤 지운다(짓기 · 알림과 같은 순서)
         await tx.select({ v: MV.ver }).from(MV).where(eq(MV.areaId, a.id)).for('update');
         await tx.execute(sql`select 1 from model.judge_heads where area_id = ${a.id} for update`);
         await tx.delete(AREA).where(eq(AREA.id, a.id));
         await insertAudit(tx, {
-          actor: null, ip: null, kind: 'admin', act: AREA_LIFE_AUDIT.auto_purge, target, sysCode: a.systemCode,
+          // 감사 한 사람 ‘시스템’(T-P6-405 · D-190 — api area-life purgeIn 자동과 같음)
+          actor: { ...AREA_AUTO_PURGE_ACTOR }, ip: null, kind: 'admin', act: AREA_LIFE_AUDIT.auto_purge, target, sysCode: a.systemCode,
           why: `삭제(30일 보관) 기간 만료 · 예정일 ${pd} · 엔터티 ${use.ents}개와 작업 내용 영구 삭제(자동)`, before: { name: a.name, system: a.systemCode, purgeDate: pd }, after: null,
         });
         out.purged.push({ areaId: a.id, name: a.name, systemCode: a.systemCode });

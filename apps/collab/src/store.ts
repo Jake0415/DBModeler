@@ -11,7 +11,11 @@ import { isDoing, touchWork } from './work.js';
 import { secAuditInputs, type SecChange } from './sec-audit.js';
 
 /** 버전 행 + 고정 칸(0009) */
+/** 열기 대상 — deleted = 삭제(30일 보관) 영역(held로 읽었을 때만 참일 수 있다 · T-P6-405) */
+export type HeldTarget = DocTarget & { deleted: boolean };
 export interface VersionRow {
+  /** 삭제(30일 보관) 영역 — held로 읽었을 때만 참일 수 있다(T-P6-405) */
+  deleted?: boolean;
   systemCode: string; state: DocTarget['state'];
   frozenSeq: number | null; frozenHash: string | null; frozenAt: Date | null; frozenBy: string | null; freezeKey: string | null; freezeExpiresAt: Date | null;
 }
@@ -39,27 +43,31 @@ export const ITEM_CHUNK = 5_000;
 export class Store {
   constructor(readonly db: Db, readonly pool: Pool) {}
 
-  /** 살아 있는 영역 + 그 버전 행(없거나 지운 영역 · 없는 버전이면 null) */
-  async readTarget(areaId: string, ver: number): Promise<DocTarget | null> {
+  /**
+   * 살아 있는 영역 + 그 버전 행(없거나 지운 영역 · 없는 버전이면 null).
+   * o.held = 열기 경로(server.ts 접속 · 재판정 · 적재)만 — 삭제(30일 보관) 영역도 읽고 deleted를 싣는다(T-P6-405 · D-190 — 조회 전용으로 연다). batch · freeze는 지금처럼 살아 있는 영역만
+   */
+  async readTarget(areaId: string, ver: number, o: { held?: boolean } = {}): Promise<HeldTarget | null> {
     const r = await this.pool.query(
-      `select a.system_code, v.state from catalog.areas a join model.model_versions v on v.area_id = a.id
-        where a.id = $1 and v.ver = $2 and a.deleted_at is null`,
+      `select a.system_code, v.state, a.deleted_at is not null as deleted from catalog.areas a join model.model_versions v on v.area_id = a.id
+        where a.id = $1 and v.ver = $2${o.held ? '' : ' and a.deleted_at is null'}`,
       [areaId, ver],
     );
-    const row = r.rows[0] as { system_code: string; state: DocTarget['state'] } | undefined;
-    return row ? { systemCode: row.system_code, state: row.state } : null;
+    const row = r.rows[0] as { system_code: string; state: DocTarget['state']; deleted: boolean } | undefined;
+    return row ? { systemCode: row.system_code, state: row.state, deleted: row.deleted === true } : null;
   }
 
-  /** 버전 행 + 고정 칸(T-P2-602c — 알림을 받으면 · 고정 요청 · 적재 때 다시 읽는다). 없거나 지운 영역이면 null */
-  async readVersion(areaId: string, ver: number): Promise<VersionRow | null> {
+  /** 버전 행 + 고정 칸(T-P2-602c — 알림을 받으면 · 고정 요청 · 적재 때 다시 읽는다). 없거나 지운 영역이면 null. o.held는 readTarget과 같음 */
+  async readVersion(areaId: string, ver: number, o: { held?: boolean } = {}): Promise<VersionRow | null> {
     const r = await this.pool.query(
-      `select a.system_code, v.state, v.frozen_seq, v.frozen_hash, v.frozen_at, v.frozen_by, v.freeze_key, v.freeze_expires_at
-         from catalog.areas a join model.model_versions v on v.area_id = a.id where a.id = $1 and v.ver = $2 and a.deleted_at is null`,
+      `select a.system_code, v.state, v.frozen_seq, v.frozen_hash, v.frozen_at, v.frozen_by, v.freeze_key, v.freeze_expires_at, a.deleted_at is not null as deleted
+         from catalog.areas a join model.model_versions v on v.area_id = a.id where a.id = $1 and v.ver = $2${o.held ? '' : ' and a.deleted_at is null'}`,
       [areaId, ver],
     );
     const x = r.rows[0] as Record<string, unknown> | undefined;
     if (!x) return null;
     return {
+      deleted: x.deleted === true,
       systemCode: x.system_code as string, state: x.state as DocTarget['state'],
       frozenSeq: x.frozen_seq === null ? null : Number(x.frozen_seq), frozenHash: x.frozen_hash as string | null,
       frozenAt: x.frozen_at as Date | null, frozenBy: x.frozen_by as string | null, freezeKey: x.freeze_key as string | null,

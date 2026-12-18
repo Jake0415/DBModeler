@@ -122,8 +122,8 @@ export class ModelVersionsService {
     return { ctx, me };
   }
 
-  private async area(q: Db | DbTx, ctx: RulesCtx, me: Actor, areaId: string, pid: PermId, action: string) {
-    return areaFor(q, { ctx, actor: me }, areaId, pid, action);
+  private async area(q: Db | DbTx, ctx: RulesCtx, me: Actor, areaId: string, pid: PermId, action: string, includeHeld = false) {
+    return areaFor(q, { ctx, actor: me }, areaId, pid, action, includeHeld);
   }
 
   /** 멱등 키 차지 · 재생 전 범위 검사(@IdempotencyScope — F-351 꼴): 지금 DB의 계정으로 그 영역 권한 */
@@ -145,7 +145,8 @@ export class ModelVersionsService {
 
   async list(actor: Actor, areaId: string): Promise<{ items: ModelVersionSummaryDto[]; latestConfirmed: number | null }> {
     const { ctx, me } = await this.who(this.db, actor);
-    const { area } = await this.area(this.db, ctx, me, areaId, 'model.view', '모델을 조회');
+    // 보관 중 영역도 조회 전용으로 열 수 있게 버전 목록을 준다(T-P6-405 · D-190 · BH-model-527)
+    const { area } = await this.area(this.db, ctx, me, areaId, 'model.view', '모델을 조회', true);
     const vs = await versionRows(this.db, area.id);
     const ids = vs.map((v) => v.snapshotId).filter((x): x is string => !!x);
     const [snaps, docs] = await Promise.all([snapRowsByIds(this.db, ids), docsOfSnapshots(this.db, ids)]);

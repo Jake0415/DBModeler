@@ -1558,8 +1558,7 @@ test.describe('검증 패널 한 번에 처리 · 정의 한 번에 입력', () 
 
 /* ═════════════ 10. 삭제(30일 보관)된 영역 ═════════════ */
 test('[BH-model-527] 삭제(30일 보관)된 업무 영역을 열 때 — 조회 전용 · 안내 ‘…되살리려면 시스템 홈 보관함에서 [되살리기]’ · 편집 버튼 흐리게 + ‘사용 중지 · 삭제한 업무 영역입니다’', async ({ browser }) => {
-  // T-P6-402: 화면 판정(modelRules deletedAreaOf — 단위 시험 [BH-model-527])은 만들었다. 서버가 삭제된 영역을 읽어 주지 않아(areasGet · areasList 404 · 제외) 열 수 없음
-  test.fixme(true, 'F-1836 삭제 영역 읽기 API 대기(areasGet · areasList가 삭제(30일 보관) 영역을 주지 않음 — T-P6-402 조정자 답)');
+  // T-P6-405 · D-190 · F-1836: areasGet이 보관 중 영역을 lifeState deleted · purgeDate로 주고, collab은 조회 전용으로 연다(화면 판정 modelRules deletedAreaOf)
   const area = await mkArea('삭제영역');
   const g = await adm!.get(`/api/v1/areas/${area}`);
   const rev = ((await g.json()) as { rev: number }).rev;

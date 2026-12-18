@@ -76,16 +76,41 @@ describe('인증(세션 쿠키 neodb_sid — 권한 영향 ①)', () => {
 });
 
 describe('열람 범위 · 존재 숨김(권한 영향 ② · §13.2)', () => {
-  it('[RP-R02][ARCH-13.2] 범위 밖 · 없는 영역 · 지운 영역 · 없는 버전 · 형식 밖 이름은 모두 not-found(같은 답)', async () => {
+  it('[RP-R02][ARCH-13.2] 범위 밖 · 없는 영역 · 없는 버전 · 형식 밖 이름은 모두 not-found(같은 답)', async () => {
     const answers = [
       (await connect('ext', docName(w.areas.hr, 1))).denied, // 감리 — 담당(FIN) 밖
       (await connect('mod', docName('00000000-0000-4000-8000-000000000000', 1))).denied,
-      (await connect('mod', docName(w.areas.gone, 1))).denied,
+      (await connect('ext', docName(w.areas.gone, 1))).denied, // 삭제 보관 영역도 범위 밖이면 not-found(T-P6-405)
       (await connect('mod', docName(w.areas.hr, 2))).denied,
       (await connect('mod', 'model:xyz:1')).denied,
     ];
     expect(answers).toEqual(['not-found', 'not-found', 'not-found', 'not-found', 'not-found']);
     expect((await connect('ext', docName(w.areas.fin, 1))).denied).toBeNull(); // 담당 안은 열린다
+  });
+
+  it('[BH-model-527][F-1836][T-P6-405] 삭제(30일 보관) 영역은 조회 범위 안이면 조회 전용으로 열린다 — 쓰기 read-only 거부 · DB 행 0 · 역할 재판정도 풀지 못함', async () => {
+    const area = await w.newArea('HR', '보관열기');
+    // 삭제 보관 = deleted_at + purge_at + off(area-life cleanup delete와 같은 꼴)
+    await w.sql(`update catalog.areas set off = true, off_at = now(), deleted_at = now(), purge_at = now() + interval '30 days' where id = $1`, [area]);
+    const r = await connect('mod', docName(area, 1));
+    expect(r.denied).toBeNull(); // main은 not-found(4404)
+    const c = r.client;
+    expect(c.readOnly).toBe(true);
+    addEntity(c.doc, { id: 'e-held', name: '보관 중 편집' });
+    await waitFor(() => c.of('reject').length > 0, 5000, '보관 중 영역 거부');
+    expect(c.of('reject')[0]).toMatchObject({ reason: 'read-only' });
+    expect(await rows(area)).toBe(0);
+    // 재판정(회수 알림 — 역할 그대로)도 조회 전용을 풀지 못한다
+    await w.sql(`select pg_notify('iam_sess_rev', $1)`, [JSON.stringify({ userId: 'mod', rev: 0 })]);
+    // 다시 접속해도(문서가 이미 적재된 뒤) 조회 전용 — 앞 연결의 편집은 반영 · 방송되지 않았다
+    const c2 = (await connect('mod', docName(area, 1))).client;
+    expect(c2.readOnly).toBe(true);
+    expect(c2.doc.getMap('entities').has('e-held')).toBe(false);
+    expect(c.readOnly).toBe(true);
+    addEntity(c.doc, { id: 'e-held2', name: '재판정 뒤 편집' });
+    await waitFor(() => c.of('reject').length > 1, 5000, '재판정 뒤 거부');
+    expect(c.of('reject')[1]).toMatchObject({ reason: 'read-only' });
+    expect(await rows(area)).toBe(0);
   });
 });
 

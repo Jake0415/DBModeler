@@ -94,10 +94,14 @@ export async function snapshotRow(db: Q, id: string): Promise<SnapshotRow | null
   return (r as SnapshotRow | undefined) ?? null;
 }
 
-/** 영역 + 시스템 — 없거나(삭제 보관 포함) 범위 밖이면 404 · 403 FORBIDDEN_SCOPE(lookupDenyCode 규칙) */
-export async function areaFor(db: Q, b: BasisCtx, areaId: string, pid: PermId, action: string): Promise<{ area: AreaInfo; system: SystemInfo }> {
+/**
+ * 영역 + 시스템 — 없거나(삭제 보관 포함) 범위 밖이면 404 · 403 FORBIDDEN_SCOPE(lookupDenyCode 규칙).
+ * includeHeld = 삭제(30일 보관) 영역도 대상으로(T-P6-405 · D-190 — 모델 버전 목록 조회만. 쓰기 · 산출물은 지금처럼 404)
+ */
+export async function areaFor(db: Q, b: BasisCtx, areaId: string, pid: PermId, action: string, includeHeld = false): Promise<{ area: AreaInfo; system: SystemInfo }> {
   const valid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(areaId);
-  const [row] = valid ? await db.select({ id: AREA.id, name: AREA.name, systemCode: AREA.systemCode }).from(AREA).where(and(eq(AREA.id, areaId.toLowerCase()), isNull(AREA.deletedAt))) : [];
+  const byId = eq(AREA.id, areaId.toLowerCase());
+  const [row] = valid ? await db.select({ id: AREA.id, name: AREA.name, systemCode: AREA.systemCode }).from(AREA).where(includeHeld ? byId : and(byId, isNull(AREA.deletedAt))) : [];
   const ctx: RulesCtx = { ...b.ctx, systemOfArea: (a) => (row && a === row.id ? row.systemCode : b.ctx.systemOfArea(a)) };
   const d = lookupDenyCode(ctx, b.actor, pid, row ? { area: row.id } : { system: '' }, !!row);
   if (d) throw deny(d, action, pid);

@@ -14,7 +14,7 @@ import { Inject, Injectable, Logger } from '@nestjs/common';
 import { and, asc, desc, eq, isNotNull, isNull, ne, sql } from 'drizzle-orm';
 import { insertAudit, schema, type DbTx } from '@neodb/db';
 import {
-  AREA_BULK_PLAN_CHANGED, AREA_LIFE_AUDIT, AREA_PURGE_HISTORY_POLICIES, AREA_PURGE_HISTORY_POLICY_DEFAULT, AREA_PURGE_HISTORY_POLICY_ENV,
+  AREA_AUTO_PURGE_ACTOR, AREA_BULK_PLAN_CHANGED, AREA_LIFE_AUDIT, AREA_PURGE_HISTORY_POLICIES, AREA_PURGE_HISTORY_POLICY_DEFAULT, AREA_PURGE_HISTORY_POLICY_ENV,
   HOLD_DAYS_ENV, areaLifeDone, holdDays, holdExpired, holdLeftText, holdPurgeAt, holdPurgeDate,
   type Actor, type AreaArchive, type AreaArchiveItem, type AreaBulkPlan, type AreaBulkResult, type AreaCleanupPreview, type AreaCloneResult,
   type AreaLifeAct, type AreaLifeResult, type AreaMovePreview, type AreaMoveResult, type AreaPurgeExpiredResult, type AreaPurgeHistoryPolicy, type AreaPurgedItem,
@@ -139,7 +139,8 @@ export class AreaLifeService {
   private async audit(tx: DbTx, actor: Actor | null, origin: WriteOrigin | null, a: { act: string; target: string; why: string; sysCode: string; before?: Record<string, unknown> | null; after?: Record<string, unknown> | null }, verb: string) {
     if (actor && origin) return this.catalog.audit(tx, actor, origin, { ...a, kind: 'admin', before: (a.before ?? null) as never, after: (a.after ?? null) as never }, verb);
     try {
-      await insertAudit(tx, { actor: null, ip: null, kind: 'admin', act: a.act, target: a.target, why: a.why, sysCode: a.sysCode, before: (a.before ?? null) as never, after: (a.after ?? null) as never });
+      // 실행자 없음 = 자동 영구 삭제(T-P6-405 · D-190) — 감사 한 사람 ‘시스템’(목업 audOf who 시스템 · whoId system)
+      await insertAudit(tx, { actor: { ...AREA_AUTO_PURGE_ACTOR }, ip: null, kind: 'admin', act: a.act, target: a.target, why: a.why, sysCode: a.sysCode, before: (a.before ?? null) as never, after: (a.after ?? null) as never });
     } catch {
       throw fail('SERVER_AUDIT_FAILED', { verb });
     }
