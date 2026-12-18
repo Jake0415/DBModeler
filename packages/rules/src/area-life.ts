@@ -47,6 +47,8 @@ export interface AreaLifeGateInput {
   nameTaken?: boolean;
   target?: { code: string; name: string; active: boolean; same: boolean } | null;
   cloneName?: string;
+  /** F-1904 · D-196: 영역이 속한 시스템(없으면 보지 않음 — 지금 동작). 사용 중지 · 삭제(30일 보관)면 다시 사용 · 되살리기를 막는다(시스템을 함께 켜지 않음) */
+  system?: { name: string; state: AreaLifeState } | null;
 }
 
 const deny = (reason: AreaLifeDenyReason, p: AreaLifeMsgParams = {}): AreaLifeDeny => ({ reason, code: AREA_LIFE_DENY[reason].code, msg: AREA_LIFE_DENY[reason].msg(p) });
@@ -81,6 +83,10 @@ function gate(act: AreaLifeAct, i: AreaLifeGateInput, preview: boolean): AreaLif
   if (act !== 'auto_purge') {
     if (i.roleChanged) return deny('role_changed');
     if (!i.canManage) return deny('no_perm');
+  }
+  // F-1904 · D-196: 권한 다음에 시스템 상태(목업 areaActWhy → areaSysOffWhy)
+  if ((act === 'restore' || act === 'revive') && i.system && i.system.state !== 'live') {
+    return deny(i.system.state === 'deleted' ? 'system_deleted' : 'system_off', { system: i.system.name, act });
   }
   if (act !== 'restore' && act !== 'revive' && i.use.review) return deny('review');
   if (!areaLifeNext(i.state, act)) return stateDeny(act, i.state);
