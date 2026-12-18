@@ -39,10 +39,12 @@ describe('[T-P1-18] writeSecrets — 운영 DB 비밀 파일(F-147: 역할 비�
     const made = writeSecrets({ dir, root: ROOT }) as Array<{ file: string; action: string }>;
     // T-P6-701 — 앱 비밀 3개(collab RPC · 공식 ERD 렌더 서명 · 사전 행 서명)도 같이
     // T-P6-703 — 백업 저장소 키(neodb-secret-backup-cipher)도 같이
+    // F-1834 — 운영 쓰기 역할(neodb_ops_worker) 평문 · 검증값도 같이
     expect(made.map((m) => m.file).sort()).toEqual(['neodb-secret-backup-cipher', 'neodb-secret-collab-rpc', 'neodb-secret-db-app', 'neodb-secret-db-app-scram', 'neodb-secret-db-backup', 'neodb-secret-db-backup-scram',
+      'neodb-secret-db-ops-worker', 'neodb-secret-db-ops-worker-scram',
       'neodb-secret-db-owner', 'neodb-secret-db-owner-scram', 'neodb-secret-db-ro', 'neodb-secret-db-ro-scram', 'neodb-secret-db-super', 'neodb-secret-dict-row-sig', 'neodb-secret-erd-render']);
     expect(made.every((m) => m.action === '새로 만듦')).toBe(true);
-    expect(readdirSync(dir)).toHaveLength(13);
+    expect(readdirSync(dir)).toHaveLength(15);
     // 앱 비밀: 보이는 ASCII 43자(32자 이상 — 렌더 서명 최소 길이) · 서로 다른 값
     const appVals = ['neodb-secret-collab-rpc', 'neodb-secret-erd-render', 'neodb-secret-dict-row-sig'].map((f) => readFileSync(join(dir, f), 'utf8'));
     for (const v of appVals) expect(v).toMatch(/^[A-Za-z0-9_-]{43}$/);
@@ -175,6 +177,8 @@ describe('[T-P1-18] writeSecrets — 운영 DB 비밀 파일(F-147: 역할 비�
       // ro · backup 평문은 지금 읽는 컨테이너가 없다 — 소유는 그대로(루트), 모드만 0400
       'neodb-secret-db-ro': '0:0 400', 'neodb-secret-db-backup': '0:0 400',
       'neodb-secret-db-owner-scram': '999:999 400', 'neodb-secret-db-app-scram': '999:999 400', 'neodb-secret-db-ro-scram': '999:999 400', 'neodb-secret-db-backup-scram': '999:999 400',
+      // F-1834 운영 쓰기 역할 — 평문은 job-worker(1000)가 OPS_DATABASE_URL로, 검증값은 postgres 초기화(999)가 읽는다
+      'neodb-secret-db-ops-worker': '1000:1000 400', 'neodb-secret-db-ops-worker-scram': '999:999 400',
       // T-P6-701 앱 비밀 — 앱 컨테이너(api · erd-collab · job-worker = 1000)가 읽는다
       'neodb-secret-collab-rpc': '1000:1000 400', 'neodb-secret-erd-render': '1000:1000 400', 'neodb-secret-dict-row-sig': '1000:1000 400',
       // T-P6-703 백업 저장소 키 — postgres(archive-push) · backup(UID 999)이 읽는다

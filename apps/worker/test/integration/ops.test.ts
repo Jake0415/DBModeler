@@ -10,11 +10,11 @@ import { evaluateChecks, type OpsMeasures } from '../../src/ops/checks.js';
 import { applyCheckResult, opsAlertTopicReady } from '../../src/ops/alerts.js';
 import { createJobRunRecorder, reconcileJobRuns, withJobRuns } from '../../src/ops/job-runs.js';
 import { measureOps } from '../../src/ops/measure.js';
-import { createOpsDb, createOpsMeasureDb, runOpsCheck, runOpsRetention } from '../../src/ops/ops-jobs.js';
+import { createOpsDb, createOpsMeasureDb, opsDbConfig, runOpsCheck, runOpsRetention } from '../../src/ops/ops-jobs.js';
 import { dispatchOutbox } from '../../src/jobs/outbox.js';
 import { createOpsAlertHandler } from '../../src/ops/notify.js';
 import { defineJob } from '../../src/jobs/registry.js';
-import { startRolePg, type RolePg } from '../../../api/test/integration/pg.js';
+import { INITDB_SQL, startRolePg, type RolePg } from '../../../api/test/integration/pg.js';
 
 const root = fileURLToPath(new URL('../../../../', import.meta.url));
 let rpg: RolePg;
@@ -316,5 +316,61 @@ describe('[T-P6-201] 정기 작업 기록 · 보존 · 알림 전달', () => {
     const r = await applyCheckResult(ops.db, { key: 'cert.tls', level: 'unk', value: {}, message: '', measuredAt: new Date().toISOString(), input: 'unk', what: null, mode: 'error' }, () => ['admin'], new Date());
     expect(r).toMatchObject({ event: null, outbox: false });
     expect((await sql(`select level, value from ops.checks where key = 'cert.tls'`)).rows[0]).toEqual({ level: 'unk', value: { readFailed: true, never: true } });
+  });
+});
+
+// F-1834 — 운영 설치는 neodb_ops_worker에 로그인 · 비밀번호(비밀 파일 neodb-secret-db-ops-worker → postgres 초기화는 그 SCRAM 검증값)를 붙이고,
+// job-worker 진입 스크립트가 OPS_DATABASE_URL(그 역할로 로그인)을 넣는다. 이 컨테이너(시험 전용 — 끝나면 지운다)에서 10-roles.sql을 운영과 같은 변수로 다시 돌려 본다.
+// 시험 비밀번호는 시험 전용 값이다(운영 값 아님).
+describe('[F-1834] 운영 DB 계정 — neodb_ops_worker 로그인 · OPS_DATABASE_URL', () => {
+  const OPS_PW = 'It-Ops-Worker_Pass-5501';
+  const loginUrl = (pw: string) => {
+    const u = new URL(rpg.superUri());
+    u.username = 'neodb_ops_worker';
+    u.password = pw;
+    return u.toString();
+  };
+  const role = async () => (await sql(`select rolcanlogin as login, rolsuper as su, rolcreaterole as cr, rolbypassrls as rls from pg_roles where rolname = 'neodb_ops_worker'`)).rows[0];
+
+  it('[F-1834] 비밀번호 변수가 없으면 로그인 여부를 건드리지 않는다(개발 · worktree 초기화 그대로 — NOLOGIN)', async () => {
+    expect((await rpg.psqlFile(INITDB_SQL[0], rpg.database)).exitCode).toBe(0);
+    expect(await role()).toEqual({ login: false, su: false, cr: false, rls: false });
+  });
+
+  it('[F-1834] NEODB_OPS_WORKER_PASSWORD를 주면 LOGIN + 비밀번호 — OPS_DATABASE_URL 하나로 그 역할 권한만(ops 쓰기 권한 · iam 읽기 거부)', async () => {
+    const r = await rpg.psqlFile(INITDB_SQL[0], rpg.database, { NEODB_OPS_WORKER_PASSWORD: OPS_PW });
+    expect(r.exitCode).toBe(0);
+    expect(r.output).not.toContain(OPS_PW);
+    expect(await role()).toEqual({ login: true, su: false, cr: false, rls: false });
+    const c = opsDbConfig({ OPS_DATABASE_URL: loginUrl(OPS_PW) });
+    expect(c).toEqual({ url: loginUrl(OPS_PW), role: null });
+    const o = createOpsDb(c!, 1);
+    try {
+      expect((await o.db.execute(`select current_user as u, session_user as s` as never)).rows[0]).toEqual({ u: 'neodb_ops_worker', s: 'neodb_ops_worker' });
+      expect((await o.db.execute(`select has_table_privilege('ops.checks', 'insert') as w, has_table_privilege('iam.users', 'select') as r` as never)).rows[0]).toEqual({ w: true, r: false });
+      await o.db.execute(`select count(*) from ops.checks` as never);
+      await expect(o.db.execute(`select count(*) from iam.users` as never)).rejects.toThrow();
+    } finally {
+      await o.end();
+    }
+  });
+
+  it('[F-1834] 다시 실행 — 다른 값을 넘겨도 있는 비밀번호는 그대로(NEODB_RESET_ROLE_PASSWORDS=1일 때만 바꾼다) · 변수 없이 돌려도 LOGIN은 남는다', async () => {
+    expect((await rpg.psqlFile(INITDB_SQL[0], rpg.database, { NEODB_OPS_WORKER_PASSWORD: 'It-Other_Pass-77001' })).exitCode).toBe(0);
+    expect((await rpg.psqlFile(INITDB_SQL[0], rpg.database)).exitCode).toBe(0);
+    expect((await role())?.login).toBe(true);
+    const o = createOpsDb({ url: loginUrl(OPS_PW), role: null }, 1);
+    try {
+      expect((await o.db.execute(`select current_user as u` as never)).rows[0]).toEqual({ u: 'neodb_ops_worker' });
+    } finally {
+      await o.end();
+    }
+    expect((await rpg.psqlFile(INITDB_SQL[0], rpg.database, { NEODB_OPS_WORKER_PASSWORD: 'It-Other_Pass-77001', NEODB_RESET_ROLE_PASSWORDS: '1' })).exitCode).toBe(0);
+    const n = createOpsDb({ url: loginUrl('It-Other_Pass-77001'), role: null }, 1);
+    try {
+      expect((await n.db.execute(`select current_user as u` as never)).rows[0]).toEqual({ u: 'neodb_ops_worker' });
+    } finally {
+      await n.end();
+    }
   });
 });
