@@ -338,7 +338,8 @@ describe('통합: 작성 상태(T-P2-G6F12b)', () => {
       //  · noEditor: 영역 만들기(areasCreate) 201 응답에만 실린다.
       //  · reviewDocId: 진행 중 신청 문서를 볼 수 있을 때만 실린다 — 이 시험의 조회자(tview)는 앞 시험들이 올린 신청의 문서를 볼 수 없으므로 나가지 않는다.
       // bad — areasList를 bad=true로 물었을 때만(T-P3-052)
-      const CONDITIONAL = ['noEditor', 'reviewDocId', 'bad'];
+      // lifeState · purgeDate — 보관 중 영역 수명 상태, areasGet 응답에만 싣는다(T-P6-405 · D-190 — 계약 catalog Area 선택 칸, 목록은 보관 중 영역을 빼므로 싣지 않음)
+      const CONDITIONAL = ['noEditor', 'reviewDocId', 'bad', 'lifeState', 'purgeDate'];
       const areaKeys = Object.keys(S.Area!.properties);
       for (const k of CONDITIONAL) expect(areaKeys, `조각 Area에 ${k}가 있어야 한다`).toContain(k);
       const expected = areaKeys.filter((k) => !CONDITIONAL.includes(k)).sort();

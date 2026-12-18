@@ -66,7 +66,7 @@ describe('[T-P4-206][BH-audit-014][BH-audit-016] 감사 로그 기간 — 목록
   it('CSV 내려받기 — 같은 period에서 목록과 같은 행만, 첫 줄 필터에 기간 이름', async () => {
     const NAME = { 30: '최근 30일', 365: '최근 1년', all: '전체 기간' } as const;
     for (const period of ['30', '365', 'all'] as const) {
-      const r = await svc.exportCsv(ADMIN, parseAuditListQuery({ period, q: MARK }), MARK, null, NOW);
+      const r = await svc.exportCsv(ADMIN, parseAuditListQuery({ period, q: MARK }), MARK, null, null, NOW); // ip · part(T-P6-201 — 나눠 받기 조각, null = 한 번에) · now
       expect(r.body.charCodeAt(0), period).toBe(0xfeff); // 엑셀용 BOM
       const lines = r.body.slice(1).split('\r\n').filter(Boolean);
       expect(lines[0], period).toContain(NAME[period]);

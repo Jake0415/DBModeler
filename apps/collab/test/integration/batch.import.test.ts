@@ -187,6 +187,9 @@ describe('통합: 서버 묶음 적용 끝점(T-P2-403b)', () => {
     await waitFor(() => liveItems(c.doc).views.some((v) => v.name === viewName), 10_000, '보기 적재');
     const emp = liveItems(c.doc).entities.find((e) => e.phys === 'VW_EMP_M')!;
     const view = liveItems(c.doc).views.find((v) => v.name === viewName)!;
+    // 접속 때 클라이언트 동기화 쓰기(서버가 이미 가진 내용 — doc-ctl enqueueAck)의 ACK를 먼저 받는다(G6 F-1672 시간 초과):
+    // 이 ACK가 늦으면 seq0이 0으로 읽히고, 그 ACK와 아래 편집의 ACK가 한 번에 묶여({ seq: 2, n: 2 }) ‘seq0 + 1’이 오지 않는다.
+    await waitFor(() => c.acked >= 1, 10_000, '접속 동기화 ACK');
     const seq0 = c.lastAckSeq;
     c.doc.getMap<Y.Map<unknown>>('views').get(view.id)!.set('name', '동료가 고친 보기');
     await waitFor(() => c.lastAckSeq === seq0 + 1, 10_000, '보기 고침 저장');

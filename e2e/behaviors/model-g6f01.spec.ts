@@ -116,6 +116,24 @@ async function openModel(p: Page, areaId: string): Promise<void> {
 async function savedServer(p: Page): Promise<void> {
   await expect(p.getByText(/저장됨\(서버\)/).first()).toBeVisible({ timeout: 30_000 });
 }
+/**
+ * 처음 물리 기준(목업 2764 · 2924) — 빈 영역에 그린 작업본은 기준이 없어(내용 0이면 잡지 않음) 다음에 열 때 화면이 기준을 잡고, 그동안 편집을 보류한다(TP6R06-03).
+ * 시험이 그 보류에 걸리지 않게 준비 단계에서 다시 열어 기준을 잡게 하고, 서버(GET phys-basis)에 기준과 본문이 저장된 것을 확인한다(TP6G6R1-01)
+ */
+async function basisReady(p: Page, areaId: string): Promise<void> {
+  await openModel(p, areaId);
+  const vr = await p.request.get(`/api/v1/areas/${areaId}/versions`);
+  expect(vr.status(), `버전 목록 — ${await vr.text()}`).toBe(200);
+  const v = ((await vr.json()) as { items: Array<{ ver: number; state: string }> }).items.find((x) => x.state === 'edit');
+  expect(v, '작업 버전(edit)').toBeTruthy();
+  await expect
+    .poll(async () => {
+      const r = await p.request.get(`/api/v1/areas/${areaId}/versions/${v!.ver}/phys-basis`);
+      const b = r.ok() ? ((await r.json()) as { basis?: { hash?: string } | null; model?: unknown }) : null;
+      return b?.basis?.hash && b.model ? b.basis.hash : null;
+    }, { message: '처음 물리 기준(기준 · 본문)', timeout: 30_000 })
+    .not.toBeNull();
+}
 /** 화면으로 엔터티 그리기(속성 없이) — [엔터티] 도구 → 캔버스 클릭 → 이름 Enter → 이어 열린 속성 입력 행은 Esc */
 async function draw(p: Page, name: string, x: number, y: number): Promise<void> {
   await p.locator('.cv-toolbar').getByRole('button', { name: /^엔터티/ }).click();
@@ -188,6 +206,7 @@ test.describe('배타 관계 묶기(tmod — model.edit, 작업 중 버전)', ()
     R.self = await link(mod, '쀍부모', '쀍부모');
     await mod.keyboard.press('Escape');
     await savedServer(mod);
+    await basisReady(mod, area);
   });
 
   test('[BH-model-208] 배타 도구로 첫 관계선 클릭 → 선이 골라짐 표시 · 안내 ‘두 번째 관계선을 클릭하세요 · 같은 부모에서 나간 관계여야 합니다’', async () => {

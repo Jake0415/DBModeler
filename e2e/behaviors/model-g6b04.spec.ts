@@ -153,6 +153,10 @@ async function mkModel(browser: Browser, label: string, opts: { entities?: Entit
     for (const x of rels) addRelation(w, x);
     addView(w, { id: 'all', name: '전체', pos: ents.map((e) => ({ entity: e.id!, x: (POS[e.id!] ?? [40, 700])[0], y: (POS[e.id!] ?? [40, 700])[1] })) });
   });
+  // 처음 물리 기준을 미리 잡는다 = 편집자가 이미 한 번 연 작업본(목업 2764 · 2924). 작성 기록 없는 작업본은 화면이 열 때 기준을 잡고
+  // 그동안 편집을 ‘물리 기준을 잡는 중’으로 막으므로(T-P6-R06 16a776fd · TP6R06-03), 연 직후 편집하는 시험이 그 보류에 걸리지 않게(G6 P6 1회차 BH-model-262 · 265 · 279 · 281)
+  const pb = await (await pageOf(browser, 'tmod')).request.post(`/api/v1/areas/${areaId}/versions/${v!.ver}/phys-basis`, { headers: { 'idempotency-key': randomUUID() }, data: { expectHash: null } });
+  expect(pb.status(), `처음 물리 기준 — ${await pb.text()}`).toBe(200);
   return { areaId, ver: v!.ver, name, n: ents.length };
 }
 let sharedModel: Model | null = null;
