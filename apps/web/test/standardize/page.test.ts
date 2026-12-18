@@ -608,6 +608,20 @@ describe('띠', () => {
     expect($('#from-import-t').textContent).toBe('가져오기가 끝나 열었습니다. 가져온 구조를 ‘인사관리’ 영역 v4 기준으로 분석했습니다.');
     expect(new URL(stdSentOf(f, 'list')[0]!.url, 'http://x').searchParams.get('importId')).toBeNull();
   });
+  it('[BH-standardize-006][F-1775] 소비된 요약은 대문자 ID 링크로 열어도 다시 띄우지 않는다 — 조회 · 판정 · 기록 모두 소문자 정규화 ID', async () => {
+    const id = '7c1dab20-4e3f-4b9a-9c0d-aa11bb22cc33';
+    const seed = (x: FakeStd) => { x.imports[id] = { id, src: 'excel', tables: 2, cols: 8, warnings: 1, at: '2026-12-08T09:10:02Z' }; };
+    await open(`/standardize?area=a1&from=import&imp=${id.toUpperCase()}`, 'tmodin', seed);
+    await waitFor(() => expect($('#from-import-t').textContent).toMatch(/^엑셀 정의서 가져오기가 끝나 열었습니다 — 테이블 2 · 컬럼 8/));
+    cleanup();
+    const { f } = await open(`/standardize?area=a1&from=import&imp=${id.toUpperCase()}`, 'tmodin', seed);
+    expect($('#from-import-t').textContent).toBe('가져오기가 끝나 열었습니다. 가져온 구조를 ‘인사관리’ 영역 v4 기준으로 분석했습니다.');
+    expect(new URL(stdSentOf(f, 'list')[0]!.url, 'http://x').searchParams.get('importId')).toBeNull();
+    cleanup();
+    const { f: f2 } = await open(`/standardize?area=a1&from=import&imp=${id}`, 'tmodin', seed);
+    expect($('#from-import-t').textContent).toBe('가져오기가 끝나 열었습니다. 가져온 구조를 ‘인사관리’ 영역 v4 기준으로 분석했습니다.');
+    expect(new URL(stdSentOf(f2, 'list')[0]!.url, 'http://x').searchParams.get('importId')).toBeNull();
+  });
   it('[BH-standardize-006] 요약을 그리지 않은 방문(from=import 없음)은 소비하지 않는다 — 뒤이어 완료 링크로 열면 요약(TP6R06-01)', async () => {
     const id = 'plain-2b8e';
     const seed = (x: FakeStd) => { x.imports[id] = { id, src: 'excel', tables: 3, cols: 9, warnings: 0, at: '2026-12-08T09:10:02Z' }; };
