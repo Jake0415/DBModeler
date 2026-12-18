@@ -8,7 +8,11 @@ import { meOf } from './fixtures';
 import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 
-afterEach(() => cleanup());
+// 영역 창 보관 값(F-1203 — 401 뒤 sessionStorage)이 다음 사례의 시스템 홈에서 되살아나지 않게 사례마다 비운다
+afterEach(() => {
+  cleanup();
+  sessionStorage.clear();
+});
 
 const ERP = sys({ code: 'ERP', name: '통합ERP', schema: 'ERP' });
 const RQMS = sys({ code: 'RQMS', name: '요구사항관리', schema: 'RQMS' });
@@ -265,6 +269,8 @@ describe('새 업무 영역 창', () => {
     fireEvent.change(name(), { target: { value: '산출물' } });
     fireEvent.click(screen.getByRole('button', { name: '만들기' }));
     await waitFor(() => expect(loc()).toMatch(/^\/login\?.*expired=1/));
+    // 세션 만료(401)라 입력을 보관한다(F-1203 · D-200)
+    expect(Object.keys(sessionStorage).filter((k) => k.startsWith('neodb.areaDraft:'))).toEqual(['neodb.areaDraft:tmod:ERP:new']);
   });
   it('[BH-system-015][BH-system-016] 엑셀로 만들기 → /import-excel?name= · DDL로 만들기 → /import', async () => {
     await openNew();

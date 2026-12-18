@@ -57,6 +57,8 @@ import {
 import { CatalogFail, NEED_SCOPE, SCOPE_WHAT } from './CatalogFail';
 import { DbcatCell } from './DbcatCell';
 import { FormDialog } from './FormDialog';
+import { DRAFT_RESTORED, areaDraftKey, draftStore, dropAreaDraft, editDraftOf, keepAreaDraft, restoreEdit, takeAreaDraft, type AreaDraft, type EditDraft } from './areaDraft';
+import { sessionExpired } from '../../session/sessionExpiry';
 import { areasKey, useAreas, useSystem, useSystems } from './useCatalog';
 import { Archive, BulkDialog, LifeMenuItems, MoveDialog, OffDialog, PurgeDialog, RequestDialog, bulkVisible, lifeRole, reqWhyOf, type AfterCopy, type ArchFilter, type LifeMenuAct } from './AreaLifeDialogs';
 import { REVIEW_BLOCK, autoPurgedText, guessHistory, sysGoneNote, sysRedirectText } from './areaLife';
@@ -157,8 +159,29 @@ function useFailHandler() {
   };
 }
 
+/**
+ * 창이 닫힐 때(F-1203 · D-200) — 세션 만료(401)가 확인됐으면 입력값을 보관하고, 아니면(저장 · 취소 · 다른 화면 · 직접 로그아웃 ·
+ * 변경 전용 세션 403 · 일반 로그인 이동) 지운다. 주소가 아니라 만료 표지(session/sessionExpiry)로 판정한다 — 나 확인 401로 셸이
+ * 이동보다 먼저 내려가도(주소가 아직 시스템 홈) 보관된다(TP6G7D-02 · 03).
+ */
+function useKeepOnSessionEnd(userId: string, systemCode: string, read: () => AreaDraft | null, slot: { kind: 'new' } | { kind: 'edit'; areaId: string }) {
+  const latest = useRef(read);
+  latest.current = read;
+  const key = areaDraftKey(userId, systemCode, slot);
+  useEffect(
+    () => () => {
+      const s = draftStore();
+      if (!s) return;
+      const d = sessionExpired() ? latest.current() : null;
+      if (d) keepAreaDraft(s, userId, systemCode, d, Date.now());
+      else dropAreaDraft(s, key);
+    },
+    [key, userId, systemCode],
+  );
+}
+
 /* ---------- 새 업무 영역 창 ---------- */
-function NewAreaDialog({ system, onClose }: { system: System; onClose: () => void }) {
+function NewAreaDialog({ system, init, onClose }: { system: System; init?: string; onClose: () => void }) {
   const api = useApi();
   const me = useMeData();
   const today = useToday();
@@ -166,7 +189,8 @@ function NewAreaDialog({ system, onClose }: { system: System; onClose: () => voi
   const nav = useNavigate();
   const qc = useQueryClient();
   const onFail = useFailHandler();
-  const [name, setName] = useState('');
+  const [name, setName] = useState(init ?? '');
+  useKeepOnSessionEnd(me.id, system.code, () => (name.trim() ? { kind: 'new', name } : null), { kind: 'new' });
   const [err, setErr] = useState('');
   const [busy, setBusy] = useState(false);
   // 잠금은 ref로(같은 틱의 연속 클릭도 막음) — 생성 성공 뒤에는 이동(또는 창 닫힘)까지 풀지 않는다(TPG6F07-02)
@@ -278,7 +302,7 @@ function NewAreaDialog({ system, onClose }: { system: System; onClose: () => voi
 }
 
 /* ---------- 영역 정보 수정 창 ---------- */
-function AreaInfoDialog({ area, system, onClose }: { area: Area; system: System; onClose: () => void }) {
+function AreaInfoDialog({ area, system, init, onClose }: { area: Area; system: System; init?: EditDraft; onClose: () => void }) {
   const api = useApi();
   const me = useMeData();
   const today = useToday();
@@ -286,10 +310,13 @@ function AreaInfoDialog({ area, system, onClose }: { area: Area; system: System;
   const qc = useQueryClient();
   const onFail = useFailHandler();
   // 비교 기준(처음 값)과 rev는 한 스냅샷 — 목록이 다시 읽혀도 바뀌지 않고, 409 뒤 최신 값을 읽을 때만 함께 갱신(TP2405-01)
-  const [base, setBase] = useState<Area>(area);
-  const [name, setName] = useState(area.name);
-  const [desc, setDesc] = useState(area.description);
-  const [owner, setOwner] = useState(area.owner ?? '');
+  // 되살림(F-1203 · TP6G7D-01) — 바꾼 칸만 보관 값, 나머지는 지금 영역. 바꾼 칸이 그사이 서버에서도 바뀌었으면 기준 = 보관한 기준 · rev(저장 → 409 충돌 처리)
+  const [start] = useState(() => (init ? restoreEdit(area, init) : null));
+  const [base, setBase] = useState<Area>(start?.base ?? area);
+  const [name, setName] = useState(start?.form.name ?? area.name);
+  const [desc, setDesc] = useState(start?.form.description ?? area.description);
+  const [owner, setOwner] = useState(start?.form.owner ?? area.owner ?? '');
+  useKeepOnSessionEnd(me.id, system.code, () => editDraftOf(area.id, base, { name, description: desc, owner }), { kind: 'edit', areaId: area.id });
   const [err, setErr] = useState('');
   const [busy, setBusy] = useState(false);
   const alive = useAlive();
@@ -592,6 +619,32 @@ function SystemHome({ system }: { system: System }) {
   }, [target, areas]);
 
   const live = (areas ?? []).filter((a) => !a.off);
+
+  // 세션 끝 뒤 돌아왔을 때 창 되살림(F-1203 · D-200) — 목록이 온 뒤 한 번. 같은 계정 · 같은 시스템 보관 값만(다른 계정 것은 지움).
+  // 새 영역 창은 지금도 만들 수 있을 때, 정보 창은 그 영역이 있고 지금 편집할 수 있을 때만 — 아니면 조용히 버린다
+  const [restored, setRestored] = useState<AreaDraft | null>(null);
+  const restoreTried = useRef(false);
+  const restoreArgs = useRef({ me, today, toast, add, live });
+  restoreArgs.current = { me, today, toast, add, live };
+  useEffect(() => {
+    if (!areas || restoreTried.current) return;
+    restoreTried.current = true;
+    const s = draftStore();
+    if (!s) return;
+    const { me, today, toast, add, live } = restoreArgs.current;
+    const d = takeAreaDraft(s, me.id, system.code, Date.now());
+    if (!d) return;
+    const target = d.kind === 'edit' ? live.find((a) => a.id === d.areaId) : undefined;
+    const ok = d.kind === 'new' ? add.state === 'show' : !!target && areaInfoAccess(me, target, today).state === 'show';
+    if (!ok) return dropAreaDraft(s, areaDraftKey(me.id, system.code, d));
+    setRestored(d);
+    setDlg(d.kind === 'new' ? { kind: 'new' } : { kind: 'edit', id: d.areaId });
+    toast(DRAFT_RESTORED, 'info');
+  }, [areas, system.code]);
+  const closeDlg = () => {
+    setDlg(null);
+    setRestored(null);
+  };
   const rows = filterByWs(live, ws);
   const sum = summaryOf(system, live.length);
   const setWs = (v: Ws) => void nav({ pathname: loc.pathname, search: withWs(loc.search, v), hash: loc.hash }, { replace: true });
@@ -810,8 +863,8 @@ function SystemHome({ system }: { system: System }) {
           </div>
         </div>
       </div>
-      {dlg?.kind === 'new' && <NewAreaDialog system={system} onClose={() => setDlg(null)} />}
-      {editArea && <AreaInfoDialog area={editArea} system={system} onClose={() => setDlg(null)} />}
+      {dlg?.kind === 'new' && <NewAreaDialog system={system} init={restored?.kind === 'new' ? restored.name : undefined} onClose={closeDlg} />}
+      {editArea && <AreaInfoDialog area={editArea} system={system} init={restored?.kind === 'edit' && restored.areaId === editArea.id ? restored : undefined} onClose={closeDlg} />}
       {dlg?.kind === 'move' && dlgArea && (
         <MoveDialog
           area={dlgArea}

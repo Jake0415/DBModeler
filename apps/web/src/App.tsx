@@ -43,6 +43,7 @@ import { SCREENS, type Screen } from './screens';
 import { RequirePerm } from './session/RequirePerm';
 import { SessionEndContext, SessionEndWatch } from './session/SessionEndWatch';
 import { SessionGate } from './session/SessionGate';
+import { ForeignDraftSweep } from './session/ForeignDraftSweep';
 
 /** today = 공용 오늘(권한 · 사용 기한, 기본 브라우저 날짜) · apprToday = 결재 머문 일 · 기한(기본 KST — 시험이 today만 주면 그 값, TP4107-R05) */
 export function AppProviders(props: { api: ApiClient; queryClient: QueryClient; today?: () => string; apprToday?: () => string; children: ReactNode }) {
@@ -173,6 +174,9 @@ function screenElement(s: Screen): ReactNode {
 export function AppRoutes() {
   const sessionEnds = useContext(SessionEndContext);
   return (
+    <>
+    {/* 전체 페이지 로드(SSO 착지 포함) 때 다른 계정의 영역 창 보관 값 지우기 — SessionGate 밖 화면도(TP6G7D-RR1-01) */}
+    <ForeignDraftSweep />
     <Routes>
       <Route path="/login" element={<LoginPage />} />
       <Route path="/error" element={<ErrorPage />} />
@@ -185,5 +189,6 @@ export function AppRoutes() {
         <Route path="*" element={<Navigate to="/error?code=404" replace />} />
       </Route>
     </Routes>
+    </>
   );
 }
