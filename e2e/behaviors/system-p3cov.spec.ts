@@ -1067,7 +1067,8 @@ test.describe('[F-1904 · D-196] 사용 중지된 시스템 아래 보관함', (
     }
     const posts: string[] = [];
     p.on('request', (q) => { if (q.method() === 'POST' && /\/areas\/[^/]+\/revive$/.test(q.url())) posts.push(q.url()); });
-    await reviveBtn.click();
+    // 흐린 버튼(aria-disabled)도 누를 수 있다(목업 — 누르면 이유 알림). Playwright는 aria-disabled를 비활성으로 보고 기다리므로 force
+    await reviveBtn.click({ force: true });
     await expect(toasts(p)).toContainText(V);
     expect(posts, '흐린 [되살리기]는 요청하지 않음').toEqual([]);
     const sys = (await (await a.get(`/api/v1/systems/${SO.code}/areas/archive`)).json()) as { system: { state: string }; off: Array<{ id: string }>; deleted: Array<{ id: string }> };
