@@ -26,3 +26,4 @@
 ## 수정 2(opus-5-5 medium — 91868372 RED · 05196a7f GREEN)
 - GoneArchive에 key={system.code}(리뷰 제안 그대로, SystemPage.tsx +2 −1). 켜진 시스템 홈은 SystemHome key가 이미 있어 같은 문제 없음(시험 처음부터 통과). vitest system* 4파일 153/0/0(순차), SystemPage 줄 91.66%, lint 0. typecheck는 앞 회차와 같은 우회로 0건.
 - 판정: **조정자 통과**(재리뷰 2 생략 — 리뷰어가 제시한 고칠 방향 한 줄 그대로 + RED → GREEN 시험, 속도 규칙 1). → 병합 · G4 · 병합 확인 E2E M05(408 + 410).
+- G4(main 85f5f175) 통과 — 797 파일 · 13394 · push. 병합 확인 E2E M05(408 + 410) 시작.
