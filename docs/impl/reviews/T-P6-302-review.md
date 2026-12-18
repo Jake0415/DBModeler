@@ -44,3 +44,13 @@ T-P6-302 리뷰 1 · `Jake0415/t-p6-302` · `793723c3` · 지정 diff 14파일
 ### 조정자 판정(2026-12-18)
 - TP6302-02 · 03 해결, p5-103.move 기대값(ba18017c 계약 · toEqual 유지) 확인.
 - RR1-01(TP6302-01 미해결 — Y.XmlHook↔Y.Map 같은 지문, toJSON이 중첩 공유 타입을 일반 값으로 바꿈) → **수정 2**(T-P6-302-fix2.md, opus-5-5 medium). 원인이 '종류 구분'을 지시서가 구조로 정하지 않은 데 있어, 수정 2 지시서에 구조(하위 클래스 먼저 태그 · 원본 자식 재귀 · toJSON 금지)를 정했다.
+
+## 재리뷰 2 (gpt-6.2-sol · medium, 34f21585..fd341a1e)
+
+치명 0 · 높음 0 · 중간 0 · 낮음 0 — 통과
+
+**TP6302-RR1-01 해결.** 커밋 `fd341a1e`는 `toJSON()` 없이 원본 자식을 재귀 순회하고, 하위 클래스부터 구분해 공유 타입별 태그를 붙입니다. `XmlHook`의 이름과 `XmlElement`의 이름·속성도 지문에 포함합니다. 알 수 없는 공유 타입은 지문 생성 실패로 처리되어 새 손상으로 판정됩니다. [validate.ts](/C:/Users/ysh/orca/workspaces/DBModeler/t-p3-102/packages/model-doc/src/validate.ts:80)
+
+추가된 시험 4건은 실제 `validateUpdate` 경로에서 이미 손상된 `sec`·`codeId`의 최상위 및 중첩 타입 교체가 `format` 오류로 거절되고, 동일한 타입과 내용은 허용되는지 단언합니다. 작업자 보고에 따르면 기존 구현에서 3건이 실패했고, XML 요소·프래그먼트 사례는 기존에도 통과했습니다. 지정된 diff를 정적으로 검토했으며 시험은 실행하지 않았습니다. [write-check-p6-302.test.ts](/C:/Users/ysh/orca/workspaces/DBModeler/t-p3-102/packages/model-doc/test/write-check-p6-302.test.ts:116)
+### 조정자 판정(2026-12-18)
+- RR1-01 해결 → **통과, main 병합**. 구조를 지시서에 정한 수정 2가 한 번에 해결(402 수정 3과 같은 결과).
