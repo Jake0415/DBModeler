@@ -55,13 +55,12 @@ export const NEED_MODEL = '이 시스템 조회 범위(내 담당 시스템)';
 export const OFF_TOAST = '사용 중지한 업무 영역입니다 — 조회 전용 · 다시 쓰려면 시스템 홈 보관함에서 [다시 사용]';
 
 /**
- * 삭제(30일 보관)된 영역인가(BH-model-527 — domain AreaLifeState · areaOpenNotice). 지금 areasGet · areasList는 삭제된 영역을 주지 않아(F-1836 삭제 영역 읽기 API 대기)
- * 응답에 상태 칸(lifeState = 'deleted' · purgeDate)이 실려 올 때만 판정한다 — 칸이 없으면 삭제로 짐작하지 않는다
+ * 삭제(30일 보관)된 영역인가(BH-model-527 — domain AreaLifeState · areaOpenNotice). areasGet은 보관 중 영역도 조회 범위 안이면 주고(T-P6-405 · D-190 · F-1836)
+ * 상태 칸(lifeState = 'deleted' · purgeDate)을 싣는다. areasList는 보관 중 영역을 주지 않고 칸도 없다 — 칸이 없으면 삭제로 짐작하지 않는다
  */
 export function deletedAreaOf(a: Area): { purgeDate: string | null } | null {
-  const x = a as Area & { lifeState?: unknown; purgeDate?: unknown };
-  if (x.lifeState !== 'deleted') return null;
-  return { purgeDate: typeof x.purgeDate === 'string' ? x.purgeDate : null };
+  if (a.lifeState !== 'deleted') return null;
+  return { purgeDate: a.purgeDate ?? null };
 }
 
 export interface AccessInput {

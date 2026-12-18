@@ -1,7 +1,7 @@
 import { Injectable } from '@nestjs/common';
 import { and, asc, eq, isNull, ne, sql } from 'drizzle-orm';
 import { appendTypeLog, insertAudit, schema, workOfRow, type DbTx, type WorkRow } from '@neodb/db';
-import { ROLE_NAME, scopeDeniedDetail, typeAuditAct, type Actor, type ModelerCandidateList, type AuditValues, type Dbms, type LogicalType, type ModelVersionState, type NamingTemplate, type Role, type TypeMap, type WorkReviewStep, type WorkState } from '@neodb/domain';
+import { ROLE_NAME, holdPurgeDate, scopeDeniedDetail, typeAuditAct, type Actor, type AreaLifeState, type ModelerCandidateList, type AuditValues, type Dbms, type LogicalType, type ModelVersionState, type NamingTemplate, type Role, type TypeMap, type WorkReviewStep, type WorkState } from '@neodb/domain';
 import { canUser, policyLoosenWhat, defaultTypeMap, defaultTypeRules, denyCodeOf, lookupDenyCode, namingPreview, permOf, systemEditorCount, typeFits, typeRulesError, typeRulesText, visibleSystems, type NamingSample, type PermId, type RulesCtx } from '@neodb/rules';
 import { baseCtx } from '../auth/guards.js';
 import { InjectDb, type Db } from '../common/db.provider.js';
@@ -44,6 +44,10 @@ export interface AreaDto {
   bad?: number;
   /** areasCreate 201에만 — 만든 직후 이 시스템을 편집할 수 있는 활성 계정이 없음(BH-system-014) */
   noEditor?: boolean;
+  /** areasGet에만 — 영역 수명 상태(T-P6-405 · D-190 — 보관 중 영역도 조회 범위 안이면 읽는다) */
+  lifeState?: AreaLifeState;
+  /** areasGet에만 — lifeState deleted일 때 영구 삭제 예정일(KST YYYY-MM-DD), 아니면 null */
+  purgeDate?: string | null;
 }
 export interface TypeMapDto { systemCode: string; dbms: Dbms; types: Array<Omit<LogicalType, 'phys' | 'description' | 'dbms'> & { dbms: string | null }>; rules: TypeMap; rev: number }
 
@@ -66,8 +70,12 @@ interface CurVer { ver: number; state: ModelVersionState; baseVer: number | null
 const CUR_VER = sql<CurVer>`(select json_build_object('ver', v.ver, 'state', v.state, 'baseVer', v.base_ver, 'rev', v.rev, 'snapshotId', v.snapshot_id,
     'workSt', v.work_st, 'workRev', v.work_rev, 'workStartAt', v.work_start_at, 'workDoneAt', v.work_done_at, 'workDoneBy', v.work_done_by)
   from ${MV} v where v.area_id = ${AREA.id} order by (v.state <> 'confirmed') desc, v.ver desc limit 1)`;
-const AREA_COLS = { id: AREA.id, systemCode: AREA.systemCode, name: AREA.name, description: AREA.description, owner: AREA.owner, off: AREA.off, rev: AREA.rev, version: CUR_VER };
-type AreaRow = { id: string; systemCode: string; name: string; description: string; owner: string | null; off: boolean; rev: number; version: CurVer };
+const AREA_COLS = { id: AREA.id, systemCode: AREA.systemCode, name: AREA.name, description: AREA.description, owner: AREA.owner, off: AREA.off, rev: AREA.rev, version: CUR_VER, deletedAt: AREA.deletedAt, purgeAt: AREA.purgeAt };
+/** deletedAt · purgeAt은 수명 상태 계산용 — 응답에는 싣지 않는다(areasOut이 뺀다) */
+type AreaRow = { id: string; systemCode: string; name: string; description: string; owner: string | null; off: boolean; rev: number; version: CurVer; deletedAt: Date | null; purgeAt: Date | null };
+/** 영역 수명 상태(T-P6-405 · D-190 — @neodb/rules areaLifeState와 같은 판정: 삭제 보관 > 사용 중지 > 사용) */
+const lifeOf = (r: AreaRow): { lifeState: AreaLifeState; purgeDate: string | null } =>
+  r.deletedAt ? { lifeState: 'deleted', purgeDate: holdPurgeDate(r.purgeAt) } : { lifeState: r.off ? 'off' : 'live', purgeDate: null };
 const day = (s: string | null) => (s ? new Date(s) : null);
 /** 버전 칸 — 작성 상태는 @neodb/db workOfRow(기록 없음 = null) */
 export const toVersion = (v: CurVer): ModelVersionDto => ({
@@ -151,9 +159,10 @@ export class CatalogService {
   }
 
   /** 영역 직접 조회 · 쓰기 — 없는 영역은 소속 시스템을 몰라 담당 범위 계정에게는 범위 밖(lookupDenyCode 규칙) */
-  private async areaGate(actor: Actor, pid: PermId, rawId: string, action: string, tx: Db | DbTx = this.db): Promise<{ id: string; systemCode: string }> {
+  /** held = 삭제(30일 보관) 영역도 대상으로(T-P6-405 · D-190 — 조회 areasGet만. 쓰기 게이트는 지금처럼 404) */
+  private async areaGate(actor: Actor, pid: PermId, rawId: string, action: string, tx: Db | DbTx = this.db, held = false): Promise<{ id: string; systemCode: string }> {
     const id = areaIdOrNull(rawId);
-    const [row] = id ? await tx.select({ id: AREA.id, systemCode: AREA.systemCode }).from(AREA).where(and(eq(AREA.id, id), isNull(AREA.deletedAt))) : [];
+    const [row] = id ? await tx.select({ id: AREA.id, systemCode: AREA.systemCode }).from(AREA).where(held ? eq(AREA.id, id) : and(eq(AREA.id, id), isNull(AREA.deletedAt))) : [];
     const ctx = this.ctx(row ? { [row.id]: row.systemCode } : {});
     const d = lookupDenyCode(ctx, actor, pid, { area: id ?? rawId }, !!row);
     if (d) throw this.deny(d, action, pid);
@@ -398,8 +407,8 @@ export class CatalogService {
   }
 
   async getArea(actor: Actor, rawId: string): Promise<AreaDto> {
-    const a = await this.areaGate(actor, 'model.view', rawId, '업무 영역 조회');
-    return this.findArea(this.db, actor, a.id);
+    const a = await this.areaGate(actor, 'model.view', rawId, '업무 영역 조회', this.db, true);
+    return this.findArea(this.db, actor, a.id, { held: true });
   }
 
   /**
@@ -428,10 +437,12 @@ export class CatalogService {
     return { ...rest, ...x, version: visible ? b.version : { ...b.version, work: null } };
   }
 
-  private async findArea(db: Db | DbTx, actor: Actor, id: string): Promise<AreaDto> {
-    const [r] = await db.select(AREA_COLS).from(AREA).where(and(eq(AREA.id, id), isNull(AREA.deletedAt)));
+  /** o.held = 삭제 보관 영역도 읽고 수명 상태(lifeState · purgeDate)를 싣는다 — areasGet만(T-P6-405) */
+  private async findArea(db: Db | DbTx, actor: Actor, id: string, o: { held?: boolean } = {}): Promise<AreaDto> {
+    const [r] = await db.select(AREA_COLS).from(AREA).where(o.held ? eq(AREA.id, id) : and(eq(AREA.id, id), isNull(AREA.deletedAt)));
     if (!r) throw notFound();
-    return (await this.areasOut(db, actor, [r as AreaRow]))[0]!;
+    const [out] = await this.areasOut(db, actor, [r as AreaRow]);
+    return o.held ? { ...out!, ...lifeOf(r as AreaRow) } : out!;
   }
 
   /**
@@ -440,7 +451,7 @@ export class CatalogService {
    */
   private async areasOut(db: Db | DbTx, actor: Actor, rows: readonly AreaRow[]): Promise<AreaDto[]> {
     const extra = await areaWorkFields(db, actor, rows.map((r) => ({ id: r.id, owner: r.owner, version: { ver: Number(r.version.ver), state: r.version.state, snapshotId: r.version.snapshotId } })));
-    return rows.map((r) => {
+    return rows.map(({ deletedAt: _d, purgeAt: _p, ...r }) => {
       const { visible, ...x } = extra.get(r.id)!;
       const version = toVersion(r.version);
       // 모델을 볼 수 없는 호출자(조회 범위 밖 Admin의 만들기 · 고치기 응답)에게는 작성 상태 기록도 싣지 않는다

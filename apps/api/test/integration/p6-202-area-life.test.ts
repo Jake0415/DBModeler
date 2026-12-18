@@ -225,6 +225,41 @@ describe('통합: 업무 영역 정리 · 30일 보관 만료 영구 삭제(T-P6
     expect(acts.find((x) => x.act === AREA_LIFE_AUDIT.unassign)).toMatchObject({ actorId: 'tadm', why: '영역을 영구 삭제해 할당 1건을 지움' });
   });
 
+  it('[BH-model-527][F-1836][T-P6-405] 보관 중 영역 읽기 — 삭제(30일 보관)는 GET 200 · lifeState deleted · purgeDate +30일, 목록 제외 · 버전 목록 200 · PATCH 404 · 범위 밖 403', async () => {
+    const a = await newArea('보관읽기영역');
+    const live = await req('GET', `/areas/${a}`, { who: 'tmod' });
+    expect(live.status, JSON.stringify(live.body)).toBe(200);
+    expect(live.body).toMatchObject({ lifeState: 'live', purgeDate: null });
+    const d = await cleanup(a, 'delete', '', 'tadm', await rev(a));
+    expect(d.status, JSON.stringify(d.body)).toBe(200);
+    const r = await req('GET', `/areas/${a}`, { who: 'tmod' });
+    expect(r.status, JSON.stringify(r.body)).toBe(200);
+    expect(r.body).toMatchObject({ id: a, name: '보관읽기영역', off: true, lifeState: 'deleted', purgeDate: kstDate(new Date(Date.now() + 30 * 86_400_000)) });
+    expect(r.body).not.toHaveProperty('deletedAt');
+    expect(r.body).not.toHaveProperty('purgeAt');
+    const list = await req('GET', '/systems/LIVE/areas', { who: 'tmod' });
+    expect(list.status).toBe(200);
+    expect((list.body.items as Array<{ id: string }>).map((x) => x.id)).not.toContain(a);
+    const vs = await req('GET', `/areas/${a}/versions`, { who: 'tmod' });
+    expect(vs.status, JSON.stringify(vs.body)).toBe(200);
+    expect((vs.body.items as unknown[]).length).toBeGreaterThanOrEqual(1);
+    expect((await req('PATCH', `/areas/${a}`, { who: 'tadm', ifMatch: await rev(a), body: { name: '고침' } })).status).toBe(404);
+    // 범위 밖 — model.view는 내부 계정이면 기관 전체라, 외주(kind out · 담당 DST)로 잠시 바꿔 본다
+    await pg.db.update(schema.users).set({ kind: 'out' }).where(eq(schema.users.id, 'tmodx'));
+    try {
+      expect(err(await req('GET', `/areas/${a}`, { who: 'tmodx' }))).toEqual([403, 'FORBIDDEN_SCOPE', undefined]);
+    } finally {
+      await pg.db.update(schema.users).set({ kind: 'in' }).where(eq(schema.users.id, 'tmodx'));
+    }
+    // 사용 중지(보관함)도 같은 읽기 — lifeState off · purgeDate null
+    const o = await newArea('중지읽기영역');
+    expect((await cleanup(o, 'off', '시험 중지', 'tadm', await rev(o))).status).toBe(200);
+    expect((await req('GET', `/areas/${o}`, { who: 'tmod' })).body).toMatchObject({ lifeState: 'off', purgeDate: null });
+    // 영구 삭제하면 404
+    expect((await req('POST', `/areas/${a}/purge`, { who: 'tadm', ifMatch: await rev(a), body: { confirm: true } })).status).toBe(200);
+    expect((await req('GET', `/areas/${a}`, { who: 'tmod' })).status).toBe(404);
+  });
+
   describe('[BH-system-071] 30일 보관 만료 자동 영구 삭제(F-903 · F-916 · F-917)', () => {
     it('[F-903] NEODB_HOLD_DAYS=-1 — 삭제 즉시 예정일이 어제 → 비Admin(모델러)이 먼저 열어도 지운다 · 세부는 숨김 · 감사 who 시스템', async () => {
       process.env.NEODB_HOLD_DAYS = '-1';
@@ -240,7 +275,8 @@ describe('통합: 업무 영역 정리 · 30일 보관 만료 영구 삭제(T-P6
       expect(r.body.count as number).toBeGreaterThanOrEqual(1);
       expect(await row(a)).toBeUndefined();
       const au = (await audits(a)).find((x) => x.act === AREA_LIFE_AUDIT.auto_purge);
-      expect(au).toMatchObject({ actorId: null, sysCode: 'LIVE' });
+      // T-P6-405 · D-190: 자동 영구 삭제 감사 한 사람 = AREA_AUTO_PURGE_ACTOR(목업 audOf who 시스템 · whoId system)
+      expect(au).toMatchObject({ actorId: 'system', actorName: '시스템', sysCode: 'LIVE' });
       expect(au!.why).toContain('삭제(30일 보관) 기간 만료');
       // 다시 열어도 할 것이 없으면 200 · 0
       expect((await req('POST', '/systems/LIVE/areas/purge-expired', { who: 'tadm' })).body).toEqual({ purged: [], count: 0 });

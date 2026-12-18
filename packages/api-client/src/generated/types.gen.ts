@@ -886,6 +886,10 @@ export type Area = {
     bad?: number;
     description: string;
     id: string;
+    /**
+     * 선택 칸(T-P6-405 · D-190 · F-1836 · BH-model-527) — areasGet 응답에만 싣는다. 영역 수명 상태(area-life AreaLifeState와 같은 값 — @neodb/domain AREA_LIFE_STATES): live 사용 · off 사용 중지(보관함) · deleted 삭제(30일 보관). deleted면 화면은 조회 전용으로 연다(목업 model.html 262 areaOpenNotice)
+     */
+    lifeState?: 'live' | 'off' | 'deleted';
     name: string;
     /**
      * 선택 칸(T-P2-G6F18 · F-728 · BH-system-014) — areasCreate 201 응답에만 싣는다(다른 응답은 칸 없음). true = 만든 시점에 이 시스템을 편집할 수 있는 활성 계정(stopped 아님 · 기한 안 · rules canUser(model.edit, { system }))이 하나도 없다 — 목업 system.html 141줄 ma-go: 영역은 만들고 토스트 ‘<시스템>을 맡은 모델러가 없어 아무도 이 영역을 편집할 수 없습니다 — 담당 지정이 필요합니다’. 받는 사람은 areasCreate를 부를 수 있는 호출자 — 권한 id area.create(@neodb/rules PERMS, 범위 sys — 그 시스템 범위 안. 어떤 역할이 가졌는지는 PERMS가 정한다)를 가진 계정뿐이라 수 · 이름을 드러내지 않고 있음/없음 한 비트만 준다(지금 편집할 수 있는 계정 수는 시스템 응답 editorCount — T-P3-011)
@@ -900,6 +904,10 @@ export type Area = {
      * 담당(owner) 이름 — 담당이 없거나 계정을 찾을 수 없으면 null(화면 ‘—’). 목업 areaOwnerName
      */
     ownerName: string | null;
+    /**
+     * 선택 칸(T-P6-405 · D-190) — areasGet 응답에만, lifeState가 deleted일 때 영구 삭제 예정일(YYYY-MM-DD, KST — 삭제일 + 30일, area-life holdPurgeDate와 같은 값). deleted가 아니면 null
+     */
+    purgeDate?: string | null;
     rev: number;
     /**
      * 선택 칸(T-P2-G6F18 · BH-system-076) — 이 영역의 진행 중 확정 신청 문서 id(결재 신청번호 — ApprovalSummary.id와 같은 모양, 결재 화면 링크 approvals.html?doc=). 목업 system.html 146줄: 상태 배지 ‘검토 중(단계)’ 아래 문서 번호(L.state === review일 때 L.doc.id). version.state가 review일 때만, 그리고 호출자가 그 결재 문서를 볼 수 있을 때만(@neodb/rules canUserSeeDoc — 결재 중 = 신청자 · 결재선) 싣는다. 못 보거나 결재 중이 아니면 칸 없음(null 아님) — 숨겨진 결재의 번호를 드러내지 않는다(reviewStep · submittedAt은 지금처럼 그대로)

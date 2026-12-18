@@ -711,7 +711,7 @@ test.describe('삭제(30일 보관) 만료 — 자동 영구 삭제', () => {
     const ev = await auditRows(adm1, N.exp);
     const auto = ev.filter((e) => e.act === '업무 영역 자동 영구 삭제');
     expect(auto, '감사 — 자동 영구 삭제 한 건').toHaveLength(1);
-    expect(auto[0].actor.id, '감사 한 사람 = 시스템(사람 id 없음)').toBeNull();
+    expect(auto[0].actor.id, '감사 한 사람 = 시스템(AREA_AUTO_PURGE_ACTOR id system — T-P6-405 · D-190)').toBe('system');
     expect(auto[0].actor.name, '감사 한 사람 이름').toBe('시스템');
     expect(auto[0].why).toMatch(/^삭제\(30일 보관\) 기간 만료 · 예정일 \d{4}-\d{2}-\d{2} · 엔터티 \d+개와 작업 내용 영구 삭제\(자동\)$/);
     for (const k of ['live', 'hist', 'review'] as const) {

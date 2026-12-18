@@ -211,6 +211,8 @@ export class FreezeService {
     if (cols) {
       await ctl.setFreeze(cols, today);
       this.release(ctl.name);
+      // 삭제(30일 보관) 영역은 조회 전용 — 열기 · 재판정에서 고정 만료 정리를 쓰지 않는다(TP6405-01 · D-190: 쓰고 다시 읽으면 보관 영역이 빠져 DB · 메모리 고정이 어긋남 → 4500)
+      if (row.deleted === true) return;
       if (freezeStateOf(row, new Date(this.now())) !== 'expired') return;
       // 앱 시각으로 만료 — 앱 시각만으로 풀지 않는다(TP2602c-05). 조건부 정리(같은 key · DB now() 기준 만료)를 커밋하거나,
       // 다른 collab의 정리가 끝나 칸이 비워진 최신 행을 확인한 뒤에만 푼다(정리 UPDATE는 다른 트랜잭션이 행을 잡고 있으면 커밋 · 되돌림까지 기다린다)
