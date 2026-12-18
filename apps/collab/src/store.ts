@@ -10,6 +10,10 @@ import { sourceEntity, type FoundSource, type RefWant } from './ref-source.js';
 import { isDoing, touchWork } from './work.js';
 import { secAuditInputs, type SecChange } from './sec-audit.js';
 import { AreaClosedError } from './area-state.js';
+import { TYPE_RULES_LOCK_KEY, TypeRetiredError } from './type-guard.js';
+
+/** 표에 있을 수 있는 축약만(logical_types_ab_ck ^[A-Z]{1,3}$) — 중복 없음 · 정렬 */
+const typeKeys = (abs: readonly string[]): string[] => [...new Set(abs.filter((ab) => /^[A-Z]{1,3}$/.test(ab)))].sort();
 
 /** 버전 행 + 고정 칸(0009) */
 /** 열기 대상 — deleted = 삭제(30일 보관) 영역(held로 읽었을 때만 참일 수 있다 · T-P6-405) */
@@ -34,7 +38,8 @@ export interface VersionRow {
 export interface ExpiredFreeze { areaId: string; ver: number; key: string; seq: number; by: string; systemCode: string }
 
 /** 한 갱신 행 — keys = 그 갱신이 바꾼 항목의 안정 id(item_changes) */
-export interface UpdateRow { seq: number; userId: string | null; batchId: string | null; update: Uint8Array; keys: readonly string[]; sec?: SecAuditOf }
+/** types = F-1176 사람의 갱신이 새로 쓴 논리 타입 축약 — 있으면 저장 트랜잭션이 types.rules 공유 자문 잠금 뒤 중지 여부를 다시 본다 */
+export interface UpdateRow { seq: number; userId: string | null; batchId: string | null; update: Uint8Array; keys: readonly string[]; sec?: SecAuditOf; types?: readonly string[] }
 /** 사용자 갱신이 바꾼 보안 칸(T-P5-407 F-1688) — 그 갱신과 같은 트랜잭션에 감사 행으로 넣는다 */
 export interface SecAuditOf { changes: readonly SecChange[]; actor: { id: string; name: string }; sysCode: string }
 /** stats(0015 · T-P2-406kc) = 그 상태의 엔터티 · 속성 · 관계 수(model-doc checkpointStats — 목록에 보이는 시점만 채우고 periodic은 null) */
@@ -66,6 +71,18 @@ export class Store {
     );
     const row = r.rows[0] as { system_code: string; state: DocTarget['state']; deleted: boolean; off: boolean } | undefined;
     return row ? { systemCode: row.system_code, state: row.state, deleted: row.deleted === true, off: row.off === true } : null;
+  }
+
+  /**
+   * 논리 타입 축약 → 사용 중지인가(F-1176 쓰기 판정 근거 — 잠그지 않음, 최종 판단은 saveBatch). 표에 없는 축약 · 축약 꼴이 아닌 값은 false(중지 아님)
+   */
+  async retiredTypes(abs: readonly string[]): Promise<Map<string, boolean>> {
+    const out = new Map<string, boolean>(abs.map((ab) => [ab, false]));
+    const keys = typeKeys(abs);
+    if (keys.length === 0) return out;
+    const r = await this.pool.query(`select ab from types.logical_types where ab = any($1::text[]) and status <> '사용'`, [keys]);
+    for (const row of r.rows as Array<{ ab: string }>) out.set(row.ab, true);
+    return out;
   }
 
   /** 영역 정리 상태(T-P6-407 · D-194 ② — 알림 · 쓰기 때 다시 본다). 행이 없으면(영구 삭제) null */
@@ -240,6 +257,15 @@ export class Store {
       const [s] = (await tx.execute(sql`select off or deleted_at is not null as closed from catalog.systems where code = (select system_code from catalog.areas where id = ${areaId}::uuid) for share`)).rows as Array<{ closed: boolean }>;
       const [a] = (await tx.execute(sql`select deleted_at is not null as deleted, off_at is not null as off from catalog.areas where id = ${areaId}::uuid for share`)).rows as Array<{ deleted: boolean; off: boolean }>;
       if (!a || a.deleted === true || a.off === true || s?.closed === true) throw new AreaClosedError(a ? { deleted: a.deleted === true, off: a.off === true || s?.closed === true } : null);
+      // F-1176 타입을 새로 쓴 갱신이 있으면 types.rules 공유 자문 잠금(api 타입 쓰기 lockTypeRules = 같은 키 배타) 뒤 중지 여부를 본다 — 아무것도 넣기 전.
+      // 순서: 시스템 → 영역(행 FOR SHARE) → types.rules(공유 자문) → 버전. api 타입 쓰기는 types.rules(배타)를 먼저 잡고 시스템 · 영역 · 버전 행을 잠그지 않으므로 교착이 없다.
+      // 사용 중지 · 옮기기가 먼저 잡았으면 커밋까지 기다렸다가 중지를 보고 거절, 저장이 먼저면 중지가 커밋까지 기다린다(그 뒤 쓰는 곳 판정이 이 저장을 본다)
+      const types = typeKeys(rows.flatMap((r) => r.types ?? []));
+      if (types.length > 0) {
+        await tx.execute(sql`select pg_advisory_xact_lock_shared(hashtext(${TYPE_RULES_LOCK_KEY}))`);
+        const bad = (await tx.execute(sql`select ab from types.logical_types where ab = any(${`{${types.join(',')}}`}::text[]) and status <> '사용' order by ab`)).rows as Array<{ ab: string }>;
+        if (bad.length > 0) throw new TypeRetiredError(bad.map((b) => b.ab));
+      }
       // 그다음 버전 행 잠금(잠금 순서) — 작성 상태 기록(work.ts). 사람의 편집이 없는 저장(서버 보정만)은 기록하지 않는다
       const by = rows.findLast((r) => r.userId !== null)?.userId;
       // 이미 작업 중이면 잠그지 않는다(TP3013-05)

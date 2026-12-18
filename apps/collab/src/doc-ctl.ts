@@ -26,6 +26,7 @@ import { asContent } from './send-gate.js';
 import type { SecAuditOf, Store, UpdateRow } from './store.js';
 import { AreaClosedError } from './area-state.js';
 import { secChangesOfTransaction, type SecChange } from './sec-audit.js';
+import { TypeRetiredError, typeAbsOf, typeUsesOfTransaction, type TypeUse } from './type-guard.js';
 
 /** 연결 문맥 — onAuthenticate가 정하고, 회수 · 역할 변경 알림이 actor를 고친다 */
 export interface Ctx {
@@ -55,7 +56,7 @@ export type Conn = Connection<Ctx>;
 export const ORIGIN = { load: 'collab:load', fix: 'collab:fix', trial: 'collab:trial', mirror: 'collab:mirror', server: 'collab:server', batch: 'collab:batch' } as const;
 
 /** group = 같은 커밋에 함께 들어가야 하는 갱신 묶음(사용자 갱신 + 그 보정) — 저장 묶음을 나눌 때 가르지 않는다 */
-type UpdateEntry = { kind: 'update'; update: Uint8Array; conn: Conn | null; userId: string | null; batchId: string | null; keys: string[]; sec?: SecAuditOf; group?: number };
+type UpdateEntry = { kind: 'update'; update: Uint8Array; conn: Conn | null; userId: string | null; batchId: string | null; keys: string[]; sec?: SecAuditOf; types?: string[]; group?: number };
 type AckEntry = { kind: 'ack'; conn: Conn };
 /** p = 진행 중인 넣기(기한을 넘겨도 끝날 때까지 이것을 기다린다 — 다시 시도가 새 쿼리를 열어 공유 풀을 점유하지 않게, 수정 3 TP2403R2-02) */
 type CheckpointEntry = { kind: 'checkpoint'; cpKind: ModelCheckpointKind; label: string | null; by: string | null; state: Uint8Array; stats: CheckpointStatsValue | null; done: (seq: number | Error) => void; p?: Promise<Error | null> };
@@ -116,7 +117,8 @@ export function connId(c: object): string {
 export type TrialResult =
   | { ok: true; changed: boolean; keys: string[]; fix: string[] }
   /** wants = 막는 문제가 모두 참조 사본의 원본 새 판 갱신이다 — 이 원본을 읽어 다시 판정하면 받을 수도 있다(T-P3-041) */
-  | { ok: false; reason: RejectReason; issues?: Issue[]; wants?: RefWant[]; detail?: RejectDetail; areas?: string[] };
+  | { ok: false; reason: RejectReason; issues?: Issue[]; wants?: RefWant[]; detail?: RejectDetail; areas?: string[]; types?: string[] };
+// types = F-1176 이 갱신이 새로 쓰는 타입 중 상태를 모르는 것 — 읽어(Store.retiredTypes) 다시 판정하라
 // areas = D-175 새 참조 사본의 원본 영역 — 그 시스템을 읽어(Store.areaSystems) 다시 판정하라(같은 시스템 판정의 근거)
 
 /** D-175 같은 시스템이 아닌(또는 확인할 수 없는) 새 참조 사본 — 설정 켬의 새 참조 거부와 같은 코드(ref-modified) */
@@ -171,6 +173,8 @@ export class DocCtl implements VersionGate {
   private lastKeys: string[] = [];
   /** 마지막 트랜잭션이 바꾼 보안 칸(T-P5-407 F-1688 — 사용자 갱신이면 저장과 함께 감사) */
   private lastSec: SecChange[] = [];
+  /** 마지막 트랜잭션이 새로 쓴 논리 타입 축약(F-1176) — 사람의 갱신이면 저장 트랜잭션이 중지 여부를 잠가 다시 본다 */
+  private lastTypes: string[] = [];
   private readonly section = new WriteSection<Hold>(this.stats.serial);
   private readonly rates = new WeakMap<object, RateGate>();
   /** 보정이 따르는 쓰기 — 사용자 갱신 · 보정 갱신을 모았다가 unstage에서 한 묶음(같은 커밋 · 연속 seq)으로 대기열에 넣는다 */
@@ -244,7 +248,7 @@ export class DocCtl implements VersionGate {
   /** 적재가 끝난 뒤(아직 연결 없음): 작업용 사본을 만들고 갱신 수신자를 건다 — 이 뒤의 갱신만 저장 대상이다 */
   attach(): void {
     this.cloneShadow();
-    this.document.on('afterTransaction', (tr: Y.Transaction) => { this.lastKeys = itemKeysOfTransaction(tr); this.lastSec = secChangesOfTransaction(tr, { trustRefCopies: this.cfg.checkNewRefs === true }); });
+    this.document.on('afterTransaction', (tr: Y.Transaction) => { this.lastKeys = itemKeysOfTransaction(tr); this.lastSec = secChangesOfTransaction(tr, { trustRefCopies: this.cfg.checkNewRefs === true }); this.lastTypes = typeAbsOf(typeUsesOfTransaction(tr)); });
     this.document.on('update', (update: Uint8Array, origin: unknown) => this.onUpdate(update, origin));
     const every = Math.min(this.cfg.checkpointIntervalMs, 60_000);
     this.tickTimer = setInterval(() => this.maybePeriodic(), every);
@@ -492,17 +496,19 @@ export class DocCtl implements VersionGate {
    * 받지 않으면 사본을 실제 문서에서 다시 만든다(실제 문서에는 손대지 않음).
    * refSources = 서버가 원본 확정본에서 읽은 원본(T-P3-041) — 이것과 같은 참조 사본 갱신만 통과. 없으면 거부하면서 읽을 원본(wants)을 알려 준다.
    */
-  trial(update: Uint8Array, refSources?: readonly RefSource[], areaSystems?: ReadonlyMap<string, string>): TrialResult {
+  trial(update: Uint8Array, refSources?: readonly RefSource[], areaSystems?: ReadonlyMap<string, string>, typeRetired?: ReadonlyMap<string, boolean>): TrialResult {
     if (incomplete(this.document, update) !== null) return { ok: false, reason: 'incomplete' };
     const base = (this.baseline ??= structureBaseline(this.shadow));
     subtypeBaseline(base, this.shadow); // 수정 1 TP5403-06 — 갱신 전 서브타입 정의 문제(기준선마다 한 번)
     let changed = false;
     let keys: string[] = [];
     let touched: string[] = [];
+    let uses: TypeUse[] = [];
     const seen = (): void => { changed = true; };
     const tx = (tr: Y.Transaction): void => {
       if (tr.origin !== ORIGIN.trial) return;
       keys = itemKeysOfTransaction(tr);
+      uses = typeUsesOfTransaction(tr); // F-1176 새로 쓰는 타입
       if (this.moveGuard) touched = moveTouchedEntities(tr, keys); // TP5103-03 좌표 · 관계 끝의 엔터티
     };
     this.shadow.on('update', seen);
@@ -548,6 +554,13 @@ export class DocCtl implements VersionGate {
     if (sub) {
       this.rebuildShadow();
       return { ok: false, reason: 'MODEL_SUBTYPE_INVALID', detail: { entityId: sub.entityId, reason: sub.reason } };
+    }
+    // F-1176 사용 중지한 타입을 새로 쓰는 갱신 — api 타입 중지 거절과 같은 CONFLICT_STATE · reason retired. 상태를 모르는 타입이 있으면 읽고 다시 판정
+    if (uses.length > 0) {
+      const unknown = typeAbsOf(uses).filter((ab) => !typeRetired?.has(ab));
+      if (unknown.length > 0) { this.rebuildShadow(); return { ok: false, reason: 'CONFLICT_STATE', types: unknown }; }
+      const bad = uses.find((u) => typeRetired?.get(u.type) === true);
+      if (bad) { this.rebuildShadow(); return { ok: false, reason: 'CONFLICT_STATE', detail: { entityId: bad.entityId, reason: 'retired' } }; }
     }
     this.baseline = null;
     return { ok: true, changed, keys, fix: [...fix].sort() };
@@ -650,6 +663,7 @@ export class DocCtl implements VersionGate {
         this.baseline = null;
         this.lastKeys = [];
         this.lastSec = [];
+        this.lastTypes = [];
         if (hasPending(this.shadow)) this.drifted();
         return;
       }
@@ -666,8 +680,10 @@ export class DocCtl implements VersionGate {
       const entry: UpdateEntry = { kind: 'update', update, conn: hasPending(this.document) ? null : conn, userId: conn ? conn.context.userId : null, batchId: null, keys: this.lastKeys };
       // 사람의 갱신이 바꾼 보안 칸만 감사(서버 보정 · 적재는 사람의 직접 지정이 아님)
       if (conn !== null && this.lastSec.length > 0) entry.sec = { changes: this.lastSec, actor: { id: conn.context.actor.id, name: conn.context.actor.name }, sysCode: this.systemCode };
+      if (conn !== null && this.lastTypes.length > 0) entry.types = this.lastTypes; // F-1176 사람의 갱신이 새로 쓴 타입 — 저장 트랜잭션이 잠가 다시 본다
       this.lastKeys = [];
       this.lastSec = [];
+      this.lastTypes = [];
       if (hold !== null) hold.entry = entry;
       if (this.staging !== null) this.staging.push(entry);
       else this.enqueue(entry);
@@ -756,7 +772,7 @@ export class DocCtl implements VersionGate {
       const first = this.lastSeq + 1;
       if (!this.attempt) {
         const rows: UpdateRow[] = [];
-        for (const e of batch) if (e.kind === 'update') rows.push({ seq: first + rows.length, userId: e.userId, batchId: e.batchId, update: e.update, keys: e.keys, ...(e.sec ? { sec: e.sec } : {}) });
+        for (const e of batch) if (e.kind === 'update') rows.push({ seq: first + rows.length, userId: e.userId, batchId: e.batchId, update: e.update, keys: e.keys, ...(e.sec ? { sec: e.sec } : {}), ...(e.types ? { types: e.types } : {}) });
         if (rows.length > 0) {
           this.attempt = { first, n, rows, phase: 'retry', p: null, err: null, at: this.now(), v: null };
         }
@@ -767,6 +783,8 @@ export class DocCtl implements VersionGate {
         const r = await this.commitAttempt();
         if (r === 'conflict') { this.ownerConflict(); return; }
         if (r instanceof AreaClosedError) { this.areaClosed(r); return; }
+        // F-1176 판정 뒤 · 커밋 전에 타입이 사용 중지됨 — 거절된 편집이 남은 메모리 문서를 내린다(다시 붙어 다시 보내면 쓰기 판정이 CONFLICT_STATE로 거부)
+        if (r instanceof TypeRetiredError) { this.invalidate(r.message); return; }
         if (r !== 'ok') { this.failed(r); return; }
         this.lastSeq = first + rowsN - 1;
         this.stats.stored += rowsN;
@@ -811,7 +829,7 @@ export class DocCtl implements VersionGate {
       }
       if (r.value === null) { this.attempt = null; return 'ok'; }
       // 영역 정리로 거절 — 트랜잭션 안에서 아무것도 넣기 전에 던졌으므로 커밋되지 않은 것이 분명하다(확인 조회 · 다시 시도 없음)
-      if (r.value instanceof AreaClosedError) { this.attempt = null; return r.value; }
+      if (r.value instanceof AreaClosedError || r.value instanceof TypeRetiredError) { this.attempt = null; return r.value; }
       a.phase = 'verify';
       a.err = r.value;
     }
