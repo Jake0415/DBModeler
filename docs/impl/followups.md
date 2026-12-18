@@ -1889,8 +1889,8 @@
 | F-1888 | [T-P6-405 리뷰 1 TP6405-03] collab freeze/service.ts:149 — 버전 상태 알림 · DB 리스너 재연결로 재동기화하면 보관(삭제) 영역 조회 결과가 null이라 열린 조회 전용 연결을 4404 not-found로 닫음(데이터 손실 없음 — 화면은 area-gone 잠금). 보관 행과 사라진 행을 구분해 조회 전용 유지 | 중간 | G6 | 열림 |
 | F-1889 | [T-P6-405 리뷰 1 TP6405-05] catalog.openapi.json:703 areasGet 설명 — 영구 삭제 404에 권한 판정 조건(담당 시스템 범위 계정은 403) 명시, areasList 제외 대상을 deleted로 좁힘(off는 목록에 포함) | 낮음 | G6 | 열림 |
 | F-1890 | [T-P6-405 재리뷰 1 RR1-01 참고] collab store.ts:165 — sweep이 만료 후보를 읽은 뒤 영역 삭제가 먼저 커밋되면 releaseExpired가 보관 상태를 다시 확인하지 않아 고정 해제 · 감사 · 알림을 남김(기존 경합). 해제 트랜잭션에서 삭제와 같은 잠금 순서로 보관 상태 재확인 | 중간 | G6 | 열림 |
-| F-1891 | [T-P6-704 재리뷰 1 RR1-03 참고] nginx.conf:158 — location = /index.html 자체 error_page로 서버 수준 413 = @too_large 상속이 끊김(/index.html 직접 큰 본문 호출 시 기본 413 HTML). 그 위치에 413 = @too_large 명시 | 낮음 | G6 | 열림 |
-| F-1892 | [속도] [T-P6-704 재리뷰 2 RR2-01] nginx.conf:176 — 문서 준비 확인(/readyz) 503이 공유 upstream neodb_api 실패로 세어져 두 API가 기본 10초 /api/ · /api/healthz에서 빠질 수 있음. 준비 확인 전용 upstream(실패 기록 분리)으로 → T-P6-705 | 높음 | P6 · G6 | 열림 |
-| F-1893 | [T-P6-704 재리뷰 2 RR2-02 참고] scripts/prod-lib.mjs:876 checkNginxConf가 proxy_next_upstream_timeout을 짧게(1s) 낮춰도 위반 0 — 현재 값 6s 요구 · 짧은 값 거부 단위 시험 → T-P6-705 | 중간 | P6 · G6 | 열림 |
+| F-1891 | [T-P6-704 재리뷰 1 RR1-03 참고] nginx.conf:158 — location = /index.html 자체 error_page로 서버 수준 413 = @too_large 상속이 끊김(/index.html 직접 큰 본문 호출 시 기본 413 HTML). 그 위치에 413 = @too_large 명시 | 낮음 | G6 | 닫힘 — T-P6-705 병합 |
+| F-1892 | [속도] [T-P6-704 재리뷰 2 RR2-01] nginx.conf:176 — 문서 준비 확인(/readyz) 503이 공유 upstream neodb_api 실패로 세어져 두 API가 기본 10초 /api/ · /api/healthz에서 빠질 수 있음. 준비 확인 전용 upstream(실패 기록 분리)으로 → T-P6-705 | 높음 | P6 · G6 | 닫힘 — T-P6-705 병합 |
+| F-1893 | [T-P6-704 재리뷰 2 RR2-02 참고] scripts/prod-lib.mjs:876 checkNginxConf가 proxy_next_upstream_timeout을 짧게(1s) 낮춰도 위반 0 — 현재 값 6s 요구 · 짧은 값 거부 단위 시험 → T-P6-705 | 중간 | P6 · G6 | 닫힘 — T-P6-705 병합 |
 | F-1894 | [속도] [T-P6-404 재리뷰 5 RR5-01] apps/web collab session.ts:581 · 604 · 1042 — 해소 창을 편집 없이 닫으면 needsPre가 남아 다음 창이 옛 pre 기준 → 두 창 사이 원격 엔터티 복원 못 함(ACK 전 재시작 겹칠 때 · 저장 실패 안내) — D-193 | 높음 | T-P6-406(P6) | 작업 중 |
 | F-1895 | [T-P6-705 리뷰 1 TP6705-02 참고] scripts/prod-lib.mjs:724 — checkNginxConf가 api:4310을 가진 첫 upstream을 /api/용으로 간주 → neodb_api_ready 선언을 앞에 두면 실제 proxy_pass가 맞아도 위반 2건. /api/ proxy_pass가 가리키는 upstream을 찾아 비교 | 중간 | P6 G6 | 열림 |

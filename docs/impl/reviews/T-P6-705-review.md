@@ -21,3 +21,15 @@ F-1893은 준비 확인의 최대 시도 횟수로 `2`를 요구하지만, `chec
 
 ### 판정(조정자)
 - TP6705-01(높음 — tries 2 초과 허용, F-1893 미충족)은 막는 실패 → 수정 1(도구 작업 — 2회까지, opus-5-5 medium). TP6705-02(참고 중간) → F-1895. 리뷰어 환경 EPERM으로 못 돌린 시험(포트 · 임시 디렉터리 · 컨테이너 · release-bundle)은 작업자 보고 결과로 보고 G6에서 다시 확인.
+
+## 재리뷰 1(Sol medium · 범위 db9a8c43..f0f9f4bd)
+
+치명 0 · 높음 0 · 중간 0 · 낮음 0 — 통과
+
+**TP6705-01 고침.** `f0f9f4bd`에서 `/_neodb_ready`의 `proxy_next_upstream_tries`는 `2`만 통과하고, 누락·`0`·`1`·`3`·`20`은 각각 위반 1건으로 판정했습니다. 기존 단언이 유지됐으며, 이전 조건을 메모리에서 복원하자 새 회귀 시험이 `3`에서 위반을 놓쳐 예상대로 실패했습니다. [검사 코드](C:/Users/ysh/orca/workspaces/DBModeler/t-p3-103/scripts/prod-lib.mjs:894) · [회귀 시험](C:/Users/ysh/orca/workspaces/DBModeler/t-p3-103/scripts/test/maintenance-page.test.ts:265)
+
+- **Vitest** 128 통과 · 2 실패 · 23 건너뜀. 실패 2건은 샌드박스의 자식 프로세스 생성 차단(`EPERM`)으로 포트 확인 중 발생했습니다. Docker가 필요한 23건은 실행에서 제외했습니다.
+- **ESLint 및 `git diff --check`** 통과.
+
+### 판정(조정자)
+- 통과 → 병합. 리뷰어 환경 EPERM 실패 2 · 건너뜀 23(컨테이너)은 작업자 실행(release-bundle 77 · 실제 nginx)으로 보고 G6에서 다시 확인.
