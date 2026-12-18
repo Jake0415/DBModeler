@@ -52,3 +52,19 @@ manifest 생성 중 파일 열거, 해시 계산 또는 쓰기가 실패해도 �
 ### 조정자 판정(2026-12-18)
 - TP6703-01 해결. RR1-01(02 부분 해결 — 대조 중 stat · sha256sum 실패가 불일치 3으로) · RR1-02(03 부분 해결 — 목록 가공 실패가 행 수 검증을 통과) · RR1-04(05 부분 해결 — refOk가 대조에서 빠져도 통과)는 앞 지적 미해결, RR1-03은 이번 수정이 만든 회귀(release-bundle 시험 비밀 12 기대) → 모두 막는 실패 → **수정 2**(도구 작업 마지막 회차 — 속도 규칙 2: 남으면 조정자가 바로 결정). 지시서 T-P6-703-fix2.md.
 - 리허설 · release-bundle은 수정 1에서도 메모리 부족으로 미실행 — 수정 2 뒤 이미지 · 묶음 다시 빌드해 함께 실행(여유 7GB 이상).
+
+## 재리뷰 2 (gpt-6.2-sol · medium, 9fb57fcf..c96c8cbd)
+
+치명 0 · 높음 2 · 중간 0 · 낮음 0
+
+**[TP6703-RR2-01] 높음 · [infra/docker/backup/neodb-backup.sh:196](/C:/Users/ysh/orca/workspaces/DBModeler/t-p3-104/infra/docker/backup/neodb-backup.sh:196)**  
+RR1-02 부분 해결. 원본 파일 수를 독립적으로 세고 열거·가공·정렬의 종료 상태를 확인합니다. 다만 최종 검사는 manifest 행 수에 건너뛴 파일 수를 더합니다. 공백이 들어간 파일명처럼 허용 문자 범위를 벗어난 파일은 manifest에서 빠져도 스냅샷이 게시되고 보관 정리가 진행됩니다. 수정 2 지시대로 실제 manifest 행 수가 원본 파일 수와 같을 때만 게시하고, 차이가 있으면 보관 정리 전에 실패로 종료해야 합니다.
+
+**[TP6703-RR2-02] 높음 · [scripts/restore-rehearsal-lib.mjs:54](/C:/Users/ysh/orca/workspaces/DBModeler/t-p3-104/scripts/restore-rehearsal-lib.mjs:54)**  
+RR1-04 부분 해결. 두 복원 경로에 키별 판정을 적용했지만, 대조 결과가 0건이면 `refOk`와 `refGone`이 모두 빠져도 `todo`를 반환합니다. `--latest`는 이 값을 실패로 처리하지만, 시점 복원은 두 항목을 ‘아직 없음’으로 집계하므로 나머지 검사가 성공하면 리허설 전체가 통과할 수 있습니다. 기대 키를 지정한 리허설에서는 0건도 실패로 처리하고, 두 경로에서 같은 판정을 확인해야 합니다.
+
+RR1-01과 RR1-03은 해결을 확인했습니다. `stat`·`sha256sum` 실행 실패는 종료 `1`로 전달되며, 설치 시험은 `writeSecrets`와 Compose를 기준으로 비밀 파일 15개와 일치 15건을 확인합니다.
+
+`9fb57fcf..c96c8cbd`를 정적 검토했습니다. [리허설 기록](/C:/Users/ysh/orca/workspaces/DBModeler/t-p3-104/test-results/t703f2-rehearsal.md)에서 통과 20건·실패 0건·아직 없음 1건, RTO 1분 35초, 두 복원 경로의 `refOk OK`·`refGone MISSING`을 확인했습니다. 이미지·묶음 빌드, release-bundle 77/77, 단위 시험 76/76은 작업자 보고값이며 이번 재리뷰에서 다시 실행하지 않았습니다.
+### 조정자 판정(2026-12-18)
+- RR1-01 · 03 해결. RR2-01 · 02(높음 — RR1-02 · 04 부분 해결) → 도구 작업 수정 2회 끝(속도 규칙 2) → **조정자 결정 채택 · 병합(D-189)**, F-1872 · F-1873([속도] 높음, G6 전). 리허설 · release-bundle 실행 증거 있음. F-1859(RPO 문구)는 병합 때 기록 정정.
