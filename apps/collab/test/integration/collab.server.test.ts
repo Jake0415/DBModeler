@@ -423,6 +423,39 @@ describe('T-P6-407 · D-194 — 공동 편집이 영역 사용 중지 · 삭제�
       expect(await post({ areaId: w.areas.fin })).toEqual({ status: 200, body: { docs: 0 } });
       expect((await post({ areaId: 'nope' })).status).toBe(400);
     });
+
+    it('[BH-model-035][F-1837] state 알림의 areaClosed — 처음 접속(off · deleted) · 열린 연결의 알림(off → deleted → 되살리기 칸 없음)', async () => {
+      const open = async (area: string, who: 'mod' | 'viewer' = 'mod') => {
+        const c = await TestClient.open({ url: srv.url, name: docName(area, 1), cookie: w.tok[who], origin: `http://127.0.0.1:${srv.port}` });
+        mine.push(c);
+        return c;
+      };
+      const closed = (c: TestClient) => (c.of('state').at(-1) as { areaClosed?: string } | undefined)?.areaClosed;
+      // 처음 접속 — 사용 중지 · 삭제 영역
+      const offArea = await w.newArea('HR', '정리이유중지');
+      await w.sql(offSql, [offArea]);
+      const c1 = await open(offArea);
+      expect([c1.readOnly, closed(c1)]).toEqual([true, 'off']);
+      const delArea = await w.newArea('HR', '정리이유삭제');
+      await w.sql(delSql, [delArea]);
+      const c2 = await open(delArea);
+      expect([c2.readOnly, closed(c2)]).toEqual([true, 'deleted']);
+      // 열린 연결 — 편집자 · 조회 전용 연결 모두 이유를 받는다
+      const area = await w.newArea('HR', '정리이유알림');
+      const m = await open(area);
+      const v = await open(area, 'viewer');
+      expect([m.readOnly, closed(m), v.readOnly, closed(v)]).toEqual([false, undefined, true, undefined]);
+      await w.sql(offSql, [area]);
+      expect(await post({ areaId: area })).toEqual({ status: 200, body: { docs: 1 } });
+      await waitFor(() => closed(m) === 'off' && closed(v) === 'off', 5000, '사용 중지 알림 — areaClosed off');
+      expect(m.readOnly).toBe(true);
+      await w.sql(delSql, [area]);
+      expect(await post({ areaId: area })).toEqual({ status: 200, body: { docs: 1 } });
+      await waitFor(() => closed(m) === 'deleted' && closed(v) === 'deleted', 5000, '삭제 알림 — areaClosed deleted');
+      await w.sql(liveSql, [area]);
+      expect(await post({ areaId: area })).toEqual({ status: 200, body: { docs: 1 } });
+      await waitFor(() => m.readOnly === false && closed(m) === undefined && closed(v) === undefined, 5000, '되살리기 알림 — 칸 없음');
+    });
   });
 });
 
