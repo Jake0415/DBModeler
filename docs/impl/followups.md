@@ -1875,3 +1875,5 @@
 | F-1874 | [G4 703 병합 2026-12-18] apps/web/test/system-area-life-ui.test.ts (TP6402-04) '[모두 처리] 결과 확인 대기' — G4 전체 실행에서 expected 2 to be 1로 1회 실패, 단독 재실행 23/23 2회 통과(703은 apps/web 안 바꿈) → 불안정 시험. 호출 수 단언이 앞 시험의 남은 타이머 · 요청에 영향받는지 확인 | 중간 | G6 | [속도] 열림 |
 | F-1875 | [T-P6-302c 발견] 엔터티 용어(dict.entity_terms)는 readTermSigSources(packages/db)가 dict.terms만 읽어 API가 엔터티 apply_term에 sig를 싣지 못하고 worker now도 없음 → 엔터티는 D-112 추정으로 떨어짐. readTermSigSources 엔터티 용어 지원(packages/db) + API · worker 연결 | 중간 | P6 G6 전 | [속도] 열림 |
 | F-1876 | [T-P6-302d 리뷰 1 TP6302d-01] 경로별 sig 예외 시험 보강 — 사전 탭 고르기 형식 오류 · 자동완성 새 속성 형식 오류 · 기존 속성 누락 경우 추가, sig가 없어야 하면 Y 속성 맵 has('sig') === false로 확인, 이름 · 물리명만 고칠 때 term · sig 유지 단언(model-grid-page.test.ts:531 · model-page.test.ts:1833) | 중간 | P6 G6 전 | [속도] 열림 |
+| F-1877 | [T-P6-302c 리뷰 1 TP6302c-03] 사전 검색에서 용어가 있는 페이지의 질의 수가 고정 1회 늘어남(readTermSigSources 별도) — 기존 용어 조회에 합치고 같은 조건 총 질의 수 고정 시험(p6-302c-dict-sig.test.ts:65) | 중간 | P6 G6 전 | [속도] 열림 |
+| F-1878 | [T-P6-302c 리뷰 1 TP6302c-04] dict.service.ts 줄 커버리지 31.7%(큰 파일 — 새 줄은 덮임 보고) · 검색 · collab · worker 통합 시험이 src 뒤에 쓰여 RED 기록 없음 — dict.service 시험 보강 | 중간 | G6 | [속도] 열림 |
