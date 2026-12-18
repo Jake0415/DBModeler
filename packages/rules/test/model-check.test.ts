@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { defaultCheckPolicy, type CheckPolicy } from '@neodb/domain';
-import { modelCheck, type ModelCheckAttr, type ModelCheckEntity, type ModelCheckModel, type ModelCheckRelation, type StdJudgeMap } from '@neodb/rules';
+import { modelCheck, syncDiff, syncSig, type ModelCheckAttr, type ModelCheckEntity, type ModelCheckModel, type ModelCheckRelation, type StdJudgeMap } from '@neodb/rules';
 import { mockupModelCheck } from './mockup-model-check.js';
 
 /**
@@ -287,5 +287,36 @@ describe('[ARCH-13.1] model-doc modelInvariants와 같은 답(골든)', async ()
     expect(ids('dupCol')).toEqual(later('attr-phys-dup'));
     expect(ids('dupTable')).toEqual(later('entity-phys-dup'));
     expect(ids('dupEnt')).toEqual(later('entity-name-dup'));
+  });
+});
+
+describe('syncSig 기본값 — F-1137(같은 속성 id가 두 엔터티에 있을 때 기본값이 섞이지 않음 · ddl defOf와 같은 규칙)', () => {
+  const sigDef = (sig: Record<string, string>, key: string) => (JSON.parse(sig[key]!) as unknown[])[9];
+  /** 두 엔터티가 같은 속성 id 'st'를 쓰고 기본값이 다르다. extra는 속성 id 열쇠라 한 값만 담는다 */
+  const twin = (d1: string | undefined, d2: string | undefined): ModelCheckModel => ({
+    entities: [
+      E('e1', '사원', [A('st', '상태', { phys: 'ST_CD', ...(d1 === undefined ? {} : { defaultValue: d1 }) })]),
+      E('e2', '부서', [A('st', '상태', { phys: 'ST_CD', ...(d2 === undefined ? {} : { defaultValue: d2 }) })]),
+    ],
+    relations: [],
+    extra: { attrs: { st: { def: "'Z'" } } },
+  });
+
+  it('F-1137 — 각 엔터티 속성의 defaultValue를 extra def보다 먼저 쓴다', () => {
+    const sig = syncSig(twin("'Y'", "'N'"));
+    expect(sigDef(sig, 'A:e1:st')).toBe("'Y'");
+    expect(sigDef(sig, 'A:e2:st')).toBe("'N'");
+  });
+
+  it('F-1137 — defaultValue가 없는 속성만 extra def로 돌아간다', () => {
+    const sig = syncSig(twin("'Y'", undefined));
+    expect(sigDef(sig, 'A:e1:st')).toBe("'Y'");
+    expect(sigDef(sig, 'A:e2:st')).toBe("'Z'");
+    expect(sigDef(syncSig({ ...twin(undefined, undefined), extra: {} }), 'A:e1:st')).toBe('');
+  });
+
+  it('F-1137 — 한 엔터티의 기본값만 바꾸면 syncDiff는 그 엔터티 속성 하나만 변경으로', () => {
+    const d = syncDiff(twin("'Y'", "'Y'"), twin("'N'", "'Y'"));
+    expect(d.map((x) => [x.key, x.op])).toEqual([['A:e1:st', 'chg']]);
   });
 });
