@@ -1926,3 +1926,13 @@
 | F-1925 | T-P6-G7D 리뷰 1 | TP6G7D-05 | 중간 | apps/web/src/pages/system/areaDraft.ts:72 | 24시간 지난 보관 값이 로그인 화면 탭을 그대로 두면 남는다 — 만료 시점 · 탭 다시 활성화 때 정리 | 열림 · [속도] 처리 시점 G7 전 |
 | F-1926 | T-P6-G7D 리뷰 1 | TP6G7D-06 | 중간 | e2e/behaviors/system-area-draft.spec.ts:125 | 영역 삭제 · 편집 권한 회수 · 직접 로그아웃 · 다른 화면 이동 때 되살리지 않음을 실제 흐름 E2E로 | 열림 · [속도] 처리 시점 G7 전 |
 | F-1927 | T-P6-G7D 리뷰 1 | TP6G7D-07 | 낮음 | e2e/behaviors/system-area-draft.spec.ts:84 | [BH-login-005] 태그 사례가 배너 앞부분만 단언 — 전체 문구(화면 이름) 단언 또는 태그를 [F-1203]으로 | 열림 · [속도] 처리 시점 G7 |
+| F-1928 | T-P6-G7A1 리뷰 1 | TP6G7A1-02 | 중간 | apps/web/src/notify/NotifyWatch.tsx:70 | dict 디바운스 타이머가 언마운트 때만 취소 — SSE가 세션 끝 · 계정 전환으로 닫히면 예약 콜백이 조회 · 재예약. 구독 종료 경로에서 취소 | 열림 · [속도] 처리 시점 G7 전 |
+| F-1929 | T-P6-G7A1 리뷰 1 | TP6G7A1-03 | 중간 | packages/api-client/contract/fragments/notify.openapi.json:1451 | 스키마가 dict 신호 id를 임의 문자열로 허용(디코더는 '*'만) — 스키마를 '*'로 좁히고 계약 시험에 거부 단언 | 열림 · [속도] 처리 시점 G7 전 |
+| F-1930 | T-P6-G7A1 리뷰 1 | TP6G7A1-04 | 중간 | apps/api/test/integration/p6-g7a1-dict-signal.test.ts:85 | 신호 등록 뒤 롤백 때 미전송 단언 없음(반영 전 거부 경로만) | 열림 · [속도] 처리 시점 G7 전 |
+| F-1931 | T-P6-G7A1 리뷰 1 | TP6G7A1-05 | 중간 | apps/web/test/notify.test.ts:278 | 디바운스 시험이 묶어 돌리면 두 번째 조회 2회 미달(불안정) · 일부 단언은 추적 ID가 주석에만 — 시간 · 활성 상태 명시 제어, 제목에 [F-1159] · [F-1160] | 열림 · [속도] 처리 시점 G7 전 |
+| F-1932 | T-P6-G7B 리뷰 1 | TP6G7B-05 | 중간 | apps/web/src/pages/model/collab/session.ts:870 | 모르는 areaClosed 값도 탭을 잠금 — readOnly true + 'off' · 'deleted'일 때만 정리로 처리(수정 1에서 함께 고쳤으면 닫음) | 열림 · [속도] 처리 시점 G7 전 |
+| F-1933 | T-P6-G7B 리뷰 1 | TP6G7B-06 | 중간 | apps/collab/test/integration/type-guard-g7b.test.ts:103 | 동시성 시험이 직접 SQL · 고정 1.5초 대기 — 실제 API 순서 · types.rules 잠금 대기(pg_blocking_pids) · 저장이 먼저 잡은 경우(in_use 거절) | 열림 · [속도] 처리 시점 G7 전 |
+| F-1934 | T-P6-G7B 리뷰 1 | TP6G7B-07 | 중간 | e2e/behaviors/model-p3cov.spec.ts:1663 | BH-model-035 복구 사본은 IndexedDB 키 존재만 단언 — 메모 내용 · 서버 문서에 없음 확인 | 열림 · [속도] 처리 시점 G7 전 |
+| F-1935 | T-P6-G7C2 리뷰 1 | TP6G7C2-03 | 중간 | apps/api/test/integration/dict-batch.test.ts:762 | F-1131 RED가 원래 틈(확인 뒤 커밋 전)을 재현 못함 — 확인 직후 멈추고 pg_blocking_pids로 실제 대기 확인 | 열림 · [속도] 처리 시점 G7 전 |
+| F-1936 | T-P6-G7C2 리뷰 1 | TP6G7C2-04 | 중간 | apps/api/test/integration/dict-batch.test.ts:777 | [F-1131] 반려 시험 제목(보류를 푼다)과 단언 불일치 — 이력으로 남는지 또는 다시 검증 묶음 재판정 단언 | 열림 · [속도] 처리 시점 G7 전 |
+| F-1937 | T-P6-G7C2 리뷰 1 | TP6G7C2-05 | 중간 | e2e/behaviors/std-import-g6b14-a.spec.ts:212 | 도우미가 제품이 만들지 않을 복원 표지를 기다림(30일 · 공통표준 제외 조건) · BH-068 원인 구분(수정 1에서 우회를 걷어냈으면 닫음) | 열림 · [속도] 처리 시점 G7 전 |
