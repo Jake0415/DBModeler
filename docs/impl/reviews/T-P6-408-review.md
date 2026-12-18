@@ -12,3 +12,9 @@
 - [TP6408-02] 높음 · apps/collab/src/edit/run.ts:167 — 서버 편집 명령(휴지통 영구 삭제 등)이 시스템 off · 삭제를 확인하지 않고 갱신 추가(API 사전 확인도 영역 off만). F-1904로 다시 켠 영역에서 D-195 ① 위반.
 - [TP6408-03] 중간 · store.ts:240 — 시스템 잠금과 잠근 영역 소속 대조 없음 → F-1905.
 - 판정: 01 · 02 막는 실패 → 수정 1(opus-5-5 medium, 완료 조건 collab.server 5회 연속 통과). 03 → F-1905.
+
+## 수정 1(opus-5-5 medium — 46c9a9c3 · e5651ab9 · 4f602a10 · d1888e21 · dfeac6ed)
+- TP6408-01: connectSynced(초기 동기화 ACK까지 받은 뒤 기준값) · savedEdit(편집 전 순번보다 큰 seq ACK + 그 순번까지 DB 갱신 재생으로 엔터티 확인) — F-1899 두 시험 · P6A 세 시험 · 469줄 검증 거부 시험(같은 경합).
+- TP6408-02: collab run.ts judge가 잠근 시스템 행 off · deleted_at → not_edit(멱등 재응답 순서 유지), API model-edit 사전 확인 시스템 off · 삭제면 409 archived. RED: edit-rpc · model-p3 새 시험 수정 전 실패.
+- 보고: typecheck · lint 통과, vitest apps/collab 403/0/0, collab.server 5회 연속 32/32, edit-rpc 15, p6-202-area-life 59, model-p3 19(메모리 12.4 ~ 12.6GB). 커버리지 run.ts 93.75% · model-edit.service 100% · store.ts 바뀐 줄 모두 실행.
+- 자진 보고: API RED 커밋 때 collab run.ts 수정이 작업 트리에 있었음(API src는 RED 뒤) → 수용.
