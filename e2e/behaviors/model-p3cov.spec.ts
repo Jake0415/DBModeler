@@ -1638,7 +1638,28 @@ test('[BH-model-035][F-1837] 저장 시 — 영역이 다른 곳에서 사용 �
   await p.keyboard.press('Control+s');
   await expect(p.getByText('이 업무 영역이 다른 곳에서 삭제되거나 사용 중지되어 서버에 저장하지 않았습니다').first()).toBeVisible({ timeout: 30_000 });
   await expect(p.getByText('영역 정리됨').first()).toBeVisible();
-  const kept = await p.evaluate((id) => Object.keys(localStorage).some((k) => k.startsWith('dbm-recover:') && k.includes(`:${id}:v`)), area);
-  expect(kept, '브라우저 복구 사본').toBe(true);
+  await expect(p.getByText('편집은 이 브라우저에 보관했습니다').first()).toBeVisible();
+  // 복구 사본은 IndexedDB neodb-recover(recover/store.ts — 목업 localStorage 대신 Q-S2) — 키 dbm-recover:<사용자>:<영역>:v<버전>:<열기 id>
+  const keys = () => p.evaluate(async () => {
+    const dbs = await indexedDB.databases();
+    if (!dbs.some((d) => d.name === 'neodb-recover')) return [] as string[];
+    return new Promise<string[]>((ok) => {
+      const req = indexedDB.open('neodb-recover');
+      req.onerror = () => ok([]);
+      req.onsuccess = () => {
+        const db = req.result;
+        const names = [...db.objectStoreNames];
+        if (!names.length) { db.close(); ok([]); return; }
+        const tx = db.transaction(names, 'readonly');
+        const out: string[] = [];
+        let left = names.length;
+        for (const s of names) {
+          const c = tx.objectStore(s).getAllKeys();
+          c.onsuccess = () => { out.push(...c.result.map(String)); if (--left === 0) { db.close(); ok(out); } };
+        }
+      };
+    });
+  });
+  await expect.poll(async () => (await keys()).some((k) => k.startsWith('dbm-recover:') && k.includes(`:${area}:v`)), { timeout: 30_000, message: '브라우저 복구 사본' }).toBe(true);
 });
 
