@@ -156,6 +156,22 @@ describe('[F-1580] nginx dbcat 미리보기 올리기 본문 상한', () => {
   it.each(cases)('[F-1580] %s → 위반으로 잡힌다', (_title, make, expected) => {
     expect(check(make()).join('\n')).toMatch(expected);
   });
+
+  // TP6G6B5-02 — 기동 검사(checkNginxConf)가 그 위치가 실제로 api 업스트림으로 흘려 보내는지 · 101 MiB · 일반 API는 기존 2 MiB인지까지 본다
+  // (실제 nginx로 100 MiB 멀티파트를 보내는 시험은 G7 운영 묶음 — 조정자 결정)
+  const DBCAT_PASS = /(client_max_body_size 101m;[\s\S]*?)proxy_pass http:\/\/neodb_api;/;
+  const broken: Array<[string, () => Record<string, string>, RegExp]> = [
+    ['[TP6G6B5-02] dbcat 올리기가 proxy_pass 대신 return 404', () => mutate(MAIN, DBCAT_PASS, '$1return 404;'), /dbcat 미리보기 올리기[^\n]*api 업스트림/],
+    ['[TP6G6B5-02] dbcat 올리기가 다른 업스트림(collab)으로', () => mutate(MAIN, DBCAT_PASS, '$1proxy_pass http://neodb_collab;'), /dbcat 미리보기 올리기[^\n]*api 업스트림/],
+    ['[TP6G6B5-02] dbcat 올리기가 준비 확인 전용 업스트림으로(이름 앞부분만 같음)', () => mutate(MAIN, DBCAT_PASS, '$1proxy_pass http://neodb_api_ready;'), /dbcat 미리보기 올리기[^\n]*api 업스트림/],
+    ['[TP6G6B5-02] dbcat 올리기가 proxy_pass 뒤에 return 404도 둠', () => mutate(MAIN, DBCAT_PASS, '$1proxy_pass http://neodb_api;\n            return 404;'), /dbcat 미리보기 올리기[^\n]*return/],
+    ['[TP6G6B5-02] dbcat 올리기 상한 줄이 없음(기본 2MB → 413)', () => mutate(MAIN, /client_max_body_size 101m;\n\s+/, ''), /dbcat 미리보기 올리기 위치/],
+    ['[TP6G6B5-02] 일반 API(server 기본) 상한이 101m', () => mutate(MAIN, /(# 본문 상한[^\n]*\n\s+)client_max_body_size 2m;/, '$1client_max_body_size 101m;'), /기본 client_max_body_size가 2m/],
+    ['[TP6G6B5-02] 일반 API 위치(/api/)가 상한을 바꿈', () => mutate(MAIN, /(location \/api\/ \{\n)/, '$1            client_max_body_size 3m;\n'), /위치 \/api\/[^\n]*업로드 위치가 아닌데/],
+  ];
+  it.each(broken)('%s → checkNginxConf 위반(F-1580)', (_title, make, expected) => {
+    expect(check(make()).join('\n')).toMatch(expected);
+  });
 });
 
 // [T-P6-701] 공식 ERD 인쇄 전용 입구(8082) — job-worker Chromium만(F-1038) · rt가 로그에 남지 않음(F-1054)
