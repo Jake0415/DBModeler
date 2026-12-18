@@ -118,9 +118,9 @@ export async function runEdit<R>(deps: EditDeps, q: EditTarget, op: EditOp<R>): 
       if (no) return { reply: op.refuse(no) };
       const replay = await op.replay?.(tx);
       if (replay) return { reply: replay };
-      const { v } = head;
+      const { v, systemClosed } = head;
       if (v.state === 'review') return { reply: op.refuse('review') };
-      if (v.state !== 'edit' || v.area.archived) return { reply: op.refuse('not_edit') };
+      if (v.state !== 'edit' || v.area.archived || systemClosed) return { reply: op.refuse('not_edit') };
       if (v.frozen || ctl?.isFrozen) return { reply: op.refuse('frozen') };
       if (!ctl) return { needDoc: v.area.systemCode };
 
@@ -161,10 +161,11 @@ export async function runEdit<R>(deps: EditDeps, q: EditTarget, op: EditOp<R>): 
   }
 
   /** 잠금(시스템 → 사용자 → 영역 → 버전) 뒤 실행자 판정 */
-  async function judge(tx: DbTx, step: () => Promise<void>): Promise<EditRefusal | { v: LockedVersion }> {
+  async function judge(tx: DbTx, step: () => Promise<void>): Promise<EditRefusal | { v: LockedVersion; systemClosed: boolean }> {
     const [a] = rowsOf<{ system_code: string }>(await tx.execute(sql`select system_code from catalog.areas where id = ${q.areaId}`));
     if (!a) return 'not_found';
-    await tx.execute(sql`select code from catalog.systems where code = ${a.system_code} for no key update`);
+    // 시스템 행을 잠그고 상태도 읽는다(TP6408-02 · D-195 ①) — 사용 중지 · 삭제 시스템 아래 영역은 켜져 있어도(F-1904) 조회 전용 → 아래에서 not_edit
+    const [s] = rowsOf<{ closed: boolean }>(await tx.execute(sql`select (off or deleted_at is not null) as closed from catalog.systems where code = ${a.system_code} for no key update`));
     await step();
     await tx.execute(sql`select id from iam.users where id = ${q.actor.id} for share`);
     await tx.execute(sql`select id from catalog.areas where id = ${q.areaId} for share`);
@@ -172,7 +173,7 @@ export async function runEdit<R>(deps: EditDeps, q: EditTarget, op: EditOp<R>): 
     const v = await lockVersion(tx, q.areaId, q.ver);
     if (!v || v.area.deleted) return 'not_found';
     const [u] = rowsOf<Record<string, unknown>>(await tx.execute(sql`select ${sql.raw(USER_COLUMNS)} from iam.users u where u.id = ${q.actor.id}`));
-    return judgeBatchActor(u ? userFromRow(u) : null, q.actor.sessRev, v.area.systemCode, todayStr()) ?? { v };
+    return judgeBatchActor(u ? userFromRow(u) : null, q.actor.sessRev, v.area.systemCode, todayStr()) ?? { v, systemClosed: s?.closed === true };
   }
 }
 

@@ -14,8 +14,14 @@ import { AreaClosedError } from './area-state.js';
 /** 버전 행 + 고정 칸(0009) */
 /** 열기 대상 — deleted = 삭제(30일 보관) 영역(held로 읽었을 때만 참일 수 있다 · T-P6-405) */
 export type HeldTarget = DocTarget & { deleted: boolean; off: boolean };
-/** 영역 행의 정리 상태(T-P6-407 · D-194) — off = 사용 중지(삭제도 off), deleted = 삭제(30일 보관). 둘 다 조회 전용 */
+/**
+ * 영역 행의 정리 상태(T-P6-407 · D-194) — off = 사용 중지(삭제도 off), deleted = 삭제(30일 보관). 둘 다 조회 전용.
+ * off에는 그 영역 시스템의 사용 중지 · 삭제도 담는다(T-P6-408 · D-195 — 시스템이 꺼지면 영역 문서도 조회 전용)
+ */
 export interface AreaState { off: boolean; deleted: boolean }
+/** 영역(a) + 시스템(s) 행에서 off 칸(D-195) — 영역 사용 중지 또는 시스템 사용 중지 · 삭제 */
+const OFF_COL = `(a.off_at is not null or s.off or s.deleted_at is not null) as off`;
+const SYS_JOIN = `join catalog.systems s on s.code = a.system_code`;
 export interface VersionRow {
   /** 삭제(30일 보관) 영역 — held로 읽었을 때만 참일 수 있다(T-P6-405) */
   deleted?: boolean;
@@ -54,7 +60,7 @@ export class Store {
    */
   async readTarget(areaId: string, ver: number, o: { held?: boolean } = {}): Promise<HeldTarget | null> {
     const r = await this.pool.query(
-      `select a.system_code, v.state, a.deleted_at is not null as deleted, a.off_at is not null as off from catalog.areas a join model.model_versions v on v.area_id = a.id
+      `select a.system_code, v.state, a.deleted_at is not null as deleted, ${OFF_COL} from catalog.areas a ${SYS_JOIN} join model.model_versions v on v.area_id = a.id
         where a.id = $1 and v.ver = $2${o.held ? '' : ' and a.deleted_at is null'}`,
       [areaId, ver],
     );
@@ -64,7 +70,7 @@ export class Store {
 
   /** 영역 정리 상태(T-P6-407 · D-194 ② — 알림 · 쓰기 때 다시 본다). 행이 없으면(영구 삭제) null */
   async readAreaState(areaId: string): Promise<AreaState | null> {
-    const r = await this.pool.query(`select deleted_at is not null as deleted, off_at is not null as off from catalog.areas where id = $1`, [areaId]);
+    const r = await this.pool.query(`select a.deleted_at is not null as deleted, ${OFF_COL} from catalog.areas a ${SYS_JOIN} where a.id = $1`, [areaId]);
     const row = r.rows[0] as { deleted: boolean; off: boolean } | undefined;
     return row ? { deleted: row.deleted === true, off: row.off === true } : null;
   }
@@ -73,8 +79,8 @@ export class Store {
   async readVersion(areaId: string, ver: number, o: { held?: boolean } = {}): Promise<VersionRow | null> {
     const r = await this.pool.query(
       `select a.system_code, v.state, v.frozen_seq, v.frozen_hash, v.frozen_at, v.frozen_by, v.freeze_key, v.freeze_expires_at, a.deleted_at is not null as deleted,
-              a.off_at is not null as off
-         from catalog.areas a join model.model_versions v on v.area_id = a.id where a.id = $1 and v.ver = $2${o.held ? '' : ' and a.deleted_at is null'}`,
+              ${OFF_COL}
+         from catalog.areas a ${SYS_JOIN} join model.model_versions v on v.area_id = a.id where a.id = $1 and v.ver = $2${o.held ? '' : ' and a.deleted_at is null'}`,
       [areaId, ver],
     );
     const x = r.rows[0] as Record<string, unknown> | undefined;
@@ -230,8 +236,10 @@ export class Store {
     await this.db.transaction(async (tx) => {
       // 영역 행을 가장 먼저 FOR SHARE로 잠그고 정리 상태를 본다(TP6407-01 · D-194 ②의 최종 판단) — 사용 중지 · 삭제 · 영구 삭제면 아무것도 넣지 않고 거절(ACK 없음).
       // api 정리(area-life lockArea FOR UPDATE → lockVersions)와 같은 순서(영역 → 버전)라 교착이 없다. 정리가 먼저 커밋되면 여기서 거절, 저장이 먼저면 정리가 커밋까지 기다린다
+      // 그보다 먼저 그 영역 시스템 행을 FOR SHARE로 잠그고 본다(T-P6-408 · D-195 — 잠금 순서 시스템 → 영역 → 버전 = api 공통 순서). 시스템 사용 중지 · 삭제면 영역 사용 중지와 같이 거절
+      const [s] = (await tx.execute(sql`select off or deleted_at is not null as closed from catalog.systems where code = (select system_code from catalog.areas where id = ${areaId}::uuid) for share`)).rows as Array<{ closed: boolean }>;
       const [a] = (await tx.execute(sql`select deleted_at is not null as deleted, off_at is not null as off from catalog.areas where id = ${areaId}::uuid for share`)).rows as Array<{ deleted: boolean; off: boolean }>;
-      if (!a || a.deleted === true || a.off === true) throw new AreaClosedError(a ? { deleted: a.deleted === true, off: a.off === true } : null);
+      if (!a || a.deleted === true || a.off === true || s?.closed === true) throw new AreaClosedError(a ? { deleted: a.deleted === true, off: a.off === true || s?.closed === true } : null);
       // 그다음 버전 행 잠금(잠금 순서) — 작성 상태 기록(work.ts). 사람의 편집이 없는 저장(서버 보정만)은 기록하지 않는다
       const by = rows.findLast((r) => r.userId !== null)?.userId;
       // 이미 작업 중이면 잠그지 않는다(TP3013-05)

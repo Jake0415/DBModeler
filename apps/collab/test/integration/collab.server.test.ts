@@ -27,6 +27,34 @@ async function connect(who: string | null, name: string, o: { cookie?: string; o
 }
 const rows = async (area: string, user?: string | null) =>
   Number((await w.sql<{ n: string }>(`select count(*) as n from model.ydoc_updates where area_id = $1 ${user === undefined ? '' : user === null ? 'and user_id is null' : 'and user_id = $2'}`, user ? [area, user] : [area]))[0]!.n);
+/** 문서(ver 1)의 마지막 저장 순번 — 편집 전 기준값 */
+const lastSeq = async (area: string) =>
+  Number((await w.sql<{ s: string | null }>(`select max(seq) as s from model.ydoc_updates where area_id = $1 and ver = 1`, [area]))[0]!.s ?? 0);
+/** 쓰기 연결 + 첫 동기화 ACK까지(TP6408-01) — 첫 동기화 ACK(새 내용 없는 SyncStep2에 현재 순번)는 접속 뒤 늦게 올 수 있다. 받기 전에 ACK 기준값을 잡으면 그것을 편집 저장 ACK로 착각한다 */
+async function connectSynced(who: string, name: string) {
+  const c = (await connect(who, name)).client;
+  await waitFor(() => c.of('ack').length > 0, 5000, `첫 동기화 ACK(${name})`);
+  return c;
+}
+/**
+ * 편집 저장 확인(TP6408-01) — 누적 ACK 수가 아니라 편집 전 순번(before)보다 큰 순번의 ACK를 기다리고, 받은 마지막 순번까지의 DB 갱신을 재생해
+ * 그 엔터티 · 관계(ids)가 모두 들어 있을 때까지 본다(편집 여러 건이 갱신 여러 개로 나뉘어 저장될 수 있다)
+ */
+async function savedEdit(c: TestClient, area: string, before: number, ids: string | string[], label: string) {
+  const want = typeof ids === 'string' ? [ids] : ids;
+  const end = Date.now() + 5000;
+  let seq = before;
+  let missing = want;
+  while (missing.length > 0 && Date.now() < end) {
+    await waitFor(() => c.of('ack').some((a) => a.seq > seq), Math.max(1, end - Date.now()), label);
+    seq = Math.max(...c.of('ack').map((a) => a.seq));
+    const doc = new Y.Doc();
+    const ups = await w.sql<{ update: Buffer }>(`select update from model.ydoc_updates where area_id = $1 and ver = 1 and seq <= $2 order by seq`, [area, seq]);
+    for (const u of ups) Y.applyUpdate(doc, new Uint8Array(u.update));
+    missing = want.filter((id) => !entitiesMap(doc).has(id) && !relationsMap(doc).has(id));
+  }
+  expect(missing, `${label} — 순번 ${seq}까지의 갱신에 없음 · 알림 ${JSON.stringify(c.notices)}`).toEqual([]);
+}
 
 beforeAll(async () => {
   w = await startWorld();
@@ -159,6 +187,98 @@ describe('열람 범위 · 존재 숨김(권한 영향 ② · §13.2)', () => {
   });
 });
 
+describe('T-P6-408 · D-195 — 공동 편집이 시스템 사용 중지 · 삭제도 따름(F-1899)', () => {
+  // 시험 준비는 DB로 직접 — 사용 중인 영역이 있는 시스템은 API가 끄지 못하므로(system-life) 영역은 켜 둔 채 시스템 행만 바꾼다(API를 거친 사용 중지 영역 아래 되살리기와 같은 상태)
+  const sysOffSql = `update catalog.systems set off = true where code = $1`;
+  const sysDelSql = `update catalog.systems set off = true, deleted_at = now(), purge_at = now() + interval '30 days' where code = $1`;
+  const sysLiveSql = `update catalog.systems set off = false, deleted_at = null, purge_at = null where code = $1`;
+  const SYS = 'HR';
+
+  it('[F-1899][T-P6-408] 시스템이 사용 중지 · 삭제면 켜진 영역 문서도 조회 전용으로 열린다 — 쓰기 read-only 거부 · DB 행 0, 연결을 연 채 꺼져도(알림 없이) 다음 쓰기 거부, 다시 켜면 쓰기 가능', async () => {
+    try {
+      for (const [kind, closeSql] of [['중지', sysOffSql], ['삭제', sysDelSql]] as const) {
+        const area = await w.newArea(SYS, `시스템${kind}열기`);
+        await w.sql(closeSql, [SYS]);
+        const r = await connect('mod', docName(area, 1));
+        expect(r.denied).toBeNull();
+        const c = r.client;
+        expect(c.readOnly).toBe(true); // 수정 전은 false(영역 행만 봄)
+        addEntity(c.doc, { id: 'e-sys', name: `시스템 ${kind} 중 편집` });
+        await waitFor(() => c.of('reject').length > 0, 5000, `시스템 ${kind} 거부`);
+        expect(c.of('reject')[0]).toMatchObject({ reason: 'read-only' });
+        expect(await rows(area)).toBe(0);
+        c.destroy();
+        // 다시 켬 — 새 접속은 쓰기 가능, 쓰기가 저장된다
+        await w.sql(sysLiveSql, [SYS]);
+        const c2 = await connectSynced('mod', docName(area, 1));
+        expect(c2.readOnly).toBe(false);
+        expect(c2.doc.getMap('entities').has('e-sys')).toBe(false);
+        const s0 = await lastSeq(area);
+        addEntity(c2.doc, { id: 'e-live', name: '다시 켠 뒤 편집' });
+        await savedEdit(c2, area, s0, 'e-live', `시스템 ${kind} — 다시 켠 뒤 저장`);
+        expect(await rows(area), `${kind} ${JSON.stringify(c2.notices)}`).toBe(1);
+        // 연결을 연 채 시스템이 꺼짐(알림 없음) — 다음 쓰기는 영역 상태 확인(안전망)에서 거부
+        await w.sql(closeSql, [SYS]);
+        const acked = c2.acked;
+        addEntity(c2.doc, { id: 'e-after', name: `열린 채 시스템 ${kind} 뒤 편집` });
+        await waitFor(() => c2.of('reject').length > 0, 5000, `열린 채 시스템 ${kind} 뒤 거부`);
+        expect(c2.of('reject')[0]).toMatchObject({ reason: 'read-only' });
+        await waitFor(() => c2.readOnly === true, 5000, `열린 채 시스템 ${kind} — 조회 전용 알림`);
+        expect(c2.acked).toBe(acked);
+        expect(await rows(area)).toBe(1);
+        c2.destroy();
+        await w.sql(sysLiveSql, [SYS]);
+      }
+    } finally {
+      await w.sql(sysLiveSql, [SYS]);
+    }
+  });
+
+  it('[F-1899][T-P6-408] 쓰기의 상태 확인 뒤 · 저장 전에 시스템 사용 중지 · 삭제가 (알림 없이) 커밋되면 저장 트랜잭션이 거절한다 — 갱신 행 0 · ACK 0 · 조회 전용, 다시 켠 뒤 쓰기는 저장', async () => {
+    try {
+      for (const [kind, closeSql] of [['중지', sysOffSql], ['삭제', sysDelSql]] as const) {
+        const area = await w.newArea(SYS, `시스템저장경합${kind}`);
+        const c = await connectSynced('mod', docName(area, 1));
+        expect(c.readOnly).toBe(false);
+        // 시험 갈고리 — 이 영역의 저장(Store.saveBatch)만 붙든다. 쓰기 메시지의 상태 확인(beforeHandleMessage)은 이미 지났다(live)
+        const orig = app.store.saveBatch;
+        let inSave = false;
+        let release!: () => void;
+        const gate = new Promise<void>((r) => { release = r; });
+        app.store.saveBatch = async (a, ver, rs, cp) => {
+          if (a === area) { inSave = true; await gate; }
+          return orig.call(app.store, a, ver, rs, cp);
+        };
+        const acked = c.acked;
+        try {
+          addEntity(c.doc, { id: 'e-race', name: `확인 뒤 시스템 ${kind}` });
+          await waitFor(() => inSave, 5000, `시스템 ${kind} — 저장 시작`);
+          await w.sql(closeSql, [SYS]); // collab에 알리지 않는다
+          release();
+          await waitFor(() => c.readOnly === true, 5000, `시스템 ${kind} — 저장 거절 뒤 조회 전용`); // 수정 전은 저장 · ACK
+        } finally {
+          app.store.saveBatch = orig;
+          release();
+        }
+        expect(c.acked).toBe(acked);
+        expect(await rows(area)).toBe(0);
+        c.destroy();
+        await w.sql(sysLiveSql, [SYS]);
+        const c2 = await connectSynced('mod', docName(area, 1));
+        expect(c2.readOnly).toBe(false);
+        expect(c2.doc.getMap('entities').has('e-race')).toBe(false);
+        const s0 = await lastSeq(area);
+        addEntity(c2.doc, { id: 'e-after', name: `시스템 ${kind} 풀린 뒤 편집` });
+        await savedEdit(c2, area, s0, 'e-after', `시스템 ${kind} 풀린 뒤 저장`);
+        expect(await rows(area)).toBe(1);
+        c2.destroy();
+      }
+    } finally {
+      await w.sql(sysLiveSql, [SYS]);
+    }
+  });
+});
+
 describe('T-P6-407 · D-194 — 공동 편집이 영역 사용 중지 · 삭제를 바로 따름(P6A-1 · P6A-2)', () => {
   const offSql = `update catalog.areas set off = true, off_at = now() where id = $1`;
   const delSql = `update catalog.areas set off = true, off_at = now(), deleted_at = now(), purge_at = now() + interval '30 days' where id = $1`;
@@ -178,25 +298,25 @@ describe('T-P6-407 · D-194 — 공동 편집이 영역 사용 중지 · 삭제�
     // 다시 사용 — 새 접속은 쓰기 가능, 쓰기가 저장된다
     await w.sql(liveSql, [area]);
     c.destroy(); // 거부받은 클라이언트는 문서를 다시 받는다(§13.1 ‘거부’ 2) — 새 연결로 대신
-    const c2 = (await connect('mod', docName(area, 1))).client;
+    const c2 = await connectSynced('mod', docName(area, 1));
     expect(c2.readOnly).toBe(false);
-    const acked = c2.acked;
+    const s0 = await lastSeq(area);
     addEntity(c2.doc, { id: 'e-live', name: '다시 사용 뒤 편집' });
-    await waitFor(() => c2.acked > acked, 5000, '다시 사용 뒤 저장');
+    await savedEdit(c2, area, s0, 'e-live', '다시 사용 뒤 저장');
     expect(await rows(area)).toBe(1);
   });
 
   it('[P6A-1][T-P6-407] 연결을 연 채 영역이 삭제 · 사용 중지되면(알림 없이) 다음 쓰기는 반영되지 않고 조회 전용 — 되살리면 다시 쓰기 가능(안전망)', async () => {
     const area = await w.newArea('HR', '열린채삭제');
-    const c = (await connect('mod', docName(area, 1))).client;
+    const c = await connectSynced('mod', docName(area, 1));
     expect(c.readOnly).toBe(false);
-    let acked = c.acked;
+    const s0 = await lastSeq(area);
     addEntity(c.doc, { id: 'e-1', name: '삭제 전 편집' });
-    await waitFor(() => c.acked > acked, 5000, '삭제 전 저장');
+    await savedEdit(c, area, s0, 'e-1', '삭제 전 저장');
     expect(await rows(area)).toBe(1);
     // 삭제(30일 보관) — collab에 알리지 않는다(api 알림 실패 · 꺼짐과 같은 상황)
     await w.sql(delSql, [area]);
-    acked = c.acked;
+    let acked = c.acked;
     addEntity(c.doc, { id: 'e-2', name: '삭제 뒤 편집' });
     await waitFor(() => c.of('reject').length > 0, 5000, '삭제 뒤 쓰기 거부');
     expect(c.of('reject')[0]).toMatchObject({ reason: 'read-only' });
@@ -206,12 +326,12 @@ describe('T-P6-407 · D-194 — 공동 편집이 영역 사용 중지 · 삭제�
     // 되살림 — 다시 쓰기가 저장된다(거부받은 클라이언트는 문서를 다시 받는다 — 새 연결로 대신)
     c.destroy();
     await w.sql(liveSql, [area]);
-    const c2 = (await connect('mod', docName(area, 1))).client;
+    const c2 = await connectSynced('mod', docName(area, 1));
     expect(c2.readOnly).toBe(false);
     expect(c2.doc.getMap('entities').has('e-2')).toBe(false); // 삭제 뒤 편집은 반영 · 방송되지 않았다
-    acked = c2.acked;
+    const s1 = await lastSeq(area);
     addEntity(c2.doc, { id: 'e-3', name: '되살린 뒤 편집' });
-    await waitFor(() => c2.acked > acked, 5000, '되살린 뒤 저장');
+    await savedEdit(c2, area, s1, 'e-3', '되살린 뒤 저장');
     expect(await rows(area)).toBe(2);
     // 사용 중지도 같다(열린 연결 · 알림 없음)
     await w.sql(offSql, [area]);
@@ -226,7 +346,7 @@ describe('T-P6-407 · D-194 — 공동 편집이 영역 사용 중지 · 삭제�
   it('[P6A-1][T-P6-407] 수정 1 TP6407-01 — 쓰기의 영역 상태 확인 뒤 · 저장 전에 삭제 · 사용 중지가 (알림 없이) 커밋되면 저장 트랜잭션이 거절한다 — 갱신 행 0 · ACK 0 · 조회 전용, 되살리기 · 다시 사용 뒤 쓰기는 저장', async () => {
     for (const [kind, closeSql] of [['삭제', delSql], ['중지', offSql]] as const) {
       const area = await w.newArea('HR', `저장경합${kind}`);
-      const c = (await connect('mod', docName(area, 1))).client;
+      const c = await connectSynced('mod', docName(area, 1));
       expect(c.readOnly).toBe(false);
       // 시험 갈고리 — 이 영역의 저장(Store.saveBatch)만 붙든다. 쓰기 메시지의 영역 상태 확인(beforeHandleMessage)은 이미 지났다(live)
       const orig = app.store.saveBatch;
@@ -255,12 +375,12 @@ describe('T-P6-407 · D-194 — 공동 편집이 영역 사용 중지 · 삭제�
       c.destroy();
       // 되살리기 · 다시 사용 — 새 연결은 DB 문서(거절된 편집 없음)를 받고 쓰기가 저장된다
       await w.sql(liveSql, [area]);
-      const c2 = (await connect('mod', docName(area, 1))).client;
+      const c2 = await connectSynced('mod', docName(area, 1));
       expect(c2.readOnly).toBe(false);
       expect(c2.doc.getMap('entities').has('e-race')).toBe(false);
-      const acked2 = c2.acked;
+      const s0 = await lastSeq(area);
       addEntity(c2.doc, { id: 'e-after', name: `${kind} 풀린 뒤 편집` });
-      await waitFor(() => c2.acked > acked2, 5000, `${kind} 풀린 뒤 저장`);
+      await savedEdit(c2, area, s0, 'e-after', `${kind} 풀린 뒤 저장`);
       expect(await rows(area)).toBe(1);
       c2.destroy();
     }
@@ -336,11 +456,12 @@ describe('쓰기 판정(권한 영향 ③) · 검증 거부', () => {
   it('[RP-R02][ARCH-13.1] 참조 손상(없는 엔터티를 가리키는 관계) · 참조 사본 수정은 거부 — 저장 · 방송 · ACK 없음, 이름 중복 · 미완성 FK는 저장', async () => {
     const area = await w.newArea('HR', '검증');
     const name = docName(area, 1);
-    const a = (await connect('mod', name)).client;
+    const a = await connectSynced('mod', name);
     const b = (await connect('mod2', name)).client;
     addEntity(a.doc, { id: 'e-1', name: '고객' });
     addEntity(a.doc, { id: 'e-ref', name: '참조', ref: { area: w.areas.hr2, id: 'e-x' } }); // D-175 같은 시스템(HR) 영역
-    await waitFor(() => a.acked >= 2 && b.doc.getMap('entities').has('e-ref'), 5000, '첫 쓰기');
+    await savedEdit(a, area, 0, ['e-1', 'e-ref'], '첫 쓰기'); // TP6408-01 — 두 편집이 모두 저장된 뒤 기준값(행 수 · ACK)을 잡는다
+    await waitFor(() => b.doc.getMap('entities').has('e-ref'), 5000, '첫 쓰기 방송');
     const before = await rows(area);
     const acked = a.acked;
     addRelation(a.doc, { id: 'r-bad', from: 'e-1', to: 'e-none', kind: 'nonid' });
@@ -348,14 +469,14 @@ describe('쓰기 판정(권한 영향 ③) · 검증 거부', () => {
     expect(a.of('reject')[0]).toMatchObject({ reason: 'dangling-relation', issues: [{ code: 'dangling-relation', path: 'relations.r-bad.to' }] });
     // 거부 알림을 받은 클라이언트는 복구 사본으로 떼어 내고 문서를 다시 받는다(§13.1 ‘거부’ 2) — 시험은 새 연결로 대신한다
     a.destroy();
-    const a2 = (await connect('mod', name)).client;
+    const a2 = await connectSynced('mod', name);
     (b.doc.getMap('entities').get('e-ref') as Y.Map<unknown>).set('name', '고침');
     await waitFor(() => b.of('reject').length >= 1, 5000, '참조 사본 거부');
     expect(b.of('reject')[0]).toMatchObject({ reason: 'ref-modified' });
     b.destroy();
     addEntity(a2.doc, { id: 'e-dup', name: '고객' }); // 이름 중복
     addRelation(a2.doc, { id: 'r-nofk', from: 'e-1', to: 'e-dup', kind: 'nonid' }); // 미완성 FK(짝 없음)
-    await waitFor(() => a2.acked >= 3, 5000, '중복 · 미완성 FK 저장'); // 첫 동기화 ACK 1 + 쓰기 2
+    await savedEdit(a2, area, before, ['e-dup', 'r-nofk'], '중복 · 미완성 FK 저장'); // TP6408-01 — 누적 ACK 수(첫 동기화 ACK 포함) 대신 순번 ACK + DB 재생
     expect(await rows(area)).toBe(before + 2);
     expect(a.acked).toBe(acked);
     const c = (await connect('mod3', name)).client;

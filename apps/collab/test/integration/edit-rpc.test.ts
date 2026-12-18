@@ -234,6 +234,32 @@ describe('통합: 완전히 지우기 · 물리에 반영(T-P3-013)', () => {
     expect(await lastSeq(areaId)).toBe(seq);
   });
 
+  it('[F-1899][T-P6-408] 수정 1 TP6408-02 — 시스템이 사용 중지 · 삭제면 켜진(F-1904로 다시 켠) 영역에서도 서버 편집 명령(완전히 지우기 · 물리에 반영)은 not_edit — 새 갱신 행 0, 다시 켜면 실행', async () => {
+    const sysLive = `update catalog.systems set off = false, deleted_at = null, purge_at = null where code = 'HR'`;
+    try {
+      const { areaId, c } = await scene('시스템꺼짐명령');
+      const seq = await lastSeq(areaId);
+      const keys = [E('p'), R('r')];
+      for (const [kind, closeSql] of [
+        ['중지', `update catalog.systems set off = true where code = 'HR'`],
+        ['삭제', `update catalog.systems set off = true, deleted_at = now(), purge_at = now() + interval '30 days' where code = 'HR'`],
+      ] as const) {
+        await w.sql(closeSql); // 영역 행은 켜 둔 채 — 사용 중지 시스템 아래 다시 켠 영역과 같은 상태
+        expect(await purge(await purgeReq(areaId, 'gp', keys)), `${kind} 지우기`).toEqual({ ok: false, reason: 'not_edit', group: null }); // 수정 전은 ok(갱신 행 추가)
+        expect(await reflect(await reflectReq(areaId, null)), `${kind} 반영`).toMatchObject({ ok: false, reason: 'not_edit' });
+        expect(await lastSeq(areaId), kind).toBe(seq);
+        expect(await count('model.change_batches', `area_id = $1 and request_key is not null`, [areaId]), kind).toBe(0);
+        await w.sql(sysLive);
+      }
+      expect(entitiesMap(c.doc).has('p')).toBe(true);
+      // 다시 켬 — 같은 명령이 실행된다
+      expect(await purge(await purgeReq(areaId, 'gp', keys))).toMatchObject({ ok: true });
+      expect(await lastSeq(areaId)).toBe(seq + 1);
+    } finally {
+      await w.sql(sysLive);
+    }
+  });
+
   it('[BH-model-516] 형식이 틀리면 400 · 비밀이 틀리면 401', async () => {
     expect((await rpc(COLLAB_EDIT_RPC_PATHS.purgeTrash, { areaId: 'x' })).status).toBe(400);
     expect((await rpc(COLLAB_EDIT_RPC_PATHS.reflectPhys, {})).status).toBe(400);
