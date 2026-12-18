@@ -57,23 +57,21 @@ const subscribe = (f: () => void) => {
 };
 export const useRel = (): RelState => useSyncExternalStore(subscribe, relState, relState);
 
-/* ---------- 쓰기 멈춤(TP2406c-04 · 07) ---------- */
-export const DUP_HOLD = { msg: '중복 속성 확인 중입니다 — 창에서 확정하거나 취소한 뒤 하세요', save: '저장 대기 · 중복 속성 확인 중' };
-let passing = false;
-/** 해소 창의 확정 — 창이 연 멈춤(저장 대기)만 이 호출 동안 푼다(확정 자체는 쓰기). 시스템 전체(조회 전용)는 풀지 않는다(TP2406c-04) */
-export function withoutHold<T>(fn: () => T): T {
-  passing = true;
-  try {
-    return fn();
-  } finally {
-    passing = false;
-  }
-}
-/** 시스템 전체 = 조회 전용 · 해소 창이 열림 = 저장 대기 */
+/* ---------- 쓰기 멈춤 · 저장 미룸(TP2406c-04 · 07 · F-1770) ---------- */
+/** 시스템 전체 = 조회 전용(쓰기 멈춤) */
 export const holdSource = (sysHold: { msg: string }) => ({
-  get: () => (state.sys ? sysHold : state.dup && !passing ? DUP_HOLD : null),
+  get: () => (state.sys ? sysHold : null),
   subscribe,
 });
+/**
+ * 해소 창이 열림 = 저장 대기 — 쓰기는 막지 않고(토스트 없음) 저장만 미룬다(F-517 판정 ‘목업 그대로’ · F-1770, 목업 model.html 417 holdSave).
+ * 창이 닫히면(확정 · 취소) 미룬 편집을 한 번에 저장한다(목업 977 close)
+ */
+export const DUP_DEFER = { save: '저장 대기 · 중복 속성 확인 중' };
+export const deferSource = {
+  get: () => (state.dup ? DUP_DEFER : null),
+  subscribe,
+};
 
 /** 지금 화면 문맥 — 겹침이 그릴 때마다 넣는다(엔터티 클릭 · 선 클릭 가로채기에서 쓴다) */
 export const live: { ctx: ModelCtx | null } = { ctx: null };

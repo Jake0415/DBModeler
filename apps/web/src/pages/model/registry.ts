@@ -237,12 +237,12 @@ export const setKeyFlow = (f: KeyFlow | null) => (hooks.keyFlow = f);
 export const setRefLabel = (f: RefLabel | null) => (hooks.refLabel = f);
 
 /**
- * 쓰기 멈춤(406c — TP2406c-04 · 07): 확장이 지금 로컬 쓰기를 멈춘 이유(시스템 전체 = 조회 전용 · 중복 속성 해소 창이 열림).
- * guard()가 이 값을 보고 막고(토스트 msg), 편집 단추는 흐리게, 머리 저장 상태는 save 글로 바꾼다. get()은 같은 상태면 같은 객체를 돌려준다.
+ * 쓰기 멈춤(406c — TP2406c-04): 확장이 지금 로컬 쓰기를 멈춘 이유(시스템 전체 = 조회 전용).
+ * guard()가 이 값을 보고 막고(토스트 msg), 편집 단추는 흐리게 한다. get()은 같은 상태면 같은 객체를 돌려준다.
+ * 중복 속성 해소 창은 쓰기를 막지 않는다 — 아래 저장 미룸(SaveDefer, F-1770).
  */
 export interface Hold {
   msg: string;
-  save?: string;
 }
 export interface HoldSource {
   get(): Hold | null;
@@ -266,3 +266,19 @@ export function waitHold(): Promise<void> {
 const noSub = () => () => {};
 const noHold = () => null;
 export const useHold = (): Hold | null => useSyncExternalStore(holdSrc?.subscribe ?? noSub, holdSrc?.get ?? noHold, holdSrc?.get ?? noHold);
+
+/**
+ * 저장 미룸(F-1770 — 중복 속성 해소 창이 열림): 쓰기는 막지 않고 저장만 미룬다. 머리 저장 상태는 save 글,
+ * 화면은 세션 deferSave로 서버 송신을 멈췄다가 풀리면 한 번에 보낸다(목업 model.html 417 holdSave · 977 close). get()은 같은 상태면 같은 객체.
+ */
+export interface SaveDefer {
+  save: string;
+}
+export interface SaveDeferSource {
+  get(): SaveDefer | null;
+  subscribe(f: () => void): () => void;
+}
+let deferSrc: SaveDeferSource | null = null;
+export const setSaveDefer = (s: SaveDeferSource | null) => (deferSrc = s);
+const noDefer = () => null;
+export const useSaveDefer = (): SaveDefer | null => useSyncExternalStore(deferSrc?.subscribe ?? noSub, deferSrc?.get ?? noDefer, deferSrc?.get ?? noDefer);

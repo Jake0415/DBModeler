@@ -64,6 +64,27 @@ describe('403 · 권한 없음', () => {
     await waitFor(() => expect(location()).toBe('/mypage?req=sys&sys=SCM'));
   });
 
+  it('[F-1769][BH-error-021][BH-ddl-001][BH-outputs-001] 빈 &scope=(영역으로 연 범위 밖 — 코드 없음): 같은 범위 문구 + [마이페이지](/mypage#profile) · [홈으로], 역할 문구 · 요청 단추 없음(목업 error.html 48 ~ 50)', async () => {
+    for (const what of ['DDL', '산출물']) {
+      renderApp(`/error?code=403&need=${encodeURIComponent('이 시스템 조회 범위')}&what=${encodeURIComponent(what)}&scope=`, fakeAuth(meOf('taud')).responder);
+      await screen.findByRole('heading', { name: '이 화면을 볼 권한이 없습니다' });
+      expect(box().querySelector('.code')!.textContent).toBe('403 · 권한 없음');
+      expect(para().textContent).toMatch(new RegExp(`^${what}(은|는) 내 조회 범위 밖이라 볼 수 없습니다\\. 조회 범위: 내 담당 시스템\\(.+\\)\\.$`));
+      expect(para().textContent).not.toContain('역할');
+      expect(acts().queryByRole('link', { name: '역할 변경 요청' })).toBeNull();
+      expect(acts().queryByRole('link', { name: '담당 시스템 추가 요청' })).toBeNull();
+      const links = acts().getAllByRole('link');
+      expect(links.map((a) => [a.textContent, a.getAttribute('href'), a.className])).toEqual([
+        ['마이페이지', '/mypage#profile', 'btn primary'],
+        ['홈으로', '/', 'btn'],
+      ]);
+      cleanup();
+    }
+    renderApp(`/error?code=403&what=DDL&scope=`, fakeAuth(meOf('taud')).responder);
+    fireEvent.click(await screen.findByRole('link', { name: '마이페이지' }));
+    await waitFor(() => expect([location(), screen.getByTestId('location-hash').textContent]).toEqual(['/mypage', '#profile']));
+  });
+
   it('[BH-error-004] [홈으로] → /', async () => {
     renderApp('/error?code=403&need=Admin', fakeAuth(meOf('tmod')).responder);
     await screen.findByRole('heading', { name: '이 화면을 볼 권한이 없습니다' });

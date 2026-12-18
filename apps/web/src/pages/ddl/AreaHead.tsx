@@ -48,8 +48,8 @@ export function useAreaSystem(areaId: string | null): { area?: Area; system?: Sy
 
 /** 영역 · 시스템 읽기 실패 — 범위 밖은 오류 화면(what = ‘<시스템> DDL’ · ‘<시스템> 산출물’, need는 화면마다 — 모델은 NEED_MODEL), 그 밖은 공통 처리 */
 export function AreaFail({ error, onRetry, what, need = NEED_VIEW, retry404 = false }: { error: unknown; onRetry: () => void; what: string; need?: string; retry404?: boolean }) {
-  // 서버가 돌려준 사용자 입력 시스템 코드가 있으면 &scope=(F-1260 · D-123 ⑤ — 영역 거부는 코드 없음)
-  if (error instanceof CatalogError && error.status === 403 && error.error.code === 'FORBIDDEN_SCOPE') return <Navigate to={forbiddenPath(need, what, deniedSystem(error.error))} replace />;
+  // 서버가 돌려준 사용자 입력 시스템 코드가 있으면 &scope=<코드>(F-1260 · D-123 ⑤), 영역 거부는 코드 없이 빈 &scope= — 오류 화면이 범위 문구 + [마이페이지] · [홈으로](F-1769 · 목업 ddl.html 87 · outputs.html 101)
+  if (error instanceof CatalogError && error.status === 403 && error.error.code === 'FORBIDDEN_SCOPE') return <Navigate to={forbiddenPath(need, what, deniedSystem(error.error) ?? '')} replace />;
   return <CatalogFail error={error} onRetry={onRetry} retry404={retry404} />;
 }
 

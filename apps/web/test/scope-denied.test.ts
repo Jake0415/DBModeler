@@ -19,6 +19,9 @@ describe('forbiddenPath · authRedirect의 scope', () => {
     expect(qs(forbiddenPath('n', 'w', 'a&b')).has('scope')).toBe(false);
     expect(qs(forbiddenPath('n', 'w')).has('scope')).toBe(false);
   });
+  it('[F-1769] 빈 문자열 scope = 범위 거부 · 코드 모름 → 빈 &scope=(오류 화면 범위 문구 + [마이페이지] · [홈으로])', () => {
+    expect(qs(forbiddenPath('n', 'w', '')).get('scope')).toBe('');
+  });
   it('[TP4203-01] 403 FORBIDDEN_SCOPE + 코드 → need · what 주소와 기본 403 주소 모두 &scope=', () => {
     const e = { code: 'FORBIDDEN_SCOPE', message: 'm', detail: { systemCode: 'SCM' } };
     const a = authRedirect(403, e, null, { need: '이 시스템 조회 범위', what: '공급망' })!;

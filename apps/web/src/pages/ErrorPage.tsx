@@ -62,14 +62,15 @@ function Body({ code, me, checking = false }: { code: Code; me: Me | null; check
   };
 
   // 조회 범위 밖(R-11) 403 — ?scope=<시스템 코드>(목업 error.html 46 ~ 48 · 55줄, F-458): 역할 문구 대신 범위 문구 + [담당 시스템 추가 요청]
-  const scope = code === '403' ? sp.get('scope') || null : null;
-  const systems = useSystems(!!me && !!scope, { passive: true }).data;
+  //   빈 &scope=(영역으로 연 범위 밖 — 시스템을 알려 주지 않음, D-123 ⑤)도 같은 범위 문구, 요청할 시스템을 모르므로 [마이페이지] · [홈으로](목업 48 ~ 50 · F-1769)
+  const scope = code === '403' ? sp.get('scope') : null;
+  const systems = useSystems(!!me && scope !== null, { passive: true }).data;
   const sysName = (c: string) => systems?.find((s) => s.code === c)?.name ?? c;
 
   let head: string, title: string, text: ReactNode, acts: ReactNode;
   switch (code) {
     case '403': {
-      if (scope) {
+      if (scope !== null) {
         const mine = me ? me.systems.map(sysName).join(', ') || '없음' : '없음';
         [head, title] = ['403 · 권한 없음', '이 화면을 볼 권한이 없습니다'];
         text = (
@@ -83,7 +84,16 @@ function Body({ code, me, checking = false }: { code: Code; me: Me | null; check
             )}
           </>
         );
-        acts = (
+        acts = !scope ? (
+          <>
+            <Link className="btn primary" to={{ pathname: '/mypage', hash: '#profile' }}>
+              마이페이지
+            </Link>
+            <Link className="btn" to="/">
+              홈으로
+            </Link>
+          </>
+        ) : (
           <>
             <Link className="btn primary" id="req-sys" to={{ pathname: '/mypage', search: `?${new URLSearchParams({ req: 'sys', sys: scope }).toString()}` }} title={`담당 시스템에 ${sysName(scope)} 추가를 요청합니다`}>
               담당 시스템 추가 요청

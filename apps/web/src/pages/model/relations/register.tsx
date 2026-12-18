@@ -22,6 +22,7 @@ import {
   registerToolbar,
   setEntityClick,
   setHold,
+  setSaveDefer,
   setKeyFlow,
   setKeyOps,
   setOnRelationSelect,
@@ -39,7 +40,7 @@ import { fkNameOf, physFkMissing } from '../phys/physView';
 import { enterMode, makeRel, pickXor, setMode } from './flows';
 import { keyFlow } from './KeyBand';
 import { RelPreview } from './RelPreview';
-import { holdSource, live, relState, resetRel, setRel } from './relStore';
+import { deferSource, holdSource, live, relState, resetRel, setRel } from './relStore';
 
 const SYS_HOLD = { msg: SYS_RO };
 
@@ -124,6 +125,7 @@ export function registerRelExt() {
   done = true;
   setKeyOps(keyOps);
   setHold(holdSource(SYS_HOLD));
+  setSaveDefer(deferSource);
   setKeyFlow(keyFlow);
   setRefLabel(RefTag);
   setOnRelationSelect((r) => {

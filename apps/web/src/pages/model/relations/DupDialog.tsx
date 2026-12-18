@@ -9,7 +9,7 @@ import { liveItems, type PlanIssue } from '@neodb/model-doc';
 import type { ModelCtx } from '../registry';
 import { focusNode, focusRel } from './flows';
 import { changeText, cloneDoc, issueText, needRows, planFk, rebaseSeeds, staleRows, type Choice, type PlanRow } from './relOps';
-import { setRel, useRel, withoutHold, type DupSpec } from './relStore';
+import { setRel, useRel, type DupSpec } from './relStore';
 
 export function DupOverlay({ ctx }: { ctx: ModelCtx }) {
   const st = useRel();
@@ -83,7 +83,7 @@ function DupDialog({ ctx, spec }: { ctx: ModelCtx; spec: DupSpec }) {
       box.current?.querySelector<HTMLInputElement>(`[data-key="${CSS.escape(bad.key)}"] [data-newn]`)?.focus();
       return setMsg('새 이름을 확인하세요 — 겹치는 이름이 있습니다');
     }
-    const issues: PlanIssue[] | null = withoutHold(() => spec.done(plan.rows));
+    const issues: PlanIssue[] | null = spec.done(plan.rows);
     if (!issues?.length) return close();
     const m = new Map<string, string>();
     for (const i of issues) {

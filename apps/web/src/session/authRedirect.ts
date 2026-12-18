@@ -34,8 +34,9 @@ export function forbiddenPath(need?: string, what?: string, scope?: string): str
   const p = new URLSearchParams({ code: '403' });
   if (need) p.set('need', need);
   if (what) p.set('what', what);
-  const sc = scopeDeniedDetail(scope)?.systemCode;
-  if (sc) p.set('scope', sc);
+  // 빈 문자열 = 범위 거부지만 코드를 모름(영역 거부 — 존재 숨김) → 빈 &scope=(F-1769). 꼴이 틀린 코드는 버린다(TP4203-01)
+  const sc = scope === '' ? '' : scopeDeniedDetail(scope)?.systemCode;
+  if (sc !== undefined) p.set('scope', sc);
   return `/error?${p.toString()}`;
 }
 

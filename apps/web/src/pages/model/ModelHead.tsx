@@ -9,7 +9,7 @@ import { DropMenu } from '../../shell/DropMenu';
 import { AreaCrumbs, AreaNav } from '../ddl/AreaHead';
 import type { SessionState } from './collabPort';
 import { presenceLabel, saveLabel, verBadge, type EditAccess } from './modelRules';
-import { useHold } from './registry';
+import { useSaveDefer } from './registry';
 import { ConfirmButton, ConfirmMoreItems } from '../model-confirm/ConfirmButton';
 import { snapOf } from '../model-confirm/host';
 import { SnapBadge } from '../model-confirm/SnapBanner';
@@ -57,9 +57,9 @@ export function ModelHead({ me, area, system, state, access, onRetry, confirm, w
       : access.state === 'show' || state.lock || (access.state === 'dim' && access.cause === 'port' && state.save.kind !== 'ok')
         ? null
         : { ver: area.version.ver, state: area.version.state, tip: access.state === 'hidden' ? access.tip : access.reason };
-  const hold = useHold();
-  // 중복 속성 해소 창이 열린 동안 = 저장 대기(목업 dupFlow setSave('run', …) — TP2406c-07)
-  const save0 = hold?.save ? { text: hold.save, dot: 'run' as const, title: hold.save, retry: false } : saveLabel(state.save, ro);
+  const defer = useSaveDefer();
+  // 중복 속성 해소 창이 열린 동안 = 저장 대기(목업 dupFlow setSave('run', …) — TP2406c-07 · F-1770 저장만 미룸)
+  const save0 = defer ? { text: defer.save, dot: 'run' as const, title: defer.save, retry: false } : saveLabel(state.save, ro);
   // 이 영역에 이 브라우저 보관본이 있으면 ‘저장됨’ 뒤에 ‘ · 보관본 있음’(BH-model-029 · 목업 drawRecover U-10)
   const save = copyTail && save0.dot === 'ok' ? { ...save0, text: `${save0.text} · 보관본 있음`, title: `${save0.title} · 보관본 있음` } : save0;
   const locked = area.version.state !== 'edit' || lockedAs !== null;
