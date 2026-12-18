@@ -5,13 +5,13 @@ import { mkdtempSync, writeFileSync } from 'node:fs';
 import http from 'node:http';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
-import { COLLAB_RPC_PREFIX } from '@neodb/domain';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import * as Y from 'yjs';
 import {
-  addEntity, addRelation, areaStatePath, checkStructure, deleteEntity, docName, entitiesMap, relationsMap, setAttrStd, setRelationMarks, toDdlExtra, toSnapshot, type DelMark,
+  addEntity, addRelation, checkStructure, deleteEntity, docName, entitiesMap, relationsMap, setAttrStd, setRelationMarks, toDdlExtra, toSnapshot, type DelMark,
 } from '@neodb/model-doc';
 import { PW, startApi } from '../../../api/test/integration/api.js';
+import { AREA_STATE_PATH } from '../../src/area-state.js';
 import { startCollab, type CollabServer } from '../../src/server.js';
 import { TestClient, waitFor } from './client.js';
 import { startWorld, type World } from './setup.js';
@@ -228,7 +228,7 @@ describe('T-P6-407 · D-194 — 공동 편집이 영역 사용 중지 · 삭제�
     let srv: CollabServer;
     const mine: TestClient[] = [];
     const post = async (body: unknown) => {
-      const res = await fetch(`${srv.rpcUrl}${areaStatePath(COLLAB_RPC_PREFIX)}`, { method: 'POST', headers: { 'content-type': 'application/json', 'x-neodb-rpc-secret': SECRET }, body: JSON.stringify(body) });
+      const res = await fetch(`${srv.rpcUrl}${AREA_STATE_PATH}`, { method: 'POST', headers: { 'content-type': 'application/json', 'x-neodb-rpc-secret': SECRET }, body: JSON.stringify(body) });
       const text = await res.text();
       return { status: res.status, body: (text ? JSON.parse(text) : null) as Record<string, unknown> | null };
     };

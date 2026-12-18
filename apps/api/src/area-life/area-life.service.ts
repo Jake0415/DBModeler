@@ -184,10 +184,28 @@ export class AreaLifeService {
     };
   }
 
+  /** 영역 상태가 바뀐 쓰기가 커밋된 뒤 collab에 알린다(T-P6-407 · D-194 ②) — 막힌 요청(던짐)은 알리지 않는다 */
+  private async notified(origin: WriteOrigin, p: Promise<AreaLifeResult>): Promise<AreaLifeResult> {
+    const r = await p;
+    await this.notifyArea(r.areaId, origin);
+    return r;
+  }
+
+  /** 영역 상태 바뀜 알림 — 포트가 없거나(COLLAB_RPC_URL 없음) 실패해도 로그만(collab은 쓰기를 받을 때 영역 상태를 다시 본다 — 안전망) */
+  private async notifyArea(areaId: string, origin: WriteOrigin | null): Promise<void> {
+    const port = this.port;
+    if (!port?.areaChanged) return;
+    try {
+      await port.areaChanged(areaId, origin ? rid(origin) : randomUUID());
+    } catch (e) {
+      this.log.warn(`영역 상태 알림 실패 ${areaId}: ${errText(e)} — collab은 쓰기 때 영역 상태를 다시 본다`);
+    }
+  }
+
   async cleanup(actor: Actor, rawId: string, ifMatch: string | undefined, body: unknown, origin: WriteOrigin): Promise<AreaLifeResult> {
     const p = parseCleanupBody(body);
     const rev = parseIfMatch(ifMatch);
-    return this.manage(actor, origin, '업무 영역 정리', rawId, async (tx, a) => {
+    return this.notified(origin, this.manage(actor, origin, '업무 영역 정리', rawId, async (tx, a) => {
       if (a.rev !== rev) throw fail('CONFLICT_STALE_REVISION');
       await lockVersions(tx, a.id);
       const use = await areaUseOf(tx, a.id, await refGraph(tx));
@@ -206,13 +224,13 @@ export class AreaLifeService {
         before: { state: 'live' }, after: { state: 'deleted', purgeDate: pd },
       }, '삭제하');
       return { areaId: a.id, name: a.name, state: 'deleted', purgeDate: pd, rev: a.rev + 1, message: areaLifeDone('delete', { name: a.name }) };
-    });
+    }));
   }
 
   async restore(actor: Actor, rawId: string, ifMatch: string | undefined, body: unknown, origin: WriteOrigin): Promise<AreaLifeResult> {
     parseEmptyBody(body);
     const rev = parseIfMatch(ifMatch);
-    return this.manage(actor, origin, '업무 영역 다시 사용', rawId, async (tx, a) => {
+    return this.notified(origin, this.manage(actor, origin, '업무 영역 다시 사용', rawId, async (tx, a) => {
       if (a.rev !== rev) throw fail('CONFLICT_STALE_REVISION');
       const use = await areaUseOf(tx, a.id, EMPTY_GRAPH);
       const taken = !a.deletedAt && !!(await tx.select({ id: AREA.id }).from(AREA)
@@ -221,14 +239,14 @@ export class AreaLifeService {
       await tx.update(AREA).set({ off: false, offAt: null, offBy: null, offWhy: null, rev: a.rev + 1 }).where(eq(AREA.id, a.id));
       await this.audit(tx, actor, origin, { act: AREA_LIFE_AUDIT.restore, target: tgt(a), why: `사용 중지에서 다시 사용${a.offWhy ? ` · 중지 사유 ${a.offWhy}` : ''}`, sysCode: a.systemCode, before: { state: 'off' }, after: { state: 'live' } }, '다시 사용하');
       return { areaId: a.id, name: a.name, state: 'live', purgeDate: null, rev: a.rev + 1, message: areaLifeDone('restore', { name: a.name }) };
-    }, () => denyOf('name_taken_restore'));
+    }, () => denyOf('name_taken_restore')));
   }
 
   async revive(actor: Actor, rawId: string, ifMatch: string | undefined, body: unknown, origin: WriteOrigin): Promise<AreaLifeResult> {
     parseEmptyBody(body);
     const rev = parseIfMatch(ifMatch);
     let name = '';
-    return this.manage(actor, origin, '업무 영역 되살리기', rawId, async (tx, a) => {
+    return this.notified(origin, this.manage(actor, origin, '업무 영역 되살리기', rawId, async (tx, a) => {
       name = a.name;
       if (a.rev !== rev) throw fail('CONFLICT_STALE_REVISION');
       const use = await areaUseOf(tx, a.id, EMPTY_GRAPH);
@@ -239,7 +257,7 @@ export class AreaLifeService {
       await tx.update(AREA).set({ off: false, offAt: null, offBy: null, offWhy: null, deletedAt: null, deletedBy: null, purgeAt: null, rev: a.rev + 1 }).where(eq(AREA.id, a.id));
       await this.audit(tx, actor, origin, { act: AREA_LIFE_AUDIT.revive, target: tgt(a), why: `삭제(30일 보관)에서 되살림 · 예정일 ${pd}`, sysCode: a.systemCode, before: { state: 'deleted', purgeDate: pd }, after: { state: 'live' } }, '되살리');
       return { areaId: a.id, name: a.name, state: 'live', purgeDate: null, rev: a.rev + 1, message: areaLifeDone('revive', { name: a.name }) };
-    }, () => denyOf('name_taken_revive', `같은 이름 ‘${name}’의 업무 영역이 있어 되살릴 수 없습니다 — 그 영역 이름을 먼저 바꾸세요`));
+    }, () => denyOf('name_taken_revive', `같은 이름 ‘${name}’의 업무 영역이 있어 되살릴 수 없습니다 — 그 영역 이름을 먼저 바꾸세요`)));
   }
 
   // ---- 영구 삭제(수동 · 자동 공통 절차)
@@ -273,7 +291,7 @@ export class AreaLifeService {
   async purge(actor: Actor, rawId: string, ifMatch: string | undefined, body: unknown, origin: WriteOrigin): Promise<AreaLifeResult> {
     const p = parsePurgeBody(body);
     const rev = parseIfMatch(ifMatch);
-    return this.manage(actor, origin, '업무 영역 영구 삭제', rawId, async (tx, a) => {
+    return this.notified(origin, this.manage(actor, origin, '업무 영역 영구 삭제', rawId, async (tx, a) => {
       if (a.rev !== rev) throw fail('CONFLICT_STALE_REVISION');
       purgeHistoryPolicy(process.env, (m) => this.log.warn(m));
       await lockVersions(tx, a.id);
@@ -281,7 +299,7 @@ export class AreaLifeService {
       this.check('purge', this.gateInput(a, use, { confirm: p.confirm }));
       await this.purgeIn(tx, a, use, { actor, origin });
       return { areaId: a.id, name: a.name, state: 'gone', purgeDate: null, rev: null, message: areaLifeDone('purge', { name: a.name }) };
-    });
+    }));
   }
 
   /**
@@ -538,6 +556,7 @@ export class AreaLifeService {
       else await this.compensate(actor, origin, job, `작업본 반영 뒤 DB 단계 실패(${errText(e)})`, rv === 'reverted');
       throw e;
     }
+    if (off === true) await this.notifyArea(job.areaId, origin); // 모두 처리 원본 사용 중지 — 열린 작업본도 조회 전용으로(T-P6-407)
     return off === undefined ? counts : { ...counts, off };
   }
 

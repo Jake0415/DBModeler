@@ -45,6 +45,8 @@ export interface Ctx {
   reviewOk?: number;
   /** 접속 때 읽은 영역이 삭제(30일 보관) 상태(T-P6-405) — 적재할 때 DocCtl.deleted로 옮긴다 */
   deleted?: boolean;
+  /** 접속 때 읽은 영역이 사용 중지 상태(T-P6-407 · D-194 ①) — 적재할 때 DocCtl.off로 옮긴다 */
+  off?: boolean;
 }
 export type Conn = Connection<Ctx>;
 
@@ -136,6 +138,8 @@ export class DocCtl implements VersionGate {
   saveFailed = false;
   /** 삭제(30일 보관) 영역(T-P6-405 · D-190) — 모든 연결 조회 전용. 열기 경로(server.ts)가 DB에서 읽어 맞춘다 — 연결 재판정은 풀지 못한다 */
   deleted = false;
+  /** 사용 중지 영역(T-P6-407 · D-194 ① — 목업 · domain areaOpenNotice('off')와 같이 조회 전용). deleted와 같이 DB가 근거 — 연결 재판정은 풀지 못한다 */
+  off = false;
   /** 확정 신청 고정(T-P2-602c) — 있으면 쓰기를 frozen으로 거부 */
   frozen: FreezeInfo | null = null;
   /** review로 바뀔 때마다 1씩 — 연결의 열람 확인(Ctx.reviewOk)이 이 값과 같아야 review 문서의 메시지를 처리한다 */
@@ -257,7 +261,7 @@ export class DocCtl implements VersionGate {
 
   /** 이 연결이 지금 쓸 수 없으면 이유(쓸 수 있으면 null) — 메모리 판정(권한 영향 ③ ④). 편집 권한이 있는데 고정 중이면 frozen */
   blockReason(ctx: Ctx, today: string): 'read-only' | 'frozen' | null {
-    if (this.dead || this.shuttingDown || this.saveFailed || this.deleted) return 'read-only';
+    if (this.dead || this.shuttingDown || this.saveFailed || this.deleted || this.off) return 'read-only';
     if (!canEdit(ctx.actor, { systemCode: this.systemCode, state: this.state }, today)) return 'read-only';
     return this.isFrozen ? 'frozen' : null;
   }
@@ -318,6 +322,20 @@ export class DocCtl implements VersionGate {
         c.sendStateless(notice(this.stateNotice(c)));
       }
     }
+  }
+
+  /**
+   * 영역 정리 상태를 DB 값으로 맞춘다(T-P6-407 · D-194 ② — 알림 · 쓰기 때 다시 읽은 값). null = 영역 행 없음(영구 삭제) → 조회 전용.
+   * 바뀌었으면 붙은 연결의 조회 전용을 다시 판정해 바뀐 연결에 state 알림을 보내고 true
+   */
+  applyAreaState(s: { off: boolean; deleted: boolean } | null, today = todayOf(this.now())): boolean {
+    const off = s ? s.off : true;
+    const deleted = s ? s.deleted : true;
+    if (this.off === off && this.deleted === deleted) return false;
+    this.off = off;
+    this.deleted = deleted;
+    this.sweep(today);
+    return true;
   }
 
   stateNotice(c: Conn): ServerNotice {
