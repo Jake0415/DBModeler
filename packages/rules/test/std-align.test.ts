@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { defaultCheckPolicy, judgeIdKey, judgeNameKey, type CheckDictEntry, type StdAlignChange, type StdAlignPick } from '@neodb/domain';
 import {
-  alignActions, alignChanges, alignItemNow, alignStale, alignStaleFields, judgeCounts, judgeRefs, stdJudge,
+  alignActions, alignAttrOwners, alignChanges, alignItemNow, alignStale, alignStaleFields, judgeCounts, judgeRefs, stdJudge,
   type ModelCheckAttr, type ModelCheckModel, type StdAlignDict, type StdJudgeRow,
 } from '@neodb/rules';
 
@@ -213,6 +213,44 @@ describe('alignChanges — 고른 처리 → 바꿀 필드 전후', () => {
     expect(one(pick('b9', 'keep_ex', { why: 'x' })).skip).toBe('gone');
     expect(one(pick('zz', 'keep_ex', { why: 'x' })).skip).toBe('gone');
     expect(one(pick('e9', 'keep_ex', { why: 'x' })).skip).toBe('gone');
+  });
+});
+
+describe('[F-1212] 속성 id가 겹치는 두 엔터티 — (entityId, itemId) 쌍으로만 대상을 찾는다', () => {
+  // e1.a3 = 고객등급코드(조합 가능 — 용어 적용 불가), e9.a3 = 고객번호(사전에 있음 — 용어 적용 가능). 속성 id는 엔터티 안에서만 고유하다(D-057)
+  const dup = (o: { delE1?: boolean } = {}): ModelCheckModel => {
+    const m = model();
+    if (o.delE1) m.entities[0]!.attrs = m.entities[0]!.attrs.map((a) => (a.id === 'a3' ? { ...a, del: { at: 't', by: 'u', grp: 'g' } } : a));
+    m.entities.push({ id: 'e9', name: '주문기본', phys: 'TB_ORD', desc: '주문 기본', ref: null, attrs: [A('a3', '고객번호', { phys: 'ORD_CUST_NO', type: 'V', len: 20 })] });
+    return m;
+  };
+  it('[F-1212] alignAttrOwners — 그 속성 id를 가진 (지우지 않은 · 참조 아닌) 엔터티 목록', () => {
+    expect(alignAttrOwners(dup(), 'a3')).toEqual(['e1', 'e9']);
+    expect(alignAttrOwners(dup(), 'a1')).toEqual(['e1']);
+    expect(alignAttrOwners(dup(), 'zz')).toEqual([]);
+  });
+  it('[F-1212] alignItemNow에 entityId를 주면 그 엔터티의 속성 값 — 주지 않으면 예전대로 처음 찾은 것', () => {
+    const m = dup();
+    expect(alignItemNow(m, 'attr', 'a3', 'e9')).toMatchObject({ name: '고객번호', phys: 'ORD_CUST_NO', len: 20 });
+    expect(alignItemNow(m, 'attr', 'a3', 'e1')).toMatchObject({ name: '고객등급코드', phys: 'A3' });
+    expect(alignItemNow(m, 'attr', 'a3', 'e5')).toBeNull();
+  });
+  it('[F-1212] 지정한 엔터티(e9)의 속성만 바뀐다 — 변경 entityId · was · fields가 e9 속성 값, 같은 id의 e1 속성은 판정 행도 값도 쓰지 않음', () => {
+    const m = dup();
+    const c = alignChanges(stdJudge(m, jdict, opts), m, adict, [pick('a3', 'apply_term', { entityId: 'e9' })])[0]!;
+    expect(c.skip).toBeUndefined();
+    expect(c.entityId).toBe('e9');
+    expect(c.was).toMatchObject({ name: '고객번호', phys: 'ORD_CUST_NO' });
+    expect(c.fields).toMatchObject({ phys: { before: 'ORD_CUST_NO', after: 'CUST_NO' }, t: { before: 'V', after: 'N' }, term: { before: null, after: 't-고객번호' } });
+    // e1의 a3(조합 가능)를 지정하면 그 행의 처리로 판단 — 용어 적용은 not_allowed
+    const c1 = alignChanges(stdJudge(m, jdict, opts), m, adict, [pick('a3', 'apply_term', { entityId: 'e1' })])[0]!;
+    expect([c1.entityId, c1.skip]).toEqual(['e1', 'not_allowed']);
+  });
+  it('[F-1212] 지정한 엔터티의 속성이 지워졌으면 gone · 다른 엔터티의 같은 id 속성이 지워졌어도 지정한 쪽은 그대로', () => {
+    const m = dup({ delE1: true });
+    expect(alignChanges(stdJudge(m, jdict, opts), m, adict, [pick('a3', 'mark_na', { entityId: 'e1', why: 'x' })])[0]!.skip).toBe('gone');
+    const c = alignChanges(stdJudge(m, jdict, opts), m, adict, [pick('a3', 'mark_na', { entityId: 'e9', why: 'x' })])[0]!;
+    expect([c.entityId, c.skip, c.fields.s]).toEqual(['e9', undefined, { before: null, after: 'na' }]);
   });
 });
 

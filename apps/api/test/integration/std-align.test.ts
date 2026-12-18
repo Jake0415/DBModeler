@@ -397,7 +397,8 @@ describe('통합: 표준 맞추기(T-P2-503b)', () => {
     });
     expect(changes.find((c) => c.itemId === 'a1')!.skip).toBeUndefined();
     expect(r.body.summary).toMatchObject({ modelChanges: 2, dictRequests: 1, candidates: 0, physChanges: 1 });
-    expect(r.body.review).toEqual([{ itemId: 'zz', kind: 'attr', why: 'gone' }]);
+    // [F-1212] 재검토 항목은 늘 entityId — 옛 요청(entityId 없음)의 없는 속성은 엔터티를 알 수 없어 빈 문자열
+    expect(r.body.review).toEqual([{ itemId: 'zz', kind: 'attr', entityId: '', why: 'gone' }]);
     expect(await updCount(eHr)).toBe(u0);
     expect(await auditCount()).toBe(a0);
   });
@@ -619,7 +620,7 @@ describe('통합: 표준 맞추기(T-P2-503b)', () => {
     const n0 = calls.length;
     const r = await apply('tmod', eHr, applyBody(p));
     expect(r.status, JSON.stringify(r.body)).toBe(200);
-    expect(r.body.review).toEqual([{ itemId: 'a3', kind: 'attr', why: 'changed', fields: { name: { before: '회원번호', after: '회원번호2' } } }]);
+    expect(r.body.review).toEqual([{ itemId: 'a3', kind: 'attr', entityId: 'e1', why: 'changed', fields: { name: { before: '회원번호', after: '회원번호2' } } }]);
     expect(r.body.applied).toBe(1);
     expect(calls.length).toBe(n0 + 1);
     expect(calls[calls.length - 1]!.payload.items.map((x) => x.itemId)).toEqual(['a1']);
@@ -1546,7 +1547,7 @@ describe('통합: 표준 맞추기(T-P2-503b)', () => {
     await edit(a, (doc) => { attrsOf(doc, 'h2')!.get('ho')!.set('len', 9); });
     const held = await apply('tmod', a, applyBody(p2, picks));
     expect(held.status, JSON.stringify(held.body)).toBe(200);
-    expect(held.body.review).toEqual([{ itemId: 'ho', kind: 'attr', why: 'changed', fields: { len: { before: 5, after: 9 } } }, { itemId: 'hd', kind: 'attr', why: 'changed' }]);
+    expect(held.body.review).toEqual([{ itemId: 'ho', kind: 'attr', entityId: 'h2', why: 'changed', fields: { len: { before: 5, after: 9 } } }, { itemId: 'hd', kind: 'attr', entityId: 'h3', why: 'changed' }]);
     expect(calls[calls.length - 1]!.payload.items.map((x) => x.itemId)).toEqual(['hc']);
 
     // 수정 1 [05] 미리보기 뒤 FK 연결이 바뀌면(관계 삭제) 다시 연결한 부모 묶음 전체가 재검토 — collab에 보내지 않는다
@@ -1576,7 +1577,7 @@ describe('통합: 표준 맞추기(T-P2-503b)', () => {
     });
     const p4 = await preview('tmod', a, picks);
     expect((p4.body.changes as Array<{ itemId: string }>).map((c) => c.itemId)).toEqual(['hc']);
-    expect(p4.body.review).toEqual([{ itemId: 'ho', kind: 'attr', why: 'changed' }]);
+    expect(p4.body.review).toEqual([{ itemId: 'ho', kind: 'attr', entityId: 'h2', why: 'changed' }]);
   });
 
   it('[F-1207][TP3046-R2-01] 미리보기 뒤 한 부모의 FK 연결이 끊겨도 속성 id가 같은 다른 엔터티의 자식 FK는 보류하지 않는다(보류 키 = 엔터티 + 속성)', async () => {
@@ -1607,5 +1608,51 @@ describe('통합: 표준 맞추기(T-P2-503b)', () => {
     const sent = calls[calls.length - 1]!.payload.items;
     expect(sent.map((x) => [x.entityId, x.itemId, x.action])).toEqual([['p2', 'pb', 'relink'], ['k2', 'kx', 'relink']]);
     expect((r.body.review as Array<{ itemId: string }>).map((x) => x.itemId).sort()).toEqual(['kx', 'pa']);
+    // [F-1212] 재검토 항목의 entityId — 끊긴 쪽 k1의 kx(같은 id의 k2.kx가 아님)
+    expect((r.body.review as Array<{ entityId: string; itemId: string }>).map((x) => [x.entityId, x.itemId]).sort()).toEqual([['k1', 'kx'], ['p1', 'pa']]);
+  });
+
+  it('[F-1212] 속성 id가 겹치는 두 엔터티 — entityId를 주면 그 엔터티만 미리보기 · 적용, 없으면(옛 web) 겹칠 때 409 CONFLICT_STATE · 겹치지 않으면 그대로', async () => {
+    const a = (await req('POST', '/systems/ERP/areas', { who: 'tadm', body: { name: '속성id겹침1212' } })).body.id as string;
+    // d1.dx = 고객번호(사전에 있음), d2.dx = 고객번호(같은 이름 · 다른 물리명), d1.du = 번호고객(겹치지 않음)
+    await edit(a, (doc) => {
+      initDoc(doc, { systemCode: 'ERP', area: a, ver: 1 });
+      addEntity(doc, { id: 'd1', name: '고객', phys: 'TB_D1', desc: '', attrs: [A('dx', '고객번호', 'D1_X'), A('du', '번호고객', 'D1_U')] });
+      addEntity(doc, { id: 'd2', name: '주문', phys: 'TB_D2', desc: '', attrs: [A('dx', '고객번호', 'D2_X')] });
+    });
+    const c0 = calls.length;
+    // 옛 web(entityId 없음) + 겹침 → 409(조용히 첫 번째를 고르지 않음) · 미리보기 · 적용 모두, collab에 보내지 않음
+    const amb = await preview('tmod', a, [{ itemId: 'du', kind: 'attr', action: 'keep_ex', why: '사유' }, { itemId: 'dx', kind: 'attr', action: 'apply_term', termId: 'T-1' }]);
+    expect([amb.status, amb.body.code, amb.body.field, amb.body.detail]).toEqual([409, 'CONFLICT_STATE', 'picks[1].entityId', { reason: 'ambiguousItem', itemId: 'dx', entityIds: ['d1', 'd2'] }]);
+    // 겹치지 않는 속성은 entityId 없이도 그대로(응답 변경 · entityId는 그 엔터티)
+    const solo = await preview('tmod', a, [{ itemId: 'du', kind: 'attr', action: 'keep_ex', why: '사유' }]);
+    expect(solo.status, JSON.stringify(solo.body)).toBe(200);
+    expect((solo.body.changes as Array<{ entityId: string; itemId: string; skip?: string }>).map((c) => [c.entityId, c.itemId, c.skip])).toEqual([['d1', 'du', undefined]]);
+    // entityId = d2 → d2의 dx만(was · fields = d2 값)
+    const pk = { itemId: 'dx', kind: 'attr', entityId: 'd2', action: 'apply_term', termId: 'T-1' };
+    const p = await preview('tmod', a, [pk]);
+    expect(p.status, JSON.stringify(p.body)).toBe(200);
+    const ch = p.body.changes as Array<{ entityId: string; itemId: string; was: Record<string, unknown>; fields: Record<string, { before: unknown; after: unknown }> }>;
+    expect(ch.map((c) => [c.entityId, c.itemId])).toEqual([['d2', 'dx']]);
+    expect(ch[0]!.was).toMatchObject({ name: '고객번호', phys: 'D2_X' });
+    expect(ch[0]!.fields.phys).toEqual({ before: 'D2_X', after: 'CUST_NO' });
+    const oldApply = await apply('tmod', a, { basis: p.body.basis, picks: [{ itemId: 'dx', kind: 'attr', action: 'apply_term', termId: 'T-1', was: ch[0]!.was }] });
+    expect([oldApply.status, oldApply.body.code, oldApply.body.field, (oldApply.body.detail as { reason: string }).reason]).toEqual([409, 'CONFLICT_STATE', 'picks[0].entityId', 'ambiguousItem']);
+    expect(calls.length).toBe(c0);
+    const r = await apply('tmod', a, { basis: p.body.basis, picks: [{ ...pk, was: ch[0]!.was }] });
+    expect(r.status, JSON.stringify(r.body)).toBe(200);
+    const sent = calls[calls.length - 1]!.payload.items;
+    expect(sent.map((x) => [x.entityId, x.itemId, x.action])).toEqual([['d2', 'dx', 'apply_term']]);
+    expect(sent[0]).toMatchObject({ was: { phys: 'D2_X' }, set: { phys: 'CUST_NO' } });
+    // 동료가 d1의 dx만 바꿔도 d2의 dx 적용은 재검토로 가지 않는다(대상은 쌍으로만 견준다)
+    await edit(a, (doc) => { attrsOf(doc, 'd1')!.get('dx')!.set('phys', 'D1_X2'); });
+    const r2 = await apply('tmod', a, { basis: { ...(p.body.basis as Record<string, unknown>), srcSeq: await maxSeq(a) }, picks: [{ ...pk, was: ch[0]!.was }] });
+    expect(r2.status, JSON.stringify(r2.body)).toBe(200);
+    expect(r2.body.review).toEqual([]);
+    // 동료가 d2의 dx를 바꾸면 재검토 항목은 d2 — entityId가 채워진다
+    await edit(a, (doc) => { attrsOf(doc, 'd2')!.get('dx')!.set('phys', 'D2_X2'); });
+    const r3 = await apply('tmod', a, { basis: { ...(p.body.basis as Record<string, unknown>), srcSeq: await maxSeq(a) }, picks: [{ ...pk, was: ch[0]!.was }] });
+    expect(r3.status, JSON.stringify(r3.body)).toBe(200);
+    expect(r3.body.review).toEqual([{ itemId: 'dx', kind: 'attr', entityId: 'd2', why: 'changed', fields: { phys: { before: 'D2_X', after: 'D2_X2' } } }]);
   });
 });

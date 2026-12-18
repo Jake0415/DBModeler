@@ -138,7 +138,7 @@ describe('흐름 행 고정 규칙(T-P2-504r)', () => {
     src.doc = 'REQ-8';
     src.proposal!.name = '주문일시';
     input.action = 'keep_ex';
-    expect(pinPicks(pin)).toEqual([{ itemId: 'w1', kind: 'attr', action: 'wait_term', docId: 'REQ-7', proposal: { name: '주문일자', phys: 'ORD_DT', domainId: 'D-0002' } }]);
+    expect(pinPicks(pin)).toEqual([{ itemId: 'w1', kind: 'attr', entityId: 'E1', action: 'wait_term', docId: 'REQ-7', proposal: { name: '주문일자', phys: 'ORD_DT', domainId: 'D-0002' } }]);
   });
 
   it('[TP2504-01] 본문 — apply_term은 사본 제안의 termId, relink는 고른 용어, 신청은 제안(도메인 없으면 뺌), 행 사유 우선', () => {
@@ -159,11 +159,18 @@ describe('흐름 행 고정 규칙(T-P2-504r)', () => {
       '공통',
     );
     expect(pinPicks(pin)).toEqual([
-      { itemId: 'a1', kind: 'attr', action: 'apply_term', termId: 'T-1' },
-      { itemId: 'g1', kind: 'attr', action: 'relink', termId: 'T-500' },
-      { itemId: 'e1', kind: 'entity', action: 'request_term', proposal: { name: '배송기본', phys: 'DLV_M' } },
-      { itemId: 'x1', kind: 'attr', action: 'keep_ex', why: '행 사유' },
+      { itemId: 'a1', kind: 'attr', entityId: 'E1', action: 'apply_term', termId: 'T-1' },
+      { itemId: 'g1', kind: 'attr', entityId: 'E1', action: 'relink', termId: 'T-500' },
+      { itemId: 'e1', kind: 'entity', entityId: 'e1', action: 'request_term', proposal: { name: '배송기본', phys: 'DLV_M' } },
+      { itemId: 'x1', kind: 'attr', entityId: 'E1', action: 'keep_ex', why: '행 사유' },
     ]);
+  });
+
+  it('[F-1212] 본문에 행의 entityId — 같은 속성 id가 다른 엔터티에 있어도 서버가 (entityId, itemId)로 대상을 찾는다(엔터티 행은 자기 id)', () => {
+    const a = row({ itemId: 'a1', entityId: 'E7', actions: ['keep_ex'] });
+    const e = row({ itemId: 'E3', kind: 'entity', entityId: 'E3', actions: ['keep_ex'] });
+    const pin = pinRows([['a1', { row: a, input: inp({ action: 'keep_ex', why: '사유' }) }], ['E3', { row: e, input: inp({ action: 'keep_ex', why: '사유' }) }]], '');
+    expect(pinPicks(pin).map((p) => [p.itemId, p.entityId])).toEqual([['a1', 'E7'], ['E3', 'E3']]);
   });
 });
 

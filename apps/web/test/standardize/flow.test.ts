@@ -455,7 +455,7 @@ describe('수정 4(경로 전부 — TP2504-01 · 05 · R2-01)', () => {
 
 
 describe('T-P2-504r(흐름 행 고정 규칙 — 보내기 직전마다 문 하나 · R5-02 · 03 · 04)', () => {
-  const reqPicks: StdAlignPick[] = [{ itemId: 'E2', kind: 'entity', action: 'request_term', proposal: { name: '배송기본', phys: 'DLV_M' } }];
+  const reqPicks: StdAlignPick[] = [{ itemId: 'E2', kind: 'entity', entityId: 'E2', action: 'request_term', proposal: { name: '배송기본', phys: 'DLV_M' } }];
   const reqFirst = pv([ch('E2', 'request_term', { name: '배송기본' })]);
 
   it('[TP2504-R5-02] 신청 전 미리보기 뒤 문이 멈추면(stale — 그 대기 중 제안이 바뀜) approvalsCreate를 보내지 않음', async () => {
@@ -480,8 +480,9 @@ describe('T-P2-504r(흐름 행 고정 규칙 — 보내기 직전마다 문 하�
     const { d, log } = deps({ previews: [reqFirst, pv([ch('E2', 'wait_term', { name: '배송기본' })])], check: () => null });
     const out = await runApply(d, newFlowState(), { ...base, picks: reqPicks, first: reqFirst });
     expect(out).toMatchObject({ kind: 'done' });
-    expect(log.preview[1]).toEqual([{ itemId: 'E2', kind: 'entity', action: 'wait_term', docId: 'REQ-9', proposal: { name: '배송기본', phys: 'DLV_M' } }]);
-    expect(log.apply[0]!.picks[0]).toMatchObject({ itemId: 'E2', action: 'wait_term', docId: 'REQ-9', proposal: { name: '배송기본', phys: 'DLV_M' } });
+    // [F-1212] 신청 행 → wait_term으로 바꿔도 entityId는 그대로 싣는다
+    expect(log.preview[1]).toEqual([{ itemId: 'E2', kind: 'entity', entityId: 'E2', action: 'wait_term', docId: 'REQ-9', proposal: { name: '배송기본', phys: 'DLV_M' } }]);
+    expect(log.apply[0]!.picks[0]).toMatchObject({ itemId: 'E2', entityId: 'E2', action: 'wait_term', docId: 'REQ-9', proposal: { name: '배송기본', phys: 'DLV_M' } });
   });
 
   it('[TP2504-R5-04] 문이 보류(hold — 판정 생성 중)면 아무것도 보내지 않고 재검토(gone)에 올리지 않음', async () => {

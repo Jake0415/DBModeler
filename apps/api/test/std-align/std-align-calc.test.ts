@@ -6,7 +6,7 @@ import { AppError } from '../../src/common/errors.js';
 import { rulesCtx } from '../../src/model-imports/plan-context.js';
 import {
   ALIGN_AUDIT_ACT, JUDGE_WAKE_CHANNEL, alignFailureError, alignFingerprint, estimateDomain, alignRequestKey, applyChanges, basisChangedError, bulkRequest, countsOf, domainModelType, headOf,
-  judgeRowOf, listRowOf, mergeReview, modelChangesOf, modelOfSnapshot, proposalOf, summaryOf, wakePayload, zeroCounts, type ProjRow,
+  judgeRowOf, listRowOf, mergeReview, modelChangesOf, modelOfSnapshot, proposalOf, resolvePicks, summaryOf, wakePayload, zeroCounts, type ProjRow,
 } from '../../src/std-align/std-align-calc.js';
 import { encodeCursor, parseApply, parseBasis, parseJudgeNames, parseListQuery, parsePreview, parseRebuild, parseVer, PICKS_MAX } from '../../src/std-align/std-align-input.js';
 import { reviewPicks } from '../../src/std-align/std-align.service.js';
@@ -109,6 +109,13 @@ describe('[MD-52] 본문 검사표', () => {
   });
   it('[MD-52] 미리보기 — was 없이 통과 · 제안 이름 빠지면 400 · 사유 1000자 초과 400', () => {
     expect(parsePreview({ picks: [{ itemId: 'a1', kind: 'attr', action: 'keep_ex', why: '사유' }] }).picks).toHaveLength(1);
+    // [F-1212] entityId — 받으면 그대로(없으면 칸도 없음 · 옛 요청 지문 그대로), 빈 값 · 64자 넘음 · 엔터티 행의 다른 id는 400
+    expect(parsePreview({ picks: [{ itemId: 'a1', kind: 'attr', entityId: 'e2', action: 'keep_ex', why: '사유' }] }).picks[0]).toEqual({ itemId: 'a1', kind: 'attr', entityId: 'e2', action: 'keep_ex', why: '사유' });
+    expect(Object.keys(parsePreview({ picks: [{ itemId: 'a1', kind: 'attr', action: 'keep_ex', why: '사유' }] }).picks[0]!)).not.toContain('entityId');
+    expect(err(() => parsePreview({ picks: [{ itemId: 'a1', kind: 'attr', entityId: '', action: 'keep_ex', why: 'x' }] }))).toMatchObject({ code: 'VALIDATION_FORMAT', field: 'picks[0].entityId' });
+    expect(err(() => parsePreview({ picks: [{ itemId: 'a1', kind: 'attr', entityId: 'e'.repeat(65), action: 'keep_ex', why: 'x' }] }))).toMatchObject({ code: 'VALIDATION_FORMAT', field: 'picks[0].entityId' });
+    expect(err(() => parsePreview({ picks: [{ itemId: 'e1', kind: 'entity', entityId: 'e2', action: 'keep_ex', why: 'x' }] }))).toMatchObject({ code: 'VALIDATION_FORMAT', field: 'picks[0].entityId' });
+    expect(parsePreview({ picks: [{ itemId: 'e1', kind: 'entity', entityId: 'e1', action: 'keep_ex', why: 'x' }] }).picks[0]!.entityId).toBe('e1');
     expect(err(() => parsePreview({ picks: [{ itemId: 'a1', kind: 'attr', action: 'wait_term', proposal: { phys: 'X' } }] }))).toMatchObject({ code: 'VALIDATION_REQUIRED_INPUT', field: 'picks[0].proposal.name' });
     expect(err(() => parsePreview({ picks: [{ itemId: 'a1', kind: 'attr', action: 'keep_ex', why: 'x'.repeat(1001) }] }))).toMatchObject({ code: 'VALIDATION_FORMAT', field: 'picks[0].why' });
     expect(err(() => parsePreview(null))).toMatchObject({ code: 'VALIDATION_REQUIRED_INPUT', field: 'picks' });
@@ -147,9 +154,38 @@ describe('[MD-52] 기준 비교 · 재검토(§13.1 316줄 — 필드 단위)', 
     const r = reviewPicks(m2, picks);
     expect(r.keep.map((p) => p.itemId)).toEqual(['a2', 'a3']);
     expect(r.review).toEqual([
-      { itemId: 'a1', kind: 'attr', why: 'changed', fields: { name: { before: '고객번호', after: '고객번호2' } } },
-      { itemId: 'b1', kind: 'attr', why: 'gone' },
+      { itemId: 'a1', kind: 'attr', entityId: 'e1', why: 'changed', fields: { name: { before: '고객번호', after: '고객번호2' } } },
+      // 옛 요청(entityId 없음)에서 엔터티째 사라진 속성 — 엔터티를 알 수 없어 빈 문자열
+      { itemId: 'b1', kind: 'attr', entityId: '', why: 'gone' },
     ]);
+  });
+
+  it('[F-1212] 속성 id가 겹치면 (entityId, itemId)로 재검토 — 지정한 엔터티의 속성만 견주고 재검토 항목에 entityId', () => {
+    const m = MODEL();
+    (m.entities[1]!.attrs as unknown[]).push(at('a1', '주문고객번호', 'Y9'));
+    const wasOf = (entityId: string) => ({ ...alignChanges(judge(m), m, ALIGN, [{ itemId: 'a1', kind: 'attr', entityId, action: 'keep_ex', why: '사유' }])[0]!.was });
+    const p1: StdAlignApplyPick = { itemId: 'a1', kind: 'attr', entityId: 'e1', action: 'keep_ex', why: '사유', was: wasOf('e1') };
+    const p2: StdAlignApplyPick = { itemId: 'a1', kind: 'attr', entityId: 'e2', action: 'keep_ex', why: '사유', was: wasOf('e2') };
+    expect([p1.was.name, p2.was.name]).toEqual(['고객번호', '주문고객번호']);
+    // 동료가 e2의 a1만 바꿈 — e1의 a1은 그대로 적용
+    const m2 = MODEL();
+    (m2.entities[1]!.attrs as unknown[]).push(at('a1', '주문고객번호2', 'Y9'));
+    const r = reviewPicks(m2, [p1, p2]);
+    expect(r.keep).toEqual([p1]);
+    expect(r.review).toEqual([{ itemId: 'a1', kind: 'attr', entityId: 'e2', why: 'changed', fields: { name: { before: '주문고객번호', after: '주문고객번호2' } } }]);
+  });
+
+  it('[F-1212] resolvePicks — entityId 없는 옛 요청: 속성 id가 문서에 하나면 그 엔터티로 채움 · 둘 이상이면 409 CONFLICT_STATE(picks[i].entityId · ambiguousItem — 첫 번째를 고르지 않음)', () => {
+    const m = MODEL();
+    expect(resolvePicks(m, [{ itemId: 'a2', kind: 'attr', action: 'keep_ex', why: 'x' }, { itemId: 'e2', kind: 'entity', action: 'keep_ex', why: 'x' }]).map((p) => p.entityId)).toEqual(['e1', 'e2']);
+    // 없는 속성은 빈 문자열(뒤에서 gone)
+    expect(resolvePicks(m, [{ itemId: 'zz', kind: 'attr', action: 'keep_ex', why: 'x' }])[0]!.entityId).toBe('');
+    (m.entities[1]!.attrs as unknown[]).push(at('a2', '주문번호고객', 'Y8'));
+    expect(err(() => resolvePicks(m, [{ itemId: 'a1', kind: 'attr', action: 'keep_ex', why: 'x' }, { itemId: 'a2', kind: 'attr', action: 'keep_ex', why: 'x' }]))).toMatchObject({
+      status: 409, code: 'CONFLICT_STATE', field: 'picks[1].entityId', detail: { reason: 'ambiguousItem', itemId: 'a2', entityIds: ['e1', 'e2'] },
+    });
+    // entityId가 있으면 겹쳐도 그대로(대상 그 엔터티)
+    expect(resolvePicks(m, [{ itemId: 'a2', kind: 'attr', entityId: 'e2', action: 'keep_ex', why: 'x' }])[0]!.entityId).toBe('e2');
   });
 
   it('[F-051][D-005] 다시 연결(relink) 행 — 미리보기 뒤 동료가 도메인 · 타입 · 길이 · 소수만 바꿔도 서버 지금 값과 was 대조로 재검토(바뀐 필드 전후) · 그대로면 적용', () => {
@@ -164,21 +200,33 @@ describe('[MD-52] 기준 비교 · 재검토(§13.1 316줄 — 필드 단위)', 
     // 동료: 도메인만 바꿈
     const m2 = MODEL();
     (m2.entities[0]!.attrs[2] as { domain?: string | null }).domain = 'D9';
-    expect(reviewPicks(m2, [pick]).review).toEqual([{ itemId: 'a3', kind: 'attr', why: 'changed', fields: { domain: { before: 'D1', after: 'D9' } } }]);
+    expect(reviewPicks(m2, [pick]).review).toEqual([{ itemId: 'a3', kind: 'attr', entityId: 'e1', why: 'changed', fields: { domain: { before: 'D1', after: 'D9' } } }]);
     // 동료: 타입 · 길이 · 소수만 바꿈(도메인은 그대로)
     const m3 = MODEL();
     Object.assign(m3.entities[0]!.attrs[2] as object, { domain: 'D1', type: 'N', len: 12, scale: 2 });
     const r3 = reviewPicks(m3, [pick]);
     expect(r3.keep).toEqual([]);
-    expect(r3.review).toEqual([{ itemId: 'a3', kind: 'attr', why: 'changed', fields: { t: { before: 'V', after: 'N' }, len: { before: 10, after: 12 }, scale: { before: null, after: 2 } } }]);
+    expect(r3.review).toEqual([{ itemId: 'a3', kind: 'attr', entityId: 'e1', why: 'changed', fields: { t: { before: 'V', after: 'N' }, len: { before: 10, after: 12 }, scale: { before: null, after: 2 } } }]);
+  });
+
+  it('[F-1212] 재검토 합치기 — collab 항목(속성 id만)은 보낸 항목의 엔터티로 entityId를 채운다 · 같은 id를 두 엔터티에 보냈으면 둘 다 재검토', () => {
+    const api = [{ itemId: 'a1', kind: 'attr' as const, entityId: 'e1', why: 'changed' as const }];
+    const sent = new Map([['attr:a1', ['e1', 'e2']], ['attr:a2', ['e1']]]);
+    const collab: BatchReviewItem[] = [{ id: 'a1', kind: 'attr', why: 'changed' }, { id: 'a2', kind: 'attr', why: 'gone' }, { id: 'e3', kind: 'entity', why: 'gone' }];
+    expect(mergeReview(api, collab, (k, id) => sent.get(`${k}:${id}`) ?? [])).toEqual([
+      api[0],
+      { itemId: 'a1', kind: 'attr', entityId: 'e2', why: 'changed' },
+      { itemId: 'a2', kind: 'attr', entityId: 'e1', why: 'gone' },
+      { itemId: 'e3', kind: 'entity', entityId: 'e3', why: 'gone' },
+    ]);
   });
 
   it('[MD-52] 재검토 합치기 — API 것 먼저 · 같은 대상은 하나 · collab 관계 · 다른 까닭은 버림 · collab id → itemId', () => {
-    const api = [{ itemId: 'a1', kind: 'attr' as const, why: 'changed' as const, fields: { name: { before: 'x', after: 'y' } } }];
+    const api = [{ itemId: 'a1', kind: 'attr' as const, entityId: 'e1', why: 'changed' as const, fields: { name: { before: 'x', after: 'y' } } }];
     const collab: BatchReviewItem[] = [{ id: 'a1', kind: 'attr', why: 'changed' }, { id: 'a2', kind: 'attr', why: 'gone' }, { id: 'r1', kind: 'relation', why: 'gone' }, { id: 'e1', kind: 'entity', why: 'same-name' }, { id: 'e2', kind: 'entity', why: 'changed' },
       // 406kc 메모 · 보기 항목 — 표준 맞추기(bulk) 대상이 아니라 버린다
       { id: 'm1', kind: 'memo', why: 'gone' }, { id: 'v1', kind: 'view', why: 'changed' }];
-    expect(mergeReview(api, collab)).toEqual([api[0], { itemId: 'a2', kind: 'attr', why: 'gone' }, { itemId: 'e2', kind: 'entity', why: 'changed' }]);
+    expect(mergeReview(api, collab, (k, id) => (k === 'attr' ? ['e1'] : [id]))).toEqual([api[0], { itemId: 'a2', kind: 'attr', entityId: 'e1', why: 'gone' }, { itemId: 'e2', kind: 'entity', entityId: 'e2', why: 'changed' }]);
     expect(mergeReview(api)).toEqual(api);
   });
 });
