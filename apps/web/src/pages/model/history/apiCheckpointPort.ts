@@ -8,7 +8,7 @@
  *   RESTORE_PLAN_CHANGED = 다시 비교(again) · 403 = 목업 편집 권한 문구 / 권한 바뀜 · 그 밖은 @neodb/domain 문구 표.
  */
 import type { ApiClient, ClientError, CheckpointStats, ModelCheckpointDetail } from '@neodb/api-client';
-import { ERRORS, MESSAGES, formatMessage, placeholdersOf, type MessageKey } from '@neodb/domain';
+import { ERRORS, MESSAGES, TYPE_CONFLICT_MSG, formatMessage, placeholdersOf, type MessageKey } from '@neodb/domain';
 import { SCHEMA_VER, fromSnapshot, isSupportedSchemaVer, toSnapshot, type Snapshot } from '@neodb/model-doc';
 import { idemKeyFor, idemOutcome, idemSettle, type IdemState } from '../../../lib/idempotency';
 import { actorRefused } from '../../../session/actor';
@@ -62,6 +62,8 @@ export function restoreErrorOf(status: number, e: ClientError): { why: string; a
       const reason = (e.detail as { reason?: unknown } | undefined)?.reason;
       if (reason === undefined || reason === 'confirmed') return { why: CP_MSG.confirmed };
       if (reason === 'collab_apply_pending') return { why: CP_MSG.applyPending };
+      // 수정 1 TP6G7B-03: 시점이 사용 중지한 타입을 다시 씀 — 타입 중지 거절과 같은 문구
+      if (reason === 'retired') return { why: TYPE_CONFLICT_MSG.retired };
       return { why: knownText(e) };
     }
     if (e.code === 'CONFLICT_DUPLICATE') return { why: CP_MSG.idem, again: true };

@@ -867,7 +867,22 @@ export function createSession(init: SessionInit): { session: ModelSession; feed:
         if (!everOnline) roStart = n.readOnly;
         else if (prevRO === false && n.readOnly) roStart = false;
         stateSeen = true;
-        if (n.areaClosed && everOnline && !state.lock) {
+        // 영역 정리 = 조회 전용 + 알려진 정리 이유(off · deleted)일 때만(수정 1 TP6G7B-05 — 모르는 값 · 쓰기 허용과 함께 온 값은 기존 readOnly 처리)
+        const areaClosed = n.readOnly && (n.areaClosed === 'off' || n.areaClosed === 'deleted');
+        if (state.lock?.reason === 'area-gone' && !ended && !areaClosed && !n.readOnly && n.state === 'edit') {
+          // 되살리기 · 다시 사용(수정 1 TP6G7B-04 · D-194 ② 열린 연결 재판정) — 쓰기가 다시 허용되면 같은 탭의 영역 잠금을 푼다.
+          // 미확인 편집이 있으면 보관본(held)은 그대로 두고, 정리 전에 막힌 편집은 자동으로 다시 보내지 않는다 — 저장 실패와 같은 [다시 시도] 흐름(failHeld)
+          if (unsaved > 0) {
+            saveFailed = true;
+            failHeld = heldNow();
+            announceSaved = true;
+            set({ lock: null });
+            refresh({ held: heldNow() });
+          } else {
+            saveFailed = false;
+            set({ lock: null, readOnly: roText() });
+          }
+        } else if (areaClosed && everOnline && !state.lock) {
           // 열린 뒤 영역이 다른 곳에서 사용 중지 · 삭제됨(F-1837 · BH-model-035 · D-194) — collab은 조회 전용으로 알린다. 미확인 편집은 보관 대상(서버에 쓰지 않음).
           // 처음 접속부터 정리된 영역은 잠김이 아니라 조회 전용으로 연다(BH-model-527)
           failWait(LOCK_WHY['area-gone']);
