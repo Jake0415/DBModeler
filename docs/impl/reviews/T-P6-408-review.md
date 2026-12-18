@@ -18,3 +18,6 @@
 - TP6408-02: collab run.ts judge가 잠근 시스템 행 off · deleted_at → not_edit(멱등 재응답 순서 유지), API model-edit 사전 확인 시스템 off · 삭제면 409 archived. RED: edit-rpc · model-p3 새 시험 수정 전 실패.
 - 보고: typecheck · lint 통과, vitest apps/collab 403/0/0, collab.server 5회 연속 32/32, edit-rpc 15, p6-202-area-life 59, model-p3 19(메모리 12.4 ~ 12.6GB). 커버리지 run.ts 93.75% · model-edit.service 100% · store.ts 바뀐 줄 모두 실행.
 - 자진 보고: API RED 커밋 때 collab run.ts 수정이 작업 트리에 있었음(API src는 RED 뒤) → 수용.
+
+## 재리뷰 1(Sol medium — 1aea0dfc..dfeac6ed) — 치명 0 · 높음 0 · 중간 0 · 낮음 0 — 통과
+- TP6408-01 · 02 해결. 판정: 통과 → 병합(409 목업과 함께 G4).
