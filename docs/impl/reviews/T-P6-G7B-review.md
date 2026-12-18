@@ -44,3 +44,40 @@ API의 `usedAnywhere`는 속성의 `type`과 `dom`을 모두 타입 사용으로
 
 치명 0 · 높음 4 · 중간 3 · 낮음 0
 - 조정자 판정: 막는 실패 = 01 ~ 04(높음) → 수정 1(opus medium, 05는 4번과 함께 고쳐도 됨). 05 ~ 07 → F-1932 ~ F-1934(중간).
+
+## 재리뷰 1(gpt-6.2-sol medium, 2026-12-19) — 수정 1 커밋 b695d3b0 · 9b401c6b · 8a931e40
+
+치명 0 · 높음 3 · 중간 1 · 낮음 0
+
+T-P6-G7B 재리뷰 1 · `Jake0415/t-p6-g7b` · `cdb0ff64..8a931e40`
+
+**[TP6G7B-RR1-01] 높음 · 도메인만 수정해도 기존 중지 축약명 때문에 저장이 거절됨** [type-guard.ts:81](/C:/Users/ysh/orca/workspaces/DBModeler/t-p3-103/apps/collab/src/type-guard.ts:81)
+
+`type` 또는 `dom` 한 칸만 바뀌어도 두 칸을 모두 새 사용으로 판정합니다. D-110에 따라 타입을 옮긴 후에도 기존 속성에는 옛 축약명이 남습니다. 이 속성에서 도메인만 지우면 그대로 남은 `type` 때문에 `CONFLICT_STATE`가 발생합니다. T-P6-G7B §2에 맞춰 기존 속성에서는 바뀐 칸만 검사하고, 새로 만들거나 되살린 속성에서는 두 칸을 모두 검사하세요. [D-110 §결정 1](/C:/Users/ysh/orca/workspaces/DBModeler/t-p3-103/docs/impl/decisions/D-110-p3-401-types.md)
+
+**[TP6G7B-RR1-02] 높음 · 이전 collab이 요청을 받으면 중지 타입을 되살릴 수 있음** [model-checkpoints.service.ts:228](/C:/Users/ysh/orca/workspaces/DBModeler/t-p3-103/apps/api/src/model-checkpoints/model-checkpoints.service.ts:228)
+
+새 API는 이전과 같은 되돌리기 요청을 보내고, 중지 타입 판정은 새 collab 트랜잭션에서만 실행됩니다. 따라서 혼합 배포 중 이전 collab이 요청을 받으면 이전 시점에 남은 중지 타입이 저장될 수 있습니다. T-P6-G7B §2의 저장 보장을 유지하려면 해당 요청을 가드가 있는 collab에만 보내거나, 배포 중 이전 collab으로 향하는 되돌리기 트래픽을 차단하세요. 새 collab의 422 응답은 기존 `rejected` 응답 형식에 맞아 이전 API와 web에서도 일반 거절로 처리됩니다. [tx.ts:117](/C:/Users/ysh/orca/workspaces/DBModeler/t-p3-103/apps/collab/src/batch/tx.ts:117)
+
+**[TP6G7B-RR1-03] 높음 · 후속 쓰기 허용 알림이 수동 재시도 차단을 해제함** [session.ts:896](/C:/Users/ysh/orca/workspaces/DBModeler/t-p3-103/apps/web/src/pages/model/collab/session.ts:896)
+
+미확인 편집이 있는 탭에서 영역을 되살리면 첫 `readOnly: false` 알림은 잠금을 풀고 `saveFailed`로 송신을 막습니다. 이후 collab이 버전 상태를 다시 알리면 같은 조건에서 `saveFailed`가 풀립니다. 보류된 프레임이 있으면 `pump()`가 사용자의 **다시 시도** 없이 전송합니다. 영역 복구로 보관한 편집에는 일반 상태 알림과 독립적인 송신 차단을 두고, 쓰기 허용 알림이 두 번 와도 보류 프레임이 전송되지 않는지 검증하세요. [수정 1 지시서 §수정 항목 4](/D:/project/DBModeler/docs/impl/specs/T-P6-G7B-fix1.md)
+
+**[TP6G7B-RR1-04] 중간 · 후속 · 논리 타입 후보가 없는 저장도 공유 잠금을 기다림** [store.ts:266](/C:/Users/ysh/orca/workspaces/DBModeler/t-p3-103/apps/collab/src/store.ts:266)
+
+기존 저장은 `[A-Z]{1,3}` 형식의 축약명만 잠금 대상으로 삼았습니다. 수정 후에는 `VARCHAR` 같은 물리 타입 문자열만 있어도 `types.rules`를 기다립니다. 타입·도메인 변경이 전혀 없는 저장은 잠금을 건너뜁니다. 잠금 전에 논리 타입 축약명과 해석 가능한 도메인명 후보를 걸러내고, 배타 잠금 중 물리 타입만 바꾼 저장이 진행되는지 확인하세요. 대기 시간은 재측정하지 않았습니다.
+
+**이전 지적 판정**
+
+| ID | 결과 |
+|---|---|
+| TP6G7B-01 | 해결. 저장과 가드 적용 서버 묶음은 `types.rules` 공유 잠금을 시스템·영역·버전 행보다 먼저 잡습니다. 시스템 등록은 별도 자문 잠금 `catalog.systems`를 먼저 잡지만, 검토한 collab 경로는 그 잠금을 요청하지 않습니다. 공유 잠금은 커밋·롤백 시 해제됩니다. |
+| TP6G7B-02 | 해결. `dom` 단독 변경도 `parseDomName`을 거쳐 판정합니다. 기존 축약명을 다시 검사하는 회귀는 RR1-01입니다. |
+| TP6G7B-03 | 부분 해결. 새 collab에서는 422 `type_retired` → API 409 `CONFLICT_STATE`의 `retired` → 되돌리기 창 안내가 연결됩니다. 이전 collab이 요청을 받는 배포 조합은 RR1-02가 남습니다. |
+| TP6G7B-04 | 부분 해결. 미확인 편집이 없는 탭은 편집을 재개합니다. 미확인 편집이 있는 탭에는 RR1-03이 남습니다. |
+| TP6G7B-05 | 해결. `readOnly: true`와 함께 온 `off`·`deleted`만 영역 정리로 처리합니다. |
+
+`git diff --check`와 collab·web 단위 테스트 3개 파일의 129건이 통과했습니다. API 단위 테스트는 임시 디렉터리 생성이 `EPERM`으로 거부되어 실행되지 않았습니다. DB 통합 테스트와 E2E는 작업자 보고를 확인했으며 이번 재리뷰에서 다시 실행하지 않았습니다.
+
+치명 0 · 높음 3 · 중간 1 · 낮음 0
+- 조정자 판정: 01 · 02 · 05 해결. RR1-01(수정 1 회귀) · RR1-03(04 미해결) → 수정 2(opus medium). RR1-02(옛 collab 혼합 배포)는 막지 않음 → F-1944(중간) — 설치 묶음(compose)이 api · collab을 한 릴리스로 함께 올려 혼합 배포 조합이 생기지 않는다. RR1-04 → F-1945(중간).

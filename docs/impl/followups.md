@@ -1942,3 +1942,9 @@
 | F-1941 | T-P6-G6R3 리뷰 1 | TP6G6R3-03 | 중간 | apps/web/src/pages/model/ModelFlowBand.tsx:90 | building · stale이 이어지면 10초마다 기한 없이 조회 · 일시 오류 재시도 소진 뒤에도 폴링이 새 재시도 묶음 시작 — 소진 시 그 주기 멈춤 · 끝낼 조건 · 다시 시작 계기 | 열림 · [속도] 처리 시점 P6 G7 |
 | F-1942 | T-P6-G6R3 리뷰 1 | TP6G6R3-04 | 중간 | apps/web/test/model-flowband.test.ts:342 | 45초 누적 11회 초과 단언이 3초 간격에도 통과 · 띠 닫기 · 404 · 대상 전환 늦은 응답 미검증 — 가짜 시계로 간격 · fresh 뒤 중단 단언 | 열림 · [속도] 처리 시점 P6 G7 |
 | F-1943 | T-P6-G7D 재리뷰 2 | TP6G7D-RR2-01 | 중간(조정자가 높음 → 중간) | apps/web/src/session/ForeignDraftSweep.tsx:18 | 보관 키가 있는 탭에서 인쇄 화면 전체 로드 시 초안 정리용 authGetMe가 세션 lastSeen을 갱신(유휴 만료 늦춤) — 갱신하지 않는 확인(PassiveSession 등)으로 · 유휴 만료 시점 유지 시험 | 열림 · [속도] 처리 시점 P6 G7 |
+| F-1944 | T-P6-G7B 재리뷰 1 | TP6G7B-RR1-02 | 중간(조정자가 높음 → 중간) | apps/api/src/model-checkpoints/model-checkpoints.service.ts:228 | 혼합 배포(새 api + 옛 collab)에서 시점 되돌리기가 가드 없는 collab으로 가면 중지 타입 저장 가능 — 한 릴리스 묶음이라 지금은 없음. 다중 인스턴스 · 순차 배포를 도입하면 버전 협상 · 가드 있는 collab만 받기 | 열림 · [속도] 처리 시점 P6 G7 |
+| F-1945 | T-P6-G7B 재리뷰 1 | TP6G7B-RR1-04 | 중간 | apps/collab/src/store.ts:266 | 논리 타입 후보 없이 물리 타입 문자열(VARCHAR 등)만 있어도 types.rules 공유 잠금을 기다림 — 잠금 전에 축약명 · 도메인명 후보 거르기 | 열림 · [속도] 처리 시점 P6 G7 |
+| F-1946 | T-P6-G7C2 재리뷰 1 | TP6G7C2-RR1-02 | 중간 | apps/web/src/pages/dictionary/request/basketRestore.ts:142 | 바구니에서 반려와 무관한 한 줄만 빼도 현재 · 뒤 문서 복원이 모두 중단 — 개별 행 삭제와 전체 비우기 구분 | 열림 · [속도] 처리 시점 P6 G7 |
+| F-1947 | T-P6-G6R3 재리뷰 1 | TP6G6R3-RR1-01 | 중간(조정자가 높음 → 중간) | e2e/fixtures/scenario-db.ts:225 | 질의 뒤 c.end()가 멈추면 상한 실패 뒤에도 pg 연결이 열린 채 남음 — 연결이 닫힐 때까지 중단 리스너 유지 · 기한 뒤 소켓 강제 닫기 | 열림 · [속도] 처리 시점 P6 G7 |
+| F-1948 | T-P6-G6R3 재리뷰 1 | TP6G6R3-RR1-02 | 중간(조정자가 높음 → 중간) | apps/web/src/pages/model/ModelFlowBand.tsx:108 | cancelQueries(exact)가 같은 키의 다른 활성 관찰자 조회까지 취소(지금 사용처 한 곳) — 남은 활성 관찰자가 있으면 취소 안 함 | 열림 · [속도] 처리 시점 P6 G7 |
+| F-1949 | T-P6-G6R3 재리뷰 1 | TP6G6R3-RR1-03 | 중간 | e2e/fixtures/scenario-db.ts:285 | 기한 확인 전에 null을 no-api로 반환 — 결과 반환 전 공통 기한 검사 | 열림 · [속도] 처리 시점 P6 G7 |
