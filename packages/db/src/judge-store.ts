@@ -260,8 +260,16 @@ const NON_DECOMPOSE_CODES = ['OK', 'T-DONE', 'T-GONE', 'X-EX', 'X-NA'] as const;
 
 /** 단어를 정규식 하나로 이을 수 있는 수 — 넘으면(큰 사전 신청) 이름의 부분 글자를 단어 표에서 찾는다. 1,000개면 수 초, 5,000개면 PostgreSQL이 거부한다(T-P3-114) */
 const WORD_REGEX_MAX = 200;
-/** 대소문자를 접은 글자(대문자 → 소문자) */
-const fold = (s: string) => s.toUpperCase().toLowerCase();
+/**
+ * 대소문자를 접은 글자(대문자 → 소문자). 글자 하나씩(문맥 없는) 규칙 — JS toLowerCase는 Σ를 낱말 끝이면 ς, 아니면 σ로 내려
+ * 조각과 전체 이름의 접기가 달라지므로 시그마 세 글자(σ · ς · Σ)는 모두 σ로 모은다(F-1125 · TP3114-01).
+ */
+const fold = (s: string) => s.toUpperCase().toLowerCase().replace(/ς/g, 'σ');
+/**
+ * 이름 ~* 에 넣을 단어 정규식 — 글자 그대로(reEsc) + 시그마 세 글자를 한 묶음([σςΣ])으로.
+ * PostgreSQL ~*(libc)는 글자마다 대소문자만 짝지어 ς와 σ를 다르게 보므로(F-1125), JS 접기(fold)와 같은 묶음이 되게 넓힌다(넓게 고르는 쪽은 다시 판정만 늘 뿐 안전).
+ */
+const wordRe = (w: string) => reEsc(w).replace(/[σςΣ]/g, '[σςΣ]');
 
 /**
  * 단어 하나라도 품은 이름(T-P3-114) — 이름 ~* 단어(대소문자 무시 부분 문자열)와 같은 판정.
@@ -292,7 +300,7 @@ async function namesWithWord(db: JudgeDb, names: ReadonlySet<string>, words: rea
   for (const name of names) {
     if (++seen % 2000 === 0) await new Promise((ok) => setImmediate(ok));
     if (!parts(name, exactLens, (x) => exact.has(x)).next().done) { out.add(name); continue; }
-    for (const x of new Set(parts(fold(name), foldedLens, (p) => folded.has(p)))) for (const w of folded.get(x)!) { askName.push(name); askRe.push(reEsc(w)); }
+    for (const x of new Set(parts(fold(name), foldedLens, (p) => folded.has(p)))) for (const w of folded.get(x)!) { askName.push(name); askRe.push(wordRe(w)); }
   }
   if (askName.length) {
     const r = await db.execute<{ n: string }>(sql`select distinct n from unnest(${sql.param(askName)}::text[], ${sql.param(askRe)}::text[]) u(n, re) where n ~* re`);
@@ -334,7 +342,7 @@ export async function affectedItems(db: JudgeDb, refs: readonly { refKind: strin
     }
   } else if (wordNames.length) {
     // 단어 여럿을 정규식 하나(대소문자 무시 ~*)로 — 행마다 한 번만 견준다(200개 ILIKE OR보다 빠름)
-    const re = `(${wordNames.map(reEsc).join('|')})`;
+    const re = `(${wordNames.map(wordRe).join('|')})`;
     const fixed = sql.join(NON_DECOMPOSE_CODES.map((x) => sql`${x}`), sql`, `);
     for (const t of ['attr_idx', 'entity_idx'] as const) {
       const rows = await db.execute<{ area_id: string; ver: number; item_id: string }>(sql`
