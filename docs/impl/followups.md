@@ -1941,3 +1941,4 @@
 | F-1940 | T-P6-G7E 리뷰 1 | TP6G7E-05 | 중간 | infra/postgres/postgresql.conf:4 | 연결 예산이 collab을 10으로 잡지만 업무 풀 8 + 잠금 풀 8 = 최대 16 — 서비스별 최대 연결 · 여유 다시 계산 · 설정 주석 · docs/arch 맞춤 | 열림 · [속도] 처리 시점 P6 G7 |
 | F-1941 | T-P6-G6R3 리뷰 1 | TP6G6R3-03 | 중간 | apps/web/src/pages/model/ModelFlowBand.tsx:90 | building · stale이 이어지면 10초마다 기한 없이 조회 · 일시 오류 재시도 소진 뒤에도 폴링이 새 재시도 묶음 시작 — 소진 시 그 주기 멈춤 · 끝낼 조건 · 다시 시작 계기 | 열림 · [속도] 처리 시점 P6 G7 |
 | F-1942 | T-P6-G6R3 리뷰 1 | TP6G6R3-04 | 중간 | apps/web/test/model-flowband.test.ts:342 | 45초 누적 11회 초과 단언이 3초 간격에도 통과 · 띠 닫기 · 404 · 대상 전환 늦은 응답 미검증 — 가짜 시계로 간격 · fresh 뒤 중단 단언 | 열림 · [속도] 처리 시점 P6 G7 |
+| F-1943 | T-P6-G7D 재리뷰 2 | TP6G7D-RR2-01 | 중간(조정자가 높음 → 중간) | apps/web/src/session/ForeignDraftSweep.tsx:18 | 보관 키가 있는 탭에서 인쇄 화면 전체 로드 시 초안 정리용 authGetMe가 세션 lastSeen을 갱신(유휴 만료 늦춤) — 갱신하지 않는 확인(PassiveSession 등)으로 · 유휴 만료 시점 유지 시험 | 열림 · [속도] 처리 시점 P6 G7 |
