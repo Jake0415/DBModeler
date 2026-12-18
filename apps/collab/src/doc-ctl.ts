@@ -335,12 +335,19 @@ export class DocCtl implements VersionGate {
     if (this.off === off && this.deleted === deleted) return false;
     this.off = off;
     this.deleted = deleted;
-    this.sweep(today);
+    // 정리 이유(areaClosed)가 바뀌었으므로 조회 전용이 그대로인 연결에도 알린다(F-1837 · BH-model-035)
+    this.sweep(today, true);
     return true;
   }
 
+  /** 영역 정리 이유(F-1837) — 삭제(영구 삭제 포함)가 먼저, 그다음 사용 중지(시스템 정리 포함). 정리 아님이면 undefined */
+  get areaClosedWhy(): 'off' | 'deleted' | undefined {
+    return this.deleted ? 'deleted' : this.off ? 'off' : undefined;
+  }
+
   stateNotice(c: Conn): ServerNotice {
-    return { t: 'state', state: this.state, readOnly: c.readOnly, frozen: this.isFrozen };
+    const closed = this.areaClosedWhy;
+    return { t: 'state', state: this.state, readOnly: c.readOnly, frozen: this.isFrozen, ...(closed ? { areaClosed: closed } : {}) };
   }
 
   /**
