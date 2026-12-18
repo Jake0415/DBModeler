@@ -46,7 +46,7 @@ const X = schema.outputExports, SNAP = schema.snapshots, SYS = schema.systems, L
 
 /* ---------- 시트 구성(순수) ---------- */
 
-interface Attr { id: string; name: string; phys: string; type: string | null; len: number | null; scale: number | null; pk: boolean; nn: boolean; dom?: string | null; desc: string; del?: unknown }
+interface Attr { id: string; name: string; phys: string; type: string | null; len: number | null; scale: number | null; pk: boolean; nn: boolean; dom?: string | null; desc: string; del?: unknown; /** 기본값(SQL 식 — model-doc AttrSnap.defaultValue). 있으면 extra.attrs[id].def보다 먼저(F-1907) */ defaultValue?: string | null }
 interface Entity { id: string; name: string; phys: string; desc: string; ref?: unknown; del?: unknown; attrs: Attr[] }
 export interface TableDefModel { entities: Entity[]; extra?: { attrs?: Record<string, { def?: string }> } }
 export interface TableDefCtx { dbms: string; systemCode: string; types: readonly LogicalType[]; typeMap: Record<string, unknown>; domainName: (dom: string) => string | null; /** 도메인 보안 값(개인정보 열 — T-P3-804) */ privacy: DomainSecurityLookup }
@@ -77,7 +77,7 @@ export function tableDefSheets(model: TableDefModel, c: TableDefCtx): TableSheet
       const ty = lt ? physType(lt, a.len, a.scale, c.dbms, sys).type : null;
       return [
         a.phys || '—', a.name, ty ?? (a.type ? `${a.type}${a.len != null ? `(${a.len}${a.scale != null ? `,${a.scale}` : ''})` : ''}` : '—'),
-        a.pk ? 'Y' : '', a.nn || a.pk ? 'Y' : '', model.extra?.attrs?.[a.id]?.def ?? '', a.dom ? (c.domainName(a.dom) ?? a.dom) : '—', a.desc ?? '',
+        a.pk ? 'Y' : '', a.nn || a.pk ? 'Y' : '', a.defaultValue ?? model.extra?.attrs?.[a.id]?.def ?? '', a.dom ? (c.domainName(a.dom) ?? a.dom) : '—', a.desc ?? '',
         ...privacyCells(attrPrivacy(a, c.privacy)),
       ];
     }),
