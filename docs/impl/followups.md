@@ -1893,3 +1893,4 @@
 | F-1892 | [속도] [T-P6-704 재리뷰 2 RR2-01] nginx.conf:176 — 문서 준비 확인(/readyz) 503이 공유 upstream neodb_api 실패로 세어져 두 API가 기본 10초 /api/ · /api/healthz에서 빠질 수 있음. 준비 확인 전용 upstream(실패 기록 분리)으로 → T-P6-705 | 높음 | P6 · G6 | 열림 |
 | F-1893 | [T-P6-704 재리뷰 2 RR2-02 참고] scripts/prod-lib.mjs:876 checkNginxConf가 proxy_next_upstream_timeout을 짧게(1s) 낮춰도 위반 0 — 현재 값 6s 요구 · 짧은 값 거부 단위 시험 → T-P6-705 | 중간 | P6 · G6 | 열림 |
 | F-1894 | [속도] [T-P6-404 재리뷰 5 RR5-01] apps/web collab session.ts:581 · 604 · 1042 — 해소 창을 편집 없이 닫으면 needsPre가 남아 다음 창이 옛 pre 기준 → 두 창 사이 원격 엔터티 복원 못 함(ACK 전 재시작 겹칠 때 · 저장 실패 안내) — D-193 | 높음 | T-P6-406(P6) | 작업 중 |
+| F-1895 | [T-P6-705 리뷰 1 TP6705-02 참고] scripts/prod-lib.mjs:724 — checkNginxConf가 api:4310을 가진 첫 upstream을 /api/용으로 간주 → neodb_api_ready 선언을 앞에 두면 실제 proxy_pass가 맞아도 위반 2건. /api/ proxy_pass가 가리키는 upstream을 찾아 비교 | 중간 | P6 G6 | 열림 |
