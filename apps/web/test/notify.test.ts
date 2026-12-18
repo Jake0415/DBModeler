@@ -57,6 +57,10 @@ interface Srv {
   hold?: Promise<void>;
   /** 목록 응답 내용을 정한 뒤 · 화면에 닿기 전에 부른다(그 사이 SSE가 오는 경우) */
   onList?: () => void;
+  /** 한 쪽 줄 수 — 주면 커서(마지막 id)로 나눠 준다 */
+  pageSize?: number;
+  /** 다음 쪽(커서 있는) 응답만 붙잡는다 — 내용은 물은 때의 것 */
+  holdNext?: Promise<void>;
 }
 function open(path: string, s: Partial<Srv> = {}) {
   const f: Srv = { me: meOf('tda'), items: [], sent: [], ...s };
@@ -73,7 +77,12 @@ function open(path: string, s: Partial<Srv> = {}) {
       if (f.failList) return { status: f.failList, body: { code: 'SERVER_INTERNAL', message: 'x' } };
       const kinds: Record<string, string[]> = { appr: ['appr', 'res'], cand: ['cand'], job: ['job'], cc: ['cc'], sys: ['sys'] };
       const chip = u.searchParams.get('chip') ?? 'all';
-      const ans = { status: 200, body: { items: f.items.filter((x) => chip === 'all' || kinds[chip]!.includes(x.kind)), nextCursor: null, unread: f.items.filter((x) => !x.readAt).length } };
+      const cursor = u.searchParams.get('cursor');
+      const from = f.items.filter((x) => (chip === 'all' || kinds[chip]!.includes(x.kind)) && (!cursor || Number(x.id) < Number(cursor)));
+      const items = f.pageSize ? from.slice(0, f.pageSize) : from;
+      const nextCursor = f.pageSize && from.length > f.pageSize ? items[items.length - 1]!.id : null;
+      const ans = { status: 200, body: { items, nextCursor, unread: f.items.filter((x) => !x.readAt).length } };
+      if (cursor && f.holdNext) return f.holdNext.then(() => ans);
       if (f.onList) return Promise.resolve().then(() => (f.onList?.(), ans));
       return f.hold ? f.hold.then(() => ans) : ans;
     }
@@ -456,6 +465,45 @@ describe('SSE 구독', () => {
     expect(gets('/api/v1/notifications')).toBe(after);
     // SSE로 온 줄은 목록에 반영돼 있다
     expect(rows()[0]!.querySelector('.t')!.textContent).toBe(`새 ${n}`);
+  });
+
+  it('[F-1121 · TP6G6B4-RR1-01] 상한에 닿은 목록에서 다음 쪽을 읽는 사이 온 SSE 알림은 응답 전후 모두 정확히 한 번', async () => {
+    const { f, gets } = open('/mypage', { items: Array.from({ length: 60 }, (_, i) => note(String(60 - i))), pageSize: 50 });
+    await ready(60);
+    let n = 60;
+    f.onList = () => {
+      if (n >= 100) return;
+      n++;
+      f.items = [note(String(n), { title: `새 ${n}` }), ...f.items];
+      FakeES.last.emit('notification', { item: f.items[0], unread: n });
+    };
+    fireEvent.click(await bell());
+    await waitFor(() => expect(rows().length).toBeGreaterThan(1));
+    for (let i = 0; i < 5; i++) await settle();
+    // 상한에 닿아 더 읽지 않는다
+    const capped = gets('/api/v1/notifications');
+    expect(capped).toBeLessThanOrEqual(10);
+    f.onList = undefined;
+    const count = (t: string) => rows().filter((r) => r.querySelector('.t')!.textContent === t).length;
+    expect(count(`새 ${n}`)).toBe(1);
+    // 다음 쪽 응답을 붙잡고 읽기 시작
+    let release!: () => void;
+    f.holdNext = new Promise<void>((r) => (release = r));
+    fireEvent.scroll(document.querySelector('.npanel .nlist')!);
+    await waitFor(() => expect(f.sent.some((x) => x.url.includes('cursor='))).toBe(true));
+    // 그 사이 새 알림
+    const fresh = String(n + 1);
+    f.items = [note(fresh, { title: `새 ${fresh}` }), ...f.items];
+    FakeES.last.emit('notification', { item: f.items[0], unread: n + 1 });
+    await waitFor(() => expect(count(`새 ${fresh}`)).toBe(1));
+    expect(count(`새 ${n}`)).toBe(1);
+    // 다음 쪽 응답이 닿은 뒤에도 그대로 한 번 — 다음 쪽 줄도 붙는다
+    act(() => release());
+    await waitFor(() => expect(count('알림 1')).toBe(1));
+    for (let i = 0; i < 3; i++) await settle();
+    expect(count(`새 ${fresh}`)).toBe(1);
+    expect(count(`새 ${n}`)).toBe(1);
+    expect(rows()[0]!.querySelector('.t')!.textContent).toBe(`새 ${fresh}`);
   });
 
   it('TOO_MANY로 밀려난 탭 — 다시 보이기만 해서는 묻지 않고, 그 뒤 실제 입력이 있을 때 한 번', async () => {
