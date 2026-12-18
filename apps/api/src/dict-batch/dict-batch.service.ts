@@ -25,6 +25,7 @@ import { ApprovalsService } from '../approvals/approvals.service.js';
 import type { DictRequestItemInput } from '../approvals/approvals-input.js';
 import { hiddenCodeSystems, hidesCode } from '../dict/code-groups.js';
 import { docsVisibleTo } from '../approvals/approvals.sql.js';
+import { IAM_USERS_LOCK_KEY } from '../iam/users.service.js';
 import { changedSince, currentBasis, endedWaitDocs, judgeBatchRows, judgeBatchRowsYielding, loadBatchJudge, rowName, type KeptParents, type StoredRow } from './dict-batch-ctx.js';
 import {
   badFormat, encodeListCursor, parseBasket, parseFixes, parseListQuery, parseMapping, parseRevalidate, parseRowsQuery, parseSubmit, type FixEdit,
@@ -625,6 +626,11 @@ export class DictBatchService {
   async submit(actor: Actor, id: string, ifMatch: string | undefined, raw: unknown, origin: WriteOrigin) {
     const input = parseSubmit(raw);
     const res = await this.db.transaction(async (tx) => {
+      // ⓪ 사용자 잠금(공유 — TP6G7C2-01) — 결재 전이(approvals act ⓪)와 같은 자리 · 같은 키. 사업 종료(org)는 이 키를 배타로 먼저 잡은 뒤
+      //    대상이 신청한 문서(FOR UPDATE) → 대상 계정 행(FOR UPDATE) 순이다. 이 신청은 실행자 행(FOR SHARE) → 선행 문서(docLock FOR SHARE) 순이라,
+      //    이 잠금 없이는 같은 사업 외주 계정의 선행 문서를 기다리는 신청과 사업 종료가 역순으로 교착한다. 실행자 재검사(freshWriter)보다 먼저 —
+      //    사업 종료가 먼저 커밋됐으면 재검사에서 중지된 실행자가 보이고, 이 신청이 먼저면 사업 종료가 커밋까지 기다린다.
+      await tx.execute(sql`select pg_advisory_xact_lock_shared(${IAM_USERS_LOCK_KEY}::bigint)`);
       const { me, rctx } = await freshWriter(tx, actor, origin, ['dict.request']);
       const b = await batchFor(tx, me, id, 'own', true);
       // 신청 대상 코드를 지금 볼 수 있나(TP3055-02) — 재판정(바뀐 행 번호를 주는 409)보다 먼저, 볼 수 없으면 공용 404.
