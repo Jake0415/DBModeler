@@ -294,7 +294,16 @@
     if (kind === 'info') return liveCan('area.info', { area: id }) ? '' : '이 영역을 바꿀 권한이 없습니다(담당 모델러 · Admin)';
     if (!liveCan('area.manage')) return '업무 영역 옮기기 · 복제 · 사용 중지 · 삭제는 Admin만 할 수 있습니다';
     if (kind !== 'restore' && modelLock(id).state === 'review') return '결재가 진행 중입니다 — 결재함에서 회수한 뒤 다시 하세요';
+    if (kind === 'restore') return areaSysOffWhy(id);   // F-1904 · D-196: 권한 다음에 시스템 상태 — 꺼진 시스템 아래 영역은 다시 사용 · 되살리기를 막는다(시스템을 함께 켜지 않음)
     return '';
+  };
+  /* F-1904 · D-196: 영역이 속한 시스템이 사용 중지(또는 삭제 30일 보관)면 [다시 사용] · [되살리기]의 이유. 동사는 영역 상태로 — 삭제됨이면 '되살릴', 사용 중지면 '다시 사용할' */
+  window.areaSysOffWhy = id => {
+    const m = getAllModels()[id]; if (!m) return '';
+    const s = SYSLIST.find(x => x.code === (m.system || 'RQMS')); if (!s || !s.off) return '';
+    const can0 = m.del ? '되살릴' : '다시 사용할';
+    return s.del ? `시스템 ‘${s.name}’이(가) 삭제(30일 보관)돼 있어 이 영역을 ${can0} 수 없습니다 — 설정 › 시스템에서 시스템을 먼저 되살리세요`
+      : `시스템 ‘${s.name}’이(가) 사용 중지돼 있어 이 영역을 ${can0} 수 없습니다 — 설정 › 시스템에서 시스템을 먼저 다시 사용하세요`;
   };
   /* X-10: one name per system, archived areas included */
   window.areaNameTaken = (name, code, except) => Object.entries(getAllModels()).some(([k, m]) => k !== except && (m.system || 'RQMS') === code && m.name === name);
