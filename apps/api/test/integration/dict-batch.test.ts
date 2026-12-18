@@ -813,6 +813,7 @@ describe('통합: 사전 엑셀 일괄 API(T-P3-103)', () => {
    */
   it('[TP6G7C2-01][TP4102-02][F-1131] 사업 종료 ‖ 같은 사업 외주 모델러의 일괄 신청(선행 문서 대기) — 사업 종료는 신청 커밋까지 기다리고 둘 다 끝난다(교착 없음)', async () => {
     const k = 'QPC', x = '타종료교착';
+    await seedCatalogDefaults(pg.owner.db);
     await pg.owner.pool.query("insert into catalog.systems (code, name, dbms, schema_name) values ('ERP', 'ERP', 'Oracle', 'ERP') on conflict do nothing");
     const pc = await req('POST', '/projects', { who: 'tadm', idem: `pj-${k}`, body: { name: '종료교착', vendor: '용역사', kind: 'out', from: '2026-01-01', to: '2099-12-31', systems: ['ERP'] } });
     expect(pc.status, JSON.stringify(pc.body)).toBe(201);
