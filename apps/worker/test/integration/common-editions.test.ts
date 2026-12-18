@@ -8,7 +8,9 @@ import { sql } from 'drizzle-orm';
 import { migrate } from 'drizzle-orm/node-postgres/migrator';
 import { createDb, type Db } from '@neodb/db';
 import { splitWords } from '@neodb/rules';
-import type { Pool } from 'pg';
+import pgLib, { type Pool } from 'pg';
+import { SSE_DICT_ID } from '@neodb/domain';
+import { EVENTS_CHANNEL } from '../../src/notify/signal.js';
 import { startRolePg, type RolePg } from '../../../api/test/integration/pg.js';
 import { loadCommonEdition } from '../../../../packages/db/src/dict-seed.js';
 import { runCommonApply, createCommonWatchJob, createCommonApplyJob, writeCodeValues } from '../../src/jobs/common-apply.js';
@@ -56,6 +58,15 @@ async function submitApproved(id: string, round: number, only: (r: Record<string
   await app.pool.query(`insert into appr.doc_history (doc_id, step, act, who) values ($1, 'da', 'approve', 'tok')`, [doc]);
   return doc;
 }
+/** 화면 갱신 신호(neodb_events) 중 사전 바뀜(F-1159)만 모은다 — api처럼 앱 계정으로 LISTEN */
+let ear: pgLib.Client | undefined;
+const dictSignals: unknown[] = [];
+/** n건이 올 때까지(최대 2초) 기다린 뒤 조금 더 기다려 늦게 온 신호까지 센다 */
+const settled = async (n: number): Promise<number> => {
+  for (let i = 0; i < 40 && dictSignals.length < n; i++) await new Promise((r) => setTimeout(r, 50));
+  await new Promise((r) => setTimeout(r, 300));
+  return dictSignals.length;
+};
 const counts = () => one('select (select count(*)::int from dict.words) w, (select count(*)::int from dict.terms) t, (select count(*)::int from dict.common_editions) e, (select count(*)::int from outbox.events) o');
 
 beforeAll(async () => {
@@ -65,8 +76,13 @@ beforeAll(async () => {
   app = createDb(pg.uri('neodb_app'), 4);
   await loadCommonEdition(owner.db, seed);
   await q("insert into iam.users (id, name, mail) values ('tda', '표준담당', 'tda@example.test'), ('tok', '승인자', 'tok@example.test')");
+  ear = new pgLib.Client({ connectionString: pg.uri('neodb_app') });
+  await ear.connect();
+  ear.on('notification', (m) => { const j = JSON.parse(m.payload ?? '{}') as { what?: string }; if (m.channel === EVENTS_CHANNEL && j.what === 'dict') dictSignals.push(j); });
+  await ear.query(`listen ${EVENTS_CHANNEL}`);
 }, 300_000);
 afterAll(async () => {
+  await ear?.end();
   for (const c of [app, owner]) await c?.pool.end();
   await pg?.container.stop();
   t.clean();
@@ -113,12 +129,14 @@ describe('공통표준 새 판 worker', () => {
     expect(await batch(same)).toMatchObject({ status: 'failed', error_code: 'EDITION_DONE' });
   }, 120_000);
 
-  it('반영 — 커밋 전에 멈추면 전부 되돌아가고, 다시 돌면 한 번만 반영한다(나란히 · 다시 실행 포함)', async () => {
+  it('[F-1159] 반영 — 커밋 전에 멈추면 전부 되돌아가고(사전 바뀜 신호 0건), 다시 돌면 한 번만 반영한다(나란히 · 다시 실행 포함 — 커밋 때 신호 1건)', async () => {
     const doc = await submitApproved(first, 9, (r) => r.change !== 'retire');
     const before = await counts();
-    // worker가 커밋 직전에 죽음 — 재시도가 남았으므로 running인 채 던진다
+    dictSignals.length = 0;
+    // worker가 커밋 직전에 죽음(사전 · 신호를 다 쓴 뒤) — 재시도가 남았으므로 running인 채 던진다
     await expect(apply(first, 1, { beforeCommit: () => { throw new Error('죽음'); } }, false)).rejects.toThrow('죽음');
     expect(await counts()).toEqual(before);
+    expect(await settled(1)).toBe(0);
     expect((await batch(first)).apply_state).toBe('running');
     expect(await apply(first, 9)).toBe('skipped');
     const both = await Promise.all([apply(first), apply(first)]);
@@ -138,9 +156,12 @@ describe('공통표준 새 판 worker', () => {
     expect((await one<{ n: number }>("select count(*)::int n from appr.doc_items where doc_id = $1 and status <> 'applied'", [doc])).n).toBe(0);
     expect((await q('select 1 from outbox.events where topic = $1', ['dict.applied'])).length).toBe(1);
     expect((await q("select 1 from outbox.events where topic = 'appr.notify' and payload ->> 'docId' = $1", [doc])).length).toBe(1);
+    // F-1159 — 내용 없이 종류만(id 고정 *): 결재를 볼 수 없는 모델 화면도 표준 연결 판정을 다시 읽는다
+    expect(await settled(1)).toBe(1);
+    expect(dictSignals[0]).toEqual({ t: 'changed', what: 'dict', id: SSE_DICT_ID });
   }, 180_000);
 
-  it('재검사에 걸리면 하나도 반영하지 않고 failed — 이력 · 이유가 남고, 새 회차로 다시 승인하면 반영한다', async () => {
+  it('[F-1159] 재검사에 걸리면 하나도 반영하지 않고 failed(사전 바뀜 신호 0건) — 이력 · 이유가 남고, 새 회차로 다시 승인하면 반영한다(신호 1건)', async () => {
     const r = bookRows(seed);
     r.word.push(['10차(2026-06)', '새나무늬', 'QMN', 'x', '새 단어', 'N', '', '-', '-']);
     r.word[1]![4] = '다른 설명';
@@ -150,8 +171,10 @@ describe('공통표준 새 판 worker', () => {
     // 신청 뒤 사전이 바뀜(버전)
     await q('update dict.words set ver = ver + 1 where id = $1', [seed.words[1]!.id]);
     const before = await counts();
+    dictSignals.length = 0;
     expect(await apply(id)).toBe('failed');
     expect(await counts()).toEqual(before);
+    expect(await settled(1)).toBe(0);
     const b = await batch(id);
     expect(b).toMatchObject({ apply_state: 'failed', status: 'submitted' });
     expect(b.apply_error).toContain('다른 변경이 먼저 반영됨');
@@ -163,6 +186,7 @@ describe('공통표준 새 판 worker', () => {
     expect(await apply(id, 1)).toBe('skipped');
     expect(await apply(id, 2)).toBe('done');
     expect((await one('select ver from dict.common_editions order by round desc limit 1')).ver).toBe('2026.06');
+    expect(await settled(1)).toBe(1);
   }, 180_000);
 
   it('[R-27] 기관 항목을 가리키는 항목은 반영하지 않는다 — 예상 밖 오류도 마지막 시도면 failed로 닫힌다', async () => {
