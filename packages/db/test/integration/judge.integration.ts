@@ -5,7 +5,7 @@ import { migrate } from 'drizzle-orm/node-postgres/migrator';
 import { sql } from 'drizzle-orm';
 import type { Pool, PoolClient } from 'pg';
 import { JUDGE_RULES_VER, judgeNameKey } from '@neodb/domain';
-import { startRolePg, type RolePg } from '../../../../apps/api/test/integration/pg.js';
+import { INITDB_SQL, startRolePg, type RolePg } from '../../../../apps/api/test/integration/pg.js';
 import { createDb, type Db } from '../../src/index.js';
 import { affectedItems, dirtySince, markJudgeHead, readJudgeGens, writeJudgeRows, type JudgeAttrRow, type JudgeHeadInput } from '../../src/judge-store.js';
 import { ensureArea, hashOf, insertSnapshot } from './snapshot-fixture.js';
@@ -367,18 +367,47 @@ describe('판정 투영(0013)', () => {
     expect(mine(await affectedItems(app.db, other))).toEqual(['L7', 'Lok']);
   }, 180_000);
 
-  it('[T-P3-114] F-1125 그리스 끝 시그마 — 큰 사전(단어 200개 넘음)과 작은 사전(정규식 하나) 모두 ΟΔΟΣ · οδος · οδοσ를 이름 앞 · 가운데 · 끝 어디서나 같은 묶음으로 찾는다(실제 DB ~*)', async () => {
-    const a = await ensureArea(app.pool, { system: 'JG' });
+  /** F-1125 결과 집합 — 큰 사전(단어 200개 넘음)과 작은 사전(정규식 하나) 모두 ΟΔΟΣ · οδος · οδοσ를 이름 앞 · 가운데 · 끝 어디서나 같은 묶음으로 */
+  async function sigmaSets(c: Conn) {
+    const a = await ensureArea(c.pool, { system: 'JG' });
     const names = ['ΟΔΟΣΑΒ', 'οδοσαβ', 'οδοςαβ', 'ΑΒΟΔΟΣ', 'αβοδος', 'αβοδοσ', 'αβΟΔΟΣγδ', 'αβγδ'];
-    await tx((t) => writeJudgeRows(t, H({ areaId: a, gens: g(5) }), { attrs: names.map((name, i) => attr(`G${i}`, { name })) }, [], 'full'));
+    await c.db.transaction((t) => writeJudgeRows(t, H({ areaId: a, gens: g(5) }), { attrs: names.map((name, i) => attr(`G${i}`, { name })) }, [], 'full'));
     const mine = (xs: Array<{ areaId: string; itemId: string }>) => xs.filter((x) => x.areaId === a).map((x) => x.itemId).sort();
     const filler = Array.from({ length: 201 }, (_, i) => ({ refKind: 'word', refKey: `name:없는단어${i}` }));
     const all = ['G0', 'G1', 'G2', 'G3', 'G4', 'G5', 'G6'];
     for (const w of ['ΟΔΟΣ', 'οδος', 'οδοσ']) {
-      expect(mine(await affectedItems(app.db, [...filler, { refKind: 'word', refKey: `name:${w}` }])), `큰 사전 ${w}`).toEqual(all);
-      expect(mine(await affectedItems(app.db, [{ refKind: 'word', refKey: `name:${w}` }])), `작은 사전 ${w}`).toEqual(all);
+      expect(mine(await affectedItems(c.db, [...filler, { refKind: 'word', refKey: `name:${w}` }])), `큰 사전 ${w}`).toEqual(all);
+      expect(mine(await affectedItems(c.db, [{ refKind: 'word', refKey: `name:${w}` }])), `작은 사전 ${w}`).toEqual(all);
     }
+  }
+
+  it('[T-P3-114][F-1125] 그리스 끝 시그마 — 큰 사전(단어 200개 넘음)과 작은 사전(정규식 하나) 모두 ΟΔΟΣ · οδος · οδοσ를 이름 앞 · 가운데 · 끝 어디서나 같은 묶음으로 찾는다(실제 DB ~* · 시험 컨테이너 기본 로캘)', async () => {
+    const lc = (await app.pool.query<{ lc_ctype: string }>('show lc_ctype')).rows[0]!.lc_ctype;
+    console.log(`[judge] 시험 DB lc_ctype = ${lc}`);
+    await sigmaSets(app);
   }, 60_000);
+
+  it('[T-P3-114][F-1125] TP6G6B8-01 개발 DB와 같은 로캘 C(--locale=C — ~*가 ASCII 밖 대소문자를 접지 않음)에서도 같은 결과 집합', async () => {
+    const name = 'neodb_it_c';
+    const su = createDb(pg.superUri(), 1);
+    let c: Conn | undefined;
+    try {
+      await su.pool.query(`create database ${name} owner neodb_owner template template0 encoding 'UTF8' locale 'C'`);
+      const r = await pg.psqlFile(INITDB_SQL[1], name);
+      expect(r.exitCode, r.output).toBe(0);
+      const o = createDb(pg.uri('neodb_owner', name), 1);
+      try { await migrate(o.db, { migrationsFolder: migrations }); } finally { await o.pool.end(); }
+      c = createDb(pg.uri('neodb_app', name), 2);
+      // 이 DB가 정말 로캘 C인지 — ASCII 밖 대소문자를 접지 않는다(F-1125 처음 수정의 ΟΔΟ[σςΣ]가 οδοσ를 놓친 까닭)
+      const q = (await c.pool.query<{ lc_ctype: string; greek: boolean; ascii: boolean }>("select current_setting('lc_ctype') lc_ctype, 'οδοσαβ' ~* 'ΟΔΟΣ' greek, 'abc' ~* 'ABC' ascii")).rows[0]!;
+      expect(q).toEqual({ lc_ctype: 'C', greek: false, ascii: true });
+      await sigmaSets(c);
+    } finally {
+      await c?.pool.end();
+      await su.pool.query(`drop database if exists ${name} with (force)`).catch(() => undefined);
+      await su.pool.end();
+    }
+  }, 120_000);
 
   // ── 수정 2(재리뷰 1 — TP2501-04 잠금 · TP2501-06 상태 필터 · TP2501-R1-01 표시가 기준을 올림) ──
   it('[ARCH-13.3][F-563] TP2501-04 markJudgeHead도 버전 행을 FOR SHARE로 잡는다 — 제출이 동시에 커밋되면 작업본 기준 머리 고침은 거부', async () => {
