@@ -3,7 +3,7 @@
  * - 안 읽음 수: SSE(ready · notification · read)와 목록 · 읽음 응답이 넣는다 — 이것만을 위한 조회는 하지 않는다(세션 유휴 시각을 늘리지 않게).
  * - 목록: 패널이 열려 있을 때만 읽는다. 새 알림은 SSE가 준 줄을 그대로 끼워 넣는다.
  */
-import { useInfiniteQuery, useQuery, useQueryClient, type InfiniteData, type QueryClient } from '@tanstack/react-query';
+import { replaceEqualDeep, useInfiniteQuery, useQuery, useQueryClient, type InfiniteData, type QueryClient } from '@tanstack/react-query';
 import type { ApiClient, ApiError, Notification, NotificationPage } from '@neodb/api-client';
 import { NOTIFY_CHIPS, notifyChipKinds, type NotifyChip } from '@neodb/domain';
 import { useApi, useMeData } from '../context';
@@ -66,6 +66,27 @@ function withRecent(p: NotificationPage, who: string, chip: NotifyChip, seq: num
   for (const r of recent) if (r.who === who && r.seq > seq && (!kinds || kinds.includes(r.item.kind))) items = mergeItem(items, r.item);
   return items === p.items ? p : { ...p, items };
 }
+/** 조회가 돌려준 쪽 → 그 응답을 물은 때의 차례 — 캐시에 넣을 때 한 번 쓰고 지운다 */
+const fetched = new WeakMap<NotificationPage, number>();
+/**
+ * 조회 결과를 캐시에 넣을 때 — 읽는 사이 SSE로 온 줄을 첫 쪽에 id로 합친다(TP6G6B4-04 · RR1-01).
+ * TanStack은 다음 쪽을 요청 시작 때의 쪽들 뒤에 붙이고, 다시 읽기는 쪽을 차례로 읽어 한꺼번에 넣으므로
+ * 그 사이 putItem이 넣은 줄이 첫 쪽에서 빠진다 — 첫 쪽 · 다음 쪽 응답 모두 여기서 보정한다.
+ * 이번 결과에 든 새 쪽 가운데 가장 이른 차례 뒤에 온 줄만 합친다(setQueryData로 넣는 값은 새 쪽이 없어 그대로).
+ */
+function withFetched(d: Pages | undefined, who: string, chip: NotifyChip): Pages | undefined {
+  if (!d?.pages?.length) return d;
+  let since: number | undefined;
+  for (const p of d.pages) {
+    const s = fetched.get(p);
+    if (s === undefined) continue;
+    fetched.delete(p);
+    since = since === undefined ? s : Math.min(since, s);
+  }
+  if (since === undefined) return d;
+  const first = withRecent(d.pages[0]!, who, chip, since);
+  return first === d.pages[0] ? d : { ...d, pages: [first, ...d.pages.slice(1)] };
+}
 /** 옛 답이라 목록을 다시 읽는다(첫 조회의 뒤따름 · 읽는 중 온 SSE) — 상한에 닿은 목록은 다시 읽지 않는다 */
 function relist(qc: QueryClient, who: string, chip?: NotifyChip): void {
   void qc.invalidateQueries({
@@ -114,11 +135,12 @@ export function useNotifyList(chip: NotifyChip) {
         if (pageParam === null && !stale && !signal.aborted) setUnread(qc, me.id, p.unread);
         // F-1121 — 다시 읽기를 다 써도 옛 답이면(안 읽음 수는 SSE 값 그대로) 이 답을 넣은 뒤 한 번 더 읽는다 — 자료가 생긴 조회는 무효화로 다시 시작된다
         if (more) setTimeout(() => relist(qc, me.id, chip), 0);
-        // 상한에 닿아 옛 답을 넣는다 — 읽는 사이 SSE로 온 줄은 합쳐 둔다(TP6G6B4-04)
-        else if (stale && pageParam === null) return withRecent(p, me.id, chip, seq);
+        // 읽는 사이 SSE로 온 줄은 캐시에 넣을 때(structuralSharing) 첫 쪽에 합친다 — 첫 쪽 · 다음 쪽 공통(TP6G6B4-04 · RR1-01)
+        fetched.set(p, seq);
         return p;
       }
     },
+    structuralSharing: (old, data) => replaceEqualDeep(old, withFetched(data as Pages | undefined, me.id, chip)),
     getNextPageParam: (p) => p.nextCursor,
     retry: false,
     refetchOnWindowFocus: false,
