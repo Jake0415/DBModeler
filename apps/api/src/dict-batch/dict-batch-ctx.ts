@@ -9,7 +9,7 @@
 import { sql } from 'drizzle-orm';
 import type { DbTx } from '@neodb/db';
 import { canUserSeeDoc, checkCtxNarrower, classifyDictRow, domainNameOf, domainNamePrefix, pairDictRow, parseDomName, resumeMerged, type DictBatchCtx, type DictBatchKindR, type DictCodeMeta, type DictRowCurrent, type DictRowInput, type DictRowJudgement, type DictRowValuesR, type RulesCtx } from '@neodb/rules';
-import { POLICY_BASE_VER, type Actor, type CheckDictEntry, type CheckItem, type CheckPolicy, type CheckType } from '@neodb/domain';
+import { APPR_REVIEW_STEPS, POLICY_BASE_VER, type Actor, type CheckDictEntry, type CheckItem, type CheckPolicy, type CheckType } from '@neodb/domain';
 import type { Db } from '../common/db.provider.js';
 import { DOC_COLS, loadHist, toApprovalDoc, type DocRow } from '../approvals/approvals.sql.js';
 import { hiddenCodeSystems } from '../dict/code-groups.js';
@@ -24,6 +24,17 @@ const rowsOf = <T>(r: unknown) => (r as { rows: T[] }).rows;
 /** 배열은 매개변수 하나로(TP3103-06 — 10만 행에서도 PostgreSQL 매개변수 한도 65,535를 넘지 않는다) */
 const tarr = (xs: readonly string[]) => sql`${sql.param([...xs])}::text[]`;
 const str = (v: unknown): string => (v === null || v === undefined ? '' : String(v));
+
+/**
+ * 기다리는 선행 문서 중 이미 끝난(검토 단계가 아닌) 문서 ID — 신청 ④-1(TP3114-03). 문서 ID 목록은 배열 매개변수 하나로 넘긴다
+ * (F-1131: in 목록은 값마다 매개변수라 기다리는 문서가 65,535개를 넘으면 PostgreSQL 매개변수 한도에 걸렸다).
+ */
+export async function endedWaitDocs(q: Q, ids: readonly string[]): Promise<Set<string>> {
+  if (!ids.length) return new Set();
+  const D = schema.documents;
+  const rows = await q.select({ id: D.id }).from(D).where(sql`${D.id} = any(${tarr(ids)}) and ${D.step} <> all(${tarr(APPR_REVIEW_STEPS)})`);
+  return new Set(rows.map((d) => d.id));
+}
 
 /** 지금 검수 기준 판 · 사전 세대 — 토큰 · 낡은 제출 판정(domain dictBatchStale)의 입력 */
 export async function currentBasis(q: Q, o: { lock?: boolean } = {}): Promise<{ checkVer: number; dictRev: number }> {
