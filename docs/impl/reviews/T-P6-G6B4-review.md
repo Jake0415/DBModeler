@@ -5,3 +5,4 @@
 - 판정: 수정 1(opus medium, t-p3-105) — 01 · 02 · 04.
 - 재리뷰 1(Sol medium): 치명 0 · 높음 1(TP6G6B4-RR1-01 — 이전 04 안 고쳐짐: 상한에서 다음 페이지 반영 때 요청 중 SSE 알림 사라짐) · 중간 1(RR1-02 → F-1915). 01 · 02 고쳐짐.
 - 판정: 수정 2(opus medium, t-p3-105) — RR1-01.
+- 수정 2(opus medium — 8760229a RED · 467308bc): RR1-01 조회 결과에 요청 시작 차례 · structuralSharing에서 그 뒤 SSE 줄을 첫 쪽에 id로 합침(첫 쪽 · 다음 쪽 공통). notify.test 32 통과 · useNotify.ts 줄 98.7%. 재리뷰 2(Sol medium) 진행.
