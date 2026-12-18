@@ -317,6 +317,39 @@ describe('[T-P1-15b][I-06] 파일 복원 종료 코드 — 복사 실패 · 대�
   });
 });
 
+describe('[T-P1-15b][I-06] 대조 중 실행 실패(stat · sha256sum)는 불일치(3)가 아니라 실패(1) — 3은 모두 실제로 비교한 뒤 값이 다를 때만(TP6703-RR1-01)', () => {
+  const SNAP = '20261216T000000Z';
+  const FAKE_STAT_FAIL = '#!/bin/sh\necho "stat: cannot statx: Input/output error" >&2\nexit 1\n';
+  it('스냅샷 복원 대조 중 sha256sum 실패 → 종료 1(3 아님) · CHANGED로 세지 않음 · 요약 없음', () => {
+    const r = backupCmd('restore-files latest', { snaps: { [SNAP]: { data: { 'a.txt': 'A' }, manifest: [mline('a.txt', 'A')] } }, bins: { sha256sum: FAKE_SHA_FAIL } });
+    expect(r.code).toBe(1);
+    expect(r.out).not.toMatch(/CHANGED/);
+    expect(r.out).not.toMatch(/SUMMARY/);
+    expect(r.err).toMatch(/해시.*a\.txt/);
+  });
+  it('스냅샷 복원 대조 중 stat(크기) 실패 → 종료 1(3 아님)', () => {
+    const r = backupCmd('restore-files latest', { snaps: { [SNAP]: { data: { 'a.txt': 'A' }, manifest: [mline('a.txt', 'A')] } }, bins: { stat: FAKE_STAT_FAIL } });
+    expect(r.code).toBe(1);
+    expect(r.out).not.toMatch(/CHANGED/);
+    expect(r.err).toMatch(/크기.*a\.txt/);
+  });
+  it('DB 참조 대조(check-files) 중 sha256sum 실패 → 종료 1(3 아님)', () => {
+    const r = backupCmd('check-files', { files: { 'x/a.bin': 'A' }, stdin: `${mline('x/a.bin', 'A')}\n`, bins: { sha256sum: FAKE_SHA_FAIL } });
+    expect(r.code).toBe(1);
+    expect(r.out).not.toMatch(/CHANGED|SUMMARY/);
+  });
+  it('진짜 값 다름(크기 같고 내용 다름) → 모두 비교한 뒤 종료 3 · CHANGED', () => {
+    const r = backupCmd('restore-files latest', { snaps: { [SNAP]: { data: { 'a.txt': 'A', 'b.txt': 'B' }, manifest: [mline('a.txt', 'Z'), mline('b.txt', 'B')] } } });
+    expect(r.code).toBe(3);
+    expect(r.out).toMatch(/CHANGED a\.txt/);
+    expect(r.out).toMatch(/SUMMARY ok=1 missing=0 changed=1 bad=0/);
+  });
+  it('check-files는 키마다 결과를 낸다 — 맞는 파일은 OK <키>(리허설이 키별로 판정 — TP6703-RR1-04)', () => {
+    const r = backupCmd('check-files', { files: { 'x/a.bin': 'A' }, stdin: `${mline('x/a.bin', 'A')}\n${mline('x/gone.bin', 'G')}\n` });
+    expect(r.out.split('\n')).toEqual(['OK x/a.bin', 'MISSING x/gone.bin', 'SUMMARY ok=1 missing=1 changed=0 bad=0']);
+  });
+});
+
 describe('[T-P1-15b][I-05] neodb.sh 파일 단계 판정(files_verdict) — 실패면 기동 전에 멈춤, 확인된 불일치만 보고 후 진행(TP6703-02)', () => {
   function verdict(kind: string, rc: number, out: string) {
     const dir = mkdtempSync(join(tmpdir(), 'neodb-fv-'));
@@ -369,6 +402,30 @@ describe('[T-P1-15b][I-06] 파일 스냅샷 — manifest를 완성 · 검증한 
   it('파일 열거(find) 실패 → 종료 ≠ 0 · 게시 · 정리 없음', () => {
     const r = backupCmd('files-snapshot', { snaps: OLD, files: FILES, bins: { find: FAKE_FIND }, env: { FAKE_FIND: 'fail' } });
     expect(r.code).not.toBe(0);
+    expect(r.pub).toEqual(['20240101T000000Z', '20240201T000000Z']);
+  });
+  // 목록 가공(sed — 앞의 ./ 떼기)만 가짜로: 일부만 내고 실패(fail) · 한 줄을 빠뜨리고 성공(drop). 다른 sed 호출은 진짜로 넘긴다
+  const FAKE_SED = [
+    '#!/bin/sh',
+    "if [ \"$1\" = 's|^\\./||' ]; then",
+    '  case "${FAKE_SED:-fail}" in',
+    "    fail) /usr/bin/sed -n '1s|^\\./||p' \"$2\"; echo \"sed: couldn't write items: No space left on device\" >&2; exit 4 ;;",
+    "    drop) /usr/bin/sed '1d; s|^\\./||' \"$2\"; exit 0 ;;",
+    '  esac',
+    'fi',
+    'exec /usr/bin/sed "$@"',
+  ].join('\n') + '\n';
+  it('목록 가공(sed)이 일부만 내고 실패 → 종료 ≠ 0 · 게시 · 보관 정리 없음 · 작업 폴더 치움(TP6703-RR1-02)', () => {
+    const r = backupCmd('files-snapshot', { snaps: OLD, files: FILES, bins: { sed: FAKE_SED }, env: { FAKE_SED: 'fail' } });
+    expect(r.code).not.toBe(0);
+    expect(r.err).toMatch(/manifest/);
+    expect(r.pub).toEqual(['20240101T000000Z', '20240201T000000Z']);
+    expect(r.ls.filter((n) => n.startsWith('.partial-'))).toEqual([]);
+  });
+  it('목록 가공이 성공 종료하면서 한 줄을 빠뜨림 → 원본 파일 수(가공과 따로 센 값)와 달라 게시 · 정리 없음(TP6703-RR1-02)', () => {
+    const r = backupCmd('files-snapshot', { snaps: OLD, files: FILES, bins: { sed: FAKE_SED }, env: { FAKE_SED: 'drop' } });
+    expect(r.code).not.toBe(0);
+    expect(r.err).toMatch(/파일 2개/);
     expect(r.pub).toEqual(['20240101T000000Z', '20240201T000000Z']);
   });
 });
@@ -454,6 +511,16 @@ describe('[T-P1-15b][I-06] 운영 compose · 묶음 · 비밀 — neodb-backup',
     expect(j).toBeGreaterThan(i);
     expect(j).toBeLessThan(sh.indexOf('step_mark files-check'));
     expect(sh.slice(j, j + 300)).toMatch(/10-roles\.sql' <\/dev\/null >\/dev\/null 2>&1/);
+  });
+  it('neodb.sh restore ⑧: 키별 대조 결과 전체를 $NEODB_HOME/restore-dbref.out에 남기고 경로를 알린다 · 리허설은 그 파일로 키별 판정(TP6703-RR1-04)', () => {
+    const sh = read('infra/neodb.sh');
+    const i = sh.indexOf('files_verdict dbref');
+    const j = sh.indexOf('step_mark files-check');
+    expect(sh.slice(i, j)).toMatch(/cp "\$STAGE\/dbcheck\.out" "\$NEODB_HOME\/restore-dbref\.out"/);
+    const rh = read('scripts/restore-rehearsal.mjs');
+    expect(rh).toMatch(/restore-dbref\.out/);
+    expect(rh).toMatch(/okKeys: \[refOk\.key\]/);
+    expect(rh).not.toMatch(/okKey: /);
   });
   it('writeSecrets: 저장소 복호화 키(neodb-secret-backup-cipher)를 만들고 postgres · backup UID(999) 소유 · 0400 — 있으면 그대로', () => {
     const dir = mkdtempSync(join(tmpdir(), 'neodb-bk-sec-'));

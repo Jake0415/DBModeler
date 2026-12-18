@@ -28,20 +28,32 @@ export function parseSummary(text) {
 }
 
 /**
- * DB가 가리키는 파일 대조 판정(TP6703-05) — text = restore 출력의 ⑧ 구간, okKey = 정상 복구돼야 할 참조 파일 키, missingKey = 지운(스냅샷에 없는) 참조 파일 키.
- * match(체크섬 일치): okKey가 MISSING · CHANGED에 없고 맞음 1개 이상. missing(누락 보고): `MISSING <missingKey>` 줄이 있음.
+ * DB가 가리키는 파일 대조 판정(TP6703-05 · TP6703-RR1-04) — text = check-files 키별 결과(`OK <키>` · `MISSING <키>` · `CHANGED <키>` · `SUMMARY …` — neodb.sh가 남긴
+ * $NEODB_HOME/restore-dbref.out), okKeys = 정상 복구돼야 할 참조 파일 키 목록, missingKey = 지운(스냅샷에 없는) 참조 파일 키.
+ * 기대 키마다 본다: match(체크섬 일치) = okKeys 각각이 `OK`로 정확히 하나만 있고 MISSING · CHANGED에 없음(결과에 없으면 실패 — 다른 참조가 맞아도 대신하지 않음).
+ * missing(누락 보고) = missingKey가 `MISSING`으로 있고 OK · CHANGED에 없음. 기대 키 목록이 비면 fail.
  * 요약이 없으면 둘 다 fail(대조 안 됨), 참조 0개면 둘 다 todo(‘확인 안 됨’ — 통과 아님), 꼴이 아닌 줄(BAD)이 있으면 둘 다 fail
  */
-export function dbRefCheck(text, { okKey, missingKey }) {
+export function dbRefCheck(text, { okKeys, missingKey }) {
   const s = parseSummary(text);
-  const listed = (kind, key) => new RegExp(`^\\s*${kind} ${key.replace(/[.*+?^${}()|[\]\\/]/g, '\\$&')}\\s*$`, 'm').test(String(text ?? ''));
   if (!s) return { match: 'fail', missing: 'fail', detail: '대조 요약 없음(대조가 실행되지 않음)' };
+  const results = new Map();
+  for (const line of String(text ?? '').split(/\r?\n/)) {
+    const m = /^\s*(OK|MISSING|CHANGED) (\S+)\s*$/.exec(line);
+    if (m) results.set(m[2], [...(results.get(m[2]) ?? []), m[1]]);
+  }
+  const state = (key) => {
+    const r = results.get(key) ?? [];
+    return r.length === 0 ? '결과 없음' : r.length > 1 ? `결과 여럿(${r.join('·')})` : r[0];
+  };
   const refs = s.ok + s.missing + s.changed;
-  const detail = `참조 ${refs}개 — 맞음 ${s.ok} · 없음 ${s.missing} · 다름 ${s.changed} · 꼴 ${s.bad}`;
+  const keys = Array.isArray(okKeys) ? okKeys : [];
+  const perKey = [...keys.map((k) => `${k} ${state(k)}`), `${missingKey} ${state(missingKey)}`].join(' · ');
+  const detail = `참조 ${refs}개 — 맞음 ${s.ok} · 없음 ${s.missing} · 다름 ${s.changed} · 꼴 ${s.bad} · 키별: ${perKey}`;
   if (s.bad > 0) return { match: 'fail', missing: 'fail', detail };
   if (refs === 0) return { match: 'todo', missing: 'todo', detail: `${detail} — 확인 안 됨(참조 파일 없음)` };
-  const match = s.ok >= 1 && !listed('MISSING', okKey) && !listed('CHANGED', okKey) ? 'pass' : 'fail';
-  const missing = listed('MISSING', missingKey) ? 'pass' : 'fail';
+  const match = keys.length > 0 && keys.every((k) => state(k) === 'OK') ? 'pass' : 'fail';
+  const missing = state(missingKey) === 'MISSING' ? 'pass' : 'fail';
   return { match, missing, detail };
 }
 

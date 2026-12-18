@@ -247,7 +247,8 @@ try {
     snapSum && snapSum.missing + snapSum.changed + snapSum.bad === 0 && files.includes(`before-${nonce}.txt`) && !files.includes(`after-${nonce}.txt`) ? 'pass' : 'fail',
     `스냅샷 대조 ${snapSum ? `ok ${snapSum.ok} · 없음 ${snapSum.missing} · 다름 ${snapSum.changed} · 꼴 ${snapSum.bad}` : '없음'} · 복원된 표시 파일 [${files}]`);
   // DB 참조 대조 — 참조 0개면 ‘확인 안 됨’(아직 없음 — 통과로 세지 않음), 요약이 없으면 실패(TP6703-05)
-  const dbRef = dbRefCheck((restoreOut.split('⑧')[1] ?? '').split('⑨')[0], { okKey: refOk.key, missingKey: refGone.key });
+  // 키별 판정(TP6703-RR1-04) — neodb.sh ⑧이 남긴 키별 결과 전체(OK · MISSING · CHANGED · SUMMARY)로 refOk · refGone을 각각 확인한다
+  const dbRef = dbRefCheck(inside('cat /opt/b/restore-dbref.out 2>/dev/null').stdout, { okKeys: [refOk.key], missingKey: refGone.key });
   row('4', `DB가 가리키는 파일 대조 ① 정상 복구 — refOk 체크섬 일치(file_key · file_sha256 열의 모든 표)`, dbRef.match, `${dbRef.detail}${dbSum ? '' : ' · 요약 없음'}`);
   row('4', `DB가 가리키는 파일 대조 ② 누락 보고 — 복원본에 없는 refGone을 MISSING(복구 확인 필요)으로 보고`, dbRef.missing, `${dbRef.detail} · MISSING ${refGone.key} ${dbRef.missing === 'pass' ? '보고됨' : '보고 안 됨'}`);
   // 5) 세션 무효화 — 복원 전(A) 쿠키로 B에 401
@@ -288,7 +289,7 @@ try {
   writeFileSync(join(root, 'test-results', `${name}-restore-latest.log`), mask(rl.stdout), { flag: 'w' });
   const valsL = psql('a', 'SELECT string_agg(k, \',\' ORDER BY k) FROM public.neodb_rehearsal').stdout.trim();
   const nmL = psql('a', "SELECT name FROM iam.users WHERE id = 'tda'").stdout.trim();
-  const dbRefL = dbRefCheck((rl.stdout.split('⑧')[1] ?? '').split('⑨')[0], { okKey: refOk.key, missingKey: refGone.key });
+  const dbRefL = dbRefCheck(inside('cat /opt/a/restore-dbref.out 2>/dev/null').stdout, { okKeys: [refOk.key], missingKey: refGone.key });
   row('latest', `neodb.sh restore --latest --force(원래 서버 A — 마지막 보관 WAL까지) → T 뒤 값('after-T') · T 뒤 수정까지 있음 · DB 참조 대조 실행`,
     rl.code === 0 && valsL === 'after-T,before-T' && /T 뒤 수정/.test(nmL) && dbRefL.match === 'pass' && dbRefL.missing === 'pass' ? 'pass' : 'fail',
     rl.code === 0 ? `총 ${parseSteps(rl.stdout).total}초 · 표시 행 [${valsL}] · tda 이름 ${/T 뒤 수정/.test(nmL) ? '수정됨(T 뒤)' : '수정 없음'} · ${dbRefL.detail}` : tail(rl.stdout), now() - t);

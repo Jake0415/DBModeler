@@ -129,7 +129,9 @@ prune_list() {
 # >>> manifest_compare
 # 파일 대조 — $1 = manifest(JSONL 한 줄에 하나: {"key":"<파일 뿌리 기준 상대 경로>","bytes":<크기|null>,"sha256":"<64자>"}) · $2 = 파일 뿌리.
 # 줄마다 결과: MISSING <키>(없음 · 일반 파일 아님 · 링크) · CHANGED <키>(크기 또는 sha256 다름 — 크기 null이면 sha256만) · BAD <줄 번호>(꼴이 아님 · 뿌리 밖 경로 — 열지 않음).
-# 마지막 줄 SUMMARY ok=… missing=… changed=… bad=… · 반환 0 = 모두 맞음, 1 = 하나라도 다름
+# $3 = list-ok면 맞은 파일도 OK <키>로 낸다(DB 참조 대조 — 키별 판정용, TP6703-RR1-04).
+# 마지막 줄 SUMMARY ok=… missing=… changed=… bad=… · 반환 0 = 모두 맞음, 1 = 모두 실제로 비교했고 하나라도 다름,
+# 2 = 대조를 실행하지 못함(크기 조회 stat · 해시 sha256sum 실패 · 해시 꼴 아님 — 그 자리에서 멈추고 SUMMARY를 내지 않는다, TP6703-RR1-01)
 manifest_compare() {
   _mc_ok=0; _mc_mi=0; _mc_ch=0; _mc_bd=0; _mc_ln=0
   while IFS= read -r _mc_line || [ -n "$_mc_line" ]; do
@@ -144,8 +146,17 @@ manifest_compare() {
     case "/$_mc_key/" in *//*|*/../*|*/./*) printf 'BAD %s\n' "$_mc_ln"; _mc_bd=$((_mc_bd + 1)); continue ;; esac
     _mc_f="$2/$_mc_key"
     if [ -L "$_mc_f" ] || [ ! -f "$_mc_f" ]; then printf 'MISSING %s\n' "$_mc_key"; _mc_mi=$((_mc_mi + 1)); continue; fi
-    if [ "$_mc_by" != null ] && [ "$(stat -c %s "$_mc_f" 2>/dev/null)" != "$_mc_by" ]; then printf 'CHANGED %s\n' "$_mc_key"; _mc_ch=$((_mc_ch + 1)); continue; fi
-    if [ "$(sha256sum < "$_mc_f" | cut -c1-64)" != "$_mc_sha" ]; then printf 'CHANGED %s\n' "$_mc_key"; _mc_ch=$((_mc_ch + 1)); continue; fi
+    if [ "$_mc_by" != null ]; then
+      _mc_sz=$(stat -c %s "$_mc_f") || { printf 'neodb-backup: 대조 실행 실패 — 크기를 읽지 못함: %s\n' "$_mc_key" >&2; return 2; }
+      case "$_mc_sz" in ''|*[!0-9]*) printf 'neodb-backup: 대조 실행 실패 — 크기 꼴이 아님: %s\n' "$_mc_key" >&2; return 2 ;; esac
+      if [ "$_mc_sz" != "$_mc_by" ]; then printf 'CHANGED %s\n' "$_mc_key"; _mc_ch=$((_mc_ch + 1)); continue; fi
+    fi
+    _mc_h=$(sha256sum < "$_mc_f") || { printf 'neodb-backup: 대조 실행 실패 — 해시 계산 실패: %s\n' "$_mc_key" >&2; return 2; }
+    _mc_h=${_mc_h%% *}
+    case "$_mc_h" in *[!0-9a-f]*|'') printf 'neodb-backup: 대조 실행 실패 — 해시 꼴이 아님: %s\n' "$_mc_key" >&2; return 2 ;; esac
+    [ "${#_mc_h}" = 64 ] || { printf 'neodb-backup: 대조 실행 실패 — 해시 꼴이 아님: %s\n' "$_mc_key" >&2; return 2; }
+    if [ "$_mc_h" != "$_mc_sha" ]; then printf 'CHANGED %s\n' "$_mc_key"; _mc_ch=$((_mc_ch + 1)); continue; fi
+    [ "${3:-}" != list-ok ] || printf 'OK %s\n' "$_mc_key"
     _mc_ok=$((_mc_ok + 1))
   done < "$1"
   printf 'SUMMARY ok=%s missing=%s changed=%s bad=%s\n' "$_mc_ok" "$_mc_mi" "$_mc_ch" "$_mc_bd"
@@ -159,9 +170,18 @@ manifest_compare() {
 write_manifest() {
   _wm_skip=0
   _wm_fail() { rm -f "$2.list" "$2.tmp"; printf 'neodb-backup: manifest를 만들지 못했습니다 — %s\n' "$1" >&2; return 1; }
+  # 원본 파일 수 — 목록 가공과 따로 센다(파일마다 점 하나 — 이름에 줄바꿈이 있어도 하나로 셈, TP6703-RR1-02)
+  _wm_dots=$(cd "$1" && find . -type f -printf .) || { _wm_fail "파일 수 세기(find) 실패" "$2"; return 1; }
+  case "$_wm_dots" in *[!.]*) _wm_fail "파일 수 세기 결과가 꼴이 아님" "$2"; return 1 ;; esac
+  _wm_n=${#_wm_dots}
+  # 열거 → 가공(앞 ./ 떼기) → 정렬: 파이프 없이 단계마다 종료 상태를 본다(한 단계가 일부만 내고 실패해도 잡는다)
   ( cd "$1" && find . -type f -print ) > "$2.list" || { _wm_fail "파일 열거(find) 실패" "$2"; return 1; }
-  sed 's|^\./||' "$2.list" | LC_ALL=C sort > "$2.list.s" && mv "$2.list.s" "$2.list" || { rm -f "$2.list.s"; _wm_fail "목록 정렬 실패" "$2"; return 1; }
-  _wm_n=$(grep -c . "$2.list") || _wm_n=0
+  sed 's|^\./||' "$2.list" > "$2.list.p" || { rm -f "$2.list.p"; _wm_fail "목록 가공(sed) 실패" "$2"; return 1; }
+  LC_ALL=C sort "$2.list.p" > "$2.list.s" || { rm -f "$2.list.p" "$2.list.s"; _wm_fail "목록 정렬 실패" "$2"; return 1; }
+  rm -f "$2.list.p"
+  mv "$2.list.s" "$2.list" || { rm -f "$2.list.s"; _wm_fail "목록 이름 바꾸기 실패" "$2"; return 1; }
+  _wm_ln=$(grep -c '' "$2.list") || [ "$?" = 1 ] || { _wm_fail "목록 행 수를 읽지 못함" "$2"; return 1; }
+  [ "${_wm_ln:-0}" = "$_wm_n" ] || { _wm_fail "가공한 목록 ${_wm_ln:-0}줄 ≠ 원본 파일 ${_wm_n}개" "$2"; return 1; }
   : > "$2.tmp" || { _wm_fail "임시 파일을 만들지 못함" "$2"; return 1; }
   while IFS= read -r _wm_k; do
     case "$_wm_k" in ''|*[!A-Za-z0-9._/-]*) _wm_skip=$((_wm_skip + 1)); continue ;; esac
@@ -172,8 +192,8 @@ write_manifest() {
     [ "${#_wm_h}" = 64 ] || { _wm_fail "해시 꼴이 아님: $_wm_k" "$2"; return 1; }
     printf '{"key":"%s","bytes":%s,"sha256":"%s"}\n' "$_wm_k" "$_wm_b" "$_wm_h" >> "$2.tmp" || { _wm_fail "쓰기 실패: $_wm_k" "$2"; return 1; }
   done < "$2.list"
-  _wm_rows=$(grep -c . "$2.tmp") || _wm_rows=0
-  [ "$((_wm_rows + _wm_skip))" = "$_wm_n" ] || { _wm_fail "행 수 $_wm_rows + 건너뜀 $_wm_skip ≠ 파일 $_wm_n개" "$2"; return 1; }
+  _wm_rows=$(grep -c '' "$2.tmp") || [ "$?" = 1 ] || { _wm_fail "manifest 행 수를 읽지 못함" "$2"; return 1; }
+  [ "$((${_wm_rows:-0} + _wm_skip))" = "$_wm_n" ] || { _wm_fail "행 수 ${_wm_rows:-0} + 건너뜀 $_wm_skip ≠ 파일 $_wm_n개" "$2"; return 1; }
   rm -f "$2.list"
   mv "$2.tmp" "$2" || { _wm_fail "이름 바꾸기 실패" "$2"; return 1; }
   [ "$_wm_skip" = 0 ] || say "경고 — manifest에 넣지 못한 파일 $_wm_skip개(허용 글자 밖 이름) — 스냅샷에는 들어 있다"
@@ -297,16 +317,27 @@ cmd_restore_files() {
   _t0=$(date -u +%s)
   rsync -a --delete --exclude=/tmp/ "$SNAPS/$_snap/data/" "$FILES/" || die "$EXIT_FAIL" "파일 복원(rsync)이 실패했습니다: $_snap"
   say "RESTORE_FILES $_snap $(( $(date -u +%s) - _t0 ))초 — manifest 대조:"
-  manifest_compare "$SNAPS/$_snap/manifest.jsonl" "$FILES" || exit "$EXIT_MISMATCH"
+  # 0 = 맞음 · 1 = 모두 비교했고 다름(3 — 확인된 불일치) · 그 밖(대조 실행 실패) = 1(호출부는 기동 전에 멈춤 — TP6703-RR1-01)
+  manifest_compare "$SNAPS/$_snap/manifest.jsonl" "$FILES"
+  compare_exit $?
+}
+
+# manifest_compare 반환 → 종료 코드: 0 → 0 · 1(확인된 불일치) → 3 · 그 밖(실행 실패) → 1
+compare_exit() {
+  case "$1" in
+    0) exit 0 ;;
+    1) exit "$EXIT_MISMATCH" ;;
+    *) die "$EXIT_FAIL" '파일 대조를 실행하지 못했습니다(크기 · 해시 읽기 실패) — 불일치로 보지 않고 실패로 멈춥니다' ;;
+  esac
 }
 
 cmd_check_files() {
   _in=$(mktemp) || die "$EXIT_FAIL" '임시 파일을 만들지 못했습니다'
   cat > "$_in" || { rm -f "$_in"; die "$EXIT_FAIL" '대조 목록(표준 입력)을 읽지 못했습니다'; }
-  manifest_compare "$_in" "$FILES"
+  manifest_compare "$_in" "$FILES" list-ok
   _r=$?
   rm -f "$_in"
-  [ "$_r" = 0 ] || exit "$EXIT_MISMATCH"
+  compare_exit "$_r"
 }
 
 cmd=${1:-status}

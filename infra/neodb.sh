@@ -1110,6 +1110,8 @@ cmd_restore() {
   _drc=$?
   # 대조 컨테이너의 종료 코드를 본다 — 0(맞음) · 3(확인된 불일치)만 진행, 실행 실패면 앱을 띄우지 않는다(TP6703-02)
   files_verdict dbref "$_drc" "$STAGE/dbcheck.out" >/dev/null || { sed 's/^/  /' "$STAGE/dbcheck.out" | head -n 20; exit "$EXIT_FAIL"; }
+  # 키별 결과 전체(OK · MISSING · CHANGED — 키와 해시 비교 결과만, 비밀 없음)를 남긴다 — 운영자 확인 · 복구 리허설 키별 판정(TP6703-RR1-04)
+  cp "$STAGE/dbcheck.out" "$NEODB_HOME/restore-dbref.out" && say "  키별 대조 결과 전체: $NEODB_HOME/restore-dbref.out" || say "  경고 — 키별 대조 결과를 $NEODB_HOME/restore-dbref.out에 남기지 못했습니다(복원은 계속)"
   DBF_SUMMARY=$(grep '^SUMMARY ' "$STAGE/dbcheck.out" | tail -n 1)
   _dneed=$(grep -c -e '^MISSING ' -e '^CHANGED ' -e '^BAD ' "$STAGE/dbcheck.out")
   say "⑧ DB가 가리키는 파일 $(grep -c . "$STAGE/dbfiles.jsonl")개 대조: ${DBF_SUMMARY:-결과 없음}"
