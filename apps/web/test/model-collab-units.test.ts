@@ -1435,6 +1435,33 @@ describe('state 알림 · 닫기 사유(BH-model-028 · 033 · 034 · 035 · 037
     expect(t.st().save).toMatchObject({ kind: 'err', why: '서버 저장 실패' });
     expect(t.conn().delivered.length, '정리 전 편집 자동 재전송 없음').toBe(sent);
   });
+  it.each([1, 2])('[TP6G7B-RR2-01] 지연 ACK로 미확인 편집이 모두 저장되면 영역 복구 %i회 뒤에도 새 편집 송신 · 저장', (count) => {
+    const t = setup();
+    t.srv.accept();
+    t.srv.deferAcks = true;
+    t.edit('정리 전 1');
+    t.edit('정리 전 2');
+    const restore = () => {
+      t.conn().feed.notice({ t: 'state', state: 'edit', readOnly: true, areaClosed: 'deleted' });
+      expect(t.st().lock).toEqual({ reason: 'area-gone' });
+      t.conn().feed.notice({ t: 'state', state: 'edit', readOnly: false });
+      expect(t.st().lock).toBeNull();
+    };
+    restore();
+    t.srv.flush(1);
+    expect(t.st()).toMatchObject({ unsaved: 1, save: { kind: 'err', retry: true } });
+    t.srv.flush();
+    expect(t.st().unsaved).toBe(0);
+    if (count === 2) restore();
+    expect(t.st()).toMatchObject({ held: null, save: { kind: 'ok', retry: false } });
+
+    const sent = t.conn().delivered.length;
+    t.edit('복구 후 새 편집');
+    expect(t.conn().delivered).toHaveLength(sent + 1);
+    t.srv.flush();
+    expect(t.srvDesc()).toBe('복구 후 새 편집');
+    expect(t.st()).toMatchObject({ unsaved: 0, pending: 0, save: { kind: 'ok' } });
+  });
   it('[TP6G7B-RR1-03] 되살린 뒤 쓰기 허용 알림이 거듭 와도 보류 프레임 자동 전송 없음 — [다시 시도] 뒤에만 다시 보낸다', () => {
     const t = setup();
     t.srv.accept();
