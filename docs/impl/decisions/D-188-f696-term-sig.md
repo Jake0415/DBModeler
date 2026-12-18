@@ -13,5 +13,5 @@
 7. **작업 나눔**: T-P6-302b 계약(packages — 하나씩) → T-P6-302c BE(api 검색 sig · collab 일괄 기록 · worker 비교) ‖ T-P6-302d FE(sig 기록).
 
 ## 보정(2026-12-18 · T-P6-302c 지시서 작성 때 — 조정자)
-- 4항 보정: 표준화 일괄(apply_term · relink)의 sig는 **API가 std-align apply 트랜잭션 안에서 계산**(readTermSigSources + termSigHash)해 일괄 요청 항목(BulkAlignItem.set.sig)에 싣고, collab bulk.ts는 받은 값을 setAttrStd/setEntityStd로 쓰기만 한다(collab에 DB 읽기를 더하지 않음 — 계획 · 적용이 같은 트랜잭션). 되돌리기: collab에서 계산하려면 bulk.ts가 readTermSigSources를 부르게.
+- 4항 보정: 표준화 일괄(apply_term · relink)의 sig는 **API가 std-align apply 트랜잭션 안에서 계산**(readTermSigSources + termSigHash)해 일괄 요청 항목(BulkAlignItem.sig — packages/model-doc batch-protocol.ts 계약에 선택 칸 + bulkOk isTermSig 검사, 302c 작업자 질문에 조정자 B안)에 싣고, collab bulk.ts는 받은 값을 setAttrStd/setEntityStd로 쓰기만 한다(collab에 DB 읽기를 더하지 않음 — 계획 · 적용이 같은 트랜잭션). 되돌리기: collab에서 계산하려면 bulk.ts가 readTermSigSources를 부르게.
 - 가져오기 경로(import-build attrInput · fitColumns — packages, ddl-upload stdPickOf)의 sig 기록은 범위 밖 → F-1870(sig 없으면 D-112 추정으로 떨어져 해 없음). FE '용어 없음' 변경 때 기존 term이 남는 문제 → F-1871.
