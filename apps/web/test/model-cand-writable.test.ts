@@ -1,15 +1,16 @@
 // @vitest-environment jsdom
 // F-1855 — BH-model-017(승인된 단어 후보 → 속성 ‘조합 가능’ + 토스트)이 모델 화면을 열 때 뜨지 않던 원인:
 // 후보 목록이 먼저 도착해 정리 효과가 돌 때 문서가 아직 쓸 수 없으면(동기화 전 · 잠김 확인 전) 돌아서고, 효과가 doneKey에만 걸려 다시 돌지 않았다.
-import { createElement, type ReactNode } from 'react';
+import { createElement, useEffect, useState, type ReactNode } from 'react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { cleanup, renderHook, waitFor } from '@testing-library/react';
+import { act, cleanup, renderHook, waitFor } from '@testing-library/react';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { MemoryRouter } from 'react-router';
 import * as Y from 'yjs';
 import type { ApiClient } from '@neodb/api-client';
 import { addEntity, liveItems } from '@neodb/model-doc';
 import { useModelCands, type ModelCandDeps } from '../src/pages/model/cand/useModelCands';
+import { areaCandKey } from '../src/pages/candidates/candPort';
 import { cand } from './candidates/server';
 
 afterEach(() => cleanup());
@@ -41,6 +42,69 @@ describe('[F-1855] 모델 화면 — 승인된 단어 후보 정리(BH-model-017
     expect(s.attr().s ?? null).toBeNull();
     s.open();
     s.h.rerender();
+    await waitFor(() => expect(s.toast).toHaveBeenCalledWith(TEXT, 'success'));
+    expect(s.attr().s).toBe('comb');
+    s.h.rerender();
+    s.h.rerender();
+    expect(s.toast, '한 번만').toHaveBeenCalledTimes(1);
+  });
+});
+
+/**
+ * TP6G6B5-01 — 모델 화면에서 usePhysSync의 기준 생성 효과가 같은 커밋에서 정리 효과보다 먼저 돌아 쓰기를 막는다(TP6R06-03).
+ * 렌더 때는 쓸 수 있었어도 효과가 도는 순간 막혔으면 바꾸지 않고, 기준 생성 응답이 와서 풀리면 그때 한 번만 처리한다.
+ */
+function heldSetup() {
+  const doc = new Y.Doc();
+  addEntity(doc, { id: 'e1', name: '고객', phys: 'CUST', attrs: [{ id: 'a1', name: '고객번호', phys: 'CUST_NO', type: 'V', len: 10 }] });
+  const list = [cand({ id: 'c1', name: '고객', state: 'done', doc: { id: 'REQ-1', visible: true }, here: [{ ver: 1, entId: 'e1', entName: '고객', attrId: 'a1', attrName: '고객번호' }] })];
+  const api = { call: vi.fn(async () => ({ ok: true, status: 200, data: { items: list, nextCursor: null, total: 1, counts: { all: 1, open: 0, converting: 0, done: 1, rejected: 0, guided: 0 } } })) } as unknown as ApiClient;
+  const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  // 후보 목록이 캐시에 있어 첫 렌더부터 정리할 것이 보인다 — 그 커밋의 효과에서 기준 생성이 먼저 쓰기를 막는다
+  qc.setQueryData(areaCandKey('tmod', 'A1'), { items: list, counts: { all: 1, open: 0, converting: 0, done: 1, rejected: 0, guided: 0 } });
+  const wrapper = ({ children }: { children: ReactNode }) => createElement(QueryClientProvider, { client: qc }, createElement(MemoryRouter, null, children));
+  const toast = vi.fn();
+  let holding = false;
+  let answer: () => void = () => undefined;
+  const basis = new Promise<void>((r) => (answer = r));
+  /** usePhysSync를 흉내 — 문서를 받은 커밋의 효과에서 기준 생성을 보내고 응답까지 쓰기를 보류, 응답 뒤 상태를 바꿔 다시 그린다 */
+  function useFakePhysSync(): void {
+    const [, setSeq] = useState(0);
+    useEffect(() => {
+      holding = true;
+      void basis.then(() => {
+        holding = false;
+        setSeq((n) => n + 1);
+      });
+    }, []);
+  }
+  const h = renderHook(
+    () => {
+      useFakePhysSync();
+      return useModelCands({
+        api, uid: 'tmod', areaId: 'A1', ver: 1, doc, items: liveItems(doc), on: true, editable: true,
+        writable: () => !holding, guard: () => !holding, edited: () => undefined, toast,
+      });
+    },
+    { wrapper },
+  );
+  return { toast, h, answer: () => answer(), attr: () => liveItems(doc).entities[0]!.attrs[0]! };
+}
+
+describe('[TP6G6B5-01] 승인된 단어 후보 정리 — 물리 기준 생성 중에는 문서를 바꾸지 않는다(F-1855 · BH-model-017 · TP6R06-03)', () => {
+  it('[TP6G6B5-01] 기준 생성 응답을 지연한 동안 속성 · 토스트 그대로 → 응답 뒤 한 번만 처리', async () => {
+    const s = heldSetup();
+    await waitFor(() => expect(s.h.result.current.open).toBe(0));
+    s.h.rerender();
+    await act(async () => {
+      await new Promise((r) => setTimeout(r, 20));
+    });
+    expect(s.toast, '기준 생성 중 — 알리지 않는다').not.toHaveBeenCalled();
+    expect(s.attr().s ?? null, '기준 생성 중 — 속성을 바꾸지 않는다').toBeNull();
+    await act(async () => {
+      s.answer();
+      await Promise.resolve();
+    });
     await waitFor(() => expect(s.toast).toHaveBeenCalledWith(TEXT, 'success'));
     expect(s.attr().s).toBe('comb');
     s.h.rerender();
