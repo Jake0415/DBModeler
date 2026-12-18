@@ -11,7 +11,7 @@
  */
 import { useEffect, useRef, useState } from 'react';
 import { useNavigate } from 'react-router';
-import { useQuery } from '@tanstack/react-query';
+import { useQuery, useQueryClient } from '@tanstack/react-query';
 import type { Area } from '@neodb/api-client';
 import type { StdJudgeCounts } from '@neodb/domain';
 import { useApi, useMeData } from '../../context';
@@ -98,6 +98,20 @@ export function ModelFlowBand(p: Props) {
       return now - pollSince.current < POLL_MS * POLL_MAX ? POLL_MS : POLL_SLOW_MS;
     },
   });
+  /**
+   * 조회가 꺼지거나([닫기] · 판정 대기 등) 대상(영역 · 버전)이 바뀌거나 화면이 닫히면 그 조회를 취소한다(TP6G6R3-02).
+   * enabled false는 새 조회 · 폴링만 막고, 이미 예약된 일시 오류 다시 읽기(재시도)는 관찰자가 남아 있는 한 그대로 나간다 — 취소해야 멈춘다.
+   */
+  const qc = useQueryClient();
+  const areaId = p.area.id, ver = v.ver;
+  useEffect(() => {
+    const stop = () => void qc.cancelQueries({ queryKey: ['model-band-std', areaId, ver], exact: true });
+    if (!enabled) {
+      stop();
+      return;
+    }
+    return stop;
+  }, [qc, enabled, areaId, ver]);
   // 문서가 바뀌고 서버가 받았으면(미저장 0) 머리를 다시 읽는다 — 조회가 꺼져 있으면 지금 서명을 기준으로 삼는다(켜질 때 새로 읽음)
   const seen = useRef(p.sig);
   const { refetch } = q;

@@ -15,8 +15,8 @@ test('[T-P6-G6R3] readyz 가 listening 이어도 복원된 DB 에 수신 연결�
   const probe: SessRevProbe = { listeners: async () => n(), ready: async () => s() };
   const calls: string[] = [];
   const wrapped: SessRevProbe = {
-    listeners: async (u) => { const v = await probe.listeners(u); calls.push(`n${v}`); return v; },
-    ready: async () => { const v = await probe.ready(); calls.push(String(v)); return v; },
+    listeners: async (u, s, ms) => { const v = await probe.listeners(u, s, ms); calls.push(`n${v}`); return v; },
+    ready: async (s, ms) => { const v = await probe.ready(s, ms); calls.push(String(v)); return v; },
   };
   expect(await waitSessRevResync('postgres://x/db', { probe: wrapped, pollMs: 1 })).toBe('synced');
   // 네 번째 확인에서야 끝난다 — 수신 연결(n1)을 본 뒤 읽은 readyz 가 listening

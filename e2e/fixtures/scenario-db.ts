@@ -197,11 +197,12 @@ export const SESS_REV_APP_NAME = 'neodb-api:sess-rev';
  */
 export const SESS_REV_RESYNC_MS = 30_000;
 
+/** 확인 하나에 남은 시간 · 중단 신호 — 남은 시간이 지나면 signal 이 중단되고 기다림은 그 확인을 밝혀 실패한다(TP6G6R3-01) */
 export interface SessRevProbe {
   /** 대상 DB 에 붙은 API 수신 연결 수(pg_stat_activity — 복원으로 새로 만든 DB 라 여기 있는 연결은 모두 복원 뒤에 붙었다) */
-  listeners(url: string): Promise<number>;
+  listeners(url: string, signal: AbortSignal, ms: number): Promise<number>;
   /** API /readyz 의 sessRev 상태 — API 가 없으면(연결 거부) null, 그 밖의 실패는 'unknown' */
-  ready(): Promise<string | null>;
+  ready(signal: AbortSignal, ms: number): Promise<string | null>;
 }
 
 const apiOrigin = (): string => {
@@ -210,19 +211,24 @@ const apiOrigin = (): string => {
 };
 
 const realProbe: SessRevProbe = {
-  async listeners(url) {
-    const c = new pg.Client({ connectionString: url });
-    await c.connect();
+  async listeners(url, signal, ms) {
+    // 연결 · 질의 각각 남은 시간으로 끊고, 중단 신호면 연결을 닫아 멈춘 연결 · 질의를 끝낸다
+    const t = Math.max(1, Math.ceil(ms));
+    const c = new pg.Client({ connectionString: url, connectionTimeoutMillis: t, query_timeout: t });
+    const stop = () => void c.end().catch(() => {});
+    signal.addEventListener('abort', stop, { once: true });
     try {
+      await c.connect();
       const r = await c.query<{ n: number }>('select count(*)::int as n from pg_stat_activity where datname = current_database() and application_name = $1', [SESS_REV_APP_NAME]);
       return r.rows[0].n;
     } finally {
-      await c.end();
+      signal.removeEventListener('abort', stop);
+      await c.end().catch(() => {});
     }
   },
-  async ready() {
+  async ready(signal) {
     try {
-      const r = await fetch(`${apiOrigin()}/readyz`);
+      const r = await fetch(`${apiOrigin()}/readyz`, { signal });
       if (!r.ok) return 'unknown';
       return String(((await r.json()) as { sessRev?: unknown }).sessRev ?? 'unknown');
     } catch (e) {
@@ -243,14 +249,45 @@ const realProbe: SessRevProbe = {
 export async function waitSessRevResync(url: string, o: { probe?: SessRevProbe; timeoutMs?: number; pollMs?: number } = {}): Promise<'synced' | 'no-api'> {
   const probe = o.probe ?? realProbe, timeoutMs = o.timeoutMs ?? SESS_REV_RESYNC_MS, pollMs = o.pollMs ?? 200;
   const deadline = Date.now() + timeoutMs;
+  let last = '아직 확인 전';
+  /** waiting = 상한에서 끊긴 확인(없으면 확인은 다 돌았고 판정만 안 맞음) */
+  const fail = (waiting?: string): Error =>
+    new Error(`DB 복원 뒤 API 회수 표 다시 읽기를 ${timeoutMs}ms 안에 확인하지 못했습니다(${waiting ? `기다리던 것: ${waiting} · ` : ''}마지막: ${last}) — API 가 이 DB(${dbName(url)})에 붙어 있는지 확인하세요`);
+  /** 확인 하나를 남은 시간 안에서만 기다린다 — 넘으면 중단 신호를 보내고 무엇을 기다렸는지 밝혀 던진다(TP6G6R3-01: 멈춘 확인이 Playwright 훅 시간 초과로 번지지 않게) */
+  const within = async <T>(what: string, run: (signal: AbortSignal, ms: number) => Promise<T>): Promise<T> => {
+    const ms = deadline - Date.now();
+    if (ms <= 0) throw fail(); // 앞 확인 · 쉼에서 상한이 지났다 — 끊긴 확인은 없다
+    const ac = new AbortController();
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const late = new Promise<never>((_, reject) => {
+      timer = setTimeout(() => {
+        ac.abort();
+        reject(fail(`${what} — 응답 없음`));
+      }, ms);
+    });
+    const work = run(ac.signal, ms);
+    work.catch(() => {}); // 상한에서 끊긴 뒤의 실패는 버린다(위 fail 이 보고)
+    try {
+      return await Promise.race([work, late]);
+    } finally {
+      clearTimeout(timer);
+    }
+  };
   for (;;) {
     let n = 0, err = '';
-    try { n = await probe.listeners(url); } catch (e) { err = ` · pg_stat_activity 읽기 실패: ${e instanceof Error ? e.message : String(e)}`; }
-    const state = await probe.ready();
+    try {
+      n = await within('복원된 DB 의 pg_stat_activity 수신 연결 읽기', (s, ms) => probe.listeners(url, s, ms));
+    } catch (e) {
+      if (Date.now() >= deadline) throw e;
+      err = ` · pg_stat_activity 읽기 실패: ${e instanceof Error ? e.message : String(e)}`;
+    }
+    const state = await within('API /readyz 응답', (s, ms) => probe.ready(s, ms));
     if (state === null) return 'no-api';
+    last = `복원된 DB 의 수신 연결 ${n}개 · readyz sessRev=${state}${err}`;
+    // 성공도 상한 안에서만 — 상한 뒤에 본 listening 은 그 사이 다시 바뀌었을 수 있다
+    if (Date.now() > deadline) throw fail('상한 안에 확인을 끝내기');
     if (n > 0 && state === 'listening') return 'synced';
-    const last = `복원된 DB 의 수신 연결 ${n}개 · readyz sessRev=${state}${err}`;
-    if (Date.now() >= deadline) throw new Error(`DB 복원 뒤 API 회수 표 다시 읽기를 ${timeoutMs}ms 안에 확인하지 못했습니다(마지막: ${last}) — API 가 이 DB(${dbName(url)})에 붙어 있는지 확인하세요`);
+    if (Date.now() + pollMs >= deadline) throw fail();
     await new Promise((r) => setTimeout(r, pollMs));
   }
 }
