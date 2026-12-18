@@ -62,9 +62,9 @@ describe('[F-1125] 그리스 끝 시그마 접기', () => {
 
   it('[F-1125] 한글 · 영문 · 숫자 · 특수문자 단어 — 글자 그대로(특수문자 이스케이프) + 영문 대소문자 묶음, 다른 글자는 고르지 않는다', async () => {
     const { db, smallRe } = fakeDb([]);
-    await affectedItems(db, ['단어1', 'a.b', '(', 'Id', '[x]', 'k'].map((w) => ({ refKind: 'word', refKey: `name:${w}` })));
+    await affectedItems(db, ['단어1', 'a.b', '(', 'Id', '[x]', 'k', 'ß'].map((w) => ({ refKind: 'word', refKey: `name:${w}` })));
     const re = smallRe[0]!;
-    for (const n of ['고객단어1', 'A.B', 'xa.bx', '(괄호', 'ID', 'id', '[X]', 'K', 'K']) expect(cMatch(re, n), n).toBe(true); // U+212A 켈빈 기호(JS 접기로 k)
+    for (const n of ['고객단어1', 'A.B', 'xa.bx', '(괄호', 'ID', 'id', '[X]', 'K', 'K', 'Straße']) expect(cMatch(re, n), n).toBe(true); // U+212A 켈빈 기호(JS 접기로 k)
     for (const n of ['단어2', 'axb', '괄호)', 'i', 'x', '[]']) expect(cMatch(re, n), n).toBe(false);
   });
 });
