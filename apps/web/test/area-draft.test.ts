@@ -1,5 +1,5 @@
 // 영역 창 입력 보관 · 되살림(F-1203 · D-200) — 세션 끝(401 → 로그인 · 만료 화면) 이동 직전 보관, 같은 계정 · 같은 시스템만 되살림, 24시간 · 다른 계정 로그인 · 저장 · 취소 뒤 지움
-import { describe, expect, it } from 'vitest';
+import { beforeEach, describe, expect, it } from 'vitest';
 import {
   AREA_DRAFT_PREFIX,
   AREA_DRAFT_TTL,
@@ -7,11 +7,15 @@ import {
   areaDraftKey,
   dropAreaDraft,
   dropForeignAreaDrafts,
-  isSessionEndLeave,
+  editDraftOf,
   keepAreaDraft,
+  restoreEdit,
   takeAreaDraft,
   type DraftStore,
 } from '../src/pages/system/areaDraft';
+import { infoPatch } from '../src/pages/system/areaRules';
+import { authRedirect } from '../src/session/authRedirect';
+import { clearSessionExpired, markSessionExpired, sessionExpired } from '../src/session/sessionExpiry';
 
 function mem(): DraftStore & { map: Map<string, string> } {
   const map = new Map<string, string>();
@@ -29,7 +33,7 @@ function mem(): DraftStore & { map: Map<string, string> } {
 
 const T0 = Date.UTC(2026, 11, 19, 9, 0, 0);
 const NEW = { kind: 'new', name: '산출물 관리' } as const;
-const EDIT = { kind: 'edit', areaId: 'a-1', name: '고객', description: '설명 고침', owner: 'u-2' } as const;
+const EDIT = { kind: 'edit', areaId: 'a-1', rev: 3, changed: { description: { value: '설명 고침', base: '설명' }, owner: { value: 'u-2', base: '' } } } as const;
 
 describe('F-1203 · D-200 보관 키', () => {
   it('계정 id + 시스템 + 창 종류(+ 정보 창은 영역 id) — 구분자가 든 값도 섞이지 않는다', () => {
@@ -42,17 +46,81 @@ describe('F-1203 · D-200 보관 키', () => {
   });
 });
 
-describe('F-1203 · D-200 세션 끝 이동만 보관(직접 로그아웃은 아님)', () => {
-  it('로그인 화면(401 · 만료 · 회수) · 만료 안내 화면이면 보관', () => {
-    expect(isSessionEndLeave({ pathname: '/login', search: '?from=%2Fsystems%2FCRM&expired=1' })).toBe(true);
-    expect(isSessionEndLeave({ pathname: '/login', search: '?from=%2Fsystems%2FCRM&revoked=1' })).toBe(true);
-    expect(isSessionEndLeave({ pathname: '/error', search: '?code=expired&from=%2Fsystems%2FCRM' })).toBe(true);
+describe('[TP6G7D-03] 세션 만료(401)로 확인된 경우에만 보관 사유 — 주소(/login)로 판정하지 않는다', () => {
+  beforeEach(() => clearSessionExpired());
+  it('401(만료 · 회수 · 인증 없음)의 인증 분기는 만료 표지를 세운다', () => {
+    for (const code of ['SESSION_EXPIRED', 'SESSION_REVOKED', 'AUTH_REQUIRED']) {
+      clearSessionExpired();
+      expect(authRedirect(401, { code, message: 'x' }, '/system?system=CRM')?.to).toMatch(/^\/login\?/);
+      expect(sessionExpired(), code).toBe(true);
+    }
   });
-  it('직접 로그아웃(/error?code=logout) · 다른 화면 이동 · 같은 화면은 보관하지 않는다', () => {
-    expect(isSessionEndLeave({ pathname: '/error', search: '?code=logout' })).toBe(false);
-    expect(isSessionEndLeave({ pathname: '/error', search: '?code=403' })).toBe(false);
-    expect(isSessionEndLeave({ pathname: '/model', search: '?area=a-1' })).toBe(false);
-    expect(isSessionEndLeave({ pathname: '/systems/CRM', search: '' })).toBe(false);
+  it('비밀번호 변경 전용 세션 403 · 권한 403 · 500은 /login · 오류 화면으로 가도 표지가 없다', () => {
+    expect(authRedirect(403, { code: 'SESSION_PASSWORD_CHANGE_REQUIRED', message: 'x' }, '/system?system=CRM')?.to).toBe('/login?from=%2Fsystem%3Fsystem%3DCRM');
+    expect(sessionExpired()).toBe(false);
+    authRedirect(403, { code: 'FORBIDDEN', message: 'x' }, null);
+    authRedirect(500, { code: 'SERVER_INTERNAL', message: 'x' }, null);
+    expect(sessionExpired()).toBe(false);
+  });
+  it('표지는 지울 때까지 남는다(나 확인 성공 때 지움)', () => {
+    markSessionExpired();
+    expect(sessionExpired()).toBe(true);
+    clearSessionExpired();
+    expect(sessionExpired()).toBe(false);
+  });
+});
+
+describe('[TP6G7D-01] 정보 창은 바꾼 칸만(+ 그때 기준 값 · rev) 보관, 되살릴 때 나머지는 최신 서버 값', () => {
+  const BASE = { name: '인사관리', description: '인사 · 급여', owner: 'tmod' as string | null, rev: 1 };
+  it('이름만 고쳤으면 이름 칸만 담는다 — 설명 · 담당은 담지 않음', () => {
+    expect(editDraftOf('a1', BASE, { name: '인사', description: '인사 · 급여', owner: 'tmod' })).toEqual({
+      kind: 'edit',
+      areaId: 'a1',
+      rev: 1,
+      changed: { name: { value: '인사', base: '인사관리' } },
+    });
+  });
+  it('바꾼 칸이 없으면 null(앞뒤 빈칸만 다른 이름 · 빈 담당 = 담당 없음)', () => {
+    expect(editDraftOf('a1', BASE, { name: ' 인사관리 ', description: '인사 · 급여', owner: 'tmod' })).toBeNull();
+    expect(editDraftOf('a1', { ...BASE, owner: null }, { name: '인사관리', description: '인사 · 급여', owner: '' })).toBeNull();
+  });
+  it('담당을 비우면 담당 칸(기준 = 그때 담당)', () => {
+    expect(editDraftOf('a1', BASE, { name: '인사관리', description: '인사 · 급여', owner: '' })?.changed).toEqual({ owner: { value: '', base: 'tmod' } });
+  });
+  it('되살림 — 그사이 남이 설명 · 담당을 바꿨으면 그 값으로 채우고 기준 = 최신(rev 포함) → 저장은 이름만', () => {
+    const d = editDraftOf('a1', BASE, { name: '인사', description: '인사 · 급여', owner: 'tmod' })!;
+    const latest = { ...BASE, description: '남이 쓴 설명', owner: null, rev: 2 };
+    const r = restoreEdit(latest, d);
+    expect(r.form).toEqual({ name: '인사', description: '남이 쓴 설명', owner: '' });
+    expect(r.base).toEqual(latest);
+    expect(infoPatch(r.base, r.form)).toEqual({ name: '인사' });
+  });
+  it('되살림 — 바꾼 칸을 그사이 남도 바꿨으면 기준 = 보관한 기준 값 · rev(저장 → 409 충돌 처리), 내 값은 그대로', () => {
+    const d = editDraftOf('a1', BASE, { name: '인사', description: '인사 · 급여', owner: 'tmod' })!;
+    const latest = { ...BASE, name: '인사부', description: '남이 쓴 설명', rev: 2 };
+    const r = restoreEdit(latest, d);
+    expect(r.form).toEqual({ name: '인사', description: '남이 쓴 설명', owner: 'tmod' });
+    expect(r.base).toEqual({ ...latest, name: '인사관리', rev: 1 });
+  });
+  it('담당 칸 충돌(보관 기준 담당 없음 → 최신 담당 있음)', () => {
+    const d = editDraftOf('a1', { ...BASE, owner: null }, { name: '인사관리', description: '인사 · 급여', owner: 'u-9' })!;
+    const r = restoreEdit({ ...BASE, owner: 'u-7', rev: 4 }, d);
+    expect(r.form.owner).toBe('u-9');
+    expect(r.base).toMatchObject({ owner: null, rev: 1 });
+  });
+  it('모양이 다른 정보 창 보관 값(바꾼 칸 없음 · rev 없음 · 옛 모양)은 지운다', () => {
+    const s = mem();
+    const k = areaDraftKey('u-1', 'CRM', { kind: 'edit', areaId: 'a-1' });
+    for (const draft of [
+      { kind: 'edit', areaId: 'a-1', rev: 1, changed: {} },
+      { kind: 'edit', areaId: 'a-1', changed: { name: { value: 'x', base: 'y' } } },
+      { kind: 'edit', areaId: 'a-1', rev: 1, changed: { name: { value: 'x' } } },
+      { kind: 'edit', areaId: 'a-1', name: '고객', description: '설명', owner: 'u-2' },
+    ]) {
+      s.setItem(k, JSON.stringify({ at: T0, draft }));
+      expect(takeAreaDraft(s, 'u-1', 'CRM', T0)).toBeNull();
+      expect(s.map.size).toBe(0);
+    }
   });
 });
 
