@@ -596,6 +596,7 @@ describe('접속 · 저장 ACK(BH-model-029 · TP2406w-01)', () => {
     expect(t.srv.rejects).toEqual([]);
     b.close();
     t.srv.restart();
+    const persistedBefore = Y.encodeStateAsUpdate(t.srv.persisted);
     t.srv.close(conn, '');
     vi.advanceTimersByTime(BACKOFF[0]!);
     expect(t.srv.last).not.toBe(conn);
@@ -619,7 +620,7 @@ describe('접속 · 저장 ACK(BH-model-029 · TP2406w-01)', () => {
     // ACK 전 또는 저장 실패 시 복구 사본에도 엔터티 생성과 설명이 모두 있어야 한다.
     if (secondWindow || t.srv.rejects.length || t.st().save.kind === 'err') {
       const restored = new Y.Doc();
-      Y.applyUpdate(restored, Y.encodeStateAsUpdate(t.srv.persisted));
+      Y.applyUpdate(restored, persistedBefore);
       Y.applyUpdate(restored, t.session.keepSource!()!.update);
       expectSaved(restored);
     }
@@ -627,7 +628,10 @@ describe('접속 · 저장 ACK(BH-model-029 · TP2406w-01)', () => {
     const frames = t.conn().delivered.filter((f) => f.kind === 'update');
     expect(frames).toHaveLength(2);
     expect(frames.every((f) => f.payload.byteLength <= (1 << 20))).toBe(true);
-    expect(carries(frames[0]!.payload, b.doc.clientID, 0)).toBe(true);
+    const first = new Y.Doc();
+    Y.applyUpdate(first, persistedBefore);
+    Y.applyUpdate(first, frames[0]!.payload);
+    expect(liveItems(first).entities.find((e) => e.id === id)).toMatchObject({ name: '배송' });
     expect(carries(frames[0]!.payload, t.ui.clientID, 0)).toBe(false);
     expect(carries(frames[1]!.payload, t.ui.clientID, 0)).toBe(true);
     expectSaved(t.srv.doc);
