@@ -11,7 +11,8 @@
 #   restore-files <시점>   파일 복원(UID 1000): 시점 이전 마지막 스냅샷을 파일 볼륨에 rsync --delete → manifest 대조
 #   check-files            표준 입력의 manifest(JSONL — DB가 가리키는 파일 키 · sha256)를 파일 볼륨과 대조
 # 시점 = latest 또는 시간대가 있는 시각(2026-12-17T03:15:00Z · '2026-12-17 12:15:00+09:00'). 값(키 · 비밀번호)은 출력하지 않는다.
-# 종료 코드: 0 성공 · 1 실패 · 2 파일 스냅샷 없음(복구 확인 필요) · 64 사용법 · 시점 꼴 · 78 설정 오류(키 파일)
+# 종료 코드: 0 성공 · 1 실패(복사 · 대조 실행 · manifest 생성 실패 포함) · 2 파일 스냅샷 없음(복구 확인 필요) · 3 대조로 확인된 불일치(MISSING · CHANGED · BAD — 복구 확인 필요)
+#           64 사용법 · 시점 꼴 · 78 설정 오류(키 파일)
 set -u
 
 STANZA=neodb
@@ -23,6 +24,7 @@ STATUS="$REPO/status"
 PGB=neodb-pgbackrest
 EXIT_FAIL=1
 EXIT_NOSNAP=2
+EXIT_MISMATCH=3
 EXIT_USAGE=64
 EXIT_CONF=78
 NL='
@@ -151,19 +153,31 @@ manifest_compare() {
 }
 # <<< manifest_compare
 
-# manifest 쓰기 — $1 = 스냅샷 data 폴더 · $2 = 출력 파일. 허용 글자(영문 · 숫자 · . _ / -) 밖 이름은 넣지 못해 건너뛰고 수를 알린다(앱 파일 키는 이 글자만 쓴다)
+# manifest 쓰기 — $1 = 스냅샷 data 폴더 · $2 = 출력 파일. 허용 글자(영문 · 숫자 · . _ / -) 밖 이름은 넣지 못해 건너뛰고 수를 알린다(앱 파일 키는 이 글자만 쓴다).
+# 완성될 때만 $2가 생긴다(TP6703-03): 임시 파일에 쓰고 → 열거(find) · 크기 · 해시 · 쓰기 단계마다 종료 코드 확인 → 행 수 = 열거한 파일 수 - 이름으로 건너뛴 수 검증 → 원자적 이름 바꾸기.
+# 하나라도 실패하면 임시 파일을 지우고 이유를 표준 오류로 · 반환 1($2 없음 — 호출자는 게시 · 보관 정리를 하지 않는다)
 write_manifest() {
   _wm_skip=0
-  (cd "$1" && find . -type f -print) | sed 's|^\./||' | LC_ALL=C sort > "$2.list"
-  : > "$2.tmp"
+  _wm_fail() { rm -f "$2.list" "$2.tmp"; printf 'neodb-backup: manifest를 만들지 못했습니다 — %s\n' "$1" >&2; return 1; }
+  ( cd "$1" && find . -type f -print ) > "$2.list" || { _wm_fail "파일 열거(find) 실패" "$2"; return 1; }
+  sed 's|^\./||' "$2.list" | LC_ALL=C sort > "$2.list.s" && mv "$2.list.s" "$2.list" || { rm -f "$2.list.s"; _wm_fail "목록 정렬 실패" "$2"; return 1; }
+  _wm_n=$(grep -c . "$2.list") || _wm_n=0
+  : > "$2.tmp" || { _wm_fail "임시 파일을 만들지 못함" "$2"; return 1; }
   while IFS= read -r _wm_k; do
     case "$_wm_k" in ''|*[!A-Za-z0-9._/-]*) _wm_skip=$((_wm_skip + 1)); continue ;; esac
-    _wm_b=$(stat -c %s "$1/$_wm_k" 2>/dev/null) || { _wm_skip=$((_wm_skip + 1)); continue; }
-    printf '{"key":"%s","bytes":%s,"sha256":"%s"}\n' "$_wm_k" "$_wm_b" "$(sha256sum < "$1/$_wm_k" | cut -c1-64)" >> "$2.tmp"
+    _wm_b=$(stat -c %s "$1/$_wm_k") || { _wm_fail "크기를 읽지 못함: $_wm_k" "$2"; return 1; }
+    _wm_h=$(sha256sum < "$1/$_wm_k") || { _wm_fail "해시 계산 실패: $_wm_k" "$2"; return 1; }
+    _wm_h=${_wm_h%% *}
+    case "$_wm_h" in *[!0-9a-f]*|'') _wm_fail "해시 꼴이 아님: $_wm_k" "$2"; return 1 ;; esac
+    [ "${#_wm_h}" = 64 ] || { _wm_fail "해시 꼴이 아님: $_wm_k" "$2"; return 1; }
+    printf '{"key":"%s","bytes":%s,"sha256":"%s"}\n' "$_wm_k" "$_wm_b" "$_wm_h" >> "$2.tmp" || { _wm_fail "쓰기 실패: $_wm_k" "$2"; return 1; }
   done < "$2.list"
+  _wm_rows=$(grep -c . "$2.tmp") || _wm_rows=0
+  [ "$((_wm_rows + _wm_skip))" = "$_wm_n" ] || { _wm_fail "행 수 $_wm_rows + 건너뜀 $_wm_skip ≠ 파일 $_wm_n개" "$2"; return 1; }
   rm -f "$2.list"
-  mv "$2.tmp" "$2"
-  [ "$_wm_skip" = 0 ] || say "경고 — manifest에 넣지 못한 파일 $_wm_skip개(허용 글자 밖 이름 · 읽기 실패) — 스냅샷에는 들어 있다"
+  mv "$2.tmp" "$2" || { _wm_fail "이름 바꾸기 실패" "$2"; return 1; }
+  [ "$_wm_skip" = 0 ] || say "경고 — manifest에 넣지 못한 파일 $_wm_skip개(허용 글자 밖 이름) — 스냅샷에는 들어 있다"
+  return 0
 }
 snap_names() { ls -1 "$SNAPS" 2>/dev/null | grep -E '^[0-9]{8}T[0-9]{6}Z$' | LC_ALL=C sort; }
 
@@ -228,7 +242,8 @@ cmd_files_snapshot() {
   else
     rsync -a --delete --exclude=/tmp/ "$FILES/" "$_part/data/" || die "$EXIT_FAIL" '파일 스냅샷(rsync)이 실패했습니다'
   fi
-  write_manifest "$_part/data" "$_part/manifest.jsonl"
+  # manifest가 완성 · 검증된 경우에만 게시 · 보관 정리(TP6703-03) — 실패면 작업 폴더를 치우고 게시 · 정리 없이 종료 1
+  write_manifest "$_part/data" "$_part/manifest.jsonl" || { rm -rf "$_part"; die "$EXIT_FAIL" "manifest 생성 실패 — 스냅샷을 게시하지 않았고 보관 정리도 하지 않았습니다(앞 스냅샷 ${_prev:-없음} 그대로)"; }
   mv "$_part" "$SNAPS/$_ts" || die "$EXIT_FAIL" "스냅샷을 게시하지 못했습니다: $SNAPS/$_ts"
   _n=$(grep -c . "$SNAPS/$_ts/manifest.jsonl")
   _bytes=$(awk -F'"bytes":' '{ split($2, a, ","); s += a[1] } END { printf "%d", s }' "$SNAPS/$_ts/manifest.jsonl")
@@ -277,19 +292,21 @@ cmd_restore_files() {
   target_check "${1:-}" || exit "$EXIT_USAGE"
   [ -d "$FILES" ] && [ -w "$FILES" ] || die "$EXIT_FAIL" "파일 폴더($FILES)가 없거나 쓸 수 없습니다"
   _snap=$(pick_snapshot "$(snap_names)" "$TARGET_EPOCH") || { say "RESTORE_FILES none — 시점 이전 파일 스냅샷이 없습니다(파일은 복구 확인 필요)"; exit "$EXIT_NOSNAP"; }
+  # 대조할 manifest가 없으면 복사 전에 멈춘다(대조를 실행할 수 없는 복원을 ‘맞음’으로 넘기지 않음 — TP6703-02)
+  [ -f "$SNAPS/$_snap/manifest.jsonl" ] && [ -r "$SNAPS/$_snap/manifest.jsonl" ] || die "$EXIT_FAIL" "스냅샷 $_snap의 manifest가 없거나 읽을 수 없습니다 — 복원하지 않았습니다"
   _t0=$(date -u +%s)
   rsync -a --delete --exclude=/tmp/ "$SNAPS/$_snap/data/" "$FILES/" || die "$EXIT_FAIL" "파일 복원(rsync)이 실패했습니다: $_snap"
   say "RESTORE_FILES $_snap $(( $(date -u +%s) - _t0 ))초 — manifest 대조:"
-  manifest_compare "$SNAPS/$_snap/manifest.jsonl" "$FILES"
+  manifest_compare "$SNAPS/$_snap/manifest.jsonl" "$FILES" || exit "$EXIT_MISMATCH"
 }
 
 cmd_check_files() {
   _in=$(mktemp) || die "$EXIT_FAIL" '임시 파일을 만들지 못했습니다'
-  cat > "$_in"
+  cat > "$_in" || { rm -f "$_in"; die "$EXIT_FAIL" '대조 목록(표준 입력)을 읽지 못했습니다'; }
   manifest_compare "$_in" "$FILES"
   _r=$?
   rm -f "$_in"
-  return "$_r"
+  [ "$_r" = 0 ] || exit "$EXIT_MISMATCH"
 }
 
 cmd=${1:-status}

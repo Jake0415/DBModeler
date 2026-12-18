@@ -10,7 +10,8 @@ import { basename, dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { parseArgs } from './prod-lib.mjs';
 import { realExec, realSleep } from './prod-run-lib.mjs';
-import { parseSnap, sameSnap, secretOwners, snapScript } from './release-install-check-lib.mjs';
+import { BUNDLE_IMAGES } from './release-bundle-lib.mjs';
+import { SECRET_UIDS, composeSecrets, installExpect, parseSnap, sameSnap, secretOwners, snapScript } from './release-install-check-lib.mjs';
 
 const root = fileURLToPath(new URL('../', import.meta.url));
 export const DIND_IMAGE = 'docker:29-dind';
@@ -69,6 +70,14 @@ try {
   check('준비', '묶음에서 neodb.sh 꺼내기 · 운영자 TLS 원본(자체 서명 P-256 · 2일, /etc/pki/neodb) · lo에 기관망 IP 10.77.0.1', prep.code === 0 && prep.stdout.trim() === '2', prep.stderr || prep.stdout.replace(/\n/g, ' '));
   const sh = `/root/w/${top}/install/neodb.sh`;
   const tlsArgs = '--tls-cert /etc/pki/neodb/cert.pem --tls-key /etc/pki/neodb/key.pem';
+  // 기대값(TP6703-04) — 이 묶음의 compose.prod.yml(서비스 · 이미지 · deploy.replicas · 일회성) + 묶음 이미지 목록(BUNDLE_IMAGES). 숫자를 고정하지 않는다
+  const composeText = inside(`tar -xOf ${bin} ${top}/install/compose.prod.yml`).stdout;
+  let expect = null;
+  try { expect = installExpect(composeText, BUNDLE_IMAGES); } catch (e) { expect = null; notes.push(`기대값 만들기 실패: ${e.message}`); }
+  check('준비', `기대값 — 묶음 compose · 이미지 목록에서 읽음(이미지 ${expect?.images.length ?? '?'}개 · 컨테이너 ${expect?.containers ?? '?'}개 · 비밀 파일 ${Object.keys(SECRET_UIDS).length}개)`,
+    expect !== null && composeSecrets(composeText).length > 0 && composeSecrets(composeText).every((n) => n in SECRET_UIDS),
+    expect ? `서비스 ${expect.services.map((s) => `${s.name} ${s.count}${s.oneshot ? '(일회성)' : ''}`).join(' · ')} · compose 비밀 ${composeSecrets(composeText).length}개` : '묶음 compose를 읽지 못함');
+  const want = expect ?? { images: [], containers: -1, services: [] };
   // 바뀌지 않았는지 비교 — 엔진(이미지 · 컨테이너 · 볼륨 · 네트워크) + 설치 홈 · TLS 원본의 파일별 경로 · 소유 · 권한 · 크기 · 시각 · 내용 해시.
   // 비밀 값은 출력하지 않는다(해시를 다시 해시한 요약값 · 수만 기록). 폴더는 잠금을 잡았다 놓아 시각이 바뀌므로 시각을 빼고 본다
   // 수집 명령 종료 코드 · 결과 완전성(일반 파일 수 = 내용 해시 수 · TLS 원본 이름)까지 본다 — 실패 · 불완전 결과는 ‘같음’이 아니다(TP115A-08)
@@ -285,19 +294,26 @@ exit $s
   check('설치', `neodb.sh install(기본 꼴 경로 — 설치 홈 /opt/neodb · TLS 원본 /etc/pki/neodb · TMPDIR=/tmp, 게시 10.77.0.1:8443 — 환경 변수) 종료 코드 0(${Math.round((Date.now() - t0) / 1000)}초)`, inst.code === 0, inst.code === 0 ? '' : `종료 ${inst.code} · ${inst.stderr.trim().split('\n').slice(-3).join(' ⏎ ')}`);
   check('설치', '신호로 멈춘 뒤 같은 홈(/opt/neodb)에 다시 install 성공(TP115A-04)', sig.code === 143 && inst.code === 0, `신호 실행 종료 ${sig.code} · 다시 install 종료 ${inst.code}`);
   const expLine = inst.stdout.split('\n').find((l) => l.includes('서비스별 컨테이너 수')) ?? '';
-  check('설치', '서비스별 컨테이너 수 = compose 설정의 기대 개수(api 2 — deploy.replicas · postgres · db-migrate · web 1, TP115A-10)', ['api 2', 'db-migrate 1', 'postgres 1', 'web 1'].every((x) => new RegExp(`(: | · )${x}( · |\\()`).test(expLine)), first(expLine));
+  const wantLine = want.services.map((s) => `${s.name} ${s.count}`);
+  check('설치', `서비스별 컨테이너 수 = compose 설정의 기대 개수(${wantLine.join(' · ')} — deploy.replicas, TP115A-10)`,
+    wantLine.length > 0 && wantLine.every((x) => new RegExp(`(: | · )${x}( · |\\(|$)`).test(expLine)), first(expLine));
   check('설치', '묶음 검증 통과 줄', /묶음 검증 통과: .*해시 \d+개/.test(inst.stdout), first(inst.stdout.split('\n').find((l) => l.startsWith('묶음 검증')) ?? ''));
-  const dig = (inst.stdout.match(/^ {2}다이제스트 일치: neodb\/(api|postgres|web):\S+ sha256:[0-9a-f]{64} \(linux\/amd64\)$/gm) ?? []).length;
-  check('설치', '불러온 이미지 다이제스트 · 플랫폼이 명세와 일치(3개, 모든 불러오기 뒤 확인)', dig === 3, `${dig}개`);
-  check('설치', '기동한 컨테이너마다 그 서비스의 기대 이미지 ID와 1:1 일치', /컨테이너 5개 이미지 확인/.test(inst.stdout), first(inst.stdout.split('\n').find((l) => l.includes('이미지 확인')) ?? ''));
+  const digNames = [...inst.stdout.matchAll(/^ {2}다이제스트 일치: (neodb\/[a-z-]+):\S+ sha256:[0-9a-f]{64} \(linux\/amd64\)$/gm)].map((m) => m[1]).sort();
+  check('설치', `불러온 이미지 다이제스트 · 플랫폼이 명세와 일치(${want.images.length}개 = 묶음 이미지 목록, 모든 불러오기 뒤 확인)`,
+    want.images.length > 0 && JSON.stringify(digNames) === JSON.stringify(want.images), `${digNames.length}개 ${digNames.join(', ')}`);
+  check('설치', `기동한 컨테이너마다 그 서비스의 기대 이미지 ID와 1:1 일치(${want.containers}개)`, new RegExp(`컨테이너 ${want.containers}개 이미지 확인`).test(inst.stdout),
+    first(inst.stdout.split('\n').find((l) => l.includes('이미지 확인')) ?? ''));
   const st = inside("docker compose -p neodb ps -a --format '{{.Service}} {{.Name}} {{.State}} {{.Health}} {{.ExitCode}}'");
   const rows = st.stdout.trim().split('\n').map((l) => l.split(' '));
-  for (const s of ['postgres', 'api', 'web']) {
-    const rs = rows.filter((r) => r[0] === s);
-    check('준비', `${s} 실행 중 · healthy(${rs.length}개)`, rs.length > 0 && rs.every((r) => r[2] === 'running' && r[3] === 'healthy'), rs.map((r) => `${r[1]} ${r[2]} ${r[3]}`).join(', '));
+  // compose의 서비스마다 — 상주 서비스는 기대 개수만큼 실행 중 · healthy, 일회성(restart "no")은 종료 코드 0
+  for (const s of want.services) {
+    const rs = rows.filter((r) => r[0] === s.name);
+    if (s.oneshot) {
+      check('준비', `${s.name}(일회성) 종료 코드 0(${rs.length}/${s.count}개)`, rs.length === s.count && rs.every((r) => r[2] === 'exited' && r.at(-1) === '0'), rs.map((r) => r.join(' ')).join(', '));
+    } else {
+      check('준비', `${s.name} 실행 중 · healthy(${rs.length}/${s.count}개)`, rs.length === s.count && rs.every((r) => r[2] === 'running' && r[3] === 'healthy'), rs.map((r) => `${r[1]} ${r[2]} ${r[3]}`).join(', '));
+    }
   }
-  const mig = rows.find((r) => r[0] === 'db-migrate');
-  check('준비', 'db-migrate 종료 코드 0', mig?.[2] === 'exited' && mig?.at(-1) === '0', mig?.join(' '));
   const ready = "fetch('http://127.0.0.1:4310/readyz').then(async r=>{console.log(r.status, await r.text());process.exit(r.ok?0:1)},e=>{console.log(String(e));process.exit(1)})";
   for (const c of rows.filter((r) => r[0] === 'api').map((r) => r[1])) {
     const r = inside(`docker exec ${c} node -e "${ready}"`);
@@ -312,11 +328,12 @@ exit $s
   check('준비', '루프백 127.0.0.1:443에는 게시하지 않음(예전 고정 주소 확인이면 실패했을 설치)', !/종료 0$/.test(loop.stdout.trim()), loop.stdout.trim().replace(/\n/g, ' ').slice(-60));
   const imgs = inside("docker images --format '{{.Repository}}:{{.Tag}}' | sort");
   const list = imgs.stdout.trim().split('\n').filter(Boolean);
-  check('망 분리', '안쪽 이미지 = 묶음의 3개뿐(원격에서 받은 것 없음)', list.length === 3 && list.every((x) => /^neodb\/(api|postgres|web):/.test(x)), list.join(', '));
-  // 비밀 파일 — 정확한 이름 12개 · 이름별 기대 UID(SECRET_UIDS: 1000 api · 999 postgres · 저장소 복호화 키 · 101 nginx · ro · backup 평문 0) · 0400 · 수집 명령 종료 코드(TP115A-08)
+  const listNames = list.map((x) => x.split(':')[0]).sort();
+  check('망 분리', `안쪽 이미지 = 묶음의 ${want.images.length}개뿐(원격에서 받은 것 없음)`, want.images.length > 0 && JSON.stringify(listNames) === JSON.stringify(want.images), list.join(', '));
+  // 비밀 파일 — 정확한 이름 15개(compose secrets와 같음) · 이름별 기대 UID(SECRET_UIDS: 1000 api · 앱 비밀 · 999 postgres · 저장소 복호화 키 · 101 nginx · ro · backup 평문 0) · 0400 · 수집 명령 종료 코드(TP115A-08)
   const perms = inside("set -e; cd /opt/neodb/secrets; for f in $(ls -A); do stat -c '%a %u %n' \"$f\"; done");
   const own = secretOwners(perms);
-  check('비밀', `비밀 파일 12개 — 정확한 이름 · 이름별 기대 UID · 0400 ${own.matched}/${own.total} 일치`, own.ok, own.detail);
+  check('비밀', `비밀 파일 ${Object.keys(SECRET_UIDS).length}개 — 정확한 이름 · 이름별 기대 UID · 0400 ${own.matched}/${own.total} 일치`, own.ok, own.detail);
   const tlsAfter = inside(tlsStat).stdout.trim();
   check('비밀', 'TLS 원본(/etc/pki/neodb) 그대로 — 소유 · 권한 · 크기 · 시각 · 내용 해시(사본만 101 · 0400)', tlsBefore !== '' && tlsBefore === tlsAfter,
     `원본 ${tlsAfter.split('\n').slice(0, 2).map((l) => l.split(' ').slice(0, 2).join(' ')).join(' · ')}`);

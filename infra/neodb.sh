@@ -927,13 +927,48 @@ bk_run() {
   docker run --rm --pull never --network none --read-only --tmpfs /tmp:size=64m,mode=1777,noexec,nosuid,nodev \
     --user "$_u" --cap-drop ALL --security-opt no-new-privileges:true -e NEODB_PERMS_CHECK="${PERMS:-enforce}" "$@"
 }
-# 볼륨에 내용이 있는가(empty | data) — 일반 파일이 하나라도 있으면 data(파일 볼륨의 받는 중 임시 tmp/는 보지 않는다). 읽기 전용 · 읽기 권한만
+# >>> restore_probe
+# 볼륨에 내용이 있는가(empty | data | unknown) — 일반 파일이 하나라도 있으면 data(파일 볼륨의 받는 중 임시 tmp/는 보지 않는다). 읽기 전용 · 읽기 권한만.
+# 조회 성공과 빈 결과를 가른다(TP6703-01): 파일을 찾으면 data, find가 끝까지 성공(종료 0)하고 찾은 것이 없을 때만 empty,
+# 탐색 오류(권한 · 입출력 — find 종료 ≠ 0) · 조회 컨테이너 실패 · 꼴이 아닌 출력은 unknown(판정 불가 — restore_guard가 거부). 파이프로 종료 코드를 가리지 않는다(-quit)
 vol_state() {
   _o=$(docker run --rm --pull never --network none --read-only --user 0:0 --cap-drop ALL --cap-add DAC_READ_SEARCH --security-opt no-new-privileges:true \
-    -v "$1:/v:ro" --entrypoint sh "$BACKUP_ID" -c 'find /v -path /v/tmp -prune -o -type f -print 2>/dev/null | head -n 1' </dev/null 2>/dev/null) \
+    -v "$1:/v:ro" --entrypoint sh "$BACKUP_ID" -c 'o=$(find /v -path /v/tmp -prune -o -type f -print -quit 2>/dev/null); r=$?; if [ -n "$o" ]; then echo data; elif [ "$r" = 0 ]; then echo empty; else echo unknown; fi' </dev/null 2>/dev/null) \
     || { echo unknown; return 0; }
-  if [ -n "$_o" ]; then echo data; else echo empty; fi
+  case "$_o" in data|empty) echo "$_o" ;; *) echo unknown ;; esac
 }
+# 이 프로젝트의 실행 중 컨테이너 수 — docker ps가 실패하면 unknown(0으로 보지 않는다)
+running_count() {
+  _o=$(docker ps -q --filter "label=com.docker.compose.project=$NEODB_PROJECT" </dev/null 2>/dev/null) || { echo unknown; return 0; }
+  printf '%s' "$_o" | grep -c . || true
+}
+# 복원 대상 확인 — $1 = --force(1) 여부. 대상을 읽기만 하고(쓰기 없음) restore_guard로 판정 — 판정할 수 없으면 반환 1(쓰기 전에 멈춤)
+restore_target_ok() {
+  _rt_pg=$(vol_state "$NEODB_PROJECT-pgdata")
+  _rt_fs=$(vol_state "$NEODB_PROJECT-files")
+  _rt_run=$(running_count)
+  restore_guard "$1" "$_rt_pg" "$_rt_fs" "$_rt_run"
+}
+# <<< restore_probe
+# >>> restore_verdict
+# 파일 단계 판정 — $1 = files(스냅샷 복원 restore-files) | dbref(DB 참조 대조 check-files) · $2 = 보조 컨테이너 종료 코드 · $3 = 그 출력 파일.
+# neodb-backup.sh 종료 코드: 0 모두 맞음 · 3 확인된 불일치(MISSING · CHANGED · BAD) · 2 시점 이전 스냅샷 없음(files만) · 그 밖(1 복사 · 대조 실행 실패, 64 · 78, docker 125 ~ 127) = 실패.
+# 0 · 3은 대조 요약(SUMMARY)이 있어야 대조가 실제로 돈 것이다. 결과를 ok | need | nosnap으로 출력(반환 0), 실패면 이유를 표준 오류로 · 반환 1(기동 전에 멈춘다 — TP6703-02)
+files_verdict() {
+  _fv_sum=$(grep -c '^SUMMARY ok=[0-9]* missing=[0-9]* changed=[0-9]* bad=[0-9]*$' "$3" 2>/dev/null) || _fv_sum=0
+  case "$1:$2" in
+    files:0|dbref:0) [ "$_fv_sum" -ge 1 ] && { echo ok; return 0; } ;;
+    files:3|dbref:3) [ "$_fv_sum" -ge 1 ] && { echo need; return 0; } ;;
+    files:2) echo nosnap; return 0 ;;
+  esac
+  if [ "$1" = files ]; then
+    echo "neodb.sh: 파일 복원이 실패했습니다(종료 $2 — 복사 또는 manifest 대조가 끝나지 않음, 위 출력) — 서비스는 멈춘 그대로입니다" >&2
+  else
+    echo "neodb.sh: DB가 가리키는 파일 대조를 실행하지 못했습니다(종료 $2 — 대조 요약 없음, 위 출력) — 파일 복원은 끝났고 앱은 띄우지 않았습니다(멈춘 그대로)" >&2
+  fi
+  return 1
+}
+# <<< restore_verdict
 # >>> restore_guard
 # 복원 대상 확인 — $1 = --force(1) 여부 · $2 = DB 볼륨(empty | data) · $3 = 파일 볼륨(empty | data) · $4 = 이 프로젝트의 실행 중 컨테이너 수.
 # 모두 비었으면 진행(반환 0). 비어 있지 않은데 --force가 없으면 거부(반환 1 — 아무것도 바꾸지 않음), --force면 덮는다고 알리고 진행. 판정할 수 없는 값이면 거부
@@ -1013,10 +1048,8 @@ cmd_restore() {
   [ "$_rc" = 0 ] || die "$EXIT_FAIL" '복원 전 확인이 실패했습니다(위 출력) — 아무것도 바꾸지 않았습니다'
   step_mark precheck
   # ② 대상이 비었는가 — 비어 있지 않으면 --force 없이 거부(아무것도 바꾸지 않음)
-  _pg=$(vol_state "$NEODB_PROJECT-pgdata")
-  _fs=$(vol_state "$NEODB_PROJECT-files")
-  _run=$(docker ps -q --filter "label=com.docker.compose.project=$NEODB_PROJECT" | grep -c .)
-  restore_guard "$_force" "$_pg" "$_fs" "$_run" || exit "$EXIT_FAIL"
+  #     조회(docker ps · 볼륨 탐색)가 실패하면 빈 대상으로 보지 않고 거부한다(--force여도 — TP6703-01)
+  restore_target_ok "$_force" || exit "$EXIT_FAIL"
   # ③ 멈춤(볼륨은 그대로)
   say '③ 서비스 멈춤'
   compose stop </dev/null >/dev/null 2>&1 || die "$EXIT_FAIL" '서비스를 멈추지 못했습니다'
@@ -1026,14 +1059,15 @@ cmd_restore() {
   bk_run 999:999 -v "$NEODB_PROJECT-pgdata:/var/lib/postgresql" -v "$_repo:/var/lib/pgbackrest:ro" -v "$_key:/run/secrets/neodb-secret-backup-cipher:ro" \
     "$BACKUP_ID" restore-db "$_target" </dev/null || die "$EXIT_FAIL" 'DB 복원이 실패했습니다(위 출력) — 서비스는 멈춘 그대로입니다. 원인을 고친 뒤 --force로 다시 복원합니다'
   step_mark restore-db
-  # ⑤ 파일 복원(앱 UID 1000) — 시점 이전 마지막 스냅샷 + manifest 대조. 스냅샷이 없거나 어긋나도 멈추지 않고 ‘복구 확인 필요’로 남긴다
+  # ⑤ 파일 복원(앱 UID 1000) — 시점 이전 마지막 스냅샷 + manifest 대조. 스냅샷이 없거나(2) 대조로 확인된 불일치(3)는 멈추지 않고 ‘복구 확인 필요’로 남긴다.
+  #    복사(rsync) 실패 · 대조를 실행하지 못함 · 보조 컨테이너 실패는 기동 전에 멈춘다(files_verdict — TP6703-02)
   say '⑤ 파일 복원(시점 이전 마지막 파일 스냅샷)'
   bk_run 1000:1000 -v "$NEODB_PROJECT-files:/data/files" -v "$_repo:/var/lib/pgbackrest:ro" "$BACKUP_ID" restore-files "$_target" </dev/null > "$STAGE/files.out" 2>&1
   FILES_RC=$?
   grep -v -e '^MISSING ' -e '^CHANGED ' -e '^BAD ' "$STAGE/files.out" | sed 's/^/  /'
+  FILES_V=$(files_verdict files "$FILES_RC" "$STAGE/files.out") || exit "$EXIT_FAIL"
   _fneed=$(grep -c -e '^MISSING ' -e '^CHANGED ' -e '^BAD ' "$STAGE/files.out")
   [ "$_fneed" = 0 ] || { say "  복구 확인 필요(스냅샷 manifest 대조) $_fneed개:"; grep -e '^MISSING ' -e '^CHANGED ' -e '^BAD ' "$STAGE/files.out" | head -n 50 | sed 's/^/    /'; }
-  case "$FILES_RC" in 0|1|2) ;; *) die "$EXIT_FAIL" "파일 복원이 실패했습니다(종료 $FILES_RC — 위 출력) — 서비스는 멈춘 그대로입니다" ;; esac
   step_mark restore-files
   # ⑥ postgres만 기동 → 시점까지 재생 · 승격 기다림
   say '⑥ postgres 기동 · WAL 재생(승격까지)'
@@ -1073,6 +1107,9 @@ cmd_restore() {
     "AND NOT EXISTS (SELECT 1 FROM pg_inherits i WHERE i.inhrelid = format('%I.%I', c.table_schema, c.table_name)::regclass)" '\gexec' | pg_sql > "$STAGE/dbfiles.jsonl" \
     || die "$EXIT_FAIL" 'DB가 가리키는 파일 목록을 읽지 못했습니다 — 앱을 띄우지 않았습니다'
   bk_run 1000:1000 -i -v "$NEODB_PROJECT-files:/data/files:ro" "$BACKUP_ID" check-files < "$STAGE/dbfiles.jsonl" > "$STAGE/dbcheck.out" 2>&1
+  _drc=$?
+  # 대조 컨테이너의 종료 코드를 본다 — 0(맞음) · 3(확인된 불일치)만 진행, 실행 실패면 앱을 띄우지 않는다(TP6703-02)
+  files_verdict dbref "$_drc" "$STAGE/dbcheck.out" >/dev/null || { sed 's/^/  /' "$STAGE/dbcheck.out" | head -n 20; exit "$EXIT_FAIL"; }
   DBF_SUMMARY=$(grep '^SUMMARY ' "$STAGE/dbcheck.out" | tail -n 1)
   _dneed=$(grep -c -e '^MISSING ' -e '^CHANGED ' -e '^BAD ' "$STAGE/dbcheck.out")
   say "⑧ DB가 가리키는 파일 $(grep -c . "$STAGE/dbfiles.jsonl")개 대조: ${DBF_SUMMARY:-결과 없음}"
@@ -1088,7 +1125,7 @@ cmd_restore() {
   say ''
   say "복원 완료 — 시점 $_target · $(( $(date +%s) - _t0 ))초(확인부터 준비까지)"
   say "  세션: 사용자 ${SESS_USERS}명 무효화 · 세션 행 ${SESS_ROWS}개 삭제"
-  say "  파일: 스냅샷 대조 $(grep '^SUMMARY ' "$STAGE/files.out" | tail -n 1 || true)$( [ "$FILES_RC" != 2 ] || printf ' — 시점 이전 스냅샷 없음') · DB 참조 대조 ${DBF_SUMMARY:-없음}"
+  say "  파일: 스냅샷 대조 $(grep '^SUMMARY ' "$STAGE/files.out" | tail -n 1 || true)$( [ "$FILES_V" != nosnap ] || printf ' — 시점 이전 스냅샷 없음') · DB 참조 대조 ${DBF_SUMMARY:-없음}"
   say "  준비 확인:$READY_LINES"
   say '  다음: ① 복구 확인 필요 목록 처리 ② 복구점 이후 보낸 메일 · 처리한 작업 대조 → sh neodb.sh resume-jobs ③ 새 타임라인 기준 첫 백업 sh neodb.sh backup --type full'
   say '        ④ 역할별 점검(로그인 · 첫 화면)'

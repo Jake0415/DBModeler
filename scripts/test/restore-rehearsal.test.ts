@@ -1,6 +1,6 @@
 // [T-P1-15b] 복구 리허설 판정 · 기록(scripts/restore-rehearsal-lib.mjs) — T-P6-703. docker를 부르지 않는다.
 import { describe, expect, it } from 'vitest';
-import { PROPOSED, duration, formatRecord, parseSteps, parseSummary, rehearsalVerdict, stamp } from '../restore-rehearsal-lib.mjs';
+import { PROPOSED, dbRefCheck, duration, formatRecord, parseSteps, parseSummary, rehearsalVerdict, stamp } from '../restore-rehearsal-lib.mjs';
 
 describe('[T-P1-15b][I-06] 복구 리허설 판정 · 기록', () => {
   it('neodb.sh 시간 표시(@@ step · @@ restore-total)를 읽고 다른 줄은 무시한다', () => {
@@ -34,6 +34,22 @@ describe('[T-P1-15b][I-06] 복구 리허설 판정 · 기록', () => {
     expect(md).toMatch(/- file\.replicate/);
     expect(md).toMatch(/- 컨테이너 neodb-t703-rehearsal-x/);
     expect(formatRecord({ rows: [{ step: '1', name: 'x', status: 'pass', detail: '' }], rto: { sec: PROPOSED.rtoSec + 1, from: 'a', to: 'b' } })).toMatch(/제안값 4시간 초과/);
+  });
+  it('DB 참조 파일 대조 판정(TP6703-05): 참조 0개면 ‘확인 안 됨’(통과 아님) · 체크섬 일치 · 누락 보고를 따로 본다', () => {
+    const keys = { okKey: 'exports/rehearsal/ref-ok-x.txt', missingKey: 'exports/rehearsal/ref-gone-x.txt' };
+    // 참조 0개 — 대조할 것이 없었음
+    expect(dbRefCheck('  ⑧ … SUMMARY ok=0 missing=0 changed=0 bad=0', keys)).toMatchObject({ match: 'todo', missing: 'todo' });
+    // 요약 없음(대조 안 됨) → 실패
+    expect(dbRefCheck('결과 없음', keys)).toMatchObject({ match: 'fail', missing: 'fail' });
+    // 정상: 맞는 파일은 맞음 · 지운 파일은 MISSING으로 보고
+    const good = `SUMMARY ok=1 missing=1 changed=0 bad=0\n    MISSING ${keys.missingKey}\n`;
+    expect(dbRefCheck(good, keys)).toMatchObject({ match: 'pass', missing: 'pass' });
+    // 지운 파일을 보고하지 않음 → 누락 판정 실패
+    expect(dbRefCheck('SUMMARY ok=2 missing=0 changed=0 bad=0', keys)).toMatchObject({ match: 'pass', missing: 'fail' });
+    // 맞아야 할 파일이 CHANGED · MISSING → 체크섬 판정 실패
+    expect(dbRefCheck(`SUMMARY ok=0 missing=1 changed=1 bad=0\n    CHANGED ${keys.okKey}\n    MISSING ${keys.missingKey}`, keys)).toMatchObject({ match: 'fail', missing: 'pass' });
+    // 꼴이 아닌 줄(BAD)이 있으면 둘 다 실패
+    expect(dbRefCheck(`SUMMARY ok=1 missing=1 changed=0 bad=1\n    MISSING ${keys.missingKey}`, keys)).toMatchObject({ match: 'fail', missing: 'fail' });
   });
   it('시간 표기 · 기록 파일 시각', () => {
     expect(duration(3723)).toBe('1시간 2분 3초');

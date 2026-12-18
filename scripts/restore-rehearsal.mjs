@@ -8,6 +8,7 @@
 // dind는 bridge 망(B · A의 HTTPS · 시드용 DB 중계 포트만 127.0.0.1에 게시) — 설치는 묶음 이미지로만(--pull never). 망 분리 설치 자체는 T-P1-15a 확인(release-install-check)이 본다.
 // 끝나면 dind 컨테이너와 그 볼륨(안쪽 이미지 · 컨테이너 · 볼륨 전부)을 지운다. 바깥 Docker의 이미지 · 다른 compose 프로젝트 · 개발 DB(neodb-dev-postgres)는 건드리지 않는다.
 // 비밀 값(DB 비밀번호 · 저장소 키 · 시험 비밀번호)은 출력 · 기록하지 않는다.
+import { createHash } from 'node:crypto';
 import { request as httpsRequest } from 'node:https';
 import { createServer } from 'node:net';
 import { existsSync, mkdirSync, readdirSync, readFileSync, statSync, writeFileSync } from 'node:fs';
@@ -16,7 +17,7 @@ import { fileURLToPath, pathToFileURL } from 'node:url';
 import { parseEnv } from 'node:util';
 import { parseArgs } from './prod-lib.mjs';
 import { realExec, realSleep } from './prod-run-lib.mjs';
-import { PROPOSED, formatRecord, parseSteps, parseSummary, stamp } from './restore-rehearsal-lib.mjs';
+import { PROPOSED, dbRefCheck, formatRecord, parseSteps, parseSummary, stamp } from './restore-rehearsal-lib.mjs';
 
 const root = fileURLToPath(new URL('../', import.meta.url));
 const DIND_IMAGE = 'docker:29-dind';
@@ -163,10 +164,21 @@ try {
   // 표시 파일(T 전) → 차등 백업 + 파일 스냅샷 → 표시 데이터(T 전) → 시점 T → 표시 데이터 · 파일(T 뒤)
   const nonce = Math.random().toString(36).slice(2, 10);
   const fBefore = putFile('a', `exports/rehearsal/before-${nonce}.txt`, `before-${nonce}`);
+  // DB가 가리키는 파일(TP6703-05) — refOk: 스냅샷 전에 쓴 파일(복구 뒤 체크섬 일치해야 함) · refGone: 스냅샷 뒤에 쓴 파일(복원본에 없음 → 누락 보고해야 함).
+  //   두 파일을 가리키는 행은 T 전에 넣는다(file_key · file_sha256 열 — neodb.sh ⑧이 이 열이 있는 모든 표를 대조)
+  const refOk = { key: `exports/rehearsal/ref-ok-${nonce}.txt`, body: `ref-ok-${nonce}` };
+  const refGone = { key: `exports/rehearsal/ref-gone-${nonce}.txt`, body: `ref-gone-${nonce}` };
+  const fRefOk = putFile('a', refOk.key, refOk.body);
   t = now();
   const diff = neodb('a', 'backup --type diff');
-  row('2', '표시 파일(T 전) → 차등 백업 + 파일 스냅샷(neodb.sh backup --type diff)', fBefore.code === 0 && diff.code === 0 ? 'pass' : 'fail',
+  row('2', '표시 파일 · DB 참조 파일(refOk)(T 전) → 차등 백업 + 파일 스냅샷(neodb.sh backup --type diff)', fBefore.code === 0 && fRefOk.code === 0 && diff.code === 0 ? 'pass' : 'fail',
     diff.code === 0 ? parseSteps(diff.stdout).steps.map((s) => `${s.name} ${s.sec}초`).join(' · ') : tail(diff.stdout), now() - t);
+  const fRefGone = putFile('a', refGone.key, refGone.body);
+  const sha = (s) => createHash('sha256').update(s).digest('hex');
+  const mkRef = psql('a', 'CREATE TABLE IF NOT EXISTS public.neodb_rehearsal_files(id text PRIMARY KEY, file_key text NOT NULL, file_sha256 text NOT NULL); ' +
+    `INSERT INTO public.neodb_rehearsal_files VALUES ('ok', '${refOk.key}', '${sha(refOk.body)}'), ('gone', '${refGone.key}', '${sha(refGone.body)}')`);
+  row('2', 'DB가 가리키는 파일 2개 — refOk(스냅샷에 있음) · refGone(스냅샷 뒤에 씀 — 복원본에 없음) 행(file_key · file_sha256)을 T 전에 넣음',
+    fRefGone.code === 0 && mkRef.code === 0 ? 'pass' : 'fail', tail(mkRef.stderr || fRefGone.stderr, 2));
   const mk = psql('a', `CREATE TABLE IF NOT EXISTS public.neodb_rehearsal(k text PRIMARY KEY, v text NOT NULL, at timestamptz NOT NULL DEFAULT clock_timestamp()); INSERT INTO public.neodb_rehearsal(k, v) VALUES ('before-T', '${nonce}')`);
   realSleep(1500);
   const tq = psql('a', `SELECT to_char(now() AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS"Z"')`);
@@ -234,8 +246,10 @@ try {
   row('4', '파일 복원 · manifest 대조 — 스냅샷 대조 어긋남 0 · T 전 파일 있음 · T 뒤 파일 없음(복구 확인 필요 — 파일 RPO 하루)',
     snapSum && snapSum.missing + snapSum.changed + snapSum.bad === 0 && files.includes(`before-${nonce}.txt`) && !files.includes(`after-${nonce}.txt`) ? 'pass' : 'fail',
     `스냅샷 대조 ${snapSum ? `ok ${snapSum.ok} · 없음 ${snapSum.missing} · 다름 ${snapSum.changed} · 꼴 ${snapSum.bad}` : '없음'} · 복원된 표시 파일 [${files}]`);
-  row('4', 'DB가 가리키는 파일(file_key · file_sha256 열의 모든 표) 대조 — 없는 파일은 ‘복구 확인 필요’ 목록', dbSum && dbSum.bad === 0 ? 'pass' : 'fail',
-    dbSum ? `참조 ${dbSum.ok + dbSum.missing + dbSum.changed}개 — 맞음 ${dbSum.ok} · 복구 확인 필요 ${dbSum.missing + dbSum.changed}` : '요약 없음');
+  // DB 참조 대조 — 참조 0개면 ‘확인 안 됨’(아직 없음 — 통과로 세지 않음), 요약이 없으면 실패(TP6703-05)
+  const dbRef = dbRefCheck((restoreOut.split('⑧')[1] ?? '').split('⑨')[0], { okKey: refOk.key, missingKey: refGone.key });
+  row('4', `DB가 가리키는 파일 대조 ① 정상 복구 — refOk 체크섬 일치(file_key · file_sha256 열의 모든 표)`, dbRef.match, `${dbRef.detail}${dbSum ? '' : ' · 요약 없음'}`);
+  row('4', `DB가 가리키는 파일 대조 ② 누락 보고 — 복원본에 없는 refGone을 MISSING(복구 확인 필요)으로 보고`, dbRef.missing, `${dbRef.detail} · MISSING ${refGone.key} ${dbRef.missing === 'pass' ? '보고됨' : '보고 안 됨'}`);
   // 5) 세션 무효화 — 복원 전(A) 쿠키로 B에 401
   const sess = /세션 무효화: 사용자 (\d+)명 sess_rev \+1 · 세션 행 (\d+)개 삭제/.exec(restoreOut);
   const meB = await https('GET', `https://127.0.0.1:${PORTS.b}/api/v1/auth/me`, { cookie: loginA.cookies });
@@ -267,6 +281,17 @@ try {
   row('7', '역할별 점검(Playwright — 역할마다 로그인 · 첫 화면 · 세션 재사용, 사용 중지 거부) — 복원 서버 HTTPS 입구', pw.code === 0 && failed === 0 && passed >= 9 ? 'pass' : 'fail',
     `통과 ${passed} · 실패 ${failed} · 건너뜀 ${skipped}${pw.code === 0 ? '' : ` · ${tail(pwOut, 6)}`}`, now() - t);
   rtoTo = now();
+  // ── --latest 복구 경로(TP6703-05) — 원래 서버 A를 저장소의 마지막 WAL까지(시점 지정 없이) 복원. B는 멈춰 자원을 비운다 ──
+  inside(`docker ps -q --filter label=com.docker.compose.project=${PROJ.b} | xargs -r docker stop -t 60 >/dev/null`, 300_000);
+  t = now();
+  const rl = neodb('a', 'restore --latest --force', 2_400_000);
+  writeFileSync(join(root, 'test-results', `${name}-restore-latest.log`), mask(rl.stdout), { flag: 'w' });
+  const valsL = psql('a', 'SELECT string_agg(k, \',\' ORDER BY k) FROM public.neodb_rehearsal').stdout.trim();
+  const nmL = psql('a', "SELECT name FROM iam.users WHERE id = 'tda'").stdout.trim();
+  const dbRefL = dbRefCheck((rl.stdout.split('⑧')[1] ?? '').split('⑨')[0], { okKey: refOk.key, missingKey: refGone.key });
+  row('latest', `neodb.sh restore --latest --force(원래 서버 A — 마지막 보관 WAL까지) → T 뒤 값('after-T') · T 뒤 수정까지 있음 · DB 참조 대조 실행`,
+    rl.code === 0 && valsL === 'after-T,before-T' && /T 뒤 수정/.test(nmL) && dbRefL.match === 'pass' && dbRefL.missing === 'pass' ? 'pass' : 'fail',
+    rl.code === 0 ? `총 ${parseSteps(rl.stdout).total}초 · 표시 행 [${valsL}] · tda 이름 ${/T 뒤 수정/.test(nmL) ? '수정됨(T 뒤)' : '수정 없음'} · ${dbRefL.detail}` : tail(rl.stdout), now() - t);
 } catch (e) {
   row('중단', e.message, 'fail');
 } finally {

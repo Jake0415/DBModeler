@@ -3,7 +3,7 @@
 // bash로 돌린다(neodb-ready.test.ts와 같은 방식 — docker · pgBackRest는 부르지 않는다). 설정 · 정책 표는 파일을 그대로 읽어 본다.
 import { spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -164,6 +164,212 @@ describe('[T-P1-15b][I-05] neodb.sh restore 거부 조건(restore_guard) — 대
   });
   it('값이 꼴이 아니면 거부(판정 불가)', () => {
     expect(guard(0, 'unknown', 'empty', 0).out).toBe('rc=1');
+  });
+});
+
+// ───── 수정 1(리뷰 1 TP6703-01 ~ 03) — 가짜 docker · find · rsync · sha256sum으로 실패를 넣는다 ─────
+/** 윈도우 경로 → Git Bash 경로(PATH에 넣을 때 — C: 콜론이 PATH 구분자와 겹친다) */
+const posix = (p: string) => p.replace(/^([A-Za-z]):/, (_m, d: string) => `/${d.toLowerCase()}`).replace(/\\/g, '/');
+/** dir/fake 아래 가짜 명령들 — Git Bash 경로를 돌려준다 */
+function fakeBin(dir: string, bins: Record<string, string>) {
+  const b = join(dir, 'fake');
+  mkdirSync(b, { recursive: true });
+  for (const [n, s] of Object.entries(bins)) writeFileSync(join(b, n), s, { mode: 0o755 });
+  return posix(b);
+}
+const logLines = (f: string) => (existsSync(f) ? readFileSync(f, 'utf8').trim().split('\n').filter(Boolean) : []);
+/** 가짜 docker — 부른 인자를 FAKE_LOG에 적는다. ps: FAKE_PS = 실행 중 수 | fail. run: FAKE_RUN=fail이면 125, 아니면 -c 스크립트를 이 셸에서 돌린다(가짜 find가 PATH 앞에) */
+const FAKE_DOCKER = [
+  '#!/bin/sh',
+  'printf "%s\\n" "$*" >> "$FAKE_LOG"',
+  'case "$1" in',
+  '  ps) [ "${FAKE_PS:-0}" != fail ] || { echo "Cannot connect to the Docker daemon" >&2; exit 1; }; i=0; while [ "$i" -lt "${FAKE_PS:-0}" ]; do echo "c$i"; i=$((i + 1)); done; exit 0 ;;',
+  '  run) [ "${FAKE_RUN:-ok}" != fail ] || { echo "Unable to find image" >&2; exit 125; }',
+  '    while [ $# -gt 0 ]; do if [ "$1" = -c ]; then exec sh -c "$2"; fi; shift; done; exit 0 ;;',
+  'esac',
+  'exit 99',
+].join('\n') + '\n';
+/** 가짜 find — FAKE_FIND = empty(파일 없음 · 0) | data(파일 하나 · 0) | fail(권한 오류 · 1, 출력 없음) */
+const FAKE_FIND = [
+  '#!/bin/sh',
+  'case "${FAKE_FIND:-empty}" in',
+  '  fail) echo "find: /v/x: Permission denied" >&2; exit 1 ;;',
+  '  data) echo /v/a; exit 0 ;;',
+  'esac',
+  'exit 0',
+].join('\n') + '\n';
+
+describe('[T-P1-15b][I-05] neodb.sh restore 대상 조회(restore_probe) — 조회 실패는 빈 대상이 아니다(TP6703-01)', () => {
+  function probe(env: Record<string, string>, force: 0 | 1 = 0) {
+    const dir = mkdtempSync(join(tmpdir(), 'neodb-probe-'));
+    try {
+      const bin = fakeBin(dir, { docker: FAKE_DOCKER, find: FAKE_FIND });
+      const log = join(dir, 'docker.log');
+      const r = run(`PATH="${bin}:$PATH"\nFAKE_LOG='${posix(log)}'; export FAKE_LOG\nBACKUP_ID=sha256:img\nNEODB_PROJECT=p\n` +
+        `${block('infra/neodb.sh', 'restore_guard')}\n${block('infra/neodb.sh', 'restore_probe')}\nif restore_target_ok ${force}; then echo ok; else echo "rc=$?"; fi`, env);
+      return { ...r, calls: logLines(log) };
+    } finally { rmSync(dir, { recursive: true, force: true }); }
+  }
+  /** 대상 조회는 읽기만 — docker ps · 읽기 전용(:ro · --read-only) run만 부른다 */
+  const readOnly = (calls: string[]) => calls.length > 0 && calls.every((c) => /^ps /.test(c) || (/^run /.test(c) && /:ro /.test(c) && /--read-only/.test(c)));
+  it('모두 비었고(find 성공 · 파일 없음) 실행 중 0개면 --force 없이 진행 — 읽기 전용 조회만 불렀다', () => {
+    const r = probe({ FAKE_PS: '0', FAKE_FIND: 'empty' });
+    expect(r.out).toBe('ok');
+    expect(r.calls.filter((c) => c.startsWith('run '))).toHaveLength(2);
+    expect(readOnly(r.calls)).toBe(true);
+  });
+  it('docker ps 실패 → 실행 중 수를 판정하지 못함 → 종료 1(빈 대상으로 보지 않음) · 쓰기 없음', () => {
+    const r = probe({ FAKE_PS: 'fail', FAKE_FIND: 'empty' });
+    expect(r.out).toBe('rc=1');
+    expect(r.err).toMatch(/실행 중 컨테이너 수를 읽지 못했습니다/);
+    expect(r.err).toMatch(/아무것도 바꾸지 않았습니다/);
+    expect(readOnly(r.calls)).toBe(true);
+  });
+  it('볼륨 탐색(find) 실패 → 대상 상태를 판정하지 못함 → 종료 1 · 쓰기 없음', () => {
+    const r = probe({ FAKE_PS: '0', FAKE_FIND: 'fail' });
+    expect(r.out).toBe('rc=1');
+    expect(r.err).toMatch(/판정하지 못했습니다\(DB unknown · 파일 unknown\)/);
+    expect(readOnly(r.calls)).toBe(true);
+  });
+  it('조회 컨테이너 실행 실패(docker run 125) → 판정 불가 · 종료 1', () => {
+    expect(probe({ FAKE_PS: '0', FAKE_RUN: 'fail' }).out).toBe('rc=1');
+  });
+  it('--force여도 판정할 수 없으면 거부(덮을지 말지를 모른 채 쓰지 않음)', () => {
+    expect(probe({ FAKE_PS: 'fail' }, 1).out).toBe('rc=1');
+    expect(probe({ FAKE_PS: '0', FAKE_FIND: 'fail' }, 1).out).toBe('rc=1');
+  });
+  it('파일이 있으면 data — --force 없이 거부 · --force면 진행', () => {
+    expect(probe({ FAKE_PS: '0', FAKE_FIND: 'data' }).out).toBe('rc=1');
+    expect(probe({ FAKE_PS: '2', FAKE_FIND: 'data' }, 1).out).toBe('ok');
+  });
+});
+
+/** 가짜 rsync — 인자를 FAKE_LOG에, FAKE_RSYNC=fail이면 23(쓰기 실패), 아니면 마지막 두 인자(원본/ → 대상/) 내용을 복사 */
+const FAKE_RSYNC = [
+  '#!/bin/sh',
+  'printf "%s\\n" "$*" >> "$FAKE_LOG"',
+  '[ "${FAKE_RSYNC:-ok}" != fail ] || { echo "rsync: write failed: No space left on device (28)" >&2; exit 23; }',
+  'src=; dst=; for a; do src=$dst; dst=$a; done',
+  'mkdir -p "$dst" && cp -R "$src". "$dst"',
+].join('\n') + '\n';
+const FAKE_SHA_FAIL = '#!/bin/sh\necho "sha256sum: read error: Input/output error" >&2\nexit 1\n';
+
+/** neodb-backup.sh 전체를 명령 하나로(저장소 · 파일 폴더는 임시 폴더) — 가짜 명령을 PATH 앞에 */
+function backupCmd(cmd: string, { snaps = {}, files = {}, bins = {}, env = {}, stdin = null }: {
+  snaps?: Record<string, { data: Record<string, string>; manifest?: string[] | null }>; files?: Record<string, string>;
+  bins?: Record<string, string>; env?: Record<string, string>; stdin?: string | null;
+}) {
+  const dir = mkdtempSync(join(tmpdir(), 'neodb-bk-'));
+  const put = (base: string, m: Record<string, string>) => { mkdirSync(base, { recursive: true }); for (const [k, v] of Object.entries(m)) { mkdirSync(join(base, k, '..'), { recursive: true }); writeFileSync(join(base, k), v); } };
+  try {
+    const repo = join(dir, 'repo');
+    mkdirSync(join(repo, 'files'), { recursive: true });
+    for (const [n, s] of Object.entries(snaps)) {
+      put(join(repo, 'files', n, 'data'), s.data);
+      if (s.manifest) writeFileSync(join(repo, 'files', n, 'manifest.jsonl'), s.manifest.join('\n') + '\n');
+    }
+    put(join(dir, 'files'), files);
+    const bin = fakeBin(dir, { rsync: FAKE_RSYNC, ...bins });
+    const log = join(dir, 'tool.log');
+    if (stdin !== null) writeFileSync(join(dir, 'in.jsonl'), stdin);
+    const r = run(`PATH="${bin}:$PATH"\nFAKE_LOG='${posix(log)}'; export FAKE_LOG\n${stdin !== null ? `exec < '${posix(join(dir, 'in.jsonl'))}'\n` : ''}set -- ${cmd}\n${read(BACKUP_SH)}`,
+      { NEODB_BACKUP_REPO: posix(repo), NEODB_FILES: posix(join(dir, 'files')), ...env });
+    const ls = readdirSync(join(repo, 'files')).sort();
+    const pub = ls.filter((n) => /^\d{8}T\d{6}Z$/.test(n));
+    const manifests = Object.fromEntries(pub.map((n) => [n, existsSync(join(repo, 'files', n, 'manifest.jsonl')) ? readFileSync(join(repo, 'files', n, 'manifest.jsonl'), 'utf8') : null]));
+    return { ...r, ls, pub, manifests, filesNow: readdirSync(join(dir, 'files')) };
+  } finally { rmSync(dir, { recursive: true, force: true }); }
+}
+const sha = (s: string) => createHash('sha256').update(s).digest('hex');
+const mline = (key: string, body: string) => JSON.stringify({ key, bytes: Buffer.byteLength(body), sha256: sha(body) });
+
+describe('[T-P1-15b][I-06] 파일 복원 종료 코드 — 복사 실패 · 대조 실행 실패 · 확인된 불일치를 구분(TP6703-02)', () => {
+  const SNAP = '20261216T000000Z';
+  it('정상: 스냅샷 복사 → manifest 대조 모두 맞음 → 종료 0', () => {
+    const r = backupCmd('restore-files latest', { snaps: { [SNAP]: { data: { 'a.txt': 'A' }, manifest: [mline('a.txt', 'A')] } } });
+    expect(r.code).toBe(0);
+    expect(r.out).toMatch(/SUMMARY ok=1 missing=0 changed=0 bad=0/);
+  });
+  it('rsync(복사) 실패 → 종료 1 · 대조하지 않음(SUMMARY 없음)', () => {
+    const r = backupCmd('restore-files latest', { snaps: { [SNAP]: { data: { 'a.txt': 'A' }, manifest: [mline('a.txt', 'A')] } }, env: { FAKE_RSYNC: 'fail' } });
+    expect(r.code).toBe(1);
+    expect(r.out).not.toMatch(/SUMMARY/);
+    expect(r.err).toMatch(/파일 복원\(rsync\)이 실패했습니다/);
+  });
+  it('확인된 불일치(manifest의 파일이 스냅샷에 없음) → 종료 3(복구 확인 필요 — 실패 1과 다름)', () => {
+    const r = backupCmd('restore-files latest', { snaps: { [SNAP]: { data: { 'a.txt': 'A' }, manifest: [mline('a.txt', 'A'), mline('b.txt', 'B')] } } });
+    expect(r.code).toBe(3);
+    expect(r.out).toMatch(/MISSING b\.txt/);
+  });
+  it('manifest가 없으면 대조를 실행할 수 없음 → 종료 1(맞음 0으로 넘기지 않음)', () => {
+    const r = backupCmd('restore-files latest', { snaps: { [SNAP]: { data: { 'a.txt': 'A' }, manifest: null } } });
+    expect(r.code).toBe(1);
+    expect(r.out).not.toMatch(/SUMMARY ok=0 missing=0/);
+  });
+  it('시점 이전 스냅샷 없음 → 종료 2(그대로)', () => {
+    expect(backupCmd('restore-files latest', {}).code).toBe(2);
+  });
+  it('check-files(DB 참조 대조): 모두 맞으면 0 · 없는 파일은 3', () => {
+    expect(backupCmd('check-files', { files: { 'x/a.bin': 'A' }, stdin: `${mline('x/a.bin', 'A')}\n` }).code).toBe(0);
+    const r = backupCmd('check-files', { files: { 'x/a.bin': 'A' }, stdin: `${mline('x/a.bin', 'A')}\n${mline('x/gone.bin', 'G')}\n` });
+    expect(r.code).toBe(3);
+    expect(r.out).toMatch(/MISSING x\/gone\.bin/);
+  });
+});
+
+describe('[T-P1-15b][I-05] neodb.sh 파일 단계 판정(files_verdict) — 실패면 기동 전에 멈춤, 확인된 불일치만 보고 후 진행(TP6703-02)', () => {
+  function verdict(kind: string, rc: number, out: string) {
+    const dir = mkdtempSync(join(tmpdir(), 'neodb-fv-'));
+    try {
+      writeFileSync(join(dir, 'o.out'), out);
+      return run(`${block('infra/neodb.sh', 'restore_verdict')}\nif v=$(files_verdict ${kind} ${rc} '${posix(join(dir, 'o.out'))}'); then echo "$v"; else echo "rc=$?"; fi`);
+    } finally { rmSync(dir, { recursive: true, force: true }); }
+  }
+  const OK = 'SUMMARY ok=2 missing=0 changed=0 bad=0\n';
+  const NEED = 'MISSING a\nSUMMARY ok=1 missing=1 changed=0 bad=0\n';
+  it('스냅샷 복원: 0 + 요약 → ok · 3 + 요약 → need · 2 → nosnap', () => {
+    expect(verdict('files', 0, OK).out).toBe('ok');
+    expect(verdict('files', 3, NEED).out).toBe('need');
+    expect(verdict('files', 2, 'RESTORE_FILES none\n').out).toBe('nosnap');
+  });
+  it('스냅샷 복원: 복사 실패(1) · 컨테이너 실패(125) · 요약 없는 0 · 요약 없는 3 → 실패(반환 1)', () => {
+    for (const [rc, out] of [[1, 'neodb-backup: 파일 복원(rsync)이 실패했습니다\n'], [125, 'Unable to find image\n'], [0, ''], [3, 'MISSING a\n']] as const) {
+      const r = verdict('files', rc, out);
+      expect(r.out, `rc ${rc}`).toBe('rc=1');
+      expect(r.err).toMatch(/파일 복원/);
+    }
+  });
+  it('DB 참조 대조: 0 → ok · 3 → need · 실행 실패(1 · 2 · 125) · 요약 없음 → 실패', () => {
+    expect(verdict('dbref', 0, OK).out).toBe('ok');
+    expect(verdict('dbref', 3, NEED).out).toBe('need');
+    for (const [rc, out] of [[1, ''], [2, OK], [125, 'docker: error\n'], [0, 'no summary\n']] as const) expect(verdict('dbref', rc, out).out, `rc ${rc}`).toBe('rc=1');
+  });
+});
+
+describe('[T-P1-15b][I-06] 파일 스냅샷 — manifest를 완성 · 검증한 뒤에만 게시 · 보관 정리(TP6703-03)', () => {
+  // 보관 정리 대상이 되는 오래된 스냅샷 두 개(가장 늦은 것은 남긴다 → 앞의 것이 정리 대상)
+  const OLD = { '20240101T000000Z': { data: { 'o.txt': 'O' }, manifest: [mline('o.txt', 'O')] }, '20240201T000000Z': { data: { 'o.txt': 'O' }, manifest: [mline('o.txt', 'O')] } };
+  const FILES = { 'uploads/a.xlsx': 'AAA', 'exports/b.sql': 'BB' };
+  it('정상: 새 스냅샷 게시 · manifest 행 수 = 파일 수 · 오래된 것 정리(가장 늦은 것 = 새 스냅샷이므로 2024년 둘 다 정리)', () => {
+    const r = backupCmd('files-snapshot', { snaps: OLD, files: FILES });
+    expect(r.code, r.err).toBe(0);
+    expect(r.pub).toHaveLength(1);
+    const fresh = r.pub[0] as string;
+    expect(fresh.startsWith('2024')).toBe(false);
+    expect(r.manifests[fresh]?.trim().split('\n').sort()).toEqual([mline('exports/b.sql', 'BB'), mline('uploads/a.xlsx', 'AAA')]);
+    expect(r.ls.filter((n) => n.startsWith('.partial-'))).toEqual([]);
+  });
+  it('해시 계산 실패 → 종료 ≠ 0 · 새 스냅샷 게시 없음 · 보관 정리 없음 · 작업 폴더 치움', () => {
+    const r = backupCmd('files-snapshot', { snaps: OLD, files: FILES, bins: { sha256sum: FAKE_SHA_FAIL } });
+    expect(r.code).not.toBe(0);
+    expect(r.err).toMatch(/manifest/);
+    expect(r.pub).toEqual(['20240101T000000Z', '20240201T000000Z']);
+    expect(r.ls.filter((n) => n.startsWith('.partial-'))).toEqual([]);
+  });
+  it('파일 열거(find) 실패 → 종료 ≠ 0 · 게시 · 정리 없음', () => {
+    const r = backupCmd('files-snapshot', { snaps: OLD, files: FILES, bins: { find: FAKE_FIND }, env: { FAKE_FIND: 'fail' } });
+    expect(r.code).not.toBe(0);
+    expect(r.pub).toEqual(['20240101T000000Z', '20240201T000000Z']);
   });
 });
 
