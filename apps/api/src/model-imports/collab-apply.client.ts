@@ -95,7 +95,8 @@ export function collabFailureError(status: number, f: BatchFailure | null, actio
     case 'not_found': return fail('NOT_FOUND');
     case 'stale': return fail('CONFLICT_STALE_REVISION');
     case 'confirmed': return fail('CONFLICT_STATE', { action }, { detail: { reason: 'confirmed' } });
-    case 'rejected': return fail('CONFLICT_STATE', { action }, { detail: { reason: 'collab_rejected', issues: f.issues ?? [] } });
+    // 수정 1 TP6G7B-03: 묶음이 사용 중지한 타입을 다시 씀(collab issues type_retired) — 타입 중지 거절과 같은 사유 retired(화면 문구 TYPE_CONFLICT_MSG.retired)
+    case 'rejected': return fail('CONFLICT_STATE', { action }, { detail: { reason: (f.issues ?? []).some((i) => i.code === 'type_retired') ? 'retired' : 'collab_rejected', issues: f.issues ?? [] } });
     case 'locked': return fail('LOCK_HELD', undefined, { detail: { reason: 'review' } });
     case 'audit_failed': return fail('SERVER_AUDIT_FAILED', { verb: action });
     case 'plan_changed': return fail('IMPORT_PLAN_CHANGED', undefined, { detail: { basis: [], changes: [] } });

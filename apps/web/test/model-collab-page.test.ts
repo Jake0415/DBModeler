@@ -199,6 +199,19 @@ describe('끊김 · 재연결(BH-model-129 · 130)', () => {
 });
 
 describe('쓰기 거부 · 저장 실패(BH-model-030 · 031)', () => {
+  it('[F-1176] reject CONFLICT_STATE(사용 중지한 타입) = 기본 ‘저장 실패’가 아니라 타입 중지 문구(api 거절과 같음) · 저장 표시 ‘사용 중지한 타입’', async () => {
+    const { fh } = await open();
+    fh.accept();
+    await ready();
+    fh.run((s) => (s.rejectNext = 'CONFLICT_STATE'));
+    fireEvent.click(node('e-cust'));
+    key('ArrowDown', { shiftKey: true });
+    expect($('#savest')!.textContent).toBe('저장 안 됨 · 사용 중지한 타입');
+    await waitFor(() =>
+      expect(toasts()).toContain('저장하지 않았습니다. 사용 중지한 타입입니다. 목록을 새로고침하세요 — 이 편집은 화면에만 반영했고 이 브라우저에도 보관하지 못했습니다 — 편집은 이 화면에만 있습니다'),
+    );
+    expect(toasts().some((t) => t.includes('(저장 실패)'))).toBe(false);
+  });
   it('[BH-model-030][ARCH-13.1][F-105] reject = 저장 안 됨 · 이유 · 거부 토스트 + [새로고침] · 연결 끊음 · 이후 편집은 이유 토스트로 막힘', async () => {
     const { fh } = await open();
     fh.accept();
@@ -308,6 +321,30 @@ describe('상태 알림 · 닫기 사유(BH-model-028 · 033 · 034 · 035 · 43
     fh.accept();
     await ready();
     fh.close('not-found');
+    await waitFor(() => expect(toasts()).toContain('이 업무 영역이 다른 곳에서 삭제되거나 사용 중지되었습니다 — 최신 상태로 다시 여세요'));
+  });
+  it('[BH-model-035][F-1837] 열린 뒤 state areaClosed(사용 중지) + 미저장 편집 = 서버에 쓰지 않음 토스트 · 저장 표시 ‘영역 정리됨’ · 편집 막음', async () => {
+    const { fh } = await open();
+    fh.accept();
+    await ready();
+    fh.run((s) => (s.deferAcks = true)); // 커밋 전에 영역 정리 — ACK 없음
+    fireEvent.click(node('e-cust'));
+    key('ArrowDown', { shiftKey: true });
+    fh.run((s) => {
+      s.closeArea('off');
+      s.pending = [];
+    });
+    await waitFor(() => expect(toasts()).toContain('이 업무 영역이 다른 곳에서 삭제되거나 사용 중지되어 서버에 저장하지 않았습니다 — 이 브라우저에도 보관하지 못했습니다 — 편집은 이 화면에만 있습니다'));
+    expect($('#savest')!.textContent).toBe('저장 안 됨 · 영역 정리됨');
+    fireEvent.click(node('e-cust'));
+    key('Delete');
+    expect($('[role="dialog"]')).toBeNull();
+  });
+  it('[BH-model-035][F-1837] 열린 뒤 state areaClosed(삭제) · 미저장 없음 = 영역 정리 안내', async () => {
+    const { fh } = await open();
+    fh.accept();
+    await ready();
+    fh.run((s) => s.closeArea('deleted'));
     await waitFor(() => expect(toasts()).toContain('이 업무 영역이 다른 곳에서 삭제되거나 사용 중지되었습니다 — 최신 상태로 다시 여세요'));
   });
   it('[BH-model-034] session-expired = 로그인으로(만료 표시 · 돌아올 곳)', async () => {

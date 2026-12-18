@@ -78,6 +78,27 @@ describe('T-P6-407 DocCtl.applyAreaState · blockReason', () => {
     expect(ctl.deleted && ctl.off).toBe(true);
     expect(conn.readOnly).toBe(true);
   });
+
+  it('[BH-model-035][F-1837] state 알림의 areaClosed — off · deleted · 되살리면 칸 없음, 이미 조회 전용인 연결에도 바뀔 때 알림', () => {
+    const { ctl, conn, sent } = bare();
+    const viewer = { readOnly: true, context: { actor: { id: 'v', roles: ['viewer'], systems: [], kind: 'in', status: 'active', until: null } }, sendStateless: (m: unknown) => vSent.push(m) };
+    const vSent: unknown[] = [];
+    (ctl as unknown as { document: unknown }).document = { getConnections: () => [conn, viewer] };
+    const last = (xs: unknown[]) => parseNotice(xs.at(-1) as string) as { t: string; readOnly: boolean; areaClosed?: string };
+    expect(ctl.stateNotice(conn as unknown as Conn)).not.toHaveProperty('areaClosed'); // 정리 아님 — 칸 없음
+    ctl.applyAreaState({ off: true, deleted: false }, '2026-12-18');
+    expect(last(sent)).toMatchObject({ t: 'state', readOnly: true, areaClosed: 'off' });
+    expect(last(vSent)).toMatchObject({ t: 'state', readOnly: true, areaClosed: 'off' }); // 조회 전용 그대로인 연결도 이유를 받는다
+    ctl.applyAreaState({ off: true, deleted: true }, '2026-12-18'); // 사용 중지 → 삭제(조회 전용은 그대로)
+    expect(last(sent)).toMatchObject({ areaClosed: 'deleted' });
+    expect(last(vSent)).toMatchObject({ areaClosed: 'deleted' });
+    ctl.applyAreaState(null, '2026-12-18'); // 영구 삭제 = deleted
+    expect(ctl.stateNotice(conn as unknown as Conn)).toMatchObject({ areaClosed: 'deleted' });
+    ctl.applyAreaState({ off: false, deleted: false }, '2026-12-18'); // 되살리기
+    expect(last(sent)).toMatchObject({ t: 'state', readOnly: false });
+    expect(last(sent)).not.toHaveProperty('areaClosed');
+    expect(last(vSent)).not.toHaveProperty('areaClosed');
+  });
 });
 
 describe('T-P6-407 수정 1 TP6407-01 — 저장 트랜잭션이 영역 정리로 거절(AreaClosedError)', () => {

@@ -107,4 +107,10 @@ describe('collab 실패 → api 오류(할 일 1 상태 대응표)', () => {
     expect(body.code).toBe(want);
     if (detail) expect(body.detail).toMatchObject(detail as object);
   });
+  it('[TP6G7B-03][F-1176] collab 422 rejected · issues에 type_retired(묶음이 사용 중지한 타입을 다시 씀) → CONFLICT_STATE detail.reason retired(타입 중지 거절과 같은 사유)', () => {
+    const issues = [{ code: 'type_retired', path: 'entities.e1.attrs.a1' }];
+    const body = collabFailureError(422, { code: 'rejected', issues }, '되돌리').getResponse() as { code: string; detail?: unknown };
+    expect(body.code).toBe('CONFLICT_STATE');
+    expect(body.detail).toMatchObject({ reason: 'retired', issues });
+  });
 });

@@ -1389,6 +1389,125 @@ describe('state 알림 · 닫기 사유(BH-model-028 · 033 · 034 · 035 · 037
     expect(t.st().lock).toEqual({ reason: 'confirmed' });
     expect(t.st().save.kind).toBe('ok');
   });
+  it('[BH-model-035][F-1837] 열린 뒤 state areaClosed(off · deleted) = 영역 정리됨 잠김(미저장 편집은 보관 대상) · 처음 열 때 정리된 영역은 잠김 아님(조회 전용으로 연다)', () => {
+    const t = setup();
+    t.srv.accept();
+    t.conn().feed.notice({ t: 'state', state: 'edit', readOnly: true, areaClosed: 'off' });
+    expect(t.st().lock).toEqual({ reason: 'area-gone' });
+    const d = setup();
+    d.srv.accept();
+    d.conn().feed.notice({ t: 'state', state: 'edit', readOnly: true, areaClosed: 'deleted' });
+    expect(d.st().lock).toEqual({ reason: 'area-gone' });
+    // 처음 접속부터 정리된 영역(BH-model-527 · D-194) — 잠김이 아니라 조회 전용
+    const f = setup();
+    f.conn().open = true;
+    f.conn().feed.synced();
+    f.conn().feed.notice({ t: 'state', state: 'edit', readOnly: true, areaClosed: 'off' });
+    expect(f.st().conn).toBe('online');
+    expect(f.st().lock).toBeNull();
+    expect(f.st().readOnly).not.toBeNull();
+  });
+  it('[TP6G7B-04][D-194] 정리 → 되살리기 · 다시 사용(areaClosed 없이 readOnly false) = 같은 탭 area-gone 잠금 풀림 · 편집 송신 재개', () => {
+    const t = setup();
+    t.srv.accept();
+    t.conn().feed.notice({ t: 'state', state: 'edit', readOnly: true, areaClosed: 'off' });
+    expect(t.st().lock).toEqual({ reason: 'area-gone' });
+    t.conn().feed.notice({ t: 'state', state: 'edit', readOnly: false });
+    expect(t.st().lock).toBeNull();
+    expect(t.st().readOnly).toBeNull();
+    const sent = t.conn().delivered.length;
+    t.edit('되살린 뒤');
+    expect(t.conn().delivered.length).toBeGreaterThan(sent);
+    expect(t.st().save.kind).toBe('ok');
+  });
+  it('[TP6G7B-04] 정리 때 미확인 편집이 있던 탭 — 되살아나면 잠금은 풀되 보관본(held) 유지 · 정리 전 편집은 자동 재전송 않고 저장 실패([다시 시도])로', () => {
+    const t = setup();
+    t.srv.accept();
+    t.srv.deferAcks = true;
+    t.edit('정리 전');
+    t.conn().feed.notice({ t: 'state', state: 'edit', readOnly: true, areaClosed: 'deleted' });
+    expect(t.st().lock).toEqual({ reason: 'area-gone' });
+    expect(t.st().held).not.toBeNull();
+    const sent = t.conn().delivered.length;
+    t.conn().feed.notice({ t: 'state', state: 'edit', readOnly: false });
+    expect(t.st().lock).toBeNull();
+    expect(t.st().held).not.toBeNull();
+    expect(t.st().save).toMatchObject({ kind: 'err', why: '서버 저장 실패' });
+    expect(t.conn().delivered.length, '정리 전 편집 자동 재전송 없음').toBe(sent);
+  });
+  it.each([1, 2])('[TP6G7B-RR2-01] 지연 ACK로 미확인 편집이 모두 저장되면 영역 복구 %i회 뒤에도 새 편집 송신 · 저장', (count) => {
+    const t = setup();
+    t.srv.accept();
+    t.srv.deferAcks = true;
+    t.edit('정리 전 1');
+    t.edit('정리 전 2');
+    const restore = () => {
+      t.conn().feed.notice({ t: 'state', state: 'edit', readOnly: true, areaClosed: 'deleted' });
+      expect(t.st().lock).toEqual({ reason: 'area-gone' });
+      t.conn().feed.notice({ t: 'state', state: 'edit', readOnly: false });
+      expect(t.st().lock).toBeNull();
+    };
+    restore();
+    t.srv.flush(1);
+    expect(t.st()).toMatchObject({ unsaved: 1, save: { kind: 'err', retry: true } });
+    t.srv.flush();
+    expect(t.st().unsaved).toBe(0);
+    if (count === 2) restore();
+    expect(t.st()).toMatchObject({ held: null, save: { kind: 'ok', retry: false } });
+
+    const sent = t.conn().delivered.length;
+    t.edit('복구 후 새 편집');
+    expect(t.conn().delivered).toHaveLength(sent + 1);
+    t.srv.flush();
+    expect(t.srvDesc()).toBe('복구 후 새 편집');
+    expect(t.st()).toMatchObject({ unsaved: 0, pending: 0, save: { kind: 'ok' } });
+  });
+  it('[TP6G7B-RR1-03] 되살린 뒤 쓰기 허용 알림이 거듭 와도 보류 프레임 자동 전송 없음 — [다시 시도] 뒤에만 다시 보낸다', () => {
+    const t = setup();
+    t.srv.accept();
+    t.srv.deferAcks = true;
+    t.edit('정리 전 1');
+    t.edit('정리 전 2');
+    const mine = Y.decodeStateVector(Y.encodeStateVector(t.ui)).get(t.ui.clientID)! - 1;
+    t.conn().feed.notice({ t: 'state', state: 'edit', readOnly: true, areaClosed: 'deleted' });
+    const sent = t.conn().delivered.length;
+    t.conn().feed.notice({ t: 'state', state: 'edit', readOnly: false });
+    expect(t.st().lock).toBeNull();
+    const first = { save: t.st().save, readOnly: t.st().readOnly };
+    // collab이 버전 상태를 다시 알림(두 번 이상) — 사용자의 [다시 시도] 없이는 보내지 않는다
+    t.conn().feed.notice({ t: 'state', state: 'edit', readOnly: false });
+    t.conn().feed.notice({ t: 'state', state: 'edit', readOnly: false });
+    expect(t.conn().delivered.length, '보류 프레임 자동 전송 없음').toBe(sent);
+    expect(t.st().save).toMatchObject({ kind: 'err', why: '서버 저장 실패', retry: true });
+    expect({ save: t.st().save, readOnly: t.st().readOnly }, '첫 되살림 알림 뒤와 같은 화면(저장 실패 · [다시 시도])').toEqual(first);
+    // 그 사이 새 편집도 자동으로 보내지 않는다
+    t.edit('되살린 뒤 새 편집');
+    expect(t.conn().delivered.length, '새 편집도 [다시 시도] 전에는 보내지 않음').toBe(sent);
+    expect(carries(t.st().held!, t.ui.clientID, mine)).toBe(true);
+    // 서버가 재시작해 확인 안 된 편집을 잃고 연결이 다시 붙어도 자동으로 보내지 않는다
+    t.srv.restart();
+    t.srv.close(t.conn(), '');
+    vi.advanceTimersByTime(1000);
+    const before = t.conn().delivered.length;
+    t.srv.accept();
+    expect(t.conn().delivered.slice(before).some((a) => carries(a.payload, t.ui.clientID, mine)), '재연결 자동 전송 없음').toBe(false);
+    // [다시 시도] = 사용자 요청 → 다시 보냄
+    t.session.retry();
+    t.srv.accept();
+    expect(t.conn().delivered.slice(before).some((a) => carries(a.payload, t.ui.clientID, mine)), '[다시 시도] 뒤 전송').toBe(true);
+    expect(t.srvDesc()).toBe('되살린 뒤 새 편집');
+  });
+  it('[TP6G7B-05] 모르는 areaClosed 값 · readOnly false와 함께 온 areaClosed = 영역 정리로 잠그지 않음(기존 readOnly 처리)', () => {
+    const t = setup();
+    t.srv.accept();
+    t.conn().feed.notice({ t: 'state', state: 'edit', readOnly: true, areaClosed: 'later' as never });
+    expect(t.st().lock).toBeNull();
+    expect(t.st().readOnly).toBe(RO.changed);
+    const u = setup();
+    u.srv.accept();
+    u.conn().feed.notice({ t: 'state', state: 'edit', readOnly: false, areaClosed: 'off' });
+    expect(u.st().lock).toBeNull();
+  });
   it('[BH-model-037] edit 중 readOnly로 바뀜(저장 실패 아님) = 포트 조회 전용 이유 · 다시 풀리면 해제', () => {
     const t = setup();
     t.srv.accept();

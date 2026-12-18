@@ -1603,19 +1603,63 @@ test('[BH-model-527] 삭제(30일 보관)된 업무 영역을 열 때 — 조회
 /* ═════════════ 11. 저장 때 영역이 정리됨 ═════════════ */
 test('[BH-model-035][F-1837] 저장 시 — 영역이 다른 곳에서 사용 중지됐으면 서버에 쓰지 않고 브라우저 복구 사본 · 상태 ‘영역 정리됨’ · 토스트', async ({ browser }) => {
   // 화면 쪽 복구 사본(dbm-recover:<사용자>:<영역>:v<버전>) · 문구는 단위 시험(model-collab-* [BH-model-035])이 본다.
+  // T-P6-G7B(F-1837): state 알림에 areaClosed(off · deleted)를 싣고 화면이 그것으로 ‘영역 정리됨’ 잠김을 건다 — fixme 해제.
+  // ‘저장하려는 순간’ = 이 페이지 → 서버 쓰기만 붙잡아(서버 → 페이지 알림은 그대로) 편집이 서버에 닿기 전에 다른 곳(관리자 API)에서 사용 중지
   // T-P6-G6B2 확인(F-1837 ③): collab은 정리를 저장 거절이 아니라 즉시 조회 전용 state 알림으로 따른다(T-P6-407 · D-194) — 알림에 이유가 없어 화면이 ‘영역 정리됨’으로 가지 못한다(켜면 ‘조회 전용’만 보이고 실패)
-  test.fixme(true, 'F-1837 ③ — state 알림에 영역 정리 이유 없음(packages/model-doc protocol) · 화면 area-gone 경로는 연결 끊김(not-found)뿐');
   const area = await mkArea('정리저장');
-  const p = await newPage(browser, 'tmod');
+  const ctx = await browser.newContext({ baseURL: BASE, viewport: { width: 1600, height: 1000 } });
+  const hold = { on: false };
+  await ctx.routeWebSocket(/\/collab/, (ws) => {
+    const srv = ws.connectToServer();
+    ws.onMessage((m) => (hold.on ? undefined : srv.send(m)));
+    srv.onMessage((m) => ws.send(m));
+    ws.onClose((code, reason) => void srv.close({ code, reason }).catch(() => undefined));
+    srv.onClose((code, reason) => void ws.close({ code, reason }).catch(() => undefined));
+  });
+  const lr = await ctx.request.post('/api/v1/auth/login', { data: { id: 'tmod', password: testPassword() } });
+  expect(lr.status(), 'tmod 로그인').toBe(200);
+  const p = await ctx.newPage();
+  track(p);
   await openModel(p, area);
+  // 저장하려는 편집 — 메모 하나(쓰기는 서버에 닿지 않는다)
+  hold.on = true;
+  const tool = p.locator('[role=toolbar][aria-label="캔버스 도구"] button[data-edit][title^="메모"]');
+  await expect(tool, '메모 도구').toBeVisible({ timeout: 30_000 });
+  await tool.click();
+  await p.locator('#cv').click({ position: { x: 160, y: 200 } });
+  const ta = p.locator('.memo textarea').first();
+  await ta.fill(`P3COV 정리 전 메모 ${RUN}`);
+  await ta.press('Escape');
+  await expect(p.locator('#savest')).not.toContainText('저장됨(서버)');
   const g = await adm!.get(`/api/v1/areas/${area}`);
   const rev = ((await g.json()) as { rev: number }).rev;
   const r = await adm!.post(`/api/v1/areas/${area}/cleanup`, { headers: { 'If-Match': String(rev) }, data: { kind: 'off', why: `P3COV 저장 중 정리 ${RUN}` } });
   expect(r.ok(), `영역 사용 중지 — ${await r.text()}`).toBe(true);
   await p.keyboard.press('Control+s');
-  await expect(p.getByText('이 업무 영역이 다른 곳에서 삭제되거나 사용 중지되어 서버에 저장하지 않았습니다').first()).toBeVisible();
+  await expect(p.getByText('이 업무 영역이 다른 곳에서 삭제되거나 사용 중지되어 서버에 저장하지 않았습니다').first()).toBeVisible({ timeout: 30_000 });
   await expect(p.getByText('영역 정리됨').first()).toBeVisible();
-  const kept = await p.evaluate((id) => Object.keys(localStorage).some((k) => k.startsWith('dbm-recover:') && k.includes(`:${id}:v`)), area);
-  expect(kept, '브라우저 복구 사본').toBe(true);
+  await expect(p.getByText('편집은 이 브라우저에 보관했습니다').first()).toBeVisible();
+  // 복구 사본은 IndexedDB neodb-recover(recover/store.ts — 목업 localStorage 대신 Q-S2) — 키 dbm-recover:<사용자>:<영역>:v<버전>:<열기 id>
+  const keys = () => p.evaluate(async () => {
+    const dbs = await indexedDB.databases();
+    if (!dbs.some((d) => d.name === 'neodb-recover')) return [] as string[];
+    return new Promise<string[]>((ok) => {
+      const req = indexedDB.open('neodb-recover');
+      req.onerror = () => ok([]);
+      req.onsuccess = () => {
+        const db = req.result;
+        const names = [...db.objectStoreNames];
+        if (!names.length) { db.close(); ok([]); return; }
+        const tx = db.transaction(names, 'readonly');
+        const out: string[] = [];
+        let left = names.length;
+        for (const s of names) {
+          const c = tx.objectStore(s).getAllKeys();
+          c.onsuccess = () => { out.push(...c.result.map(String)); if (--left === 0) { db.close(); ok(out); } };
+        }
+      };
+    });
+  });
+  await expect.poll(async () => (await keys()).some((k) => k.startsWith('dbm-recover:') && k.includes(`:${area}:v`)), { timeout: 30_000, message: '브라우저 복구 사본' }).toBe(true);
 });
 

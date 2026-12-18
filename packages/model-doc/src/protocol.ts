@@ -19,7 +19,7 @@ export type DocState = 'edit' | 'review' | 'confirmed';
  *  · incomplete: 서버에 없는 편집에 기대어 통째로 반영될 수 없음(보류가 생김) · invalid: 갱신을 읽을 수 없음
  *  · 그 밖: 쓰기 검증(validateUpdate)의 Issue 코드 — 구조 손상 · 참조 무결성
  */
-export type RejectReason = 'read-only' | 'frozen' | 'moving' | 'update-too-large' | 'rate-limited' | 'incomplete' | 'invalid' | IssueCode | 'MODEL_SUBTYPE_INVALID';
+export type RejectReason = 'read-only' | 'frozen' | 'moving' | 'update-too-large' | 'rate-limited' | 'incomplete' | 'invalid' | IssueCode | 'MODEL_SUBTYPE_INVALID' | 'CONFLICT_STATE';
 // · MODEL_SUBTYPE_INVALID(T-P5-403 · 계약 domain model-w2 · rules subtypeSaveBlock): 서브타입 칸(sub)을 바꾼 갱신이 하위 목록 검사(self · missing · ref · taken · disc)나
 //   전략 전제(noKids · noDisc · noPk)를 어김 — reject.detail = { entityId: 슈퍼타입 id, reason: 그 코드 }. 하위 엔터티를 지우는 것은 거부하지 않는다(스냅샷이 kids를 거른다).
 export interface RejectDetail { entityId: string; reason: string }
@@ -71,7 +71,7 @@ export type ServerNotice =
    * frozen(T-P2-602c) = 확정 신청 고정 중(state는 edit 그대로 — 고정 동안 쓰기는 reject 'frozen'). 고정 · 해제 때 모든 연결에 다시 온다. 없으면 false로 본다.
    * review(결재 중)는 state: 'review'로 온다 — 열람 범위 안 연결(신청자 · 결재선)만 남고 모두 readOnly, 범위 밖은 'review-hidden'으로 닫힌다.
    */
-  | { t: 'state'; state: DocState; readOnly: boolean; frozen?: boolean }
+  | { t: 'state'; state: DocState; readOnly: boolean; frozen?: boolean; /** 영역 정리로 조회 전용(F-1837 · D-194) — off = 사용 중지 · deleted = 삭제(30일 보관). 없으면 정리 아님 */ areaClosed?: 'off' | 'deleted' }
   /**
    * 서버 묶음 반영(T-P2-403b) — 서버가 한 트랜잭션으로 적용한 묶음(가져오기 · 가져오기 취소 · 표준 맞추기)이 문서에 반영됨.
    * 내용은 보통 갱신으로 함께 온다. kind = 묶음 종류(batch-protocol BatchKind) · changeBatchId = model.change_batches id · seqTo = 그 묶음의 마지막 순번.

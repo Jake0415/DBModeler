@@ -285,4 +285,8 @@ export class FakeServer {
     this.state = s;
     for (const c of this.conns) c.notice({ t: 'state', state: s, readOnly: this.ro() });
   }
+  /** 영역 정리 알림(F-1837 · collab applyAreaState) — 모든 연결 조회 전용 + 정리 이유 */
+  closeArea(why: 'off' | 'deleted') {
+    for (const c of this.conns) c.notice({ t: 'state', state: this.state, readOnly: true, areaClosed: why });
+  }
 }

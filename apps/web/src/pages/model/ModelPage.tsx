@@ -11,7 +11,7 @@ import { ReactFlowProvider } from '@xyflow/react';
 import { useQueries, useQueryClient } from '@tanstack/react-query';
 import * as Y from 'yjs';
 import type { Area, DictSearchItem, System, WorkState } from '@neodb/api-client';
-import type { WorkSetSt } from '@neodb/domain';
+import { TYPE_CONFLICT_MSG, type WorkSetSt } from '@neodb/domain';
 import { canUser, workRevOf } from '@neodb/rules';
 import { useApi, useMeData, useToday } from '../../context';
 import { meToActor, rulesCtxFor } from '../../session/access';
@@ -807,6 +807,11 @@ function ModelEditor({ open, area, system, focus, focusAttr, perf, checkSeen }: 
             toast('저장했습니다', 'success');
             return;
           case 'rejected':
+            // F-1176 사용 중지한 타입 — api 타입 중지 거절과 같은 문구(TYPE_CONFLICT_MSG.retired)
+            if (e.reason === 'CONFLICT_STATE') {
+              afterKeep((_k, keep) => toast(`${TYPE_CONFLICT_MSG.retired} — 이 편집은 화면에만 반영했고 ${keep}`, 'danger', [{ label: '새로고침', fn: reload }]));
+              return;
+            }
             // 목업 notSaved(2260) — 떼어 둔 편집은 다시 보내지 않는다(D-040 ②). 새로고침하면 새 문서로 서버본을 다시 받는다
             afterKeep((_k, keep) => toast(`이 편집은 화면에는 반영했지만 서버에 저장하지 못했습니다(${e.why}). ${keep} · 이력 · 감사 · 알림에는 남기지 않았습니다 — 새로고침한 뒤 다시 하세요`, 'danger', [{ label: '새로고침', fn: reload }]));
             return;

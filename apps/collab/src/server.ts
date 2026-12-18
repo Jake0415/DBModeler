@@ -556,6 +556,8 @@ export async function startCollab(cfg: CollabConfig, log: (msg: string) => void 
       let found: FoundSource[] | null = null;
       // D-175 새 참조 사본의 원본 영역 → 시스템(한 번 읽음) · 원본을 읽는 동안 문서를 붙들었는가
       let areaSys: Map<string, string> | undefined;
+      // F-1176 이 갱신이 새로 쓰는 타입 → 사용 중지인가(읽은 것만 — 모르는 타입이 나오면 그것만 더 읽는다)
+      let typeRetired: Map<string, boolean> | undefined;
       let held = false;
       // 서버 묶음 중이면 끝날 때까지 기다린다(T-P2-403b — 묶음 기한 안에 열린다). 기다린 뒤 문서가 내려갔으면 닫는다
       // 기다렸으면 세션 행을 다시 본다(알림 없는 로그아웃 — TP3013-02). 그 조회 동안 다음 묶음이 문을 닫았으면 다시 기다린다
@@ -575,6 +577,7 @@ export async function startCollab(cfg: CollabConfig, log: (msg: string) => void 
           today = todayStr();
           let wants: RefWant[] = [];
           let areas: string[] | null = null;
+          let types: string[] | null = null;
           try {
             if (!ctl.keep(hold, document)) throw deny('load-failed', 4500);
             assertLive(ctl, c, ctx, today); // 마지막 기다림 뒤 — 여기부터 적용까지 기다림이 없다
@@ -597,7 +600,7 @@ export async function startCollab(cfg: CollabConfig, log: (msg: string) => void 
             }
             // 4) 통째 반영 · 5) 쓰기 검증(작업용 사본) — 원본 영역을 지금 볼 수 있는 원본만 근거로 쓴다
             // 새 참조 사본(참조 가져오기 — T-P5-103)도 같은 근거로 판정한다. 같은 시스템 판정은 설정과 상관없이 collab도 늘 한다(D-175 — areaSys)
-            const t = ctl.trial(payload, found?.filter((f) => canView(ctx.actor, f.systemCode, today)).map((f) => f.source), areaSys);
+            const t = ctl.trial(payload, found?.filter((f) => canView(ctx.actor, f.systemCode, today)).map((f) => f.source), areaSys, typeRetired);
             if (t.ok) {
               if (t.changed) ctl.markDailyFirst(today);
               if (t.fix.length > 0) ctl.stage(); // 사용자 갱신 + 보정을 한 저장으로(수정 1 TP2403-04)
@@ -608,6 +611,7 @@ export async function startCollab(cfg: CollabConfig, log: (msg: string) => void 
               return;
             }
             if (t.areas) areas = t.areas; // D-175 새 참조 사본의 원본 영역 시스템을 읽고 처음부터 다시 판정
+            else if (t.types) types = t.types; // F-1176 새로 쓰는 타입의 상태를 읽고 처음부터 다시 판정
             else if (!t.wants) return refuse(t.reason, t.issues, t.detail); // detail = MODEL_SUBTYPE_INVALID { entityId, reason }(T-P5-403)
             else wants = t.wants;
           } catch (e) {
@@ -616,6 +620,18 @@ export async function startCollab(cfg: CollabConfig, log: (msg: string) => void 
           }
           if (!held) { document.addDirectConnection(); held = true; } // 읽는 동안 문서를 붙든다(편집자가 나가도 내리지 않게)
           ctl.leave(hold);
+          if (types !== null) {
+            // F-1176 타입 상태 — 잠그지 않는 조회(최종 판단은 저장 트랜잭션의 공유 자문 잠금). 읽은 것은 이 메시지의 다음 판정에 쓴다
+            try {
+              typeRetired = new Map([...(typeRetired ?? []), ...(await store.retiredTypes(types))]);
+            } catch {
+              ctl.countReject('load-failed');
+              throw deny('load-failed', 4500);
+            }
+            // 조회를 기다리는 동안 끝난 세션을 DB에서 다시 본다(TP3013-02 · 수정 1 TP5412-02와 같음)
+            if (await sessionGone()) throw goneDeny();
+            continue;
+          }
           if (areas !== null) {
             // D-175 같은 시스템 판정 근거 — 영역 → 시스템 한 번 조회(본문 · 권한은 읽지 않음). 한 메시지에 한 번만(다음 판정은 areaSys로)
             try {

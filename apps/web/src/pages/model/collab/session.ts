@@ -355,6 +355,11 @@ export function createSession(init: SessionInit): { session: ModelSession; feed:
   let step2Done = false;
   let saveFailed = false;
   /**
+   * 영역 복구로 보관한 편집의 송신 차단(TP6G7B-RR1-03) — 미확인 편집이 남아 있는 동안은 [다시 시도](retry)로만 푼다.
+   * 켜져 있는 동안 saveFailed도 유지한다(화면 = 저장 실패 · [다시 시도])
+   */
+  let restoreHold = false;
+  /**
    * 저장 실패 당시 확인되지 않은 내 편집(ui − base) — 그 편집을 담은 프레임의 ACK로 base가 덮을 때까지 기억한다.
    * 복구 알림(readOnly:false)은 새 편집의 쓰기만 다시 허용하고 이것을 지우지 않는다 — 남아 있는 채 끊기면 보관(R2-01)
    */
@@ -431,11 +436,16 @@ export function createSession(init: SessionInit): { session: ModelSession; feed:
     }
     // 저장 실패 당시 편집이 모두 ACK로 확인됐으면 자동 송신 차단을 푼다(R2-01)
     if (failHeld && (unsaved === 0 || Y.snapshotContainsUpdate(Y.snapshot(base), failHeld))) failHeld = null;
+    // 영역 복구 뒤 지연 ACK로 모두 저장되면 다시 보낼 편집이 없다(TP6G7B-RR2-01).
+    if (restoreHold && unsaved === 0) {
+      restoreHold = false;
+      saveFailed = false;
+    }
   };
 
   /** 송신 차단 — 쓰기 메시지를 소켓으로 내보내지 않는다(03) */
   /** 지금 연결의 state(쓰기 허용)를 받기 전에도 막는다(R1-01) */
-  const blocked = () => ended || lost || parked || rateWait || saveFailed || state.lock !== null || serverRO !== false;
+  const blocked = () => ended || lost || parked || rateWait || saveFailed || restoreHold || state.lock !== null || serverRO !== false;
   /**
    * 저장 미룸(deferSave — 중복 속성 해소 창, F-1770) — 창을 연 뒤 새로 생긴 내 편집만 붙잡는다. 그 전의 것(rate-limited 재시도 rateHeld ·
    * 끊긴 동안의 unsent · 진행 중 송신)은 미룸과 무관하게 지금 길 그대로 복구 · 전송된다(TP6404-01)
@@ -846,7 +856,8 @@ export function createSession(init: SessionInit): { session: ModelSession; feed:
           return;
         }
         const held = heldSince(ui, n.sv);
-        const why = n.reason === 'read-only' ? lockWhy() : '저장 실패';
+        // CONFLICT_STATE = 사용 중지한 타입을 쓰는 편집(F-1176 — collab이 api 타입 중지 거절과 같은 코드로 거부)
+        const why = n.reason === 'read-only' ? lockWhy() : n.reason === 'CONFLICT_STATE' ? '사용 중지한 타입' : '저장 실패';
         failWait(why);
         end({ held, save: save('err', why) });
         events.emit({ t: 'rejected', reason: n.reason as RejectReason, why });
@@ -866,13 +877,35 @@ export function createSession(init: SessionInit): { session: ModelSession; feed:
         if (!everOnline) roStart = n.readOnly;
         else if (prevRO === false && n.readOnly) roStart = false;
         stateSeen = true;
-        if (n.state !== 'edit' && (baseline ?? 'edit') === 'edit' && !state.lock && (everOnline || baseline === 'edit')) {
+        // 영역 정리 = 조회 전용 + 알려진 정리 이유(off · deleted)일 때만(수정 1 TP6G7B-05 — 모르는 값 · 쓰기 허용과 함께 온 값은 기존 readOnly 처리)
+        const areaClosed = n.readOnly && (n.areaClosed === 'off' || n.areaClosed === 'deleted');
+        if (state.lock?.reason === 'area-gone' && !ended && !areaClosed && !n.readOnly && n.state === 'edit') {
+          // 되살리기 · 다시 사용(수정 1 TP6G7B-04 · D-194 ② 열린 연결 재판정) — 쓰기가 다시 허용되면 같은 탭의 영역 잠금을 푼다.
+          // 미확인 편집이 있으면 보관본(held)은 그대로 두고, 정리 전에 막힌 편집은 자동으로 다시 보내지 않는다 — 저장 실패와 같은 [다시 시도] 흐름(failHeld)
+          if (unsaved > 0) {
+            restoreHold = true; // 이후 상태 알림으로 풀리지 않는 송신 차단(RR1-03)
+            saveFailed = true;
+            failHeld = heldNow();
+            announceSaved = true;
+            set({ lock: null });
+            refresh({ held: heldNow() });
+          } else {
+            saveFailed = false;
+            set({ lock: null, readOnly: roText() });
+          }
+        } else if (areaClosed && everOnline && !state.lock) {
+          // 열린 뒤 영역이 다른 곳에서 사용 중지 · 삭제됨(F-1837 · BH-model-035 · D-194) — collab은 조회 전용으로 알린다. 미확인 편집은 보관 대상(서버에 쓰지 않음).
+          // 처음 접속부터 정리된 영역은 잠김이 아니라 조회 전용으로 연다(BH-model-527)
+          failWait(LOCK_WHY['area-gone']);
+          set({ ...lockNow('area-gone'), readOnly: null });
+        } else if (n.state !== 'edit' && (baseline ?? 'edit') === 'edit' && !state.lock && (everOnline || baseline === 'edit')) {
           failWait(LOCK_WHY[n.state]);
           set({ ...lockNow(n.state), readOnly: null });
         } else {
           // 쓰기 허용 = 서버가 복구됨 — 그것만으로 미확인 편집을 저장됐다고 보지 않는다(각 프레임의 ACK로만, R1-05).
           // 실패 당시 편집의 차단(failHeld)은 그대로 — 그 ACK 전에 끊기면 보관하고 [다시 시도]로만 다시 보낸다(R2-01)
-          if (n.state === 'edit' && !n.readOnly) saveFailed = false;
+          // 영역 복구로 보관한 편집(restoreHold)은 이 알림으로 풀지 않는다(RR1-03)
+          if (n.state === 'edit' && !n.readOnly && !restoreHold) saveFailed = false;
           set({ readOnly: roText() });
         }
         if (!online && synced && stateSeen && !ended) goOnline();
@@ -1015,6 +1048,7 @@ export function createSession(init: SessionInit): { session: ModelSession; feed:
       if (closed || ended || lost) return false;
       // 사용자가 다시 보내라고 했다 — 보관(parked)을 풀고 미확인 송신을 새 연결의 2단계로
       parked = false;
+      restoreHold = false; // 영역 복구로 보관한 편집도 사용자 요청으로만 다시 보낸다(RR1-03)
       retryArmed = true;
       handle.link.disconnect();
       rewire('reconnect');
