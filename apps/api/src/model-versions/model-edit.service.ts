@@ -16,7 +16,7 @@ import { malformed, parseVer } from './model-versions-input.js';
 import { versionRow } from './model-versions.sql.js';
 import type { WriteOrigin } from './model-versions.service.js';
 
-const U = schema.users, AREA = schema.areas, CB = schema.changeBatches, PB = schema.physBases, MV = schema.modelVersions;
+const U = schema.users, AREA = schema.areas, CB = schema.changeBatches, PB = schema.physBases, MV = schema.modelVersions, SYS = schema.systems;
 
 export interface EditOrigin extends WriteOrigin { ua: string | null }
 export interface TrashPurgeResultDto { seq: number; at: string; group: TrashPurgedGroup }
@@ -141,8 +141,9 @@ export class ModelEditService {
       const { area, system } = await this.scope(tx, actor, areaId, action);
       const v = await versionRow(tx, area.id, ver);
       if (!v) throw fail('NOT_FOUND');
-      const [a] = await tx.select({ off: AREA.off }).from(AREA).where(eq(AREA.id, area.id));
-      if (a?.off) {
+      // 영역이 꺼졌거나 그 시스템이 사용 중지 · 삭제면 보관(TP6408-02 · D-195 ① — 사용 중지 시스템 아래 다시 켠 영역도 조회 전용)
+      const [a] = await tx.select({ off: AREA.off, sysOff: SYS.off, sysDeletedAt: SYS.deletedAt }).from(AREA).innerJoin(SYS, eq(SYS.code, AREA.systemCode)).where(eq(AREA.id, area.id));
+      if (a && (a.off || a.sysOff || a.sysDeletedAt !== null)) {
         const [done] = o.requestKeyOf ? await tx.select({ id: CB.id }).from(CB).where(eq(CB.requestKey, o.requestKeyOf(area.id))) : [];
         if (!done) throw fail('CONFLICT_STATE', { action: action.state }, { detail: { reason: 'archived', state: v.state } });
       }
