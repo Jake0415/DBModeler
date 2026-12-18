@@ -1,11 +1,15 @@
 // T-P2-403 통합 — 실제 collab 서버(포트 0) + @hocuspocus/provider 클라이언트 + Testcontainers Postgres(0000 ~ 0007).
 // 인증 거부 사유 · Origin · 존재 숨김 · 조회 전용 · 검증 거부(저장 · 방송 없음) · 보정 트랜잭션 · 회수 · 역할 변경 · /healthz · 정상 종료.
 import { createHash } from 'node:crypto';
+import { mkdtempSync, writeFileSync } from 'node:fs';
 import http from 'node:http';
+import { tmpdir } from 'node:os';
+import path from 'node:path';
+import { COLLAB_RPC_PREFIX } from '@neodb/domain';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import * as Y from 'yjs';
 import {
-  addEntity, addRelation, checkStructure, deleteEntity, docName, entitiesMap, relationsMap, setAttrStd, setRelationMarks, toDdlExtra, toSnapshot, type DelMark,
+  addEntity, addRelation, areaStatePath, checkStructure, deleteEntity, docName, entitiesMap, relationsMap, setAttrStd, setRelationMarks, toDdlExtra, toSnapshot, type DelMark,
 } from '@neodb/model-doc';
 import { PW, startApi } from '../../../api/test/integration/api.js';
 import { startCollab, type CollabServer } from '../../src/server.js';
@@ -152,6 +156,110 @@ describe('열람 범위 · 존재 숨김(권한 영향 ② · §13.2)', () => {
     await app.freeze.sweep();
     expect(await snap()).toEqual(before);
     expect(r.client.closeReasons).toEqual([]);
+  });
+});
+
+describe('T-P6-407 · D-194 — 공동 편집이 영역 사용 중지 · 삭제를 바로 따름(P6A-1 · P6A-2)', () => {
+  const offSql = `update catalog.areas set off = true, off_at = now() where id = $1`;
+  const delSql = `update catalog.areas set off = true, off_at = now(), deleted_at = now(), purge_at = now() + interval '30 days' where id = $1`;
+  const liveSql = `update catalog.areas set off = false, off_at = null, deleted_at = null, purge_at = null where id = $1`;
+
+  it('[P6A-2][T-P6-407] 사용 중지(off) 영역은 담당 모델러도 조회 전용으로 열린다 — 쓰기 read-only 거부 · DB 행 0, 다시 사용하면 쓰기 가능', async () => {
+    const area = await w.newArea('HR', '중지열기');
+    await w.sql(offSql, [area]);
+    const r = await connect('mod', docName(area, 1));
+    expect(r.denied).toBeNull();
+    const c = r.client;
+    expect(c.readOnly).toBe(true); // 수정 전은 false(deleted만 조회 전용)
+    addEntity(c.doc, { id: 'e-off', name: '중지 중 편집' });
+    await waitFor(() => c.of('reject').length > 0, 5000, '중지 영역 거부');
+    expect(c.of('reject')[0]).toMatchObject({ reason: 'read-only' });
+    expect(await rows(area)).toBe(0);
+    // 다시 사용 — 새 접속은 쓰기 가능, 쓰기가 저장된다
+    await w.sql(liveSql, [area]);
+    c.destroy(); // 거부받은 클라이언트는 문서를 다시 받는다(§13.1 ‘거부’ 2) — 새 연결로 대신
+    const c2 = (await connect('mod', docName(area, 1))).client;
+    expect(c2.readOnly).toBe(false);
+    const acked = c2.acked;
+    addEntity(c2.doc, { id: 'e-live', name: '다시 사용 뒤 편집' });
+    await waitFor(() => c2.acked > acked, 5000, '다시 사용 뒤 저장');
+    expect(await rows(area)).toBe(1);
+  });
+
+  it('[P6A-1][T-P6-407] 연결을 연 채 영역이 삭제 · 사용 중지되면(알림 없이) 다음 쓰기는 반영되지 않고 조회 전용 — 되살리면 다시 쓰기 가능(안전망)', async () => {
+    const area = await w.newArea('HR', '열린채삭제');
+    const c = (await connect('mod', docName(area, 1))).client;
+    expect(c.readOnly).toBe(false);
+    let acked = c.acked;
+    addEntity(c.doc, { id: 'e-1', name: '삭제 전 편집' });
+    await waitFor(() => c.acked > acked, 5000, '삭제 전 저장');
+    expect(await rows(area)).toBe(1);
+    // 삭제(30일 보관) — collab에 알리지 않는다(api 알림 실패 · 꺼짐과 같은 상황)
+    await w.sql(delSql, [area]);
+    acked = c.acked;
+    addEntity(c.doc, { id: 'e-2', name: '삭제 뒤 편집' });
+    await waitFor(() => c.of('reject').length > 0, 5000, '삭제 뒤 쓰기 거부');
+    expect(c.of('reject')[0]).toMatchObject({ reason: 'read-only' });
+    await waitFor(() => c.readOnly === true, 5000, '조회 전용 알림');
+    expect(c.acked).toBe(acked); // 수정 전은 ACK · 저장(행 2)
+    expect(await rows(area)).toBe(1);
+    // 되살림 — 다시 쓰기가 저장된다(거부받은 클라이언트는 문서를 다시 받는다 — 새 연결로 대신)
+    c.destroy();
+    await w.sql(liveSql, [area]);
+    const c2 = (await connect('mod', docName(area, 1))).client;
+    expect(c2.readOnly).toBe(false);
+    expect(c2.doc.getMap('entities').has('e-2')).toBe(false); // 삭제 뒤 편집은 반영 · 방송되지 않았다
+    acked = c2.acked;
+    addEntity(c2.doc, { id: 'e-3', name: '되살린 뒤 편집' });
+    await waitFor(() => c2.acked > acked, 5000, '되살린 뒤 저장');
+    expect(await rows(area)).toBe(2);
+    // 사용 중지도 같다(열린 연결 · 알림 없음)
+    await w.sql(offSql, [area]);
+    acked = c2.acked;
+    addEntity(c2.doc, { id: 'e-4', name: '중지 뒤 편집' });
+    await waitFor(() => c2.of('reject').length > 0, 5000, '중지 뒤 쓰기 거부');
+    expect(c2.of('reject')[0]).toMatchObject({ reason: 'read-only' });
+    expect(c2.acked).toBe(acked);
+    expect(await rows(area)).toBe(2);
+  });
+
+  describe('영역 상태 바뀜 알림(내부 RPC area-docs/state)', () => {
+    const SECRET = 'area-state-407-secret';
+    let srv: CollabServer;
+    const mine: TestClient[] = [];
+    const post = async (body: unknown) => {
+      const res = await fetch(`${srv.rpcUrl}${areaStatePath(COLLAB_RPC_PREFIX)}`, { method: 'POST', headers: { 'content-type': 'application/json', 'x-neodb-rpc-secret': SECRET }, body: JSON.stringify(body) });
+      const text = await res.text();
+      return { status: res.status, body: (text ? JSON.parse(text) : null) as Record<string, unknown> | null };
+    };
+    beforeAll(async () => {
+      const secretFile = path.join(mkdtempSync(path.join(tmpdir(), 'collab-407-')), 'secret');
+      writeFileSync(secretFile, `${SECRET}\n`);
+      srv = await startCollab(w.cfg({ COLLAB_RPC_PORT: '0', COLLAB_RPC_HOST: '127.0.0.1', COLLAB_RPC_SECRET_FILE: secretFile }), () => undefined);
+    }, 60_000);
+    afterAll(async () => {
+      for (const c of mine) c.destroy();
+      await srv?.shutdown();
+    });
+
+    it('[P6A-1][T-P6-407] 알림을 받으면 쓰기 없이도 그 영역 열린 연결이 조회 전용으로(state 알림) — 되살리기 알림이면 다시 쓰기 가능 · 형식 틀림 400', async () => {
+      const area = await w.newArea('HR', '알림삭제');
+      const c = await TestClient.open({ url: srv.url, name: docName(area, 1), cookie: w.tok.mod, origin: `http://127.0.0.1:${srv.port}` });
+      mine.push(c);
+      expect(c.readOnly).toBe(false);
+      await w.sql(delSql, [area]);
+      expect(await post({ areaId: area })).toEqual({ status: 200, body: { docs: 1 } });
+      await waitFor(() => c.readOnly === true, 5000, '삭제 알림 뒤 조회 전용');
+      addEntity(c.doc, { id: 'e-n1', name: '알림 뒤 편집' });
+      await waitFor(() => c.of('reject').length > 0, 5000, '알림 뒤 쓰기 거부');
+      expect(await rows(area)).toBe(0);
+      await w.sql(liveSql, [area]);
+      expect(await post({ areaId: area })).toEqual({ status: 200, body: { docs: 1 } });
+      await waitFor(() => c.readOnly === false, 5000, '되살리기 알림 뒤 쓰기 가능');
+      // 열린 문서가 없는 영역 = 0 · 형식 틀림 = 400
+      expect(await post({ areaId: w.areas.fin })).toEqual({ status: 200, body: { docs: 0 } });
+      expect((await post({ areaId: 'nope' })).status).toBe(400);
+    });
   });
 });
 
