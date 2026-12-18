@@ -84,8 +84,8 @@ describe('[T-P6-704] nginx — 문서 요청만 준비 확인(auth_request → �
   it('저장소 설정은 위반 0 · index.html 위치에 auth_request + error_page =503 /maintenance.html · 준비 위치는 internal · /readyz · 짧은 시간 제한', () => {
     expect(checkNginxConf(files())).toEqual([]);
     const conf = files()[MAIN]!;
-    expect(conf).toMatch(/location = \/index\.html \{\n\s+expires epoch;\n\s+limit_req zone=neodb_doc burst=50 nodelay;\n\s+error_page 429 = @rate_limited;\n\s+auth_request \/_neodb_ready;\n\s+error_page 500 502 503 504 =503 \/maintenance\.html;\n\s+\}/);
-    expect(conf).toMatch(/location = \/_neodb_ready \{\n\s+internal;\n[\s\S]*?proxy_pass http:\/\/neodb_api\/readyz;\n[\s\S]*?\}/);
+    expect(conf).toMatch(/location = \/index\.html \{\n\s+expires epoch;\n\s+limit_req zone=neodb_doc burst=50 nodelay;\n\s+error_page 413 = @too_large;\n\s+error_page 429 = @rate_limited;\n\s+auth_request \/_neodb_ready;\n\s+error_page 500 502 503 504 =503 \/maintenance\.html;\n\s+\}/);
+    expect(conf).toMatch(/location = \/_neodb_ready \{\n\s+internal;\n[\s\S]*?proxy_pass http:\/\/neodb_api_ready\/readyz;\n[\s\S]*?\}/);
     const ready = /location = \/_neodb_ready \{([\s\S]*?)\n {8}\}/.exec(conf)?.[1] ?? '';
     for (const d of ['proxy_pass_request_body off;', 'proxy_set_header Content-Length "";', 'proxy_connect_timeout 2s;', 'proxy_read_timeout 3s;']) expect(ready).toContain(d);
     expect(conf).toMatch(/location = \/maintenance\.html \{\n\s+internal;\n\s+root \/usr\/share\/nginx\/maintenance;\n\s+include \/etc\/nginx\/neodb\/maintenance-headers\.conf;\n\s+\}/);
@@ -107,7 +107,7 @@ describe('[T-P6-704] nginx — 문서 요청만 준비 확인(auth_request → �
   });
   it('준비 위치가 internal이 아니거나 /readyz가 아니면 위반(바깥에 준비 상태를 내보냄 · 다른 곳을 확인)', () => {
     expect(checkNginxConf(mutate(MAIN, /(location = \/_neodb_ready \{\n)\s+internal;\n/, '$1'))).toEqual(expect.arrayContaining([expect.stringMatching(/점검 페이지.*_neodb_ready.*internal/)]));
-    expect(checkNginxConf(mutate(MAIN, 'proxy_pass http://neodb_api/readyz;', 'proxy_pass http://neodb_api/healthz;'))).toEqual(expect.arrayContaining([expect.stringMatching(/점검 페이지.*readyz/)]));
+    expect(checkNginxConf(mutate(MAIN, 'proxy_pass http://neodb_api_ready/readyz;', 'proxy_pass http://neodb_api_ready/healthz;'))).toEqual(expect.arrayContaining([expect.stringMatching(/점검 페이지.*readyz/)]));
     expect(checkNginxConf(mutate(MAIN, 'location = /_neodb_ready {', 'location = /_neodb_ready2 {'))).toEqual(expect.arrayContaining([expect.stringMatching(/점검 페이지.*_neodb_ready/)]));
   });
   it('준비 확인 시간 제한이 없거나 길면(연결 2s · 읽기 3s 초과) 위반 — 화면 열기가 오래 멈춤', () => {
@@ -218,5 +218,60 @@ describe('[T-P6-704] 이미지 · 묶음 — web 이미지가 점검 파일을 �
       ['infra/nginx/maintenance/maintenance.html', 'install/nginx/maintenance/maintenance.html'],
       ['infra/nginx/neodb/maintenance-headers.conf', 'install/nginx/neodb/maintenance-headers.conf'],
     ]));
+  });
+});
+
+// [T-P6-705] F-1892(TP6704-RR2-01 높음): 준비 확인이 공유 upstream neodb_api를 써서 /readyz 503(http_503 = 실패한 시도)이 /api/ 쪽 실패 기록으로 세어졌다 —
+// 두 api가 잠깐 준비 안 됨이면 회복 뒤에도 fail_timeout(10s) 동안 /api/ · /api/healthz가 502 → 503 JSON. 그래서 준비 확인 전용 upstream(같은 api 서버, max_fails=0).
+// F-1893(RR2-02): 넘길 시간 · 시도 수가 짧으면(1s 등) 두 번째 api를 시도하지 못한다 — 6s · 2를 요구. F-1891: index.html 위치에 413 = @too_large도 다시 적는다.
+const READY_UP = /\n {4}upstream neodb_api_ready \{([\s\S]*?)\n {4}\}/;
+describe('[T-P6-705] 준비 확인 전용 upstream(F-1892) · 넘길 시간 · 시도 검사(F-1893) · index.html 413 상속(F-1891)', () => {
+  const ready = (conf: string) => /location = \/_neodb_ready \{([\s\S]*?)\n {8}\}/.exec(conf)?.[1] ?? '';
+  const block = (conf: string, match: string) => new RegExp(`location ${match} \\{([\\s\\S]*?)\\n {8}\\}`).exec(conf.slice(conf.indexOf('listen 8443')))?.[1] ?? '';
+  it('F-1892 저장소 — 준비 위치는 neodb_api_ready(같은 api:4310 · resolve · max_fails=0 · zone)로, /api/ · /api/healthz · 상태 확인 /healthz는 그대로 neodb_api', () => {
+    const conf = files()[MAIN]!;
+    const up = READY_UP.exec(conf)?.[1] ?? '';
+    expect(up).toMatch(/\n\s+zone neodb_upstream_api_ready 64k;/);
+    expect(up).toMatch(/\n\s+server api:4310 resolve max_fails=0;/);
+    expect(ready(conf)).toContain('proxy_pass http://neodb_api_ready/readyz;');
+    expect(ready(conf)).not.toMatch(/proxy_pass http:\/\/neodb_api\//);
+    expect(block(conf, '\\/api\\/')).toMatch(/proxy_pass http:\/\/neodb_api;/);
+    expect(block(conf, '= \\/api\\/healthz')).toMatch(/proxy_pass http:\/\/neodb_api\/healthz;/);
+    expect(conf).toMatch(/location = \/healthz \{\n\s+proxy_pass http:\/\/neodb_api\/healthz;/);
+    expect((/\n {4}upstream neodb_api \{([\s\S]*?)\n {4}\}/.exec(conf)?.[1] ?? '')).toMatch(/server api:4310 resolve;\n\s+keepalive 32;/);
+    expect(checkNginxConf(files())).toEqual([]);
+  });
+  it('F-1892 준비 위치가 공유 upstream neodb_api를 쓰면 위반(/readyz 503이 /api/ 실패 기록으로 세어짐)', () => {
+    expect(checkNginxConf(mutate(MAIN, 'proxy_pass http://neodb_api_ready/readyz;', 'proxy_pass http://neodb_api/readyz;')))
+      .toEqual(expect.arrayContaining([expect.stringMatching(/점검 페이지.*_neodb_ready.*전용 upstream/)]));
+  });
+  it('F-1892 다른 위치(/api/ 등)가 준비 전용 upstream을 함께 쓰면 위반 · 전용 upstream이 api:4310이 아니거나 max_fails=0이 없으면 위반', () => {
+    expect(checkNginxConf(mutate(MAIN, /(location \/api\/ \{[\s\S]*?)proxy_pass http:\/\/neodb_api;/, '$1proxy_pass http://neodb_api_ready;')))
+      .toEqual(expect.arrayContaining([expect.stringMatching(/점검 페이지.*neodb_api_ready.*\/api\//)]));
+    expect(checkNginxConf(mutate(MAIN, 'server api:4310 resolve max_fails=0;', 'server api:4310 resolve;')))
+      .toEqual(expect.arrayContaining([expect.stringMatching(/점검 페이지.*neodb_api_ready.*max_fails=0/)]));
+    expect(checkNginxConf(mutate(MAIN, 'server api:4310 resolve max_fails=0;', 'server other:4310 resolve max_fails=0;')))
+      .toEqual(expect.arrayContaining([expect.stringMatching(/점검 페이지.*neodb_api_ready.*api:4310/)]));
+    expect(checkNginxConf(mutate(MAIN, 'proxy_pass http://neodb_api_ready/readyz;', 'proxy_pass http://nowhere/readyz;')))
+      .toEqual(expect.arrayContaining([expect.stringMatching(/점검 페이지.*_neodb_ready/)]));
+  });
+  it('F-1893 넘길 시간이 6s보다 짧거나(1s · 5s · 2000ms) 시도 수가 없으면 위반 — 두 번째 api를 시도하지 못함', () => {
+    for (const to of ['proxy_next_upstream_timeout 1s;', 'proxy_next_upstream_timeout 5s;', 'proxy_next_upstream_timeout 2000ms;', 'proxy_next_upstream_timeout 0;']) {
+      expect(checkNginxConf(mutate(MAIN, 'proxy_next_upstream_timeout 6s;', to)), to).toEqual(expect.arrayContaining([expect.stringMatching(/점검 페이지.*proxy_next_upstream_timeout/)]));
+    }
+    expect(checkNginxConf(mutate(MAIN, /\n\s+proxy_next_upstream_tries 2;/, ''))).toEqual(expect.arrayContaining([expect.stringMatching(/점검 페이지.*proxy_next_upstream_tries/)]));
+    expect(checkNginxConf(mutate(MAIN, 'proxy_next_upstream_tries 2;', 'proxy_next_upstream_tries 0;'))).toEqual(expect.arrayContaining([expect.stringMatching(/점검 페이지.*proxy_next_upstream_tries/)]));
+  });
+  it('TP6705-01 · F-1893 준비 확인 시도 수는 정확히 2 — 3 · 20은 위반 1건, 2는 위반 0(api 두 대 · 넘길 시간 6s와 맞물림)', () => {
+    const triesBad = (conf: Record<string, string>) => checkNginxConf(conf).filter((v) => /점검 페이지.*proxy_next_upstream_tries/.test(v));
+    for (const n of ['3', '20', '1']) {
+      expect(triesBad(mutate(MAIN, 'proxy_next_upstream_tries 2;', `proxy_next_upstream_tries ${n};`)), n).toHaveLength(1);
+    }
+    expect(triesBad(files())).toHaveLength(0);
+  });
+  it('F-1891 index.html 위치에 error_page 413 = @too_large가 있다 · 없으면 위반(자체 error_page로 server 것을 물려받지 않음 → 기본 413 HTML)', () => {
+    expect(block(files()[MAIN]!, '= \\/index\\.html')).toContain('error_page 413 = @too_large;');
+    expect(checkNginxConf(mutate(MAIN, /\n\s+error_page 413 = @too_large;(\n\s+error_page 429 = @rate_limited;\n\s+auth_request)/, '$1')))
+      .toEqual(expect.arrayContaining([expect.stringMatching(/점검 페이지.*index\.html.*413/)]));
   });
 });

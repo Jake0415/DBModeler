@@ -852,12 +852,32 @@ export function checkNginxConf(files) {
       if (!dz.some((z) => z in zones && z !== apiZone && z !== loginZone) || dz.some((z) => z === apiZone || z === loginZone)) bad(w, `location = /index.html에 문서 전용 limit_req(API · 로그인 칸이 아닌 limit_req_zone)가 없습니다(지금 ${dz.join(' ') || '없음'}) — 화면 열기가 몰리면 /readyz DB 확인이 그대로 늘거나 /api/ · /collab 한도를 먹습니다`);
       const e429 = find(idx.children, 'error_page').find((d) => d.args.includes('429'));
       if (!e429 || e429.args.at(-1) !== '@rate_limited') bad(w, `location = /index.html에 error_page 429 = @rate_limited가 없습니다(지금 ${e429?.args.join(' ') ?? '없음'}) — 문서 한도 초과가 429 JSON이 아니라 nginx 기본 HTML이 됩니다`);
+      // F-1891: 같은 까닭으로 413 = @too_large도 다시 적는다(없으면 /index.html에 큰 본문을 보낼 때 nginx 기본 413 HTML)
+      const e413 = find(idx.children, 'error_page').find((d) => d.args.includes('413'));
+      if (!e413 || e413.args.at(-1) !== '@too_large') bad(w, `location = /index.html에 error_page 413 = @too_large가 없습니다(지금 ${e413?.args.join(' ') ?? '없음'}) — 이 위치의 error_page가 server 것을 가려 본문 상한 초과가 413 JSON이 아니라 nginx 기본 HTML이 됩니다`);
     }
     const rl = loc((m) => m === '= /_neodb_ready');
     if (!rl) bad(w, 'location = /_neodb_ready(준비 확인 내부 위치)가 없습니다');
     else {
       if (!one(rl.children, 'internal')) bad(w, 'location = /_neodb_ready에 internal이 없습니다 — 바깥에서 준비 상태(/readyz)를 부를 수 있습니다');
-      if (argsOf(rl.children, 'proxy_pass')?.[0] !== 'http://neodb_api/readyz') bad(w, `location = /_neodb_ready가 api /readyz를 확인하지 않습니다(지금 ${argsOf(rl.children, 'proxy_pass')?.[0] ?? '없음'})`);
+      // F-1892(TP6704-RR2-01): 준비 확인은 전용 upstream으로 — /readyz 503(http_503 = 실패한 시도)이 /api/ 쪽 실패 기록이 되면
+      // 두 api가 잠깐 준비 안 됨일 때 회복 뒤에도 fail_timeout(10s) 동안 /api/ · /api/healthz가 빠진다. 같은 api:4310 서버 · max_fails=0 · 다른 위치는 쓰지 않음
+      const rp = argsOf(rl.children, 'proxy_pass')?.[0] ?? '';
+      const rm = /^http:\/\/([^/]+)\/readyz$/.exec(rp);
+      if (!rm) bad(w, `location = /_neodb_ready가 api /readyz를 확인하지 않습니다(지금 ${rp || '없음'})`);
+      else if (!(rm[1] in ups)) bad(w, `location = /_neodb_ready의 upstream ${rm[1]}이 없습니다 — 준비 확인 전용 upstream(server api:4310 resolve max_fails=0)을 둡니다`);
+      else if (rm[1] === apiUp?.[0] || rm[1] === collabUp?.[0]) bad(w, `location = /_neodb_ready가 /api/와 같은 upstream ${rm[1]}을 씁니다 — 준비 확인 전용 upstream(같은 api 서버 · max_fails=0)으로 보냅니다. 공유하면 /readyz 503이 /api/ 실패 기록이 되어 두 api가 10초 동안 /api/에서 빠집니다(F-1892)`);
+      else {
+        const rname = rm[1];
+        const rs = find(ups[rname], 'server');
+        if (!rs.length || rs.some((s) => s.args[0] !== 'api:4310')) bad(w, `upstream ${rname}(준비 확인 전용)의 server가 api:4310이 아닙니다(지금 ${rs.map((s) => s.args[0]).join(' ') || '없음'}) — /api/와 같은 api 서버들을 확인합니다`);
+        if (!rs.length || rs.some((s) => !s.args.includes('max_fails=0'))) bad(w, `upstream ${rname}(준비 확인 전용)의 server에 max_fails=0이 없습니다 — 503 한 번에 그 api가 10초 동안 준비 확인에서 빠져, api가 돌아와도 점검 페이지가 남습니다`);
+        const usesReady = (p) => new RegExp(`^https?://${rname.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}(/|$)`).test(String(p ?? ''));
+        for (const s of find(h, 'server')) for (const l of find(s.children, 'location')) {
+          const m = l.args.join(' ');
+          if (m !== '= /_neodb_ready' && usesReady(argsOf(l.children, 'proxy_pass')?.[0])) bad(w, `upstream ${rname}(준비 확인 전용)을 위치 ${m}도 씁니다 — 실패 기록이 다시 섞입니다. /api/ 등은 ${apiUp?.[0] ?? 'api upstream'}을 씁니다`);
+        }
+      }
       if (argsOf(rl.children, 'proxy_pass_request_body')?.[0] !== 'off') bad(w, 'location = /_neodb_ready에 proxy_pass_request_body off가 없습니다 — 준비 확인에 요청 본문을 보내지 않습니다');
       for (const [k, max] of [['proxy_connect_timeout', 2], ['proxy_read_timeout', 3]]) {
         const v = argsOf(rl.children, k)?.[0];
@@ -870,10 +890,12 @@ export function checkNginxConf(files) {
       const nu = argsOf(rl.children, 'proxy_next_upstream') ?? [];
       if (nu.includes('off') || !['error', 'timeout', 'http_502', 'http_503', 'http_504'].every((c) => nu.includes(c))) bad(w, `location = /_neodb_ready의 proxy_next_upstream이 error timeout http_502 http_503 http_504가 아닙니다(지금 ${nu.join(' ') || '없음 — nginx 기본 error timeout'}) — 한 api가 준비 안 됨(503)이면 다른 api가 준비돼도 점검 페이지가 나옵니다`);
       const tries = argsOf(rl.children, 'proxy_next_upstream_tries')?.[0];
-      if (!(tries && /^\d+$/.test(tries) && Number(tries) >= 2)) bad(w, `location = /_neodb_ready의 proxy_next_upstream_tries가 2 이상이 아닙니다(지금 ${tries ?? '없음'}) — api 두 대를 모두 확인합니다`);
+      // TP6705-01 · F-1893: 정확히 2 — api 두 대를 한 번씩. 3 이상이면 넘길 시간 6s(연결 2s + 읽기 3s) 안에서 같은 api를 다시 시도하는 셈이고, 1 · 0(제한 없음)은 두 번째 api를 못 보거나 끝없이 넘긴다
+      if (tries !== '2') bad(w, `location = /_neodb_ready의 proxy_next_upstream_tries가 2가 아닙니다(지금 ${tries ?? '없음'}) — api 두 대를 한 번씩 확인합니다(넘길 시간 6s와 맞물림)`);
       const nto = argsOf(rl.children, 'proxy_next_upstream_timeout')?.[0];
       const ntoSec = nto && /^\d+s?$/.test(nto) ? Number.parseInt(nto, 10) : NaN;
-      if (!(ntoSec > 0 && ntoSec <= 6)) bad(w, `location = /_neodb_ready의 proxy_next_upstream_timeout이 6s 이하가 아닙니다(지금 ${nto ?? '없음 — 제한 없음'}) — 두 대가 모두 멈추면 화면 열기가 오래 멈춥니다`);
+      // F-1893: 짧으면(1s 등) 첫 api가 멈췄을 때(연결 2s + 읽기 3s) 두 번째 api를 시도하지 못한다 — 6s 그대로(길면 화면 열기가 오래 멈춘다)
+      if (ntoSec !== 6) bad(w, `location = /_neodb_ready의 proxy_next_upstream_timeout이 6s가 아닙니다(지금 ${nto ?? '없음 — 제한 없음'}) — 짧으면 첫 api가 멈췄을 때 두 번째 api를 시도하지 못하고, 길면 — 두 대가 모두 멈추면 화면 열기가 오래 멈춥니다`);
     }
     for (const l of locations) {
       if (l.match === '= /index.html') continue;
@@ -926,7 +948,8 @@ export function checkNginxConf(files) {
   }
   const api = loc((m) => m === '/api/');
   if (!api) bad('위치 /api/', '없습니다');
-  else if (!String(argsOf(api.children, 'proxy_pass')?.[0] ?? '').startsWith(`http://${apiUp?.[0] ?? '?'}`)) bad('위치 /api/', 'api 업스트림으로 보내지 않습니다');
+  // 이름 경계까지 견준다 — http://neodb_api_ready(준비 확인 전용, F-1892)가 startsWith로 통과하지 않게
+  else if (!new RegExp(`^http://${apiUp?.[0] ?? '?'}(/|$)`).test(String(argsOf(api.children, 'proxy_pass')?.[0] ?? ''))) bad('위치 /api/', 'api 업스트림으로 보내지 않습니다');
   const login = loc((m) => m === '= /api/v1/auth/login');
   const ll = login ? limits(login.children).find((z) => z.zone === loginZone) : null;
   if (!login || !ll || !ll.nodelay) bad('로그인 속도 제한', `= /api/v1/auth/login 위치에 limit_req zone=${loginZone ?? '?'} … nodelay가 없습니다(10번까지 바로, 11번째 429)`);
