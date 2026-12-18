@@ -2,7 +2,7 @@
 import * as Y from 'yjs';
 import { describe, expect, it } from 'vitest';
 import { addAttribute, addEntity, deleteAttr, restoreGroup, setAttr, entitiesMap } from '@neodb/model-doc';
-import { TYPE_RULES_LOCK_KEY, TypeRetiredError, typeAbsOf, typeUsesOfTransaction, type TypeUse } from '../src/type-guard.js';
+import { DOM_USE, TYPE_RULES_LOCK_KEY, TypeRetiredError, retiredOfKeys, typeAbsOf, typeUsesOfTransaction, type TypeUse } from '../src/type-guard.js';
 
 /** 한 편집이 새로 쓴 타입 */
 function usesOf(doc: Y.Doc, fn: () => void): TypeUse[] {
@@ -47,6 +47,23 @@ describe('F-1176 typeUsesOfTransaction', () => {
     const dst2 = new Y.Doc();
     dst2.getMap('entities');
     expect(usesOf(dst2, () => Y.applyUpdate(dst2, Y.encodeStateAsUpdate(ref)))).toEqual([]);
+  });
+
+  it('[TP6G7B-02] dom 칸(도메인명)도 쓰기 — dom만 있는 새 속성 · dom만 바꿈 · type과 dom 둘 다(api usedAnywhere와 같은 규칙)', () => {
+    const doc = new Y.Doc();
+    addEntity(doc, { id: 'e9', name: '도메인엔터티' });
+    let a = '';
+    expect(usesOf(doc, () => { a = addAttribute(doc, 'e9', { name: 'dom만', dom: '코드QZ' }); })).toEqual([{ entityId: 'e9', attrId: a, dom: '코드QZ' }]);
+    expect(usesOf(doc, () => setAttr(doc, 'e9', a, { dom: '번호QZ' }))).toEqual([{ entityId: 'e9', attrId: a, dom: '번호QZ' }]);
+    let b = '';
+    expect(usesOf(doc, () => { b = addAttribute(doc, 'e9', { name: '둘다', type: 'V', dom: '명V' }); })).toEqual([{ entityId: 'e9', attrId: b, type: 'V' }, { entityId: 'e9', attrId: b, dom: '명V' }]);
+    expect(typeAbsOf([{ entityId: 'e9', attrId: b, type: 'V' }, { entityId: 'e9', attrId: b, dom: '명V' }])).toEqual([`${DOM_USE}명V`, 'V'].sort());
+  });
+
+  it('[TP6G7B-02] retiredOfKeys — 축약 · 도메인명(parseDomName) 모두 중지 타입 축약으로, 모르는 값 · 사용 타입은 null', () => {
+    const types = [{ ab: 'QZ', status: '중지' }, { ab: 'V', status: '사용' }, { ab: 'Z', status: '사용' }];
+    const got = retiredOfKeys(['QZ', `${DOM_USE}코드QZ`, `${DOM_USE}없는도메인`, 'V', `${DOM_USE}명V`, 'XX'], types);
+    expect(Object.fromEntries(got)).toEqual({ QZ: 'QZ', [`${DOM_USE}코드QZ`]: 'QZ', [`${DOM_USE}없는도메인`]: null, V: null, [`${DOM_USE}명V`]: null, XX: null });
   });
 
   it('TypeRetiredError · 잠금 키', () => {

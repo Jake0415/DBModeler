@@ -4,6 +4,7 @@
  */
 import { describe, expect, it, vi } from 'vitest';
 import * as Y from 'yjs';
+import { TYPE_CONFLICT_MSG } from '@neodb/domain';
 import type { ApiClient, ApiResult } from '@neodb/api-client';
 import { deleteEntity, fromSnapshot, liveItems } from '@neodb/model-doc';
 import { apiCheckpointPort, CP_MSG, readErrorText, restoreErrorOf } from '../src/pages/model/history/apiCheckpointPort';
@@ -221,6 +222,8 @@ describe('실제 작업본 기록 포트 — 되돌리기', () => {
     expect(restoreErrorOf(409, { code: 'CONFLICT_STATE', message: 'm', detail: { reason: 'collab_apply_pending' } } as never)).toEqual({ why: CP_MSG.applyPending });
     expect(CP_MSG.applyPending).toBe('지금은 서버에서 되돌리기를 적용할 수 없습니다 — 잠시 후 다시 시도하세요');
     expect(restoreErrorOf(409, { code: 'CONFLICT_STATE', message: '서버 상태 문구', detail: { reason: 'other' } } as never)).toEqual({ why: '서버 상태 문구' });
+    // [TP6G7B-03] 시점이 사용 중지한 타입을 다시 씀 — 타입 중지 거절과 같은 문구
+    expect(restoreErrorOf(409, { code: 'CONFLICT_STATE', message: 'm', detail: { reason: 'retired', issues: [] } } as never)).toEqual({ why: TYPE_CONFLICT_MSG.retired });
     for (const code of ['LOCK_HELD', 'CONFLICT_FROZEN', 'CONFLICT_STATE']) {
       const why = restoreErrorOf(409, { code, message: 'm', detail: code === 'CONFLICT_STATE' ? { reason: 'collab_apply_pending' } : { reason: 'frozen' } } as never).why;
       if (code !== 'LOCK_HELD') expect(why).not.toContain('회수');

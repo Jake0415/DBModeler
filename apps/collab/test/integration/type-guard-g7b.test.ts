@@ -2,13 +2,21 @@
 //  · 쓰기 판정: 사용 중지한 타입을 새로 쓰는 갱신 = reject CONFLICT_STATE · detail.reason 'retired'(api 타입 중지 거절과 같은 코드) · DB 행 0
 //  · 동시성: 사용 중지 트랜잭션이 잠금을 쥔 채 진행 중일 때 저장 → 저장은 기다린다(ACK 없음) → 중지 커밋 뒤 거절(행 0) · 교착 없음
 //  · 타입을 쓰지 않는 저장은 잠금을 기다리지 않는다
+//  · 수정 1(TP6G7B-01 · 02 · 03): 타입 매핑 수정(types.rules 배타 → 시스템 행) ‖ 저장 교착 없음 · dom 칸의 중지 타입 · 시점 되돌리기(묶음)의 중지 타입
+import { mkdtempSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import path from 'node:path';
+import { randomUUID } from 'node:crypto';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import * as Y from 'yjs';
-import { addAttribute, addEntity, docName, entitiesMap, setAttr } from '@neodb/model-doc';
+import { COLLAB_RPC_PREFIX } from '@neodb/domain';
+import { SCHEMA_VER, addAttribute, addEntity, batchPath, createDoc, docName, entitiesMap, setAttr, type BatchRequest } from '@neodb/model-doc';
+import { checkpointRestoreRequestKey } from '@neodb/rules';
 import { startCollab, type CollabServer } from '../../src/server.js';
 import { TestClient, waitFor } from './client.js';
 import { startWorld, type World } from './setup.js';
 
+const SECRET = 'g7b-secret';
 let w: World;
 let app: CollabServer;
 const open: TestClient[] = [];
@@ -36,9 +44,29 @@ async function serverTypes(area: string): Promise<string[]> {
   return [...out].sort();
 }
 
+/** 비동기 조건이 참이 될 때까지(고정 대기 없이 짧게 다시 본다) */
+async function until(pred: () => Promise<boolean>, ms: number, what: string): Promise<void> {
+  const t0 = Date.now();
+  while (!(await pred())) {
+    if (Date.now() - t0 > ms) throw new Error(`${what}을(를) ${ms}ms 안에 만족하지 못했습니다`);
+    await new Promise((r) => setTimeout(r, 20));
+  }
+}
+/** 이 백엔드(pid)를 기다리는 다른 세션이 있는가 — 실제 잠금 대기(pg_blocking_pids) */
+const blockedBy = async (pid: number) => Number((await w.sql<{ n: string }>(`select count(*) as n from pg_stat_activity where $1 = any(pg_blocking_pids(pid))`, [pid]))[0]!.n) > 0;
+async function post(areaId: string, body: unknown) {
+  const res = await fetch(`${app.rpcUrl}${batchPath(COLLAB_RPC_PREFIX, areaId, 1)}`, {
+    method: 'POST', headers: { 'content-type': 'application/json', 'x-neodb-rpc-secret': SECRET, 'x-request-id': 'rid-g7b' }, body: JSON.stringify(body),
+  });
+  const text = await res.text();
+  return { status: res.status, body: (text ? JSON.parse(text) : null) as Record<string, unknown> | null };
+}
+
 beforeAll(async () => {
   w = await startWorld();
-  app = await startCollab(w.cfg(), () => undefined);
+  const secretFile = path.join(mkdtempSync(path.join(tmpdir(), 'collab-g7b-')), 'secret');
+  writeFileSync(secretFile, `${SECRET}\n`);
+  app = await startCollab(w.cfg({ COLLAB_RPC_PORT: '0', COLLAB_RPC_HOST: '127.0.0.1', COLLAB_RPC_SECRET_FILE: secretFile, COLLAB_BATCH_TIMEOUT_MS: '10000' }), () => undefined);
 }, 300_000);
 afterAll(async () => {
   for (const c of open) c.destroy();
@@ -119,6 +147,95 @@ describe('F-1176 중지 타입 저장 잠금', () => {
     const c2 = await connectSynced(docName(area, 1));
     const attrs = (c2.doc.getMap('entities').get('e-r1') as { get(k: string): unknown } | undefined)?.get('attrs') as { size: number } | undefined;
     expect(attrs?.size ?? 0).toBe(0);
+  });
+
+  it('[TP6G7B-01] 타입 매핑 수정(catalog.service updateTypeMap 순서 — types.rules 배타 → 시스템 행 FOR NO KEY UPDATE) ‖ 타입 쓰는 저장 = 교착 없음 · 저장은 매핑 커밋 뒤 ACK', async () => {
+    await newType('QZE', 'G7B매핑경합');
+    const area = await w.newArea('HR', '매핑경합');
+    const c = await connectSynced(docName(area, 1));
+    addEntity(c.doc, { id: 'e-m1', name: '매핑엔터티' });
+    await waitFor(() => savedAcks(c) > 1, 5000, '엔터티 저장');
+    const n0 = await rows(area);
+    const api = await w.pg.pool.connect();
+    try {
+      await api.query('begin');
+      await api.query(`set local lock_timeout = '15s'`);
+      const pid = Number((await api.query<{ pid: number }>('select pg_backend_pid() as pid')).rows[0]!.pid);
+      await api.query(`select pg_advisory_xact_lock(hashtext('types.rules'))`); // lockTypeRules
+      const a0 = savedAcks(c);
+      addAttribute(c.doc, 'e-m1', { name: '매핑속성', type: 'QZE' });
+      // 저장 트랜잭션이 이 매핑 트랜잭션을 실제로 기다린다(고정 시간 대기가 아니라 pg_blocking_pids)
+      await until(() => blockedBy(pid), 10_000, '저장이 types.rules에서 기다림');
+      expect(savedAcks(c), '매핑 커밋 전 ACK 없음').toBe(a0);
+      // lockSystem — 저장이 시스템 행을 먼저 잡고 있으면 여기서 교착(40P01)이 난다. collab은 교착으로 끊긴 저장을 다시 시도해 결국 ACK하므로
+      // ACK만으로는 교착을 못 본다 — 교착 감지(deadlock_timeout 1s)보다 짧은 lock_timeout으로 ‘저장이 시스템 행을 쥐고 있지 않다’를 직접 단언한다
+      await api.query(`set local lock_timeout = '500ms'`);
+      await expect(api.query(`select code from catalog.systems where code = 'HR' for no key update`), '저장이 시스템 행을 쥔 채 types.rules를 기다리지 않는다').resolves.toBeDefined();
+      await api.query('commit');
+      await waitFor(() => savedAcks(c) > a0, 10_000, '매핑 커밋 뒤 저장 ACK');
+      expect(c.of('reject')).toEqual([]);
+      expect(c.closeReasons).not.toContain('owner-conflict');
+      expect(await rows(area)).toBeGreaterThan(n0);
+      expect(await serverTypes(area)).toEqual(['QZE']);
+    } finally {
+      await api.query('rollback').catch(() => undefined);
+      api.release();
+    }
+  });
+
+  it('[TP6G7B-02] dom 칸에만 중지 타입 축약(도메인명) — 새 속성 · dom만 바꿈 모두 reject CONFLICT_STATE · retired · 행 0', async () => {
+    await newType('QZG', 'G7B도메인중지');
+    await w.sql(`update types.logical_types set status = '중지' where ab = 'QZG'`);
+    const area = await w.newArea('HR', '도메인중지타입');
+    const c = await connectSynced(docName(area, 1));
+    const a0 = c.acked;
+    addEntity(c.doc, { id: 'e-d1', name: '도메인엔터티' });
+    const aid = addAttribute(c.doc, 'e-d1', { name: '평범속성', dom: '코드V' });
+    await waitFor(() => c.acked >= a0 + 2, 5000, '엔터티 · 속성 저장(갱신 둘)');
+    const n0 = await rows(area);
+    addAttribute(c.doc, 'e-d1', { name: '도메인속성', dom: '코드QZG' });
+    await waitFor(() => c.of('reject').length > 0, 5000, 'dom 중지 타입 새 속성 거부');
+    expect(c.of('reject')[0]).toMatchObject({ reason: 'CONFLICT_STATE', detail: { entityId: 'e-d1', reason: 'retired' } });
+    expect(await rows(area)).toBe(n0);
+    c.destroy();
+    const c2 = await connectSynced(docName(area, 1));
+    setAttr(c2.doc, 'e-d1', aid, { dom: '번호QZG' });
+    await waitFor(() => c2.of('reject').length > 0, 5000, 'dom만 바꿈 거부');
+    expect(c2.of('reject')[0]).toMatchObject({ reason: 'CONFLICT_STATE', detail: { entityId: 'e-d1', reason: 'retired' } });
+    expect(await rows(area)).toBe(n0);
+  });
+
+  it('[TP6G7B-03] 이전 시점에만 남은 타입을 중지한 뒤 그 시점으로 되돌리기(checkpoint_restore 묶음) = 422 rejected · type_retired · 문서 · DB 그대로', async () => {
+    await newType('QZH', 'G7B시점타입');
+    await newType('QZI', 'G7B바꾼타입');
+    const area = await w.newArea('HR', '시점되돌리기중지');
+    const eid = `cp-${area}`, aid = `cp-a-${area}`;
+    const doc = createDoc({ systemCode: 'HR', area, ver: 1 });
+    addEntity(doc, { id: eid, name: '시점엔터티', phys: 'CP_M', attrs: [{ id: aid, name: '시점속성', phys: 'CP_A', type: 'QZH' }] });
+    await w.sql(`insert into model.ydoc_checkpoints (area_id, ver, seq, kind, state, schema_ver) values ($1, 1, 0, 'manual', $2, $3)`, [area, Buffer.from(Y.encodeStateAsUpdate(doc)), SCHEMA_VER]);
+    const c = await connectSynced(docName(area, 1));
+    const a0 = savedAcks(c);
+    setAttr(c.doc, eid, aid, { type: 'QZI' });
+    await waitFor(() => savedAcks(c) > a0, 5000, '타입 바꿈 저장');
+    // 이제 QZH는 이전 시점에만 남는다 — 쓰는 곳 없음으로 중지된 상태
+    await w.sql(`update types.logical_types set status = '중지' where ab = 'QZH'`);
+    const n0 = await rows(area);
+    const cps = Number((await w.sql<{ n: string }>(`select count(*) as n from model.ydoc_checkpoints where area_id = $1`, [area]))[0]!.n);
+    const base = Number((await w.sql<{ s: string | null }>(`select max(seq) as s from model.ydoc_updates where area_id = $1`, [area]))[0]!.s ?? 0);
+    const sessRev = Number((await w.sql<{ r: string }>(`select sess_rev as r from iam.users where id = 'mod'`))[0]!.r);
+    const req: BatchRequest = {
+      kind: 'checkpoint_restore', requestKey: checkpointRestoreRequestKey(area, 1, 'mod', randomUUID()), baseSeq: base,
+      expect: { importBatchId: null, importBatchRev: null }, actor: { id: 'mod', name: '시험 mod', sessRev },
+      origin: { ip: '127.0.0.1', ua: null, requestId: null },
+      audit: { act: '작업본 전체 되돌리기', kind: 'work', target: `${area}:1`, why: '시점', sysCode: 'HR', after: { cpId: 'x' } },
+      payload: { source: { kind: 'checkpoint', seq: 0, cpKind: 'manual' }, mode: 'all', keys: [], label: '작업본 전체 되돌리기 전' },
+    } as BatchRequest;
+    const r = await post(area, req);
+    expect(r.status, JSON.stringify(r.body)).toBe(422);
+    expect(r.body).toMatchObject({ code: 'rejected', issues: [{ code: 'type_retired', path: `entities.${eid}.attrs.${aid}` }] });
+    expect(await rows(area)).toBe(n0);
+    expect(Number((await w.sql<{ n: string }>(`select count(*) as n from model.ydoc_checkpoints where area_id = $1`, [area]))[0]!.n), '시점 체크포인트도 남기지 않음').toBe(cps);
+    expect(((entitiesMap(c.doc).get(eid)!.get('attrs') as Y.Map<Y.Map<unknown>>).get(aid)!).get('type')).toBe('QZI');
   });
 
   it('[F-1176] 저장 지연 — 타입을 쓰는 저장 20번의 평균(공유 자문 잠금 포함)을 남긴다', async () => {

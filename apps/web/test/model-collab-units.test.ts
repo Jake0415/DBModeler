@@ -1407,6 +1407,45 @@ describe('state 알림 · 닫기 사유(BH-model-028 · 033 · 034 · 035 · 037
     expect(f.st().lock).toBeNull();
     expect(f.st().readOnly).not.toBeNull();
   });
+  it('[TP6G7B-04][D-194] 정리 → 되살리기 · 다시 사용(areaClosed 없이 readOnly false) = 같은 탭 area-gone 잠금 풀림 · 편집 송신 재개', () => {
+    const t = setup();
+    t.srv.accept();
+    t.conn().feed.notice({ t: 'state', state: 'edit', readOnly: true, areaClosed: 'off' });
+    expect(t.st().lock).toEqual({ reason: 'area-gone' });
+    t.conn().feed.notice({ t: 'state', state: 'edit', readOnly: false });
+    expect(t.st().lock).toBeNull();
+    expect(t.st().readOnly).toBeNull();
+    const sent = t.conn().delivered.length;
+    t.edit('되살린 뒤');
+    expect(t.conn().delivered.length).toBeGreaterThan(sent);
+    expect(t.st().save.kind).toBe('ok');
+  });
+  it('[TP6G7B-04] 정리 때 미확인 편집이 있던 탭 — 되살아나면 잠금은 풀되 보관본(held) 유지 · 정리 전 편집은 자동 재전송 않고 저장 실패([다시 시도])로', () => {
+    const t = setup();
+    t.srv.accept();
+    t.srv.deferAcks = true;
+    t.edit('정리 전');
+    t.conn().feed.notice({ t: 'state', state: 'edit', readOnly: true, areaClosed: 'deleted' });
+    expect(t.st().lock).toEqual({ reason: 'area-gone' });
+    expect(t.st().held).not.toBeNull();
+    const sent = t.conn().delivered.length;
+    t.conn().feed.notice({ t: 'state', state: 'edit', readOnly: false });
+    expect(t.st().lock).toBeNull();
+    expect(t.st().held).not.toBeNull();
+    expect(t.st().save).toMatchObject({ kind: 'err', why: '서버 저장 실패' });
+    expect(t.conn().delivered.length, '정리 전 편집 자동 재전송 없음').toBe(sent);
+  });
+  it('[TP6G7B-05] 모르는 areaClosed 값 · readOnly false와 함께 온 areaClosed = 영역 정리로 잠그지 않음(기존 readOnly 처리)', () => {
+    const t = setup();
+    t.srv.accept();
+    t.conn().feed.notice({ t: 'state', state: 'edit', readOnly: true, areaClosed: 'later' as never });
+    expect(t.st().lock).toBeNull();
+    expect(t.st().readOnly).toBe(RO.changed);
+    const u = setup();
+    u.srv.accept();
+    u.conn().feed.notice({ t: 'state', state: 'edit', readOnly: false, areaClosed: 'off' });
+    expect(u.st().lock).toBeNull();
+  });
   it('[BH-model-037] edit 중 readOnly로 바뀜(저장 실패 아님) = 포트 조회 전용 이유 · 다시 풀리면 해제', () => {
     const t = setup();
     t.srv.accept();
