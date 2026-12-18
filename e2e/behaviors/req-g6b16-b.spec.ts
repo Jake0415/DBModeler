@@ -273,10 +273,20 @@ test.describe('모델 화면 · 엔터티 패널', () => {
     await expect(p.locator('#ag-dom-why')).toContainText('표준 용어가 도메인을 정합니다 — 바꾸려면 용어를 바꾸거나 예외로 등록하세요');
     await expect(p.locator('#ag-dom')).toHaveCount(0);
     // 기본값(#ag-def) — 숫자 타입(N) 컬럼
+    const def0 = await p.locator('#ag-def').inputValue();
     await p.locator('#ag-def').fill('abc');
     await p.locator('#ag-def').press('Tab');
     // 목업 model.html 1067 · 1091: 숫자 타입 기본값 오류는 위험 토스트(옛 .or()는 토스트 · 패널 두 요소에 걸려 strict 위반)
     await expect(p.locator('#toasts .toast').filter({ hasText: '숫자만 넣을 수 있습니다' }).last()).toBeVisible();
+    // F-783(TP6G6B2-01) 목업 model.html 1097: 기존 값 복원 + 칸에 aria-invalid="true" + 포커스를 돌려준다
+    await expect(p.locator('#ag-def')).toHaveValue(def0);
+    await expect(p.locator('#ag-def')).toHaveAttribute('aria-invalid', 'true');
+    await expect(p.locator('#ag-def')).toBeFocused();
+    // 목업 1111: 올바른 값을 저장하면 aria-invalid를 푼다
+    await p.locator('#ag-def').fill('0');
+    await p.locator('#ag-def').press('Tab');
+    await expect(p.locator('#ag-def')).not.toHaveAttribute('aria-invalid', 'true');
+    await expect(p.locator('#ag-def')).toHaveValue('0');
     // 표준이 아닌 속성(‘기타내용’ — 사전 용어 아님 · FK 아님) → 목업 agDetail: 도메인 고르기(#ag-dom — ‘표준 도메인’ 묶음)
     await grid.getByRole('row', { name: /기타내용/ }).click();
     const dom = p.locator('#ag-dom');
