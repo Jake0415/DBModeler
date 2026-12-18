@@ -16,3 +16,25 @@ F-1872는 NUL 열거, `keyhex` 기록·복원 대조, 행 수 검증과 해시 �
 
 ### 판정(조정자)
 - TP6704-01 높음 → 막는 실패 → 수정 1(도구 작업 — 최대 2회). 구조: 문서 요청 location만 auth_request로 api /readyz 확인, 실패면 503 점검 페이지(docs/arch/04 §8.3). 앞 회차에 메모리 부족으로 못 돌린 리허설 1회를 이 회차에 함께.
+
+## 재리뷰 1(Sol medium, 2026-12-18) — 51c04627
+
+치명 0 · 높음 2 · 중간 0 · 낮음 1
+
+**이전 지적 TP6704-01 — 고침.** `/`와 SPA 경로가 `location = /index.html`을 거쳐 준비 상태를 확인합니다. 두 API에 연결할 수 없을 때 503 점검 HTML을 반환하고, 복구 후 새로고침하면 원래 화면이 열리는 것을 작업자 nginx 기록에서 확인했습니다.
+
+- **[TP6704-RR1-01] 높음 · `infra/nginx/nginx.conf:178`**  
+  한 API의 `/readyz`가 503을 반환하면 다른 API가 200을 반환할 수 있어도 문서 요청에 점검 페이지가 표시됩니다. nginx의 기본 재시도 조건은 연결 오류와 타임아웃입니다. 작업자 기록의 한 대 중지 시험은 연결 실패 시 전환을 확인했고, 운영 설계 §8.3은 한쪽이 준비되지 않았을 때 다른 쪽으로 전환하도록 요구합니다. 준비 확인 위치에 `proxy_next_upstream error timeout http_503`을 지정하고, 두 API가 각각 503과 200을 반환하는 경우 문서가 200으로 열리는지 확인하세요. [nginx 재시도 규칙](https://nginx.org/en/docs/http/ngx_http_proxy_module.html#proxy_next_upstream)
+
+- **[TP6704-RR1-02] 높음 · `infra/nginx/nginx.conf:165`**  
+  문서 준비 확인이 `/api/`와 `/collab`의 IP별 요청 한도를 함께 소모합니다. 같은 출구 IP에서 화면 열기가 몰리면 정상 API·공동 편집 요청도 더 일찍 제한되고, 준비 확인이 받은 429는 문서의 503 점검 화면으로 바뀝니다. 문서용 한도를 별도 zone에 두고 `auth_request` 앞의 `/index.html` 위치에서 적용해, 한도 초과 시 429를 유지하세요. [nginx 요청 제한](https://nginx.org/en/docs/http/ngx_http_limit_req_module.html#limit_req_zone), [nginx 하위 요청 상태 처리](https://nginx.org/en/docs/http/ngx_http_auth_request_module.html)
+
+- **[TP6704-RR1-03] [참고] 낮음 · `infra/nginx/nginx.conf:158`**  
+  `/index.html`에 자체 `error_page`를 추가하면서 서버 수준의 `413 = @too_large` 상속이 끊겼습니다. 본문 크기 한도를 넘겨 `/index.html`을 직접 호출하면 기존 JSON 대신 nginx 기본 413 HTML이 반환됩니다. 해당 위치에 `413 = @too_large`도 명시하세요. [nginx 오류 페이지 상속 규칙](https://nginx.org/en/docs/http/ngx_http_core_module.html#error_page)
+
+`/api/`의 429·413 매핑과 `/collab`의 자체 장애 처리는 유지됩니다. 새 API 장애 응답은 `OPS_MAINTENANCE` 계약의 503 `SERVER_UNAVAILABLE` JSON, `detail.retryAfter: 30`, `Retry-After: 30`과 일치합니다. 준비 확인은 내부 경로로 제한되고, 정상 `index.html`의 캐시 정책과 보안 헤더도 유지됩니다. 8082는 인쇄 전용이며 렌더 입력 API를 별도로 호출하므로 이번 문서 점검 범위에서 제외한 판단이 타당합니다.
+
+단위 시험은 `maintenance-page` 18건과 `prod-edge`의 nginx·인쇄 관련 64건이 통과했습니다. 기본 Vitest 프로세스 실행은 `EPERM`으로 차단되어 스레드 풀로 재실행했습니다. 실제 nginx와 복구 리허설은 작업자 기록을 검토했습니다.
+
+### 판정(조정자)
+- TP6704-01 고침. RR1-01 · 02는 수정 1이 만든 회귀(높음) → 수정 2(도구 작업 마지막, docs/impl/specs/T-P6-704-fix2.md). RR1-03 낮음 → F-1891. 수정 1 리허설 통과(통과 20 · 실패 0 · 아직 없음 1).

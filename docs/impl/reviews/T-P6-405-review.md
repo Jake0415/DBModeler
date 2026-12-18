@@ -23,3 +23,20 @@
 
 ### 판정(조정자)
 - 01 · 02 높음 → 수정 1(docs/impl/specs/T-P6-405-fix1.md). 03 중간 → F-1888, 05 낮음 → F-1889. 04(커버리지)는 G1 제출 요건으로 수정 1 제출에 포함.
+
+## 재리뷰 1(Sol medium, 2026-12-18) — 01a0f4e3
+
+치명 0 · 높음 0 · 중간 1 · 낮음 0 — 통과
+
+이전 지적 · **TP6405-01 고침 · TP6405-02 고침**
+
+- **TP6405-01** 보관 영역을 열 때 DB 고정을 메모리에 반영하고 만료 해제 쓰기를 건너뛰므로, 기존 `4500 load-failed`를 일으킨 불일치가 해소됩니다. 보관 중에는 sweep에서 제외되고, 되살리기 커밋 뒤 시작한 sweep은 `deleted_at IS NULL`이 된 영역의 만료 고정을 다시 선택합니다. 살아 있는 영역의 만료 판정과 해제 경로는 그대로 동작합니다. [freeze/service.ts](/C:/Users/ysh/orca/workspaces/DBModeler/t-p3-105/apps/collab/src/freeze/service.ts:210) · [store.ts](/C:/Users/ysh/orca/workspaces/DBModeler/t-p3-105/apps/collab/src/store.ts:147)
+- **TP6405-02** 보관 문서가 대조 문서보다 먼저 등록되고, `onUserChanged`가 등록 순서대로 동기 처리합니다. 대조 연결의 `readOnly=false` 알림을 받았을 때 보관 연결의 서버 측 재판정은 이미 끝났습니다. 작업자 보고의 `a76d5ab5` RED는 100행의 접속 단언에서 `expected not-found to be null`로 실패해 보관 문서 접속 결함을 포착합니다. 재판정 이후의 쓰기 거부와 미반영은 대조 신호를 기다린 뒤 별도로 단언합니다. [server.ts](/C:/Users/ysh/orca/workspaces/DBModeler/t-p3-105/apps/collab/src/server.ts:129) · [collab.server.test.ts](/C:/Users/ysh/orca/workspaces/DBModeler/t-p3-105/apps/collab/test/integration/collab.server.test.ts:100)
+
+**[TP6405-RR1-01] [참고] 중간 · store.ts:165**  
+sweep이 만료 후보를 읽은 뒤 영역 삭제가 먼저 커밋되면, `releaseExpired`가 보관 상태를 다시 확인하지 않아 고정을 해제하고 감사와 알림을 남길 수 있습니다. 후보 조회와 해제 사이에 이미 존재하던 경합입니다. 삭제와 동일한 잠금 순서를 사용해 해제 트랜잭션에서도 보관 상태를 재확인하는 방향이 적절합니다. [store.ts](/C:/Users/ysh/orca/workspaces/DBModeler/t-p3-105/apps/collab/src/store.ts:161) · [area-life.service.ts](/C:/Users/ysh/orca/workspaces/DBModeler/t-p3-105/apps/api/src/area-life/area-life.service.ts:187)
+
+**검증** · `git diff --check` 통과. collab 단위 시험은 319건 통과했고, 임시 디렉터리 생성 `EPERM`으로 4건이 실패하고 2개 파일은 시험을 시작하지 못했습니다. 통합 시험과 RED는 직접 재실행하지 않았습니다.
+
+### 판정(조정자)
+- 통과. RR1-01 [참고] 중간 → F-1890. T-P6-801과 함께 병합 → G4 → s30 · s31 · BH-model-527 E2E.
