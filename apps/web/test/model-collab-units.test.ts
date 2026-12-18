@@ -151,6 +151,122 @@ describe('접속 · 저장 ACK(BH-model-029 · TP2406w-01)', () => {
     expect(t.srvDesc()).toBe('b');
     expect(t.st()).toMatchObject({ unsaved: 0, save: { kind: 'ok' } });
   });
+  /** 고객 엔터티의 다른 칸에 쓰기(덮어쓰기 GC로 크기가 줄지 않게 칸마다 따로) */
+  const setCust = (t: ReturnType<typeof setup>, key: string, v: string) => t.ui.transact(() => (entitiesMap(t.ui).get('e-cust') as Y.Map<unknown>).set(key, v), LOCAL);
+  const srvCust = (t: ReturnType<typeof setup>, key: string) => (entitiesMap(t.srv.doc).get('e-cust') as Y.Map<unknown>).get(key);
+  it('[TP6404-01][F-1770][BH-model-036][BH-model-030] 창을 열기 전 편집이 rate-limited — 창이 열린 채로 새 연결에서 떼어 둔 갱신이 적용 · 편집 가능 · 창 연 뒤 새 편집만 보류', () => {
+    const t = setup();
+    t.srv.accept();
+    t.srv.rateLimitNext = true;
+    t.edit('늦춰진 편집');
+    expect(t.st().readOnly).toBe(RO.rateWait);
+    t.session.deferSave!(true); // 해소 창 열림
+    vi.advanceTimersByTime(BACKOFF[1]!);
+    t.srv.accept();
+    // 미룸과 무관하게 재시도 갱신이 적용 · 저장되고 조회 전용이 풀린다
+    expect(t.conn().delivered.map((a) => a.kind)).toEqual(['step2', 'update']);
+    expect(t.srvDesc()).toBe('늦춰진 편집');
+    expect(t.st().readOnly).toBeNull();
+    expect(t.st()).toMatchObject({ unsaved: 0, save: { kind: 'ok' } });
+    // 창 연 뒤 새 편집 — 보류(서버로 가지 않음 · 미저장 1)
+    const sent = t.conn().delivered.length;
+    t.edit('창 연 뒤');
+    expect(t.conn().delivered).toHaveLength(sent);
+    expect(t.srvDesc()).toBe('늦춰진 편집');
+    expect(t.st()).toMatchObject({ unsaved: 1, save: { kind: 'run' } });
+    t.session.deferSave!(false);
+    expect(t.srvDesc()).toBe('창 연 뒤');
+    expect(t.st()).toMatchObject({ unsaved: 0, save: { kind: 'ok' }, readOnly: null });
+    expect(t.srv.rejects).toEqual(['rate-limited']);
+  });
+  it('[TP6404-01][F-1770][BH-model-036][BH-model-130] 끊긴 동안 쌓인 편집은 창이 열린 채로 재접속하면 보냄 · 창 연 뒤 편집은 섞지 않고 보류', () => {
+    const t = setup();
+    t.srv.accept();
+    t.srv.close(t.conn(), '');
+    setCust(t, 'desc', '끊긴 동안');
+    t.session.deferSave!(true);
+    setCust(t, 'note', '창 연 뒤');
+    vi.advanceTimersByTime(BACKOFF[0]!);
+    t.srv.accept();
+    expect(srvCust(t, 'desc')).toBe('끊긴 동안');
+    expect(srvCust(t, 'note')).toBeUndefined();
+    expect(t.st()).toMatchObject({ unsaved: 1, save: { kind: 'run' } });
+    t.session.deferSave!(false);
+    expect(srvCust(t, 'note')).toBe('창 연 뒤');
+    expect(t.st()).toMatchObject({ unsaved: 0, save: { kind: 'ok' } });
+  });
+  it('[TP6404-02][F-1770][BH-model-036] 창을 닫으면 보류 편집을 합치지 않고 하나씩 순서대로 보냄 — 각각 상한 이하 · 합치면 초과여도 모두 저장 · 세션 유지', () => {
+    const t = setup();
+    t.srv.accept();
+    t.srv.maxUpdateBytes = 4000;
+    t.session.deferSave!(true);
+    const clocks: number[] = [];
+    for (const [k, ch] of [['a', 'ㄱ'], ['b', 'ㄴ'], ['c', 'ㄷ']] as const) {
+      clocks.push(Y.getState(t.ui.store, t.ui.clientID));
+      setCust(t, k, ch.repeat(800));
+    }
+    // 합치면 상한(4000바이트)을 넘는다
+    expect(Y.encodeStateAsUpdate(t.ui, Y.encodeStateVector(t.srv.doc)).byteLength).toBeGreaterThan(4000);
+    expect(t.st().unsaved).toBe(3);
+    const before = t.conn().delivered.length;
+    t.session.deferSave!(false);
+    const sent = t.conn().delivered.slice(before);    expect(sent.map((a) => a.kind)).toEqual(['update', 'update', 'update']);
+    expect(sent.every((a) => a.payload.byteLength <= 4000)).toBe(true);
+    // 원래 갱신 단위 · 순서 그대로(a → b → c)
+    expect(sent.map((a, i) => carries(a.payload, t.ui.clientID, clocks[i]!))).toEqual([true, true, true]);
+    expect(carries(sent[0]!.payload, t.ui.clientID, clocks[1]!)).toBe(false);
+    expect(t.srv.rejects).toEqual([]);
+    expect([srvCust(t, 'a'), srvCust(t, 'b'), srvCust(t, 'c')].map((v) => (v as string).length)).toEqual([800, 800, 800]);
+    expect(t.st()).toMatchObject({ unsaved: 0, save: { kind: 'ok' }, readOnly: null, lock: null });
+    expect(t.events).toEqual([]);
+  });
+  it('[TP6404-02][F-1770] 창을 닫는 사이 끊겨 있으면 보류 편집은 끊김 길로 — 재접속 뒤 보냄', () => {
+    const t = setup();
+    t.srv.accept();
+    t.session.deferSave!(true);
+    setCust(t, 'a', '창 안 편집');
+    t.srv.close(t.conn(), '');
+    t.session.deferSave!(false);
+    expect(srvCust(t, 'a')).toBeUndefined();
+    expect(t.st()).toMatchObject({ unsaved: 1, save: { kind: 'err', why: '연결 끊김' } });
+    vi.advanceTimersByTime(BACKOFF[0]!);
+    t.srv.accept();
+    expect(srvCust(t, 'a')).toBe('창 안 편집');
+    expect(t.st()).toMatchObject({ unsaved: 0, save: { kind: 'ok' } });
+  });
+  it('[F-1770][BH-model-036][T-P2-406r] 창이 열린 동안의 보류 편집도 복구 사본(keepSource)에 담긴다', () => {
+    const t = setup();
+    t.srv.accept();
+    t.session.deferSave!(true);
+    const clock = Y.getState(t.ui.store, t.ui.clientID);
+    setCust(t, 'a', '보류 편집');
+    const k = t.session.keepSource!()!;
+    expect(k).not.toBeNull();
+    expect(carries(k.update, t.ui.clientID, clock)).toBe(true);
+    // 서버본에 복구 사본을 얹으면 보류 편집이 돌아온다
+    const d = new Y.Doc();
+    Y.applyUpdate(d, Y.encodeStateAsUpdate(t.srv.doc));
+    Y.applyUpdate(d, k.update);
+    expect((entitiesMap(d).get('e-cust') as Y.Map<unknown>).get('a')).toBe('보류 편집');
+  });
+  it('[TP6404-03][F-1770] 메모리 포트 — 창을 열기 전 편집의 ACK 타이머는 창 연 뒤 편집을 저장 처리하지 않음', () => {
+    const port = memoryPort({ ackDelay: 50, seed: sampleSnapshot() });
+    const s = port.open('model:a1:3', META, null);
+    const c0 = Y.getState(s.doc.store, s.doc.clientID);
+    s.doc.transact(() => s.doc.getMap('entities').set('x', 1), LOCAL);
+    s.deferSave!(true);
+    s.doc.transact(() => s.doc.getMap('entities').set('y', 1), LOCAL);
+    vi.advanceTimersByTime(50);
+    expect(s.getState()).toMatchObject({ unsaved: 1, save: { kind: 'run' } });
+    // 확인되지 않은 것 = 창 연 뒤 편집(y)뿐 — 창 열기 전 편집(x)은 그 타이머로 저장됨
+    const k = s.keepSource!()!;
+    expect(carries(k.update, s.doc.clientID, c0)).toBe(false);
+    expect(carries(k.update, s.doc.clientID, c0 + 1)).toBe(true);
+    s.deferSave!(false);
+    vi.advanceTimersByTime(50);
+    expect(s.getState()).toMatchObject({ unsaved: 0, save: { kind: 'ok' } });
+    s.close();
+  });
   it('[BH-model-029] 다른 사람 편집은 미저장 · 보낸 수에 세지 않고 화면에 반영', () => {
     const t = setup();
     t.srv.accept();

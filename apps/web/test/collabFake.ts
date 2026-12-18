@@ -120,6 +120,8 @@ export class FakeServer {
   /** 다음 쓰기를 이 사유로 거부(검증 · 크기 등 서버 판정) */
   rejectNext: RejectReason | null = null;
   rateLimitNext = false;
+  /** 갱신 1건 크기 상한 — 넘으면 update-too-large 거부(apps/collab server.ts 574 maxUpdateBytes) */
+  maxUpdateBytes = Infinity;
   /** 다음 쓰기를 네트워크에서 잃음(서버에 닿지 않음) */
   loseNext = false;
   rejects: RejectReason[] = [];
@@ -174,6 +176,7 @@ export class FakeServer {
       if (!this.ro()) this.ack(conn, payload, false);
       return;
     }
+    if (payload.byteLength > this.maxUpdateBytes) return this.reject(conn, 'update-too-large');
     if (this.ro()) return this.reject(conn, 'read-only');
     if (this.rejectNext) {
       const r = this.rejectNext;

@@ -374,10 +374,22 @@ export function createSession(init: SessionInit): { session: ModelSession; feed:
   /** 송신 차단 — 쓰기 메시지를 소켓으로 내보내지 않는다(03) */
   /** 지금 연결의 state(쓰기 허용)를 받기 전에도 막는다(R1-01) */
   const blocked = () => ended || lost || parked || rateWait || saveFailed || state.lock !== null || serverRO !== false;
-  /** 저장 미룸(deferSave — 중복 속성 해소 창, F-1770) — 편집은 받되 wire로 넘기지 않는다. 막힘(blocked)과 달리 2단계 응답 · 연결은 그대로 */
+  /**
+   * 저장 미룸(deferSave — 중복 속성 해소 창, F-1770) — 창을 연 뒤 새로 생긴 내 편집만 붙잡는다. 그 전의 것(rate-limited 재시도 rateHeld ·
+   * 끊긴 동안의 unsent · 진행 중 송신)은 미룸과 무관하게 지금 길 그대로 복구 · 전송된다(TP6404-01)
+   */
   let deferred = false;
+  /**
+   * 창을 연 뒤의 내 편집 — 원래 갱신 단위 그대로 순서대로(TP6404-02: 합치지 않는다 — 각 갱신은 만들 때 이미 서버 상한 이하,
+   * 관계 · FK 확정 한 트랜잭션 = 한 갱신이라 원자성 유지). 창을 닫으면 하나씩 송신 길로 보내고, 그 사이 막히면(끊김 등) 남은 것은 다시 보낼 수 있을 때 이어서
+   */
+  let waitList: Uint8Array[] = [];
+  /** 창을 열기 전까지의 문서(ui − waitList) — 목록이 남은 동안 끊김 뒤 보내기(unsent) · rate-limited 떼기의 기준. 서버 갱신도 받는다 */
+  let pre: Y.Doc | null = null;
   /** 지금 내 편집을 wire로 넘겨 보낼 수 있나 */
-  const canForward = () => online && step2Done && !blocked() && !deferred;
+  const canForward = () => online && step2Done && !blocked();
+  /** 미룸과 무관한(창을 열기 전) 내 편집의 기준 문서 */
+  const preDoc = () => pre ?? ui;
 
   /* ---------- 연결(wire) ---------- */
   let gen = 0;
@@ -409,6 +421,7 @@ export function createSession(init: SessionInit): { session: ModelSession; feed:
       if (closed || !handle.isRemote(origin)) return;
       // 서버에서 온 것 — 서버가 가진 것이므로 base에도
       Y.applyUpdate(base, u);
+      if (pre) Y.applyUpdate(pre, u);
       Y.applyUpdate(ui, u, FROM_SERVER);
     };
     wire.on('update', onWire);
@@ -428,19 +441,37 @@ export function createSession(init: SessionInit): { session: ModelSession; feed:
       rateHeld = null;
       // 대기 중 편집(막혀 있지만 생겼다면)은 섞지 않고 보내지도 않는다 — 보관(R1-03 · D-051 ②)
       holdUnsent = unsent > 0; // 적용 프레임의 afterSent가 대기 중 편집을 내보내지 않게 먼저
-      nextK = Math.max(1, unsaved - unsent);
+      nextK = Math.max(1, unsaved - unsent - waitList.length); // 창 연 뒤 편집(waitList)은 이 프레임에 실리지 않는다
       transactAtomic(handle.wire, (w) => Y.applyUpdate(w, h), OUT);
       nextK = 1;
       if (holdUnsent) lost = true;
       return;
     }
     if (unsent > 0 && !holdUnsent) {
-      const diff = Y.encodeStateAsUpdate(ui, Y.encodeStateVector(handle.wire));
+      // 창을 연 뒤 편집이 남아 있으면 그것을 뺀 문서 기준 — 섞이지 않게(TP6404-01)
+      const diff = Y.encodeStateAsUpdate(preDoc(), Y.encodeStateVector(handle.wire));
       nextK = unsent;
       unsent = 0;
       Y.applyUpdate(handle.wire, diff, OUT);
       nextK = 1;
+      return; // 붙잡은 편집은 이 송신의 afterSent에서 이어서
     }
+    drainWait();
+  };
+
+  /**
+   * 창이 닫혔으면 붙잡아 둔 편집을 보낸다 — 합치지 않는다(TP6404-02). 한 번에 하나만: 다음 것은 그 송신의 afterSent가 다시 부른다.
+   * (Yjs는 한 정리 단계 안에서 연달아 적용한 갱신을 늦게 잡은 상태 벡터로 한 이벤트에 합쳐 내보내므로 한 호출에 둘 이상 적용하지 않는다.)
+   * 다 보내면 기준 문서를 버린다
+   */
+  const drainWait = () => {
+    if (deferred || !pre) return;
+    if (waitList.length === 0) {
+      pre.destroy();
+      pre = null;
+      return;
+    }
+    if (canForward() && !rateHeld && unsent === 0 && !holdUnsent) Y.applyUpdate(handle.wire, waitList.shift()!, OUT);
   };
 
   /** 지금 연결이 쓰기를 허용하면 막아 둔 2단계 응답을 세션이 직접 보낸다(R1-01) — 이전 송신의 삭제 집합 전체 + 서버에 없는 구조를 싣는다 */
@@ -649,7 +680,8 @@ export function createSession(init: SessionInit): { session: ModelSession; feed:
       case 'reject': {
         const held = heldSince(ui, n.sv);
         if (n.reason === 'rate-limited' && !rateRetried && online) {
-          rateRetry(held);
+          // 떼어 둘 것 = 창을 열기 전 편집까지(창 연 뒤 편집은 waitList에 남아 창이 닫힌 뒤 따로 — TP6404-01)
+          rateRetry(pre ? heldSince(pre, n.sv) : held);
           return;
         }
         const why = n.reason === 'read-only' ? lockWhy() : '저장 실패';
@@ -772,7 +804,11 @@ export function createSession(init: SessionInit): { session: ModelSession; feed:
     if (closed || origin === FROM_SERVER) return;
     unsaved += 1;
     activity.poke();
-    if (canForward() && !rateHeld) Y.applyUpdate(handle.wire, u, OUT);
+    // 창을 연 뒤(또는 창을 닫았지만 붙잡은 편집이 남은 동안 — 순서 유지) 편집은 원래 갱신 단위로 붙잡는다
+    if (pre) {
+      waitList.push(u);
+      drainWait();
+    } else if (canForward() && !rateHeld) Y.applyUpdate(handle.wire, u, OUT);
     else unsent += 1;
     refresh();
   };
@@ -838,13 +874,24 @@ export function createSession(init: SessionInit): { session: ModelSession; feed:
     deferSave(on) {
       if (closed || deferred === on) return;
       deferred = on;
-      // 풀면 미루는 동안 쌓인 편집(unsent)을 서버 상태 벡터 기준 갱신 하나로 보낸다(끊김 뒤 보내기와 같은 길)
-      if (!on) flushUnsent();
+      if (on) {
+        // 창을 여는 지금까지의 문서를 기준으로 — 그 뒤 편집만 waitList에(창을 다시 열 때 남은 목록이 있으면 이어서 붙잡는다)
+        if (!pre) {
+          pre = new Y.Doc();
+          Y.applyUpdate(pre, Y.encodeStateAsUpdate(ui));
+        }
+      } else {
+        // 풀면 창을 열기 전 편집(unsent)부터, 이어서 붙잡은 편집을 하나씩 — 지금 보낼 수 없으면 보낼 수 있을 때(재접속 · 복구 뒤) 같은 순서로
+        flushUnsent();
+      }
       refresh();
     },
     close() {
       if (closed) return;
       closed = true;
+      pre?.destroy();
+      pre = null;
+      waitList = [];
       clearTimer();
       activity.stop();
       ui.off('update', onUpdate);

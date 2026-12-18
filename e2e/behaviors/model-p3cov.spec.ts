@@ -388,13 +388,31 @@ test.describe('머리 — 확정 신청 · 저장 상태', () => {
     const cancel1 = await serverItems(p, area);
     expect(fkOf(cancel1), '취소 뒤 — 서버본에 관계 없음').toEqual([]);
     expect(snap(cancel1), '취소 뒤 — 서버본 = 열기 전 기준(관계 · 자식 속성 전체)').toEqual(base);
+    // 창을 연 채 다른 편집(F-1770 · TP6404-01 · 02) — 먼저 부모를 옮겨 저장해 두고, 창이 열린 동안 [되돌리기]로 그 이동을 되돌린다
+    const viewsOf = (it: Awaited<ReturnType<typeof serverItems>>) => JSON.stringify(it.views);
+    const baseViews = viewsOf(cancel1);
+    await selectEntity(p, P);
+    await node(p, P).focus();
+    await p.keyboard.press('Shift+ArrowRight');
+    await expect.poll(async () => viewsOf(await serverItems(p, area)), { message: '부모 이동이 서버에 저장됨', timeout: 30_000 }).not.toBe(baseViews);
+    await expect(p.locator('#savest')).toContainText('저장됨(서버)', { timeout: 30_000 });
+    const movedViews = viewsOf(await serverItems(p, area));
     // 다시 만들고 [확정 (Enter)] → 관계와 FK가 한 번에 저장(서버본에 둘 다 — 관계의 fk 짝이 부모 키 a-up1을 가리키고 그 자식 속성이 자식 엔터티에 있음)
     await linkNonId(p, P, '재고');
     await expect(dw).toBeVisible();
+    await expect(p.locator('#b-undo')).not.toHaveAttribute('aria-disabled', 'true');
+    await p.locator('#b-undo').click(); // 창이 열린 채 다른 편집(이동 되돌리기) — 쓰기는 막지 않음
+    await expect(dw).toBeVisible();
+    await expect(p.locator('#savest')).toContainText('저장 대기 · 중복 속성 확인 중');
+    await p.waitForTimeout(1_500); // 저장 주기보다 길게 — 창이 열린 동안 그 편집이 나가지 않았음을 본다
+    const open2 = await serverItems(p, area);
+    expect(viewsOf(open2), '창이 열린 동안 — 다른 편집(되돌리기)도 서버에 저장하지 않음').toBe(movedViews);
+    expect(fkOf(open2), '창이 열린 동안 — 서버본에 관계 없음').toEqual([]);
     await dw.getByRole('button', { name: '확정 (Enter)' }).click();
     await expect(dw).toHaveCount(0);
     await expect(p.locator('#savest')).toContainText('저장됨(서버)', { timeout: 30_000 });
     const done = await serverItems(p, area);
+    expect(viewsOf(done), '확정 뒤 — 창이 열린 동안의 다른 편집(되돌리기)도 저장됨').toBe(baseViews);
     const rel = fkOf(done);
     expect(rel.length, '확정 뒤 — 서버본에 관계 하나').toBe(1);
     expect(rel[0]!.fk.map((x) => x.parent), '확정 뒤 — 같은 관계에 FK 짝(부모 키 상품번호)').toEqual(['a-up1']);

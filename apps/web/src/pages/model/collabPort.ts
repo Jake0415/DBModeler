@@ -278,14 +278,14 @@ export function memoryPort(opts: MemoryPortOptions = {}): CollabPort & { control
       /** 서버가 확인한 상태(복구 사본의 기준 — 406r keepSource) */
       const base = new Y.Doc();
       Y.applyUpdate(base, Y.encodeStateAsUpdate(doc));
-      const toBase = () => Y.applyUpdate(base, Y.encodeStateAsUpdate(doc, Y.encodeStateVector(base)));
       let keptOn = false;
       /** 서버가 확인하지 못한 편집 — 보관할 수 있으면 kept, 아니면 err */
       const hold = (why: string, retry: boolean) => {
         const kept = !!opts.canKeep || keptOn;
         set({ kept, save: { kind: kept ? 'kept' : 'err', at: state.save.at, why, retry } });
       };
-      const land = () => {
+      /** upto = 예약할 때까지의 갱신 · n = 그때의 미저장 수 — ACK는 그것만 확인한다(창을 연 뒤 편집은 창이 닫혀 보낼 때까지 미확인, TP6404-03) */
+      const land = (upto: Uint8Array = Y.encodeStateAsUpdate(doc, Y.encodeStateVector(base)), n = state.unsaved) => {
         timer = null;
         if (closed) return;
         if (failNext) {
@@ -294,7 +294,9 @@ export function memoryPort(opts: MemoryPortOptions = {}): CollabPort & { control
           return;
         }
         control.saves += 1;
-        toBase();
+        Y.applyUpdate(base, upto);
+        const left = Math.max(0, state.unsaved - n);
+        if (left > 0) return set({ unsaved: left, save: { kind: 'run', at: new Date(), why: null, retry: false } });
         keptOn = false;
         set({ unsaved: 0, kept: false, keepFailed: false, save: { kind: 'ok', at: new Date(), why: null, retry: false } });
       };
@@ -307,7 +309,11 @@ export function memoryPort(opts: MemoryPortOptions = {}): CollabPort & { control
         if (timer) clearTimeout(timer);
         timer = null;
         if (!opts.ackDelay) land();
-        else timer = setTimeout(land, opts.ackDelay);
+        else {
+          const upto = Y.encodeStateAsUpdate(doc, Y.encodeStateVector(base));
+          const n = state.unsaved;
+          timer = setTimeout(() => land(upto, n), opts.ackDelay);
+        }
       };
       const onUpdate = (u: Uint8Array, origin: unknown) => {
         if (origin === REMOTE) return Y.applyUpdate(base, u);
