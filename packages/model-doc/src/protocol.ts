@@ -19,7 +19,7 @@ export type DocState = 'edit' | 'review' | 'confirmed';
  *  · incomplete: 서버에 없는 편집에 기대어 통째로 반영될 수 없음(보류가 생김) · invalid: 갱신을 읽을 수 없음
  *  · 그 밖: 쓰기 검증(validateUpdate)의 Issue 코드 — 구조 손상 · 참조 무결성
  */
-export type RejectReason = 'read-only' | 'frozen' | 'moving' | 'update-too-large' | 'rate-limited' | 'incomplete' | 'invalid' | IssueCode | 'MODEL_SUBTYPE_INVALID';
+export type RejectReason = 'read-only' | 'frozen' | 'moving' | 'update-too-large' | 'rate-limited' | 'incomplete' | 'invalid' | IssueCode | 'MODEL_SUBTYPE_INVALID' | 'CONFLICT_STATE';
 // · MODEL_SUBTYPE_INVALID(T-P5-403 · 계약 domain model-w2 · rules subtypeSaveBlock): 서브타입 칸(sub)을 바꾼 갱신이 하위 목록 검사(self · missing · ref · taken · disc)나
 //   전략 전제(noKids · noDisc · noPk)를 어김 — reject.detail = { entityId: 슈퍼타입 id, reason: 그 코드 }. 하위 엔터티를 지우는 것은 거부하지 않는다(스냅샷이 kids를 거른다).
 export interface RejectDetail { entityId: string; reason: string }
