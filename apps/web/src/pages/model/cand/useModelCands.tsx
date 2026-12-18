@@ -58,6 +58,7 @@ export function useModelCands(p: ModelCandDeps): ModelCands {
   const hasDone = words.some((w) => w.done);
   // 쓸 수 있는지는 렌더 때가 아니라 바꾸기 직전에 본다(F-1855 · TP6G6B5-01) — 같은 커밋에서 먼저 도는 물리 기준 생성(usePhysSync)이 쓰기를 막을 수 있다(TP6R06-03).
   // 막혀 돌아서면 다음 렌더(기준 응답 · 동기화 · 잠김 확인으로 다시 그림)에서 다시 본다 — 그래서 의존 없이 렌더마다 돈다(정리할 것이 없으면 바로 끝).
+  // 기준 응답이 보류를 풀 때는 usePhysSync가 상태(held)를 바꿔 같은 화면을 다시 그리므로 따로 렌더를 기다리지 않는다(TP6G6B5-RR1-01).
   // 정리 대상은 지금 문서에서 다시 셈해 이미 조합 가능이 된 속성은 건너뛴다 — 바뀐 속성이 있을 때만 한 번 알린다.
   useEffect(() => {
     if (!hasDone) return;
