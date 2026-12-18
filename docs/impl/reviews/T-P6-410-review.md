@@ -11,3 +11,9 @@
 - [TP6410-02] 높음 · AreaLifeDialogs.tsx:795 — 흐린 버튼 run이 guard() 전에 시스템 상태 토스트 → 권한 우선 위반.
 - API 권한 우선 · 시스템 → 영역 잠금 · 잠근 뒤 소속 재확인 · 보관함 system 필드 · 408 기록 시험 409 전환(단언 강화)은 확인됨.
 - 판정: 두 건 막는 실패 → 수정 1(opus-5-5 medium).
+
+## 수정 1(opus-5-5 medium — 74602be3 RED · d380485a GREEN)
+- TP6410-01: GoneSystemHome(사용 중지)에 배너 + GoneArchive(Archive + PurgeDialog), 삭제된 시스템 홈 그대로. E2E '시스템을 먼저 사용 중지한 뒤 들어가기' 추가(API 준비).
+- TP6410-02: checkUser가 같은 계정이면 최신 Me, 보관함 run은 guard(세션 · 계정 · 최신 역할 area.manage) 뒤 시스템 이유.
+- 보고: RED web 단위 3건 실패 → GREEN, web 10파일 260 통과, E2E system-p3cov 41/0/1(메모리 11.8 · 11.6GB), lint 통과, 커버리지 AreaLifeDialogs 85.3% · SystemPage 91.7% · userCheck 85.7%. typecheck는 worktree node_modules가 main dist를 봐 web 4건 실패 — 스크래치 tsconfig(worktree dist)로 0 오류 → 병합 뒤 G4에서 확인.
+- 범위 밖 보고: 목업 SYS_OFF [+ 업무 영역] 흐리게가 GoneSystemHome에 없음 → F-1906.
