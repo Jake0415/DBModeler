@@ -143,11 +143,11 @@ export class Store {
     return new Map((r.rows as { id: string; system_code: string }[]).map((a) => [a.id.toLowerCase(), a.system_code]));
   }
 
-  /** 만료된 고정(state edit · freeze_expires_at < now()) — 정리 후보 */
+  /** 만료된 고정(state edit · freeze_expires_at < now()) — 정리 후보. 삭제(30일 보관) 영역은 뺀다 — 조회 전용이라 DB에 쓰지 않는다(TP6405-01 · 되살리면 다음 적재가 정리) */
   async expiredFreezes(): Promise<ExpiredFreeze[]> {
     const r = await this.pool.query(
       `select v.area_id, v.ver, v.freeze_key, v.frozen_seq, v.frozen_by, a.system_code from model.model_versions v join catalog.areas a on a.id = v.area_id
-        where v.state = 'edit' and v.freeze_expires_at < now() order by v.area_id, v.ver`,
+        where v.state = 'edit' and v.freeze_expires_at < now() and a.deleted_at is null order by v.area_id, v.ver`,
     );
     return r.rows.map((x: Record<string, unknown>) => ({
       areaId: x.area_id as string, ver: Number(x.ver), key: x.freeze_key as string, seq: Number(x.frozen_seq), by: x.frozen_by as string, systemCode: x.system_code as string,

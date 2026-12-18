@@ -90,27 +90,68 @@ describe('열람 범위 · 존재 숨김(권한 영향 ② · §13.2)', () => {
 
   it('[BH-model-527][F-1836][T-P6-405] 삭제(30일 보관) 영역은 조회 범위 안이면 조회 전용으로 열린다 — 쓰기 read-only 거부 · DB 행 0 · 역할 재판정도 풀지 못함', async () => {
     const area = await w.newArea('HR', '보관열기');
-    // 삭제 보관 = deleted_at + purge_at + off(area-life cleanup delete와 같은 꼴)
+    const live = await w.newArea('HR', '보관대조'); // 같은 사람의 살아 있는 영역 연결 — 재판정이 끝났다는 관찰 신호(TP6405-02)
+    // 삭제 보관 = deleted_at + purge_at + off(area-life cleanup delete와 같은 꼴 — areas_off_ck: off면 off_at 필요)
     await w.sql(`update catalog.areas set off = true, off_at = now(), deleted_at = now(), purge_at = now() + interval '30 days' where id = $1`, [area]);
+    // 편집 역할 없이 시작 — 재판정(역할 다시 줌)이 살아 있는 영역은 쓰기 가능으로 바꾸고, 보관 영역은 그대로 조회 전용이어야 한다
+    await w.sql(`delete from iam.user_roles where user_id = 'bizin'`);
+    try {
+      const r = await connect('bizin', docName(area, 1));
+      expect(r.denied).toBeNull(); // 수정 전(main)은 not-found(4404)
+      const c = r.client;
+      expect(c.readOnly).toBe(true);
+      const ctrl = (await connect('bizin', docName(live, 1))).client;
+      expect(ctrl.readOnly).toBe(true);
+      addEntity(c.doc, { id: 'e-held', name: '보관 중 편집' });
+      await waitFor(() => c.of('reject').length > 0, 5000, '보관 중 영역 거부');
+      expect(c.of('reject')[0]).toMatchObject({ reason: 'read-only' });
+      expect(await rows(area)).toBe(0);
+      // 재판정(역할 변경 알림) — 기존 연결의 판정이 끝날 때까지 기다린다: 같은 알림 처리에서 살아 있는 영역 연결이 쓰기 가능으로 바뀜(state 알림)
+      const states = c.of('state').length;
+      await w.sql(`insert into iam.user_roles (user_id, role) values ('bizin', 'biz')`);
+      await w.sql(`select pg_notify('iam_sess_rev', $1)`, [JSON.stringify({ userId: 'bizin', rev: 0 })]);
+      await waitFor(() => ctrl.readOnly === false, 5000, '재판정 완료(살아 있는 영역 쓰기 가능)');
+      // 보관 영역 연결은 재판정 뒤에도 조회 전용 — 쓰기 가능 알림을 받지 않았고, 쓰기는 read-only 거부 · 미반영
+      expect(c.readOnly).toBe(true);
+      expect(c.of('state').slice(states).every((s) => s.readOnly === true)).toBe(true);
+      addEntity(c.doc, { id: 'e-held2', name: '재판정 뒤 편집' });
+      await waitFor(() => c.of('reject').length > 1, 5000, '재판정 뒤 거부');
+      expect(c.of('reject')[1]).toMatchObject({ reason: 'read-only' });
+      expect(await rows(area)).toBe(0);
+      // 다시 접속해도(문서가 이미 적재된 뒤 · 편집 역할 있음) 조회 전용 — 앞 연결의 편집은 반영 · 방송되지 않았다
+      const c2 = (await connect('bizin', docName(area, 1))).client;
+      expect(c2.readOnly).toBe(true);
+      expect(c2.doc.getMap('entities').has('e-held')).toBe(false);
+      expect(c2.doc.getMap('entities').has('e-held2')).toBe(false);
+    } finally {
+      await w.sql(`insert into iam.user_roles (user_id, role) values ('bizin', 'biz') on conflict do nothing`);
+    }
+  });
+
+  it('[BH-model-527][T-P6-405][TP6405-01] 만료된 고정이 남은 보관 영역도 조회 전용으로 열린다 — 고정 만료 쓰기 없음(DB 고정 칸 · rev · 감사 그대로) · 4500 없음', async () => {
+    const area = await w.newArea('HR', '보관고정만료');
+    await w.sql(`update model.model_versions set frozen_seq = 0, frozen_hash = $2, frozen_at = now() - interval '20 minutes', frozen_by = 'mod', freeze_key = 'K-HELD',
+      freeze_expires_at = now() - interval '10 minutes' where area_id = $1 and ver = 1`, [area, 'd'.repeat(64)]);
+    await w.sql(`update catalog.areas set off = true, off_at = now(), deleted_at = now(), purge_at = now() + interval '30 days' where id = $1`, [area]);
+    const snap = () => w.sql(`select freeze_key, frozen_seq, frozen_hash, frozen_at, frozen_by, freeze_expires_at, rev, updated_at from model.model_versions where area_id = $1 and ver = 1`, [area]);
+    const audits = async () => (await w.sql<{ n: number }>(`select count(*)::int as n from audit.events where act = '고정 만료 해제' and target = $1`, [`${area}:1`]))[0]!.n;
+    const before = await snap();
+    expect(before[0]).toMatchObject({ freeze_key: 'K-HELD' });
     const r = await connect('mod', docName(area, 1));
-    expect(r.denied).toBeNull(); // main은 not-found(4404)
-    const c = r.client;
-    expect(c.readOnly).toBe(true);
-    addEntity(c.doc, { id: 'e-held', name: '보관 중 편집' });
-    await waitFor(() => c.of('reject').length > 0, 5000, '보관 중 영역 거부');
-    expect(c.of('reject')[0]).toMatchObject({ reason: 'read-only' });
-    expect(await rows(area)).toBe(0);
-    // 재판정(회수 알림 — 역할 그대로)도 조회 전용을 풀지 못한다
-    await w.sql(`select pg_notify('iam_sess_rev', $1)`, [JSON.stringify({ userId: 'mod', rev: 0 })]);
-    // 다시 접속해도(문서가 이미 적재된 뒤) 조회 전용 — 앞 연결의 편집은 반영 · 방송되지 않았다
-    const c2 = (await connect('mod', docName(area, 1))).client;
-    expect(c2.readOnly).toBe(true);
-    expect(c2.doc.getMap('entities').has('e-held')).toBe(false);
-    expect(c.readOnly).toBe(true);
-    addEntity(c.doc, { id: 'e-held2', name: '재판정 뒤 편집' });
-    await waitFor(() => c.of('reject').length > 1, 5000, '재판정 뒤 거부');
-    expect(c.of('reject')[1]).toMatchObject({ reason: 'read-only' });
-    expect(await rows(area)).toBe(0);
+    expect(r.denied).toBeNull(); // 수정 전: 적재가 고정을 풀고 다시 읽을 때 보관 영역을 빼서 load-failed(4500)
+    expect(r.client.readOnly).toBe(true);
+    expect(r.client.closeReasons).not.toContain('load-failed');
+    // 적재된 문서에 다시 붙어도(접속 재판정) 같다
+    const r2 = await connect('mod', docName(area, 1));
+    expect(r2.denied).toBeNull();
+    expect(r2.client.readOnly).toBe(true);
+    // 조회 전용 — DB에 아무것도 쓰지 않았다(고정 칸 · rev · updated_at · 만료 해제 감사 그대로)
+    expect(await snap()).toEqual(before);
+    expect(await audits()).toBe(0);
+    // 만료 정리(sweep)도 보관 영역의 고정을 건드리지 않는다 — 열린 조회 연결이 고정 해제 알림으로 닫히지 않게
+    await app.freeze.sweep();
+    expect(await snap()).toEqual(before);
+    expect(r.client.closeReasons).toEqual([]);
   });
 });
 
