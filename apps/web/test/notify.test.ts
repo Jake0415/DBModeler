@@ -5,12 +5,13 @@
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { act, cleanup, fireEvent, screen, waitFor, within } from '@testing-library/react';
-import type { Me, Notification } from '@neodb/api-client';
+import type { Me, Notification, NotificationPage } from '@neodb/api-client';
 import { renderApp } from './render';
 import { meOf } from './fixtures';
 import { connectEvents, retryDelay, type EventsHandlers } from '../src/notify/stream';
 import { ACTIVE_MS, dropWhenActive, whenActive } from '../src/notify/active';
 import { hrefTarget, mergeItem } from '../src/notify/rules';
+import { notifyKeys } from '../src/notify/useNotify';
 
 class FakeES {
   static all: FakeES[] = [];
@@ -504,6 +505,40 @@ describe('SSE 구독', () => {
     expect(count(`새 ${fresh}`)).toBe(1);
     expect(count(`새 ${n}`)).toBe(1);
     expect(rows()[0]!.querySelector('.t')!.textContent).toBe(`새 ${fresh}`);
+  });
+
+  it('[F-1121][TP6G6B4-RR2-01][BH-_shell-035] 상한에서 다음 쪽과 SSE가 겹쳐도 알림은 한 건이고 응답과 캐시의 읽음 상태를 지킨다', async () => {
+    const readAt = '2026-12-11T02:00:00.000Z';
+    const { f, view, gets } = open('/mypage', { items: [note('2'), note('1', { readAt })], pageSize: 1 });
+    await ready(1);
+    f.onList = () => {
+      if (gets('/api/v1/notifications') <= 10) FakeES.last.emit('notification', { item: note('2'), unread: 1 });
+    };
+    fireEvent.click(await bell());
+    const key = notifyKeys.list('tda', 'all');
+    const pages = () => view.queryClient.getQueryData<{ pages: NotificationPage[] }>(key)!.pages;
+    await waitFor(() => {
+      expect(gets('/api/v1/notifications')).toBe(10);
+      expect(view.queryClient.isFetching({ queryKey: key })).toBe(0);
+    });
+    f.onList = undefined;
+    let release!: () => void;
+    f.holdNext = new Promise<void>((r) => (release = r));
+    fireEvent.scroll(document.querySelector('.npanel .nlist')!);
+    await waitFor(() => expect(f.sent.some((x) => x.url.includes('cursor=2'))).toBe(true));
+
+    // 요청 시작 뒤 첫 쪽은 모두 읽음으로 바뀌고, 다음 쪽의 읽은 알림은 SSE로 늦게 온다.
+    fireEvent.click(within(panel()).getByRole('button', { name: '모두 읽음' }));
+    await waitFor(() => expect(pages()[0]!.items[0]!.readAt).toBeTruthy());
+    const localReadAt = pages()[0]!.items[0]!.readAt;
+    FakeES.last.emit('notification', { item: note('1'), unread: 0 });
+    await waitFor(() => expect(rows()).toHaveLength(2));
+    act(() => release());
+    await waitFor(() => expect(pages()).toHaveLength(2));
+    const items = pages().flatMap((p) => p.items);
+    expect(items.filter((x) => x.id === '1')).toEqual([note('1', { readAt })]);
+    expect(items.find((x) => x.id === '2')!.readAt).toBe(localReadAt);
+    await waitFor(() => expect(rows().map((r) => r.classList.contains('unread'))).toEqual([false, false]));
   });
 
   it('TOO_MANY로 밀려난 탭 — 다시 보이기만 해서는 묻지 않고, 그 뒤 실제 입력이 있을 때 한 번', async () => {
