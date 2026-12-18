@@ -12,8 +12,8 @@
 #   neodb.sh resume-jobs   복원 뒤 복구점 이후 보낸 메일 · 처리한 작업을 대조한 다음 job-worker를 다시 띄운다
 #   neodb.sh sync-roles    설치된 판에 역할 맞춤(운영 쓰기 역할 neodb_ops_worker 로그인 · 비밀 파일 값 · 운영 점검의 스키마 수준 읽기)을 적용하고 띄운다(TP6G7E-01).
 #       기존 설치에 반영하거나, install이 게시 뒤(DB 기동 · 역할 맞춤 · 기동 · 준비 확인)에서 멈췄을 때 원인을 고친 뒤 이어서 실행한다 — install은 이미 설치된 홈을 다시 받지 않는다.
-#       설치된 판의 이미지 다이제스트 확인 → 빠진 비밀 파일만 만듦(있는 파일은 그대로) → DB만 기동 → 역할 맞춤(실패하면 앱을 띄우지 않고 종료 1) → 전체 기동 · 준비 확인 →
-#       마이그레이션 뒤 역할 맞춤 → history에 sync-roles
+#       설치된 판의 이미지 다이제스트 확인 → 빠진 비밀 파일만 만듦(있는 파일은 그대로) → DB만 기동 → 일회성 마이그레이션 → 역할 맞춤 → 운영 역할 확인
+#       (실패하면 앱을 띄우지 않고 종료 1 · 완료를 기록하지 않음) → 전체 기동 · 준비 확인 → history에 sync-roles
 #   neodb.sh upgrade | rollback | status | rotate-secrets | admin-bootstrap   아직 없음(종료 2)
 #
 # install 순서 — 앞 단계가 실패하면 다음으로 가지 않는다:
@@ -861,7 +861,8 @@ cmd_install() {
   RESUME_HINT='설치 파일은 게시됐습니다 — 원인을 고친 뒤 sh neodb.sh sync-roles로 이어서 실행합니다(install을 다시 돌리지 않음).'
   prepare_secrets
   verify_images
-  # F-1834 · TP6G7E-01 — DB 먼저 → 역할 맞춤(실패하면 전체 기동 없이 멈춤) → 전체 기동 → 이미지 · 개수 · 준비 확인 → 마이그레이션 뒤 역할 맞춤(sync-roles와 같은 길)
+  # F-1834 · TP6G7E-01 · RR1-01 · RR1-03 — DB 먼저 → 일회성 마이그레이션 → 역할 맞춤 → 운영 역할 확인(실패하면 앱 기동 없이 멈춤 · 완료 기록 없음) →
+  #   전체 기동 → 이미지 · 개수 · 준비 확인(sync-roles와 같은 길)
   roles_then_start
   printf '%s %s %s\n' "$(date -u +%Y-%m-%dT%H:%M:%SZ)" install "$VERSION" >> "$NEODB_HOME/history"
   say ''
@@ -1006,20 +1007,58 @@ sync_roles() {
   compose exec -T postgres sh -c '. /docker-entrypoint-initdb.d/00-neodb-role-secrets.sh && exec psql -X -q -v ON_ERROR_STOP=1 -U postgres -d neodb -f /docker-entrypoint-initdb.d/10-roles.sql' </dev/null >/dev/null 2>&1 \
     || die "$EXIT_FAIL" "$1${RESUME_HINT:+ $RESUME_HINT}"
 }
-# DB만 먼저 띄워 역할을 맞춘 뒤 전체를 띄운다 — 역할 맞춤이 실패하면 전체 기동을 하지 않는다(DB만 떠 있음 — 앱 · job-worker가 맞지 않은 역할로 붙지 않게).
-# 준비 확인 뒤(일회성 db-migrate가 마이그레이션을 끝낸 뒤) 역할 맞춤을 한 번 더 — 새 설치는 첫 맞춤 때 마이그레이션 기록이 없어 스키마 수준 읽기 권한을 그때 준다.
+# TP6G7E-RR1-01 — 운영 역할(neodb_ops_worker)이 실제로 쓸 수 있는지 확인한다(완료 기록 · 앱 기동 전에). postgres 컨테이너 안에서만, 값은 출력하지 않는다:
+#   ① 이 설치 판이 비밀 검증값(neodb-secret-db-ops-worker-scram → NEODB_OPS_WORKER_PASSWORD)을 넘기는지 — 없으면 NOCONF(G7E 이전 판 산출물)
+#   ② 그 역할이 LOGIN이고 저장된 검증값이 비밀 파일 값과 같은지 · DB 접속 권한 — 아니면 NOLOGIN
+#   ③ 마이그레이션 기록(drizzle.__drizzle_migrations)의 id 열 읽기 권한 — 아니면 NOREAD, 있으면 그 역할로 실제로 읽어 본다(READ_OK)
+#   검증값은 psql 변수(\getenv)로만 다루고 SQL 안에서 대조한다 — 명령 줄 · 표준 출력에 나오지 않는다. 실패면 이유와 함께 종료 1(앱은 띄우지 않음)
+check_ops_role() {
+  _co_sql="\set pw ''
+\getenv pw NEODB_OPS_WORKER_PASSWORD
+SELECT v, v = 'OK' AS ok FROM (SELECT CASE
+  WHEN :'pw' = '' THEN 'NOCONF'
+  WHEN NOT EXISTS (SELECT 1 FROM pg_authid WHERE rolname = 'neodb_ops_worker' AND rolcanlogin AND rolpassword = :'pw') THEN 'NOLOGIN'
+  WHEN NOT has_database_privilege('neodb_ops_worker', current_database(), 'CONNECT') THEN 'NOLOGIN'
+  WHEN to_regclass('drizzle.__drizzle_migrations') IS NULL OR NOT has_column_privilege('neodb_ops_worker', 'drizzle.__drizzle_migrations', 'id', 'SELECT') THEN 'NOREAD'
+  ELSE 'OK' END AS v) s \gset
+\unset pw
+\echo :v
+\if :ok
+SET ROLE neodb_ops_worker;
+SELECT count(id) FROM drizzle.__drizzle_migrations \gset ops_
+RESET ROLE;
+\echo READ_OK
+\endif"
+  _co_out=$(printf '%s\n' "$_co_sql" | compose exec -T postgres sh -c '. /docker-entrypoint-initdb.d/00-neodb-role-secrets.sh >/dev/null 2>&1; exec psql -X -q -t -A -v ON_ERROR_STOP=1 -U postgres -d neodb' 2>/dev/null)
+  _co_rc=$?
+  if [ "$_co_rc" = 0 ] && printf '%s\n' "$_co_out" | grep -qx 'READ_OK'; then
+    return 0
+  fi
+  _co_stop='앱은 띄우지 않았습니다(DB만 떠 있음) — 완료로 기록하지 않았습니다.'
+  case "$(printf '%s\n' "$_co_out" | head -n 1)" in
+    NOCONF) die "$EXIT_FAIL" "운영 역할 확인: 이 설치 판에는 운영 역할 설정이 없습니다(postgres가 neodb_ops_worker의 비밀 검증값 neodb-secret-db-ops-worker-scram을 받지 않음) — neodb_ops_worker를 로그인시킬 수 없습니다. $_co_stop 운영 역할을 넣은 새 판 묶음으로 설치합니다(설치된 판 올리기는 판 올리기 기능이 생긴 뒤 그것으로)." ;;
+    NOLOGIN) die "$EXIT_FAIL" "운영 역할 확인: neodb_ops_worker가 로그인할 수 없습니다(LOGIN 아님 · 저장된 비밀번호가 비밀 파일 neodb-secret-db-ops-worker-scram 값과 다름 · DB 접속 권한 없음 중 하나 — 값은 표시하지 않음). $_co_stop${RESUME_HINT:+ $RESUME_HINT}" ;;
+    NOREAD | OK) die "$EXIT_FAIL" "운영 역할 확인: neodb_ops_worker가 마이그레이션 기록(drizzle.__drizzle_migrations)의 id 열을 읽지 못합니다(운영 점검의 DB 스키마 수준). $_co_stop${RESUME_HINT:+ $RESUME_HINT}" ;;
+    *) die "$EXIT_FAIL" "운영 역할 확인: neodb_ops_worker를 확인하지 못했습니다(DB 접속 · psql 실행 실패 — 종료 $_co_rc). $_co_stop${RESUME_HINT:+ $RESUME_HINT}" ;;
+  esac
+}
+# TP6G7E-RR1-03 — DB만 먼저 띄우고, 일회성 마이그레이션(db-migrate)을 끝낸 뒤 역할 맞춤(로그인 · 비밀 · 스키마 수준 읽기 — 마이그레이션 기록이 이제 있으므로 한 번에) ·
+#   운영 역할 확인까지 마친 다음에야 앱(api · web · job-worker · erd-collab …)을 띄운다. 어느 단계든 실패하면 앱은 띄우지 않고 종료 1(DB만 떠 있음 —
+#   앱 · job-worker가 맞지 않은 역할로 붙지 않게, 서비스가 요청을 받는 채로 실패가 되지 않게). 앱 기동 뒤에는 역할을 다시 맞추지 않는다.
 # 앞에서 검증한 이미지 ID($STAGE/ids — verify_images)가 있어야 한다. 실패마다 이어 실행 안내(RESUME_HINT)를 붙인다
 roles_then_start() {
   say "기동(DB 먼저): docker compose -p $NEODB_PROJECT up -d --pull never --wait postgres"
   compose up -d --pull never --wait postgres </dev/null || die "$EXIT_FAIL" "DB(postgres)를 띄우지 못했습니다 — 앱은 띄우지 않았습니다.${RESUME_HINT:+ $RESUME_HINT}"
-  sync_roles '역할(운영 쓰기 역할 로그인)을 맞추지 못했습니다 — 앱은 띄우지 않았습니다(DB만 떠 있음).'
-  say '역할 맞춤: neodb_ops_worker 로그인(비밀 파일 neodb-secret-db-ops-worker-scram — 값은 표시하지 않음)'
+  say "DB 구조 올리기(일회성 db-migrate — 앱보다 먼저): docker compose -p $NEODB_PROJECT up --pull never --no-deps --exit-code-from db-migrate db-migrate"
+  compose up --pull never --no-deps --exit-code-from db-migrate db-migrate </dev/null \
+    || die "$EXIT_FAIL" "DB 구조 올리기(db-migrate)가 실패했습니다 — 앱은 띄우지 않았습니다(DB만 떠 있음). 위 로그로 원인을 봅니다.${RESUME_HINT:+ $RESUME_HINT}"
+  sync_roles '역할(운영 쓰기 역할 로그인 · 운영 점검의 DB 스키마 수준 읽기)을 맞추지 못했습니다 — 앱은 띄우지 않았습니다(DB만 떠 있음).'
+  check_ops_role
+  say '역할 맞춤 · 확인: neodb_ops_worker 로그인(비밀 파일 neodb-secret-db-ops-worker-scram — 값은 표시하지 않음) · 마이그레이션 기록의 적용 수준(id 열) 읽기'
   say "기동: docker compose -p $NEODB_PROJECT up -d --pull never (이미지 $TAG)"
   compose up -d --pull never </dev/null || die "$EXIT_FAIL" "docker compose up 실패 — 레지스트리에서 받으려 했다면 묶음에 없는 이미지가 있는 것.${RESUME_HINT:+ $RESUME_HINT}"
   verify_running
   wait_ready
-  sync_roles '마이그레이션 뒤 역할 맞춤(운영 점검의 DB 스키마 수준 읽기 권한)을 하지 못했습니다 — 서비스는 떠 있고, 버전 점검의 스키마 수준은 ‘확인 안 됨’으로 남습니다.'
-  say '역할 맞춤(마이그레이션 뒤): neodb_ops_worker에 마이그레이션 기록의 적용 수준(id 열) 읽기'
 }
 # TP6G7E-01 — 설치된 판에 역할 맞춤을 적용하고 띄운다: 기존 설치에 반영하거나, install이 게시 뒤에 멈췄을 때 이어서 끝낸다.
 #   설치된 판 읽기(root · 경로 규칙 · 신뢰 경계 · 운영 잠금 — load_installed) → 설치된 판의 DIGESTS로 이미지 다이제스트 · 플랫폼 확인(install 기동 직전과 같은 검사) →
