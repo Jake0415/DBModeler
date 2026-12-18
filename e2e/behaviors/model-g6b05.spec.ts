@@ -26,6 +26,17 @@ let collab: CollabHandle | null = null;
 let adm: APIRequestContext | null = null;
 let worker: ChildProcess | null = null;
 const pages: Page[] = [];
+/**
+ * 테스트 안에서 연 페이지 — 그 테스트가 끝나면 닫는다(G6 P6 1회차 붕괴: 파일 끝까지 모델 화면이 열린 채 쌓여
+ * 단독 실행에서도 chrome 18 → 32개 · 작업 메모리 2.1 → 6.8GB). beforeAll에서 연 공용 페이지만 파일 끝(afterAll)에 닫는다.
+ */
+const testPages: Page[] = [];
+let inTest = false;
+test.beforeEach(() => { inTest = true; });
+test.afterEach('테스트에서 연 컨텍스트 닫기', async () => {
+  inTest = false;
+  for (const p of testPages.splice(0)) await p.context().close().catch(() => undefined);
+});
 
 // afterAll은 등록 순서대로 — collab 종료 · 컨텍스트 닫기를 DB 복원(resetScenarioBeforeAll의 afterAll)보다 먼저 등록한다
 test.afterAll('collab 끄기 · 컨텍스트 닫기', async () => {
@@ -121,7 +132,7 @@ async function newPage(browser: Browser, id: string, viewport = { width: 1600, h
   const r = await ctx.request.post('/api/v1/auth/login', { data: { id, password: testPassword() } });
   expect(r.status(), `${id} 로그인 상태 만들기`).toBe(200);
   const p = await ctx.newPage();
-  pages.push(p);
+  (inTest ? testPages : pages).push(p);
   return p;
 }
 async function openModel(p: Page, area: string, q = ''): Promise<void> {
