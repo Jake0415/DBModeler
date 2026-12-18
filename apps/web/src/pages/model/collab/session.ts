@@ -115,6 +115,51 @@ const MSG_SYNC = 0;
 const MSG_SYNC_REPLY = 4;
 const SYNC_STEP2 = 1;
 const SYNC_UPDATE = 2;
+const MAX_UPDATE_BYTES = 1 << 20; // apps/collab config.ts 기본 상한
+
+/** wire에 일부만 적용되면 그 프레임 ACK로 전체를 확인할 수 없다. 구조 · 참조 · 삭제 대상부터 확인한다(complete.ts). */
+function missingClient(wire: Y.Doc, update: Uint8Array): number | null {
+  const { structs, ds } = Y.decodeUpdate(update);
+  const end = new Map<number, number>();
+  const have = (client: number) => end.get(client) ?? Y.getState(wire.store, client);
+  for (const s of structs) {
+    if (s instanceof Y.Skip) continue;
+    const { client, clock } = s.id;
+    if (clock > have(client)) return client;
+    end.set(client, Math.max(have(client), clock + s.length));
+  }
+  for (const s of structs) {
+    if (!(s instanceof Y.Item)) continue;
+    for (const id of [s.origin, s.rightOrigin, s.parent]) {
+      if (id instanceof Y.ID && id.clock >= have(id.client)) return id.client;
+    }
+  }
+  for (const [client, ranges] of ds.clients) {
+    if (ranges.some((r) => r.clock + r.len > have(client))) return client;
+  }
+  return null;
+}
+
+/** 창 전 문서에서 wire의 다음 시계에 해당하는 구조 하나만 Yjs V1 갱신으로 만든다. 그 구조도 선행 변경이 필요하면 그것부터. */
+function nextPre(pre: Y.Doc, wire: Y.Doc, client: number): Uint8Array | null {
+  for (;;) {
+    const clock = Y.getState(wire.store, client);
+    if (clock >= Y.getState(pre.store, client)) return null;
+    const item = Y.getItem(pre.store, Y.createID(client, clock));
+    const enc = new Y.UpdateEncoderV1();
+    enc.writeLen(1); // 작성자 수
+    enc.writeLen(1); // 구조 수
+    enc.writeClient(client);
+    enc.writeLen(clock);
+    item.write(enc, clock - item.id.clock);
+    enc.writeLen(0); // 삭제 집합은 보류 편집과 섞지 않는다
+    const part = enc.toUint8Array();
+    if (part.byteLength > MAX_UPDATE_BYTES) return null;
+    const missing = missingClient(wire, part);
+    if (missing === null) return part;
+    client = missing;
+  }
+}
 
 /** 이 문서의 쓰기 메시지 — collab messages.ts isWriteMessage와 같은 뜻(Sync · SyncReply의 동기화 2단계 · 갱신) + 실린 Yjs 갱신 */
 export function parseWrite(raw: Uint8Array, name: string): { kind: 'step2' | 'update'; payload: Uint8Array } | null {
@@ -496,7 +541,17 @@ export function createSession(init: SessionInit): { session: ModelSession; feed:
     }
     if (a.used) return;
     if (a.emitted) inflight.push({ kind, k, payload: a.payload ?? u, ...(unit ? { unit } : {}) });
-    else settle(k);
+    else if (!handle.wire.store.pendingStructs && !handle.wire.store.pendingDs && Y.snapshotContainsUpdate(Y.snapshot(handle.wire), u)) settle(k);
+    else {
+      // 프레임이 없어도 적용이 끝나지 않았다면 원래 장부에 돌려놓고 저장 실패 안내를 유지한다.
+      if (kind === 'deferred') waitList.unshift(u);
+      else if (kind === 'retry') {
+        rateHeld = u;
+        retryK = k;
+      } else unsent += k;
+      parked = true;
+      failWait('서버 저장 실패');
+    }
   };
   /**
    * 보낼 것이 서버에 이미 있어 프레임이 생기지 않았다 — 앞서 보낸 마지막 프레임의 ACK로 함께 정리(ride). 앞서 보낸 것이 모두 ACK됐으면
@@ -507,6 +562,22 @@ export function createSession(init: SessionInit): { session: ModelSession; feed:
     if (tail) tail.ride = (tail.ride ?? 0) + k;
     else unsaved = Math.max(0, unsaved - k);
     pump();
+  };
+
+  /** 보류 단위를 wire에 넣기 전에 선행 변경을 복원한다. Yjs가 둘을 한 트랜잭션으로 내보내지 않도록 분리(RR2-01). */
+  const restorePre = (unit: Uint8Array) => {
+    const wire = handle.wire;
+    let missing = missingClient(wire, unit);
+    if (missing === null) return true;
+    set({ held: heldNow() });
+    while (missing !== null) {
+      const part = nextPre(preDoc(), wire, missing);
+      if (!part) return false;
+      emit(part, 0, 'pre');
+      if (!canForward() || wire !== handle.wire) return false;
+      missing = missingClient(wire, unit);
+    }
+    return true;
   };
 
   /**
@@ -536,6 +607,13 @@ export function createSession(init: SessionInit): { session: ModelSession; feed:
           unsent = 0;
           emit(Y.encodeStateAsUpdate(preDoc(), Y.encodeStateVector(handle.wire)), k, 'pre');
         } else if (!deferred && waitList.length) {
+          const ready = restorePre(waitList[0]!);
+          if (!canForward()) break;
+          if (!ready) {
+            parked = true;
+            failWait('서버 저장 실패');
+            break;
+          }
           const u = waitList.shift()!;
           emit(u, 1, 'deferred', u);
         } else break;
