@@ -564,6 +564,52 @@ describe('접속 · 저장 ACK(BH-model-029 · TP2406w-01)', () => {
     expect.soft(liveItems(t.srv.persisted).entities.find((e) => e.id === id)).toMatchObject({ name: '배송', desc: '창 밖 배송 설명' });
     expect(t.st()).toMatchObject({ unsaved: 0, save: { kind: 'ok' } });
   });
+  it('[TP6404-RR5-01][BH-model-036] 첫 창을 편집 없이 재접속 뒤 닫으면 두 번째 창은 그때 문서를 기준으로 — 두 창 사이 원격 엔터티도 복원된다', () => {
+    const { t, a, b } = validatedPair();
+    t.srv.accept(a);
+    // 첫 창: 편집 없이 재접속한 뒤 닫는다
+    t.session.deferSave!(true);
+    t.srv.close(a, '');
+    vi.advanceTimersByTime(BACKOFF[0]!);
+    const a2 = t.srv.last;
+    expect(a2).not.toBe(a);
+    t.srv.accept(a2);
+    expect(t.st().unsaved).toBe(0);
+    t.session.deferSave!(false);
+    // 두 창 사이에 B가 엔터티를 만든다
+    const id = ed.createEntity(b.doc, { name: '배송', x: 10, y: 20 });
+    expect(liveItems(t.ui).entities.some((e) => e.id === id)).toBe(true);
+    // 두 번째 창: 그 엔터티 설명을 편집하고 닫는다 → ACK 전 서버 재시작 → 재접속
+    t.session.deferSave!(true);
+    (entitiesMap(t.ui).get(id) as Y.Map<unknown>).set('desc', '내 설명');
+    t.session.deferSave!(false);
+    expect(t.srv.rejects).toEqual([]);
+    expect(t.st().unsaved).toBe(1);
+    b.close();
+    t.srv.restart();
+    t.srv.close(a2, '');
+    vi.advanceTimersByTime(BACKOFF[0]!);
+    expect(t.srv.last).not.toBe(a2);
+    t.srv.deferAcks = true;
+    t.srv.accept();
+    expect(t.srv.rejects).toEqual([]);
+    // ACK 전: 서버가 잃은 두 창 사이 원격 엔터티 생성까지 서버 문서에 복원되고(보류 대기 없이)
+    expect(t.srv.doc.store.pendingStructs).toBeNull();
+    expect(liveItems(t.srv.doc).entities.find((e) => e.id === id)).toMatchObject({ name: '배송', desc: '내 설명' });
+    // 보관본(keepSource)을 재시작 뒤 영구 저장본에 적용해도 엔터티 생성이 빠지지 않는다
+    expect(t.st().unsaved).toBe(1);
+    const kept = t.session.keepSource!()!;
+    const restored = new Y.Doc();
+    Y.applyUpdate(restored, Y.encodeStateAsUpdate(t.srv.persisted));
+    Y.applyUpdate(restored, kept.update);
+    expect(restored.store.pendingStructs).toBeNull();
+    expect(liveItems(restored).entities.find((e) => e.id === id)).toMatchObject({ name: '배송', desc: '내 설명' });
+    t.srv.flush();
+    expect(t.srv.persisted.store.pendingStructs).toBeNull();
+    expect(t.srv.rejects).toEqual([]);
+    expect(liveItems(t.srv.persisted).entities.find((e) => e.id === id)).toMatchObject({ name: '배송', desc: '내 설명' });
+    expect(t.st()).toMatchObject({ unsaved: 0, save: { kind: 'ok' } });
+  });
   it('[TP6404-RR3-01][BH-model-036] 서버 재시작 뒤 새 엔터티 생성 전체가 한 번에 검증되고 보류한 설명까지 저장된다', () => {
     const { t, a, b, restart } = validatedPair();
     t.srv.accept(a);
