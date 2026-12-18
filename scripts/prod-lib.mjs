@@ -922,6 +922,10 @@ export function checkNginxConf(files) {
     if (l.match === DBCAT_UPLOAD) {
       if (toBytes(v) !== 101 * MIB) bad(`위치 ${l.match}`, `dbcat 미리보기 올리기 client_max_body_size가 101m이 아닙니다(지금 ${v}) — 파일 합계 100MB + 머리 여유 1MB`);
       if (argsOf(l.children, 'proxy_request_buffering')?.[0] !== 'off') bad(`위치 ${l.match}`, 'dbcat 미리보기 올리기에 proxy_request_buffering off가 없습니다 — 100MB 본문을 nginx에 쌓지 않고 흘립니다');
+      // TP6G6B5-02: 상한만 맞고 api로 보내지 않으면(return 404 · 다른 업스트림) 올리기가 api에 닿지 않는다 — 이름 경계까지 견준다(neodb_api_ready가 통과하지 않게)
+      const pass = find(l.children, 'proxy_pass').map((d) => String(d.args[0] ?? ''));
+      if (!(pass.length === 1 && new RegExp(`^http://${apiUp?.[0] ?? '?'}$`).test(pass[0]))) bad(`위치 ${l.match}`, `dbcat 미리보기 올리기가 api 업스트림(proxy_pass http://${apiUp?.[0] ?? '?'};)으로 보내지 않습니다(지금 ${pass.join(', ') || '없음'})`);
+      if (find(l.children, 'return').length) bad(`위치 ${l.match}`, 'dbcat 미리보기 올리기에 return이 있습니다 — api로 보내기 전에 답해 올리기가 api에 닿지 않습니다');
     } else if (!/\/uploads?\//.test(l.match)) bad(`위치 ${l.match}`, `업로드 위치가 아닌데 client_max_body_size(${v})를 바꿉니다`);
     else if (toBytes(v) !== 25 * MIB) bad(`위치 ${l.match}`, `업로드 client_max_body_size가 25m이 아닙니다(지금 ${v})`);
   }
