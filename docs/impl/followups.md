@@ -1878,3 +1878,5 @@
 | F-1877 | [T-P6-302c 리뷰 1 TP6302c-03] 사전 검색에서 용어가 있는 페이지의 질의 수가 고정 1회 늘어남(readTermSigSources 별도) — 기존 용어 조회에 합치고 같은 조건 총 질의 수 고정 시험(p6-302c-dict-sig.test.ts:65) | 중간 | P6 G6 전 | [속도] 열림 |
 | F-1878 | [T-P6-302c 리뷰 1 TP6302c-04] dict.service.ts 줄 커버리지 31.7%(큰 파일 — 새 줄은 덮임 보고) · 검색 · collab · worker 통합 시험이 src 뒤에 쓰여 RED 기록 없음 — dict.service 시험 보강 | 중간 | G6 | [속도] 열림 |
 | F-1879 | [T-P6-302c 수정 1 설계] 바뀌는 칸 없이 sig만 낡은 apply_term 항목은 modelChangesOf(std-align-calc.ts:206)가 빼서 collab을 부르지 않음 — compareTermSig(saved, now) !== 'same'인 apply_term을 남기는 술어 | 낮음 | P6 G6 전 | [속도] 열림 |
+| F-1880 | [D-190] 자동 영구 삭제 감사 한 사람 id 'system' — 실제 로그인 id 'system' 사용자가 생기면 '내 기록'(actor.id 필터)에 섞임. 계정 id 예약어 검사(system) | 낮음 | P6 G6 전 | [속도] 열림 |
+| F-1881 | [T-P6-801 보고] 정적 점검 페이지(maintenance.html) · nginx error_page가 저장소에 없음(401은 701 몫이라 했으나 701에 없음) → T-P6-704에서 함 | 중간 | T-P6-704 | 진행 |

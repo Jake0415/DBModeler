@@ -196,6 +196,9 @@
 | [D-185](decisions/D-185-area-doc-port.md) | 영역 옮기기 · 복제 · 모두 처리의 작업본 변경 — 202는 apps/api 포트(가짜 포트 시험), 실제 collab 묶음 종류는 새 작업 T-P6-303(R05 다음 · 102 앞), 그 전엔 변경 필요한 경우 503 area_doc_pending | 계약 빈틈 · 설계와 다른 순서(위임 모드) | 아니오 | 조정자 결정(위임 모드) | 사후 검토 |
 | [D-186](decisions/D-186-area-doc-port-saga.md) | 영역 작업본 포트 호출 순서 — 트랜잭션 안 호출(D-185)은 collab 별도 연결 잠금 · 미커밋 행 때문에 불가 → 커밋 뒤 호출 + 실패 시 보상 tx(409 area_doc_failed · 되돌림 감사), 303 범위에 area-life.service 포트 호출부 추가 | 사후 검토 |
 | [D-187](decisions/D-187-p6-201-job-runs-queue-id.md) | 201 수정 2에 0050 마이그레이션(ops.job_runs.queue_job_id 추가 전용) 허용 — 큐 작업 id로 소진 확정(T-09), packages 동시 작업 없음 | 사후 검토 |
+| [D-188](decisions/D-188-f696-term-sig.md) | F-696 참조 서명 구조(그룹 rev 제외 · termSigHash · readTermSigSources · 일괄 sig는 API 계산 BulkAlignItem.sig) · 302b/c/d로 나눔 | 사후 검토 |
+| [D-189](decisions/D-189-p6-703-adopt.md) | 703 도구 작업 수정 2 뒤 재리뷰 2 높음 2 채택 · 병합 → F-1872 · 1873(T-P6-704) | 사후 검토 |
+| [D-190](decisions/D-190-p6-405-held-area-audit-actor.md) | 보관 중 영역 조회 전용 열기(areasGet 200 + lifeState · collab readOnly) · 자동 영구 삭제 감사 한 사람 id 'system' · 작은 계약을 405에서 함께 | 사후 검토 |
 
 ## 이어서 할 일 (2026-12-02 세션 정리)
 > 새 세션은 이 절부터 읽는다. 기준 커밋은 git log 맨 위.
