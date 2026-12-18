@@ -912,16 +912,21 @@ export function checkNginxConf(files) {
     }
   }
 
-  // 본문 상한 — 기본 2MB 이하, 업로드 위치만 25MB
+  // 본문 상한 — 기본 2MB 이하, 업로드 위치만 25MB, dbcat 미리보기 올리기만 101MB(F-1580 — 파일 합계 100MB + 머리 여유 1MB, 본문 흘리기)
   const maxBody = toBytes(argsOf(sv, 'client_max_body_size')?.[0] ?? argsOf(h, 'client_max_body_size')?.[0] ?? '1m');
   if (!(maxBody > 0 && maxBody <= 2 * MIB)) bad('443', `기본 client_max_body_size가 2m 이하가 아닙니다(지금 ${argsOf(sv, 'client_max_body_size')?.[0] ?? '없음'})`);
+  const DBCAT_UPLOAD = '~ ^/api/v1/dbcat/sources/[^/]+/previews$';
   for (const l of locations) {
     const v = argsOf(l.children, 'client_max_body_size')?.[0];
     if (v === undefined) continue;
-    if (!/\/uploads?\//.test(l.match)) bad(`위치 ${l.match}`, `업로드 위치가 아닌데 client_max_body_size(${v})를 바꿉니다`);
+    if (l.match === DBCAT_UPLOAD) {
+      if (toBytes(v) !== 101 * MIB) bad(`위치 ${l.match}`, `dbcat 미리보기 올리기 client_max_body_size가 101m이 아닙니다(지금 ${v}) — 파일 합계 100MB + 머리 여유 1MB`);
+      if (argsOf(l.children, 'proxy_request_buffering')?.[0] !== 'off') bad(`위치 ${l.match}`, 'dbcat 미리보기 올리기에 proxy_request_buffering off가 없습니다 — 100MB 본문을 nginx에 쌓지 않고 흘립니다');
+    } else if (!/\/uploads?\//.test(l.match)) bad(`위치 ${l.match}`, `업로드 위치가 아닌데 client_max_body_size(${v})를 바꿉니다`);
     else if (toBytes(v) !== 25 * MIB) bad(`위치 ${l.match}`, `업로드 client_max_body_size가 25m이 아닙니다(지금 ${v})`);
   }
   if (!locations.some((l) => /\/uploads?\//.test(l.match) && argsOf(l.children, 'client_max_body_size')?.[0])) bad('업로드', '업로드 위치(client_max_body_size 25m)가 없습니다');
+  if (!locations.some((l) => l.match === DBCAT_UPLOAD && argsOf(l.children, 'client_max_body_size')?.[0])) bad('업로드', `dbcat 미리보기 올리기 위치(location ${DBCAT_UPLOAD} — client_max_body_size 101m)가 없습니다 — 기본 2MB에 걸려 413(F-1580)`);
 
   // 화면(SPA)
   const root = loc((m) => m === '/');
