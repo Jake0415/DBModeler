@@ -1908,3 +1908,4 @@
 | F-1907 | T-P6-G6B6 | 작업자 보고 | 높음 | apps/worker/src/outputs/table-def.ts:80 | 테이블 정의서 기본값 열이 extra.attrs[a.id].def만 읽어 같은 속성 id가 두 엔터티에 있으면 기본값이 섞임(F-1137과 같은 문제) — a.defaultValue ?? extra def | T-P6-G6B7 | 열림 |
 | F-1908 | T-P6-G6B3 리뷰 1 | TP6G6B3-03 | 중간 | ModelPage.tsx:878 | 엔터티만 지정한 주소로 이동해도 이전 속성 선택이 남음 | P6 | 열림 |
 | F-1909 | T-P6-G6B3 리뷰 1 | TP6G6B3-04 | 중간 | refs.tsx:43 | 참조 갱신 한 번에 동일한 원본 판을 여러 번 요청함 | P6 | 열림 |
+| F-1910 | T-P6-G6B4 리뷰 1 | TP6G6B4-03 | 중간 | apps/api/src/model-versions/model-versions.service.ts:485 | 모델 확정 신청이 appr:doc-id 잠금을 잡은 채 기준 저장의 배타 잠금 해제를 기다림 — 기준 판이 바뀌면 전체 재검사까지 잠금 유지(F-1167 수정) | P6 | 열림 |
