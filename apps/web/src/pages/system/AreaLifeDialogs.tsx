@@ -97,10 +97,17 @@ function useLifeRun() {
     const to = r && authRedirect(r.status, r.error, safeReturnTo(loc.pathname + loc.search));
     void nav(to ? to.to : '/login', { replace: true, state: to?.state ?? null });
   };
-  /** 다른 탭에서 사용자가 바뀌었으면 막는다(목업 areaWhyLive · liveOk). bulk = 지금 계정에 설정 권한이 없으면 ‘Admin만 할 수 있습니다’ */
-  const guard = async (bulk = false): Promise<boolean> => {
+  /**
+   * 다른 탭에서 사용자가 바뀌었으면 막는다(목업 areaWhyLive · liveOk). bulk = 지금 계정에 설정 권한이 없으면 ‘Admin만 할 수 있습니다’.
+   * manage = 같은 계정이어도 지금(최신) 역할에 area.manage가 없으면 ‘권한이 바뀌었습니다’(BH-system-069 실행 직전 역할 재판정 — TP6410-02)
+   */
+  const guard = async (bulk = false, manage = false): Promise<boolean> => {
     const who = await checkUser(api, me);
-    if (who.kind === 'same') return true;
+    if (who.kind === 'same') {
+      if (!manage || lifeRole(who.now, today).admin) return true;
+      toast(LIFE_ROLE_CHANGED, 'danger');
+      return false;
+    }
     if (who.kind === 'session') toLogin(who);
     else if (who.kind === 'other') toast(bulk && !canNow(who.now, 'settings', today) ? ADMIN_ONLY : LIFE_ROLE_CHANGED, 'danger');
     else toast(USER_UNKNOWN, 'danger');
@@ -794,11 +801,12 @@ export function Archive({
   const sysWhy = (act: 'restore' | 'revive') => archSysWhy(q.data?.system, act);
   const run = async (item: AreaArchiveItem, act: 'restore' | 'revive') => {
     if (busy) return;
-    const w = sysWhy(act);
-    if (w) return toast(w, 'danger');
     setBusy(true);
     try {
-      if (!(await guard())) return;
+      // 권한 판정이 먼저(D-196 · BH-system-069) — 세션 · 계정 · 최신 역할(area.manage)을 확인한 뒤에야 시스템 상태 이유(흐린 버튼)를 알린다(TP6410-02)
+      if (!(await guard(false, true))) return;
+      const w = sysWhy(act);
+      if (w) return toast(w, 'danger');
       const r = act === 'restore' ? await api.call('areasRestore', { path: { areaId: item.id }, headers: { 'If-Match': String(item.rev) } }) : await api.call('areasRevive', { path: { areaId: item.id }, headers: { 'If-Match': String(item.rev) } });
       if (r.ok) return onDone(act === 'restore' ? restoreDoneText(item.name) : reviveDoneText(item.name), 'success');
       // 열어 둔 사이 시스템이 꺼짐 — 서버 문구로 알리고 보관함을 다시 읽어 흐리게

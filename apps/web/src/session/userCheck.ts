@@ -8,13 +8,13 @@ import type { ApiClient, Me } from '@neodb/api-client';
 import type { ApiError } from '@neodb/domain';
 import { isPwChangeOnly } from './authError';
 
-export type UserCheck = { kind: 'same' } | { kind: 'other'; now: Me } | { kind: 'unknown' } | { kind: 'session'; status: number; error: ApiError };
+export type UserCheck = { kind: 'same'; now: Me } | { kind: 'other'; now: Me } | { kind: 'unknown' } | { kind: 'session'; status: number; error: ApiError };
 
 export async function checkUser(api: ApiClient, me: Pick<Me, 'id'>): Promise<UserCheck> {
   try {
     const r = await api.call('authGetMe', {});
     if (!r.ok) return r.status === 401 || isPwChangeOnly(r.status, r.error) ? { kind: 'session', status: r.status, error: r.error } : { kind: 'unknown' };
-    return r.data.id !== me.id ? { kind: 'other', now: r.data } : { kind: 'same' };
+    return r.data.id !== me.id ? { kind: 'other', now: r.data } : { kind: 'same', now: r.data };
   } catch {
     return { kind: 'unknown' };
   }

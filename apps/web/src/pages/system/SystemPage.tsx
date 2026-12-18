@@ -843,7 +843,7 @@ function SystemHome({ system }: { system: System }) {
 }
 
 /** 삭제(30일 보관) · 사용 중지한 시스템의 홈 — 설정 권한자만(목업 system.html 122 ~ 124 UX4-02): 안내 + [시스템 설정에서 되살리기 · 다시 사용], 업무 영역은 열거나 만들지 않는다 */
-function GoneSystemHome({ sa }: { sa: SystemAdmin }) {
+function GoneSystemHome({ sa, system }: { sa: SystemAdmin; system?: System }) {
   const s = sa.system;
   useDocTitle(sysDocTitle(s.name));
   const del = sa.state === 'deleted';
@@ -867,8 +867,36 @@ function GoneSystemHome({ sa }: { sa: SystemAdmin }) {
               {del ? '시스템 설정에서 되살리기' : '시스템 설정에서 다시 사용'}
             </Link>
           </div>
+          {!del && system ? <GoneArchive system={system} /> : null}
         </div>
       </div>
+    </>
+  );
+}
+
+/**
+ * 사용 중지한 시스템 홈의 보관함(TP6410-01 — 목업 system.html: SYS_OFF여도 보관함은 그대로).
+ * [다시 사용] · [되살리기]는 보관함 응답의 시스템 상태로 흐리게 + 이유(F-1904 · D-196), [영구 삭제]는 그대로
+ */
+function GoneArchive({ system }: { system: System }) {
+  const qc = useQueryClient();
+  const toast = useToast();
+  const [open, setOpen] = useState(false);
+  const [filter, setFilter] = useState<ArchFilter>('all');
+  const [purge, setPurge] = useState<AreaArchiveItem | null>(null);
+  const done = (msg: string, tone: ToastType, arch?: 'all' | 'del') => {
+    setPurge(null);
+    void qc.invalidateQueries({ queryKey: areasKey(system.code) });
+    toast(msg, tone);
+    if (arch) {
+      setOpen(true);
+      setFilter(arch);
+    }
+  };
+  return (
+    <>
+      <Archive system={system} open={open} setOpen={setOpen} filter={filter} setFilter={setFilter} onPurge={setPurge} onDone={done} />
+      {purge && <PurgeDialog item={purge} onClose={() => setPurge(null)} onDone={done} />}
     </>
   );
 }
@@ -946,7 +974,7 @@ export function SystemPage() {
   const q = code ? one : list;
   const system: System | undefined = code ? one.data : list.data?.[0];
   if (resolveArea) return <div className="pad" aria-busy="true" />;
-  if (gone && settings && admin.data && admin.data.state !== 'active') return <GoneSystemHome sa={admin.data} />;
+  if (gone && settings && admin.data && admin.data.state !== 'active') return <GoneSystemHome sa={admin.data} system={one.data} />;
   // 목록(사용 중 여부)은 기다리지 않는다 — 목록이 늦어도 홈은 그린다(TP2407f-R1-02). 목록이 와서 사용 중지로 판정되면 그때 안내 · 이동으로 바뀐다
   const goneWait = gone && (settings ? admin.isPending : dbcat.fetchStatus === 'fetching' || (!!redirect && (!list.data || !!alt)));
   if (goneWait) return <div className="pad" aria-busy="true" />;
