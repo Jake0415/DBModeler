@@ -5,6 +5,7 @@ import type { ChildProcess } from 'node:child_process';
 import { expect, test, type Browser, type Locator, type Page } from '@playwright/test';
 import { addEntity, addView, liveItems, setAttrStd, setEntityStd } from '../../packages/model-doc/src/index';
 import { startImportWorker, stopImportWorker } from '../fixtures/import-worker';
+import { physBasisReady } from '../fixtures/phys-basis';
 import { applyDict, approveAll, attrOf, BASE, ensureSystem, findItem, idem, makeArea, mustFind, pageOf, readDoc, withApi, writeDoc } from '../fixtures/r5-code-data';
 import { resetScenarioBeforeAll } from '../fixtures/scenario-db';
 import { stopCollab, type CollabHandle } from '../scenarios/collab-server';
@@ -64,6 +65,11 @@ test.beforeAll('준비 — 시스템 · 개인정보 도메인 · 용어 · 모�
     addEntity(w, { id: 'e-t', name: '적용대상', phys: 'APLY', desc: '용어를 적용할 엔터티', attrs: [attrOf('t-no', '회원번호', 'MBR_NO', 10, { pk: true, nn: true })] });
     addView(w, { id: 'all', name: '전체', pos: [{ entity: 'e-c', x: 40, y: 40 }, { entity: 'e-t', x: 520, y: 40 }] });
   });
+  // 처음 물리 기준(TP6R06-03) — 기준 없는 작업본을 편집자가 처음 열면 기준 응답까지 편집을 보류한다. 시험 본문(캔버스 Enter · [예외…])이
+  // 그 보류에 걸리지 않게 여기서 한 번 열어 기준 · 본문이 서버에 잡힌 것을 확인한다(T-P6-G6R2 — G6 1회차 BH-model-165 · LG-R10 · 325 시간 초과)
+  await mod.goto(`/model?area=${area.id}&mode=L&focus=e-c`);
+  await expect(mod.locator('#rp-title')).toHaveText('회원', { timeout: 30_000 });
+  await physBasisReady(mod.request, area.id);
 });
 
 async function open(p: Page, attr = 2): Promise<void> {
