@@ -1880,3 +1880,7 @@
 | F-1879 | [T-P6-302c 수정 1 설계] 바뀌는 칸 없이 sig만 낡은 apply_term 항목은 modelChangesOf(std-align-calc.ts:206)가 빼서 collab을 부르지 않음 — compareTermSig(saved, now) !== 'same'인 apply_term을 남기는 술어 | 낮음 | P6 G6 전 | [속도] 열림 |
 | F-1880 | [D-190] 자동 영구 삭제 감사 한 사람 id 'system' — 실제 로그인 id 'system' 사용자가 생기면 '내 기록'(actor.id 필터)에 섞임. 계정 id 예약어 검사(system) | 낮음 | P6 G6 전 | [속도] 열림 |
 | F-1881 | [T-P6-801 보고] 정적 점검 페이지(maintenance.html) · nginx error_page가 저장소에 없음(401은 701 몫이라 했으나 701에 없음) → T-P6-704에서 함 | 중간 | T-P6-704 | 진행 |
+| F-1882 | [T-P6-801 리뷰 1 TP6801-03] s31-area-cleanup.spec.ts:290 두 번째 API(NEODB_HOLD_DAYS=-1) — 포트 경합 · 시작 성공을 생성 프로세스에 연결하지 않음 · 타임아웃 · 정리 때 exit 확인 없음. beforeRestore에서 종료 검증 | 중간 | G6 전 | [속도] 열림 |
+| F-1883 | [T-P6-801 리뷰 1 TP6801-04] s31-area-cleanup.spec.ts:236 거절 뒤 'Admin 알림 없음' — 알림 조회 200 확인 · 거절 전후 대상 영역 삭제 요청 알림 비교 | 중간 | G6 전 | [속도] 열림 |
+| F-1884 | [T-P6-801 리뷰 1 TP6801-05] s31-area-cleanup.spec.ts:384 ⑧ — 감사 '한 사람' 셀 정확 비교 · 열린 영역 ID = 요청 영역 · 실제 편집 버튼 비활성 · 이유 단언, 감사 행 개수 soft | 중간 | T-P6-405 병합 뒤 | [속도] 열림 |
+| F-1885 | [T-P6-801 리뷰 1 TP6801-06] s30-ops-status.spec.ts:127 알림 확인 API 거부 — 403만이 아니라 code FORBIDDEN · detail.reason no_perm 확인 | 중간 | G6 전 | [속도] 열림 |
