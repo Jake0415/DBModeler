@@ -95,7 +95,7 @@
         "operationId": "areasRestore",
         "tags": ["areas"],
         "summary": "다시 사용(사용 중지 → 사용)",
-        "description": "권한: area.manage. 결재 중이어도 된다. 같은 시스템의 사용 중(삭제 아님) 영역과 이름이 겹치면 409 CONFLICT_DUPLICATE(name_taken_restore). off · off_at · off_by · off_why를 비운다. 감사 restore.",
+        "description": "권한: area.manage. 영역의 시스템이 사용 중지 · 삭제(30일 보관)면 409 CONFLICT_STATE(system_off · system_deleted — 시스템을 함께 켜지 않음, D-196). 결재 중이어도 된다.같은 시스템의 사용 중(삭제 아님) 영역과 이름이 겹치면 409 CONFLICT_DUPLICATE(name_taken_restore). off · off_at · off_by · off_why를 비운다. 감사 restore.",
         "x-perm": "area.manage",
         "x-errors": ["AUTH_REQUIRED", "SESSION_EXPIRED", "SESSION_REVOKED", "SESSION_PASSWORD_CHANGE_REQUIRED", "SESSION_PASSWORD_EXPIRED", "FORBIDDEN", "SESSION_ORIGIN_MISMATCH", "FORBIDDEN_STALE_PERMISSION", "NOT_FOUND", "CONFLICT_STALE_REVISION", "CONFLICT_STATE", "CONFLICT_DUPLICATE", "VALIDATION_MALFORMED", "SERVER_INTERNAL", "SERVER_AUDIT_FAILED", "SESSION_ACTOR_MISMATCH"],
         "parameters": [{ "$ref": "#/components/parameters/AreaId" }, { "$ref": "#/components/parameters/IfMatch" }, { "$ref": "#/components/parameters/ActorId" }],
@@ -107,7 +107,8 @@
           "404": { "$ref": "#/components/responses/Error" },
           "409": { "description": "막힘 · 충돌", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/ApiError" }, "examples": {
             "name": { "value": { "code": "CONFLICT_DUPLICATE", "message": "같은 이름 ‘인사’의 업무 영역이 있어 다시 쓸 수 없습니다 — 그 영역 이름을 먼저 바꾸세요", "detail": { "reason": "name_taken_restore" } } },
-            "state": { "value": { "code": "CONFLICT_STATE", "message": "사용 중지한 업무 영역이 아닙니다 — 새로고침하세요", "detail": { "reason": "not_off" } } }
+            "state": { "value": { "code": "CONFLICT_STATE", "message": "사용 중지한 업무 영역이 아닙니다 — 새로고침하세요", "detail": { "reason": "not_off" } } },
+            "system": { "value": { "code": "CONFLICT_STATE", "message": "시스템 ‘인사관리’이(가) 사용 중지돼 있어 이 영역을 다시 사용할 수 없습니다 — 설정 › 시스템에서 시스템을 먼저 다시 사용하세요", "detail": { "reason": "system_off" } } }
           } } } },
           "500": { "$ref": "#/components/responses/Error" }
         }
@@ -118,7 +119,7 @@
         "operationId": "areasRevive",
         "tags": ["areas"],
         "summary": "되살리기(삭제 30일 보관 → 사용) — 예정일이 지나면 막힘",
-        "description": "권한: area.manage. holdExpired(purge_at)면 409 CONFLICT_STATE(expired — 자동 영구 삭제 대상). 이름 겹침은 name_taken_revive. 정리 칸 · deleted_* · purge_at을 비운다. 감사 revive.",
+        "description": "권한: area.manage. 영역의 시스템이 사용 중지 · 삭제(30일 보관)면 409 CONFLICT_STATE(system_off · system_deleted — 시스템을 함께 켜지 않음, D-196). holdExpired(purge_at)면 409 CONFLICT_STATE(expired — 자동 영구 삭제 대상). 이름 겹침은 name_taken_revive. 정리 칸 · deleted_* · purge_at을 비운다. 감사 revive.",
         "x-perm": "area.manage",
         "x-errors": ["AUTH_REQUIRED", "SESSION_EXPIRED", "SESSION_REVOKED", "SESSION_PASSWORD_CHANGE_REQUIRED", "SESSION_PASSWORD_EXPIRED", "FORBIDDEN", "SESSION_ORIGIN_MISMATCH", "FORBIDDEN_STALE_PERMISSION", "NOT_FOUND", "CONFLICT_STALE_REVISION", "CONFLICT_STATE", "CONFLICT_DUPLICATE", "VALIDATION_MALFORMED", "SERVER_INTERNAL", "SERVER_AUDIT_FAILED", "SESSION_ACTOR_MISMATCH"],
         "parameters": [{ "$ref": "#/components/parameters/AreaId" }, { "$ref": "#/components/parameters/IfMatch" }, { "$ref": "#/components/parameters/ActorId" }],
@@ -129,7 +130,8 @@
           "403": { "$ref": "#/components/responses/Error" },
           "404": { "$ref": "#/components/responses/Error" },
           "409": { "description": "막힘 · 충돌", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/ApiError" }, "examples": {
-            "expired": { "value": { "code": "CONFLICT_STATE", "message": "보관 기간(30일)이 2026-12-16에 끝나 되살릴 수 없습니다 — 자동 영구 삭제 대상입니다", "detail": { "reason": "expired" } } }
+            "expired": { "value": { "code": "CONFLICT_STATE", "message": "보관 기간(30일)이 2026-12-16에 끝나 되살릴 수 없습니다 — 자동 영구 삭제 대상입니다", "detail": { "reason": "expired" } } },
+            "system": { "value": { "code": "CONFLICT_STATE", "message": "시스템 ‘인사관리’이(가) 사용 중지돼 있어 이 영역을 되살릴 수 없습니다 — 설정 › 시스템에서 시스템을 먼저 다시 사용하세요", "detail": { "reason": "system_off" } } }
           } } } },
           "500": { "$ref": "#/components/responses/Error" }
         }
@@ -328,7 +330,7 @@
     "schemas": {
       "ApiError": { "type": "object", "required": ["code", "message"], "properties": { "code": { "type": "string", "description": "packages/domain ERROR_CODES 중 하나" }, "message": { "type": "string", "description": "디자인 가이드 §11.2 형식 문구" }, "field": { "type": "string" }, "detail": {} } },
       "AreaLifeState": { "type": "string", "enum": ["live", "off", "deleted"], "description": "@neodb/domain AREA_LIFE_STATES — live 사용 · off 사용 중지(보관함) · deleted 삭제(30일 보관). 영구 삭제하면 행이 없다(응답 state gone)" },
-      "AreaLifeDenyReason": { "type": "string", "enum": ["not_found", "role_changed", "no_perm", "not_scope", "review", "review_request", "is_off", "is_deleted", "not_off", "not_deleted", "has_history", "needs_clone", "expired", "not_expired", "name_taken_restore", "name_taken_revive", "name_taken_move", "name_taken_clone", "why_required", "why_too_long", "name_required", "name_too_long", "confirm_required", "no_target", "same_system", "target_inactive", "no_admin", "not_modeler", "admin_direct"], "description": "@neodb/domain AREA_LIFE_DENY_REASONS — 오류 코드 · 문구는 AREA_LIFE_DENY" },
+      "AreaLifeDenyReason": { "type": "string", "enum": ["not_found", "role_changed", "no_perm", "not_scope", "review", "review_request", "is_off", "is_deleted", "not_off", "not_deleted", "has_history", "needs_clone", "expired", "not_expired", "name_taken_restore", "name_taken_revive", "name_taken_move", "name_taken_clone", "why_required", "why_too_long", "name_required", "name_too_long", "confirm_required", "no_target", "same_system", "target_inactive", "no_admin", "not_modeler", "admin_direct", "system_off", "system_deleted"], "description": "@neodb/domain AREA_LIFE_DENY_REASONS — 오류 코드 · 문구는 AREA_LIFE_DENY" },
       "AreaLifeDeny": { "type": "object", "additionalProperties": false, "required": ["reason", "code", "msg"], "properties": { "reason": { "$ref": "#/components/schemas/AreaLifeDenyReason" }, "code": { "type": "string" }, "msg": { "type": "string" } } },
       "AreaUse": {
         "type": "object", "additionalProperties": false, "required": ["confirmed", "docs", "review", "refBy", "ents"],
