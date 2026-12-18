@@ -72,7 +72,13 @@ async function freshList(ctx: APIRequestContext, area: string, until: (l: List) 
       },
       { timeout: 90_000, message: `판정 목록 최신(${area})` },
     )
-    .toBe(true);
+    .toBe(true)
+    .catch((e: unknown) => {
+      // 실패 원인을 남긴다(F-1763 — 전체 실행에서만 실패): 마지막 응답의 상태 · 낡음 · 판정이 남은 행
+      const l = last as List | null;
+      const left = l ? l.items.filter((x) => x.st && x.st !== 'ok').map((x) => `${x.kind}:${x.name}=${x.st}/${x.code}`).slice(0, 12).join(', ') : '-';
+      throw new Error(`${(e as Error).message}\n마지막 목록: state=${l?.head.state} stale=${l?.head.stale} 남은 행=${left}`);
+    });
   return last!;
 }
 const attrOf = (l: List, name: string): Row => {
@@ -198,7 +204,25 @@ async function uiApply(page: Page, area: string, picks: Array<[string, string]>,
  * page = 로그인한 tmod 화면. phys = 사전이 계산한 물리명(구성 단어 약어 + 분류어 접미) — 화면에 나올 때까지 기다린다.
  */
 async function makeEntityTerm(page: Page, name: string, phys: string): Promise<void> {
+  // 앞 시험이 반려한 내 신청(BH-standardize-049 등)은 사전 화면을 열면 이 브라우저 바구니로 한 번 돌아온다(F-782 복원 — 비동기).
+  // 복원이 끝나기 전에 바구니를 비우면, 늦게 끝난 복원이 엔터티 항목을 담은 바구니를 덮어써 반려 항목만 신청됐다(F-1763 — 전체 실행에서만).
+  // 그래서 API로 반려된 내 사전 문서를 알아 두고, 사전 화면의 복원 표지(neodb-basket-restored:<사용자>)에 모두 적힌 뒤에 비운다
+  const mine = await page.request.get('/api/v1/approvals?box=mine&type=dict&limit=200');
+  expect(mine.status(), `내 신청 목록 — ${await mine.text()}`).toBe(200);
+  const rejected = ((await mine.json()) as { items: Array<{ id: string; step: string }> }).items.filter((x) => x.step === 'rejected').map((x) => x.id);
   await page.goto('/dictionary');
+  if (rejected.length) {
+    await expect
+      .poll(
+        () => page.evaluate((ids) => {
+          const k = Object.keys(localStorage).find((x) => x.startsWith('neodb-basket-restored:'));
+          const seen = k ? (JSON.parse(localStorage.getItem(k) ?? '{}') as Record<string, unknown>) : {};
+          return ids.filter((id) => !(id in seen));
+        }, rejected),
+        { timeout: 30_000, message: `반려 항목 바구니 복원 끝남(${rejected.join(', ')})` },
+      )
+      .toEqual([]);
+  }
   await page.locator('#b-req').click();
   // 바구니에 앞 시험에서 남은 · 반려되어 돌아온(F-782) 항목이 있으면 새 항목 폼이 [새 항목 쓰기](#bk-newform) 뒤로 접힌다(목업 dictionary.html 116) —
   // 패널이 그려질 때까지 기다린 뒤 빼기 단추가 있는 행을 모두 빼고 폼을 편다(G6F4 재실행에서 칩 클릭 시간 초과)
@@ -229,7 +253,10 @@ async function makeEntityTerm(page: Page, name: string, phys: string): Promise<v
   if (first === 'warn') await go.click();
   const res = await created;
   expect(res.status(), `엔터티 용어 신청 — ${await res.text()}`).toBe(201);
-  await approveAll(((await res.json()) as { id: string }).id);
+  const body = (await res.json()) as { id: string; items: Array<{ name: string }> };
+  // 신청된 것은 이 엔터티 용어 하나뿐이어야 한다(바구니에 남은 · 돌아온 다른 항목이 섞이거나 덮어쓰지 않음)
+  expect(body.items.map((x) => x.name), `엔터티 용어 신청 ${body.id} 항목`).toEqual([name]);
+  await approveAll(body.id);
 }
 
 /** 작업 버전 확정 신청(API — S-06 submitApi와 같은 방식) — 문서 번호 */
