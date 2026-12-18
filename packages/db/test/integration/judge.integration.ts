@@ -367,6 +367,19 @@ describe('판정 투영(0013)', () => {
     expect(mine(await affectedItems(app.db, other))).toEqual(['L7', 'Lok']);
   }, 180_000);
 
+  it('[T-P3-114] F-1125 그리스 끝 시그마 — 큰 사전(단어 200개 넘음)과 작은 사전(정규식 하나) 모두 ΟΔΟΣ · οδος · οδοσ를 이름 앞 · 가운데 · 끝 어디서나 같은 묶음으로 찾는다(실제 DB ~*)', async () => {
+    const a = await ensureArea(app.pool, { system: 'JG' });
+    const names = ['ΟΔΟΣΑΒ', 'οδοσαβ', 'οδοςαβ', 'ΑΒΟΔΟΣ', 'αβοδος', 'αβοδοσ', 'αβΟΔΟΣγδ', 'αβγδ'];
+    await tx((t) => writeJudgeRows(t, H({ areaId: a, gens: g(5) }), { attrs: names.map((name, i) => attr(`G${i}`, { name })) }, [], 'full'));
+    const mine = (xs: Array<{ areaId: string; itemId: string }>) => xs.filter((x) => x.areaId === a).map((x) => x.itemId).sort();
+    const filler = Array.from({ length: 201 }, (_, i) => ({ refKind: 'word', refKey: `name:없는단어${i}` }));
+    const all = ['G0', 'G1', 'G2', 'G3', 'G4', 'G5', 'G6'];
+    for (const w of ['ΟΔΟΣ', 'οδος', 'οδοσ']) {
+      expect(mine(await affectedItems(app.db, [...filler, { refKind: 'word', refKey: `name:${w}` }])), `큰 사전 ${w}`).toEqual(all);
+      expect(mine(await affectedItems(app.db, [{ refKind: 'word', refKey: `name:${w}` }])), `작은 사전 ${w}`).toEqual(all);
+    }
+  }, 60_000);
+
   // ── 수정 2(재리뷰 1 — TP2501-04 잠금 · TP2501-06 상태 필터 · TP2501-R1-01 표시가 기준을 올림) ──
   it('[ARCH-13.3][F-563] TP2501-04 markJudgeHead도 버전 행을 FOR SHARE로 잡는다 — 제출이 동시에 커밋되면 작업본 기준 머리 고침은 거부', async () => {
     const a = await ensureArea(app.pool, { system: 'JG' });
