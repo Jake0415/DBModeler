@@ -86,6 +86,25 @@ describe('[T-P3-114] 큰 묶음 재판정', () => {
     expect(judgeBatchRows(inputs, ctx)).toEqual(full);
   });
 
+  it('[T-P3-114][TP6G6B67-01] F-1140 — 쉼표 정책에서 기존 금액N15_2 행 + 신규 금액N15,2 행을 한 묶음으로: 묶음 안 중복 검사도 보존한 이름을 키로(공용 규칙과 같은 결과)', () => {
+    const file = { dg: '금액', type: 'N', len: '15', scale: '2', desc: '설명' };
+    const inputs: DictRowInput[] = [
+      { kind: 'domain', n: 1, r: 2, values: file, itemId: 'D-1', itemVer: 1, cur: { id: 'D-1', ver: 1, values: { ...file, name: '금액N15_2' } } },
+      { kind: 'domain', n: 2, r: 3, values: file },
+    ];
+    const ctx: DictBatchCtx = {
+      dict: [
+        { id: 'D-1', kind: 'domain', name: '금액N15_2', abbr: '', ver: 1, status: 'active' },
+        { id: 'W-1', kind: 'word', name: '금액', abbr: 'AMT', ver: 1, status: 'active' },
+      ],
+      policy: defaultCheckPolicy(), types: TYPES, classes: CLASSES, groups: [{ id: 'g1', name: '식별', active: true }],
+    };
+    const full = classifyDictRows(inputs, ctx);
+    expect(full.map((j) => j.st)).toEqual(['same', 'new']);
+    expect(full[1]!.rule).not.toBe('X-NAMEDUP');
+    expect(judgeBatchRows(inputs, ctx)).toEqual(full);
+  });
+
   it('[T-P3-114] 행 수 × (사전 + 결재 중) 전체를 훑지 않는다 — 읽는 횟수가 자료 크기에 비례', () => {
     const N = 600;
     let reads = 0;

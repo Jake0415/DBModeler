@@ -197,6 +197,25 @@ describe('흘려 판정 = rules classifyDictRows', () => {
     for (const x of TERMS.slice(0, 3)) s2.judge(x);
     expect(s2.missing(0)[0]!.n).toBe(Math.max(...TERMS.slice(0, 3).map((x) => x.n)) + 1);
   });
+
+  it('[TP6G6B67-01] F-1140 — 쉼표 정책에서 기존 금액N15_2 행 + 신규 금액N15,2 행을 한 묶음으로: 묶음 안 중복 검사도 보존한 이름을 키로(공용 규칙과 같은 결과)', () => {
+    const file = { dg: '금액', type: 'N', len: '15', scale: '2', desc: '설명' };
+    const inputs: DictRowInput[] = [
+      { kind: 'domain', n: 1, r: 2, values: file, itemId: 'D-1', itemVer: 1, cur: { id: 'D-1', ver: 1, values: { ...file, name: '금액N15_2' } } },
+      { kind: 'domain', n: 2, r: 3, values: file },
+    ];
+    const ctx: DictBatchCtx = {
+      dict: [{ id: 'D-1', kind: 'domain', name: '금액N15_2', abbr: '', ver: 1, status: 'active' }, W('W-1', '금액', 'AMT')],
+      policy: defaultCheckPolicy(), groups: [{ id: 'g1', name: '식별', active: true }],
+      classes: [{ name: '금액', fw: '금액', group: 'g1', active: true }],
+      types: [{ ab: 'N', n: '숫자', arg: 'p,s', active: true, scope: '공통' }],
+    };
+    const full = classifyDictRows(inputs, ctx);
+    expect(full.map((j) => j.st)).toEqual(['same', 'new']);
+    expect(full[1]!.rule).not.toBe('X-NAMEDUP');
+    const s = new DictJudgeStream(ctx, collectDupIds().map);
+    expect(inputs.map((x) => s.judge(x))).toEqual(full);
+  });
 });
 
 describe('사전 색인', () => {
