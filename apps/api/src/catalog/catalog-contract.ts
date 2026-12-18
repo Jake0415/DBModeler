@@ -356,6 +356,23 @@ export const CATALOG_SCHEMAS = {
         "minLength": 1,
         "maxLength": 64,
         "description": "선택 칸(T-P2-G6F18 · BH-system-076) — 이 영역의 진행 중 확정 신청 문서 id(결재 신청번호 — ApprovalSummary.id와 같은 모양, 결재 화면 링크 approvals.html?doc=). 목업 system.html 146줄: 상태 배지 ‘검토 중(단계)’ 아래 문서 번호(L.state === review일 때 L.doc.id). version.state가 review일 때만, 그리고 호출자가 그 결재 문서를 볼 수 있을 때만(@neodb/rules canUserSeeDoc — 결재 중 = 신청자 · 결재선) 싣는다. 못 보거나 결재 중이 아니면 칸 없음(null 아님) — 숨겨진 결재의 번호를 드러내지 않는다(reviewStep · submittedAt은 지금처럼 그대로)"
+      },
+      "lifeState": {
+        "type": "string",
+        "enum": [
+          "live",
+          "off",
+          "deleted"
+        ],
+        "description": "선택 칸(T-P6-405 · D-190 · F-1836 · BH-model-527) — areasGet 응답에만 싣는다. 영역 수명 상태(area-life AreaLifeState와 같은 값 — @neodb/domain AREA_LIFE_STATES): live 사용 · off 사용 중지(보관함) · deleted 삭제(30일 보관). deleted면 화면은 조회 전용으로 연다(목업 model.html 262 areaOpenNotice)"
+      },
+      "purgeDate": {
+        "type": [
+          "string",
+          "null"
+        ],
+        "format": "date",
+        "description": "선택 칸(T-P6-405 · D-190) — areasGet 응답에만, lifeState가 deleted일 때 영구 삭제 예정일(YYYY-MM-DD, KST — 삭제일 + 30일, area-life holdPurgeDate와 같은 값). deleted가 아니면 null"
       }
     }
   },
@@ -905,7 +922,7 @@ export const CATALOG_OPS = {
   },
   "areasGet": {
     "summary": "업무 영역 상세 + 현재 모델 버전(확정 안 된 버전, 없으면 마지막 확정 버전)",
-    "description": "직접 조회 범위 판정(model.view · 15-rbac · 29-rbac-r2 R-11 · 설계 §13.2 · 05 §1, rules.lookupDenyCode): 대상(업무 영역)이 없어도 먼저 권한을 본다 — 판정 순서 ① 역할 없음 · 중지 · 기한은 403 FORBIDDEN → ② 대상 코드가 계정 조회 범위 밖이면 존재 여부와 상관없이 403 FORBIDDEN_SCOPE(존재를 알리지 않음) → ③ 범위 안(기관 전체 범위 또는 담당 코드)인데 없으면 404 NOT_FOUND(범위 안 대상의 존재는 이미 볼 수 있는 정보). 없는 영역은 소속 시스템을 알 수 없어 담당 시스템 범위 계정에게는 범위 밖(403 FORBIDDEN_SCOPE)이다.",
+    "description": "직접 조회 범위 판정(model.view · 15-rbac · 29-rbac-r2 R-11 · 설계 §13.2 · 05 §1, rules.lookupDenyCode): 대상(업무 영역)이 없어도 먼저 권한을 본다 — 판정 순서 ① 역할 없음 · 중지 · 기한은 403 FORBIDDEN → ② 대상 코드가 계정 조회 범위 밖이면 존재 여부와 상관없이 403 FORBIDDEN_SCOPE(존재를 알리지 않음) → ③ 범위 안(기관 전체 범위 또는 담당 코드)인데 없으면 404 NOT_FOUND(범위 안 대상의 존재는 이미 볼 수 있는 정보). 없는 영역은 소속 시스템을 알 수 없어 담당 시스템 범위 계정에게는 범위 밖(403 FORBIDDEN_SCOPE)이다. 보관 중 영역(T-P6-405 · D-190 · F-1836): 사용 중지 · 삭제(30일 보관) 영역도 model.view 범위 안이면 200 + lifeState(off · deleted) · purgeDate(deleted일 때 영구 삭제 예정일) — 화면은 조회 전용으로 연다. 영구 삭제된 영역(행 없음)은 404 NOT_FOUND. 목록(areasList)은 보관 중 영역을 계속 뺀다.",
     "params": {
       "areaId": {
         "name": "areaId",
