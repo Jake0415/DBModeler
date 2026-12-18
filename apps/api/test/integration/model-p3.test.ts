@@ -247,6 +247,26 @@ describe('통합: 모델 계약 보강(T-P3-014a)', () => {
       expect((await purge('tmod', off, { key: 'key-off' })).status).toBe(200);
     });
 
+    it('[F-1899][T-P6-408] 수정 1 TP6408-02 — 시스템이 사용 중지 · 삭제면 켜진 영역이어도 409 archived(collab 부르지 않음) — 이미 실행한 키면 collab에 묻는다', async () => {
+      const on = await mkArea('켜진영역시스템꺼짐');
+      await sql("insert into model.change_batches (id, area_id, ver, kind, by, seq_from, seq_to, request_key) values ($1, $2, 1, 'purge', 'tmod', 1, 1, $3)", [randomUUID(), on, trashPurgeRequestKey(on, 1, 'tmod', 'key-sys')]);
+      answer = okReply;
+      try {
+        for (const closeSql of [
+          `update catalog.systems set off = true where code = 'ERP'`,
+          `update catalog.systems set off = true, deleted_at = now(), purge_at = now() + interval '30 days' where code = 'ERP'`,
+        ]) {
+          await sql(closeSql);
+          calls.length = 0;
+          expect(err(await purge('tmod', on)), closeSql).toEqual([409, 'CONFLICT_STATE', { reason: 'archived', state: 'edit' }]); // 수정 전은 collab에 묻는다
+          expect(calls, closeSql).toHaveLength(0);
+          expect((await purge('tmod', on, { key: 'key-sys' })).status, closeSql).toBe(200);
+        }
+      } finally {
+        await sql(`update catalog.systems set off = false, deleted_at = null, purge_at = null where code = 'ERP'`);
+      }
+    });
+
     // 앱 전체 본문 상한이 이미 2MiB(adapterOptions)라 이 경로만 따로 올릴 것이 없다
     it('본문 상한 2MiB(COLLAB_PURGE_BODY_MAX_BYTES) — 항목 2만 개 · 100자는 받고, 넘으면 413', async () => {
       answer = okReply;
