@@ -215,6 +215,7 @@ describe('T-P6-101 스키마 = domain · rules 출력', () => {
       off: [{ id: '0b6d2d5e-0000-4000-8000-000000000001', name: '정산', description: '', systemCode: 'ERP', state: 'off', ver: 2, verState: 'confirmed', why: '업무 종료', at: NOW.toISOString(), byName: '관리자', purgeDate: null, leftText: null, expired: false, rev: 4 }],
       deleted: [{ id: '0b6d2d5e-0000-4000-8000-000000000002', name: '임시', description: '', systemCode: 'ERP', state: 'deleted', ver: 1, verState: 'edit', why: '', at: NOW.toISOString(), byName: null, purgeDate: holdPurgeDate(purgeAt), leftText: holdLeftText(purgeAt, NOW), expired: false, rev: 2 }],
       holdDays: 30,
+      system: { name: '통합ERP', state: 'live' },
     };
     expect(valid('AreaArchive', archive)).toBe(true);
     expect(valid('AreaCleanupPreview', { areaId: archive.deleted[0]!.id, name: '임시', rev: 2, kind: 'delete', use: NO_HIST, purgeDate: '2027-01-16', deny: null })).toBe(true);

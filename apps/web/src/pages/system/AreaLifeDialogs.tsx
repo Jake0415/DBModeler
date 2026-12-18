@@ -7,7 +7,7 @@
  *   그 밖(결과 확인 대기 TP6303-02 · 근거 없음)은 결과 불명 — 옮기기 · 복제는 창을 닫고 목록을 다시 읽으며, 모두 처리는 확인 단계 · 계획을 그대로 둔 채 실행을 잠근다(TP6402-04).
  * - 옮기기 · 복제 실행은 고른 대상 = 미리보기 응답 대상일 때만(TP6402-05).
  */
-import { useEffect, useId, useRef, useState } from 'react';
+import { useEffect, useId, useRef, useState, type ReactNode } from 'react';
 import { keepPreviousData, useQuery } from '@tanstack/react-query';
 import { Link, useLocation, useNavigate } from 'react-router';
 import type { Area, AreaArchiveItem, AreaBulkPlan, AreaBulkResult, AreaCleanupPreview, AreaMovePreview, Me, System } from '@neodb/api-client';
@@ -39,6 +39,8 @@ import {
   archNext,
   archStamp,
   archSummary,
+  archSysWhy,
+  isSysBlocked,
   blockedTypeLine,
   bulkActionText,
   bulkHead,
@@ -788,13 +790,19 @@ export function Archive({
   const all = [...offs, ...dels];
   const list = filter === 'off' ? offs : filter === 'del' ? dels : all;
   const next = archNext(role.admin, actorIsModeler(me));
+  // F-1904 · D-196: 시스템이 사용 중지 · 삭제면 [다시 사용] · [되살리기]는 흐리게 + 이유(목업 system.html sysDim — 권한 없는 사용자는 숨김 그대로)
+  const sysWhy = (act: 'restore' | 'revive') => archSysWhy(q.data?.system, act);
   const run = async (item: AreaArchiveItem, act: 'restore' | 'revive') => {
     if (busy) return;
+    const w = sysWhy(act);
+    if (w) return toast(w, 'danger');
     setBusy(true);
     try {
       if (!(await guard())) return;
       const r = act === 'restore' ? await api.call('areasRestore', { path: { areaId: item.id }, headers: { 'If-Match': String(item.rev) } }) : await api.call('areasRevive', { path: { areaId: item.id }, headers: { 'If-Match': String(item.rev) } });
       if (r.ok) return onDone(act === 'restore' ? restoreDoneText(item.name) : reviveDoneText(item.name), 'success');
+      // 열어 둔 사이 시스템이 꺼짐 — 서버 문구로 알리고 보관함을 다시 읽어 흐리게
+      if (isSysBlocked(r)) void q.refetch();
       const f = fail(r, act);
       if (f && (f.kind === 'toast' || f.kind === 'blocked' || f.kind === 'field')) toast(f.text, 'danger');
       else if (f?.kind === 'unsettled') onDone(f.text, 'info');
@@ -805,6 +813,33 @@ export function Archive({
   const ver = (x: AreaArchiveItem) => <td className="mono">v{x.ver}</td>;
   const who = (x: AreaArchiveItem) => <td className="caption">{[x.byName ?? '', archStamp(x.at)].join(' · ')}</td>;
   const desc = (x: AreaArchiveItem) => (x.description ? <div className="caption muted">{x.description}</div> : null);
+  /** 다시 사용 · 되살리기 버튼(흐리게 + 이유 — 목업 sysDim: class disabled · aria-disabled · title · aria-describedby → sr-only 이유) */
+  const lifeBtn = (x: AreaArchiveItem, act: 'restore' | 'revive', label: ReactNode) => {
+    const w = sysWhy(act);
+    const wid = `why-${act}-${x.id}`;
+    const data = act === 'restore' ? { 'data-restore': x.id } : { 'data-revive': x.id };
+    return (
+      <>
+        <button
+          type="button"
+          className={w ? 'btn sm disabled' : 'btn sm'}
+          {...data}
+          aria-disabled={w ? true : undefined}
+          title={w || undefined}
+          aria-describedby={w ? wid : undefined}
+          disabled={busy}
+          onClick={() => void run(x, act)}
+        >
+          {label}
+        </button>
+        {w ? (
+          <span className="sr-only" id={wid}>
+            {w}
+          </span>
+        ) : null}
+      </>
+    );
+  };
   return (
     <details className="u-mt-16" id="arch" open={open} onToggle={(e) => setOpen((e.currentTarget as HTMLDetailsElement).open)}>
       <summary className="caption">{archSummary(all.length)}</summary>
@@ -872,10 +907,14 @@ export function Archive({
                   <td className="u-nowrap">
                     {role.admin && (
                       <>
-                        <button type="button" className="btn sm" data-revive={x.id} disabled={busy} onClick={() => void run(x, 'revive')}>
-                          <Icon name="refresh" size={14} />
-                          되살리기
-                        </button>{' '}
+                        {lifeBtn(
+                          x,
+                          'revive',
+                          <>
+                            <Icon name="refresh" size={14} />
+                            되살리기
+                          </>,
+                        )}{' '}
                         <button type="button" className="btn sm danger" data-purge={x.id} onClick={() => onPurge(x)}>
                           영구 삭제
                         </button>
@@ -898,11 +937,7 @@ export function Archive({
                   <td>{x.why}</td>
                   {who(x)}
                   <td>
-                    {role.admin && (
-                      <button type="button" className="btn sm" data-restore={x.id} disabled={busy} onClick={() => void run(x, 'restore')}>
-                        다시 사용
-                      </button>
-                    )}
+                    {role.admin && lifeBtn(x, 'restore', '다시 사용')}
                   </td>
                 </tr>
               ),

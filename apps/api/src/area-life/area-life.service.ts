@@ -181,7 +181,11 @@ export class AreaLifeService {
         purgeDate: del ? holdPurgeDate(r.purgeAt) : null, leftText: del && r.purgeAt ? holdLeftText(r.purgeAt, now) : null, expired: del && holdExpired(r.purgeAt, now), rev: r.rev,
       };
     });
-    return { off: items.filter((i) => i.state === 'off'), deleted: items.filter((i) => i.state === 'deleted'), holdDays: holdDaysNow() };
+    const s = await this.system(this.db, code);
+    return {
+      off: items.filter((i) => i.state === 'off'), deleted: items.filter((i) => i.state === 'deleted'), holdDays: holdDaysNow(),
+      system: { name: s?.name ?? code, state: s ? areaLifeState(s) : 'deleted' },
+    };
   }
 
   // ---- 정리(사용 중지 · 삭제)

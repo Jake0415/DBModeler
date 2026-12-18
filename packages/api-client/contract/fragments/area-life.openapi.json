@@ -347,7 +347,7 @@
           "purgeDate": { "type": ["string", "null"], "format": "date" }, "leftText": { "type": ["string", "null"], "description": "domain holdLeftText" }, "expired": { "type": "boolean" }, "rev": { "type": "integer", "minimum": 1 }
         }
       },
-      "AreaArchive": { "type": "object", "additionalProperties": false, "required": ["off", "deleted", "holdDays"], "properties": { "off": { "type": "array", "items": { "$ref": "#/components/schemas/AreaArchiveItem" } }, "deleted": { "type": "array", "items": { "$ref": "#/components/schemas/AreaArchiveItem" } }, "holdDays": { "type": "integer", "minimum": -1, "maximum": 30 } } },
+      "AreaArchive": { "type": "object", "additionalProperties": false, "required": ["off", "deleted", "holdDays", "system"], "properties": { "off": { "type": "array", "items": { "$ref": "#/components/schemas/AreaArchiveItem" } }, "deleted": { "type": "array", "items": { "$ref": "#/components/schemas/AreaArchiveItem" } }, "holdDays": { "type": "integer", "minimum": -1, "maximum": 30 }, "system": { "type": "object", "additionalProperties": false, "required": ["name", "state"], "description": "F-1904 · D-196: 영역이 속한 시스템 — state가 off · deleted면 [다시 사용] · [되살리기]를 흐리게 + 이유(AREA_LIFE_DENY system_off · system_deleted)", "properties": { "name": { "type": "string" }, "state": { "$ref": "#/components/schemas/AreaLifeState" } } } } },
       "AreaCleanupPreview": {
         "type": "object", "additionalProperties": false, "required": ["areaId", "name", "rev", "kind", "use", "purgeDate", "deny"],
         "properties": {

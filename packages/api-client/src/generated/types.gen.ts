@@ -933,6 +933,13 @@ export type AreaArchive = {
     deleted: Array<AreaArchiveItem>;
     holdDays: number;
     off: Array<AreaArchiveItem>;
+    /**
+     * F-1904 · D-196: 영역이 속한 시스템 — state가 off · deleted면 [다시 사용] · [되살리기]를 흐리게 + 이유(AREA_LIFE_DENY system_off · system_deleted)
+     */
+    system: {
+        name: string;
+        state: AreaLifeState;
+    };
 };
 
 export type AreaArchiveItem = {

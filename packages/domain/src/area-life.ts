@@ -213,7 +213,8 @@ export interface AreaArchiveItem {
   expired: boolean;
   rev: number;
 }
-export interface AreaArchive { off: AreaArchiveItem[]; deleted: AreaArchiveItem[]; holdDays: number }
+/** system = 영역이 속한 시스템(F-1904 · D-196 — off · deleted면 화면이 [다시 사용] · [되살리기]를 흐리게 + 이유) */
+export interface AreaArchive { off: AreaArchiveItem[]; deleted: AreaArchiveItem[]; holdDays: number; system: { name: string; state: AreaLifeState } }
 
 /** 정리 창을 열 때의 미리보기(BH-system-045 · 046 · 050 · 067) — kind는 이력으로 정한다(rules areaCleanupKind) */
 export interface AreaCleanupPreview {

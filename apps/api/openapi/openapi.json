@@ -2521,12 +2521,30 @@
               "$ref": "#/components/schemas/AreaArchiveItem"
             },
             "type": "array"
+          },
+          "system": {
+            "additionalProperties": false,
+            "description": "F-1904 · D-196: 영역이 속한 시스템 — state가 off · deleted면 [다시 사용] · [되살리기]를 흐리게 + 이유(AREA_LIFE_DENY system_off · system_deleted)",
+            "properties": {
+              "name": {
+                "type": "string"
+              },
+              "state": {
+                "$ref": "#/components/schemas/AreaLifeState"
+              }
+            },
+            "required": [
+              "name",
+              "state"
+            ],
+            "type": "object"
           }
         },
         "required": [
           "off",
           "deleted",
-          "holdDays"
+          "holdDays",
+          "system"
         ],
         "type": "object"
       },

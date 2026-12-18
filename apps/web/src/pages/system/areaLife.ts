@@ -90,6 +90,18 @@ export function lifeFail(r: Failed | undefined, act: LifeAct): LifeFailure {
   return { kind: 'toast', text: LIFE_FAIL[act] };
 }
 
+/* ---------- 보관함 — 시스템 사용 중지 · 삭제(F-1904 · D-196) ---------- */
+/** 영역의 시스템이 사용 중지 · 삭제(30일 보관)면 [다시 사용] · [되살리기]의 이유(목업 app.js areaSysOffWhy — 서버 409 system_off · system_deleted와 같은 문구), 켜져 있으면 '' */
+export function archSysWhy(sys: { name: string; state: 'live' | 'off' | 'deleted' } | undefined, act: 'restore' | 'revive'): string {
+  if (!sys || sys.state === 'live') return '';
+  return AREA_LIFE_DENY[sys.state === 'deleted' ? 'system_deleted' : 'system_off'].msg({ system: sys.name, act });
+}
+/** 서버가 시스템 상태로 막았는지(그 사이 시스템이 꺼짐 — 보관함을 다시 읽어 흐리게) */
+export const isSysBlocked = (r: Failed | undefined): boolean => {
+  const v = reasonOf(r?.error);
+  return v === 'system_off' || v === 'system_deleted';
+};
+
 /* ---------- ⋯ 메뉴 ---------- */
 /**
  * 메뉴가 열릴 때 서버 미리보기가 오기 전 이력 짐작(목업 areaHasHistory) — 확정 · 결재 중 · v2 이상 · 신청 시각이 있으면 이력 있음.
