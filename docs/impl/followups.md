@@ -1923,3 +1923,6 @@
 | F-1922 | T-P6-G6B4 재리뷰 3 | TP6G6B4-RR3-02 | 중간 | apps/web/src/notify/useNotify.ts:85 | '모두 읽음' 성공 때 캐시에 없던 알림이 지연된 조회 응답으로 안 읽음 표시(BH-_shell-035) — 성공한 upTo 범위를 진행 중 조회 결과에도(기존 문제) | 열림 · [속도] 처리 시점 G7 전 |
 | F-1923 | T-P6-G6R1 재리뷰 2 | TP6G6R1-RR2-01 | 중간 | apps/web/src/pages/model/phys/physSync.ts:125 | GET phys-basis가 200 {}(basis 누락)이면 기준 없음으로 보고 POST expectHash null — basis === null일 때만 기준 없음, 누락은 보류 + [다시 불러오기](기존 경계) | 열림 · [속도] 처리 시점 G7 전 |
 | F-1924 | D-200 | F-1203 목업 기록 | 낮음 | docs/ux/mockups (영역 만들기 · 정보 창) | D-200 영역 창 입력 되살림(sessionStorage · 같은 계정 · 24시간 · 토스트 ‘세션이 끝나기 전에 입력하던 내용을 되살렸습니다’)을 목업 · 동작 목록에 적는다(UX 담당) | 열림 · [속도] 처리 시점 G7 |
+| F-1925 | T-P6-G7D 리뷰 1 | TP6G7D-05 | 중간 | apps/web/src/pages/system/areaDraft.ts:72 | 24시간 지난 보관 값이 로그인 화면 탭을 그대로 두면 남는다 — 만료 시점 · 탭 다시 활성화 때 정리 | 열림 · [속도] 처리 시점 G7 전 |
+| F-1926 | T-P6-G7D 리뷰 1 | TP6G7D-06 | 중간 | e2e/behaviors/system-area-draft.spec.ts:125 | 영역 삭제 · 편집 권한 회수 · 직접 로그아웃 · 다른 화면 이동 때 되살리지 않음을 실제 흐름 E2E로 | 열림 · [속도] 처리 시점 G7 전 |
+| F-1927 | T-P6-G7D 리뷰 1 | TP6G7D-07 | 낮음 | e2e/behaviors/system-area-draft.spec.ts:84 | [BH-login-005] 태그 사례가 배너 앞부분만 단언 — 전체 문구(화면 이름) 단언 또는 태그를 [F-1203]으로 | 열림 · [속도] 처리 시점 G7 |
