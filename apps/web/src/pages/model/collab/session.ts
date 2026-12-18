@@ -1040,18 +1040,19 @@ export function createSession(init: SessionInit): { session: ModelSession; feed:
       deferred = on;
       if (on) {
         // 창을 여는 지금까지의 문서를 기준으로 — 그 뒤 편집만 waitList에(창을 다시 열 때 남은 목록이 있으면 이어서 붙잡는다)
+        // 남은 기준이 복원 전용(보류 편집 · 보류 프레임 없음)이면 지금 문서로 새로 — 지금 문서 ⊇ 그 기준이라 선행 차이는 빠지지 않는다(RR5-01)
+        if (pre && !waitList.length && !flat([...queue, ...inflight]).some((s) => s.kind === 'deferred')) {
+          pre.destroy();
+          pre = null;
+        }
         if (!pre) {
           pre = new Y.Doc();
           Y.applyUpdate(pre, Y.encodeStateAsUpdate(ui));
         }
       } else {
-        // 보류 편집도 확인 안 된 보류 프레임도 없으면 창 기준 문서만 버린다 — 다음 창은 그때 문서를 기준으로(RR5-01).
-        // 현재 연결에서 아직 복원하지 않은 선행 변경(needsPre)은 남긴다 — 다음 송신(창 안이든 밖이든) 전에 ui 기준으로 복원(TP6406-01).
-        // 보류 편집이 없으니 ui − 서버 = 창 전 기준의 차이 ∪ 그 뒤 원격 · 창 밖 편집이라 빠지는 선행 변경이 없다
-        if (!waitList.length && !flat([...queue, ...inflight]).some((s) => s.kind === 'deferred')) {
-          pre?.destroy();
-          pre = null;
-        }
+        // 창 기준 문서(pre)는 여기서 버리지 않는다 — pump가 선행 복원(needsPre)과 보류 편집 · 보류 프레임이 모두 끝났을 때 버린다.
+        // 현재 연결에서 아직 복원하지 않은 선행 변경이 있으면 pre가 편집 전 기준으로 남고(TP6406-01), 그동안 일반 편집은 waitList에
+        // 원래 단위로 쌓여 선행 차이 프레임 뒤에 별도 프레임으로 나간다(TP6406-RR1-01 · D-191 ③). 다음 창은 열 때 새 기준을 만든다(RR5-01)
         // 풀면 창을 열기 전 편집(unsent)부터, 이어서 붙잡은 편집을 하나씩 — 지금 보낼 수 없으면 보낼 수 있을 때(재접속 · 복구 뒤) 같은 순서로
         pump();
       }
