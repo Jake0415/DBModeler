@@ -34,3 +34,21 @@ manifest 생성 중 파일 열거, 해시 계산 또는 쓰기가 실패해도 �
 - 치명 1 · 높음 4(01 ~ 05) → **수정 1**(T-P6-703-fix1.md, opus-5-5 medium). 도구 작업 — 수정 2회까지(속도 규칙 2).
 - 06(중간 — warn 모드 · 키의 프로세스 환경 노출) → F-1858. 07(중간 — RPO 16분 상한 표기는 입증 안 됨) → F-1859(조정자가 리허설 기록 정정 — 수정 1 리허설 뒤).
 - typecheck 실패 3건은 main packages dist가 오래된 환경 문제 — 이번 G4(npm run build)로 main dist 갱신됨, 수정 1에서 다시 확인.
+
+## 재리뷰 1 (gpt-6.2-sol · medium, e7d73e4a..9fb57fcf)
+
+치명 0 · 높음 4 · 중간 0 · 낮음 0
+
+**T-P6-703 재리뷰 1** · `Jake0415/t-p6-703` · `e7d73e4a..9fb57fcf`
+
+- **[TP6703-RR1-01] 높음 · [infra/docker/backup/neodb-backup.sh:148](/C:/Users/ysh/orca/workspaces/DBModeler/t-p3-104/infra/docker/backup/neodb-backup.sh:148)** · TP6703-02 부분 해결. `rsync` 실패와 manifest 누락은 중단하지만, `stat`이나 `sha256sum` 실패는 `CHANGED`로 집계됩니다. 호출부는 이를 확인된 불일치인 종료 코드 `3`으로 받아 기동을 계속합니다. 크기 조회와 해시 계산의 종료 상태를 각각 확인해 실행 실패는 `1`로 전달하고, 비교를 마친 뒤 값이 다른 경우에만 `3`을 반환하세요. 현재 시험은 대조 중 해시 읽기 실패를 주입하지 않습니다.
+- **[TP6703-RR1-02] 높음 · [infra/docker/backup/neodb-backup.sh:163](/C:/Users/ysh/orca/workspaces/DBModeler/t-p3-104/infra/docker/backup/neodb-backup.sh:163)** · TP6703-03 부분 해결. `sed`가 파일 목록을 일부만 내보내고 실패해도 `sort`가 성공하면 그 목록으로 진행합니다. 기대 행 수도 같은 불완전한 목록에서 세므로 검증을 통과해 스냅샷 게시와 보관 정리까지 진행할 수 있습니다. 원본 열거 수를 기준으로 검증하고, 목록 가공과 행 수 읽기의 오류를 각각 확인해 게시 전에 종료하세요.
+- **[TP6703-RR1-03] 높음 · [scripts/test/release-bundle.test.ts:1547](/C:/Users/ysh/orca/workspaces/DBModeler/t-p3-104/scripts/test/release-bundle.test.ts:1547)** · TP6703-04 수정이 기존 시험에 회귀를 만들었습니다. 설치 확인은 묶음·Compose에서 이미지와 서비스 기대값을 구하고 비밀 15개의 이름·UID·모드를 검사하지만, 기존 시험은 같은 `SECRET_UIDS`에 12개 이름과 일치 건수 `12`를 요구합니다. 새 앱 비밀 3개를 기존 기대 목록에 반영하고 일치 건수를 `15`로 맞추세요.
+- **[TP6703-RR1-04] 높음 · [scripts/restore-rehearsal-lib.mjs:43](/C:/Users/ysh/orca/workspaces/DBModeler/t-p3-104/scripts/restore-rehearsal-lib.mjs:43)** · TP6703-05 부분 해결. 실제 파일과 DB 참조를 넣고, 누락 보고와 참조 0건의 ‘확인 안 됨’을 검사하며, `--latest` 경로도 추가했습니다. 다만 `refOk`가 대조 대상에서 빠져도 다른 참조가 `ok`이고 `refGone`의 `MISSING` 줄이 있으면 두 검사 모두 통과합니다. 시점 복원과 `--latest` 양쪽에서 `refOk`의 대조 성공을 키별로 확인하고, `refOk`만 대조에서 빠지면 실패하는 시험을 추가하세요.
+
+**TP6703-01 해결.** `docker ps`와 `find`의 조회 실패를 빈 결과와 구분하며, 대상 상태를 판정할 수 없으면 `--force`가 있어도 서비스 중지와 복원 쓰기 전에 종료 `1`로 멈춥니다.
+
+**검증 범위.** 지정 diff와 관련 시험 코드를 읽었으며 `apps/`·`packages/` 변경이 없음을 확인했습니다. 작업자 보고상 이미지 빌드는 여유 메모리 5.9GB에서 시작해 지시 기준인 6GB에 미달했고, 리허설과 release-bundle 시험은 메모리 부족으로 미실행 상태입니다. 이번 재리뷰는 정적 검토로 진행했습니다.
+### 조정자 판정(2026-12-18)
+- TP6703-01 해결. RR1-01(02 부분 해결 — 대조 중 stat · sha256sum 실패가 불일치 3으로) · RR1-02(03 부분 해결 — 목록 가공 실패가 행 수 검증을 통과) · RR1-04(05 부분 해결 — refOk가 대조에서 빠져도 통과)는 앞 지적 미해결, RR1-03은 이번 수정이 만든 회귀(release-bundle 시험 비밀 12 기대) → 모두 막는 실패 → **수정 2**(도구 작업 마지막 회차 — 속도 규칙 2: 남으면 조정자가 바로 결정). 지시서 T-P6-703-fix2.md.
+- 리허설 · release-bundle은 수정 1에서도 메모리 부족으로 미실행 — 수정 2 뒤 이미지 · 묶음 다시 빌드해 함께 실행(여유 7GB 이상).
