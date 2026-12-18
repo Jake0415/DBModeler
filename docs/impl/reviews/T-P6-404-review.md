@@ -1,0 +1,26 @@
+# T-P6-404 리뷰 기록
+
+## 리뷰 1 (gpt-6.2-sol · medium, 7d8cd819..26a78746)
+
+치명 0 · 높음 2 · 중간 4 · 낮음 0
+
+T-P6-404 리뷰 1 · `26a78746`
+
+**[TP6404-01] 높음 · [collab/session.ts:424](/C:/Users/ysh/orca/workspaces/DBModeler/t-p3-107/apps/web/src/pages/model/collab/session.ts:424) · 해소 창이 송신 제한 복구까지 멈춥니다.** 창을 열기 전에 보낸 편집에 `rate-limited`가 돌아오면, 새 연결이 준비돼도 `deferred`가 `rateHeld` 재전송을 막습니다. `rateHeld`가 남는 동안 편집기가 조회 전용으로 유지되어 창을 닫을 때까지 편집할 수 없습니다. F-1770과 F-517 판정은 해소 창이 열린 동안 다른 편집을 허용합니다. 이미 보낸 편집의 재시도와 창을 연 뒤 생긴 편집을 구분해, 재접속 후 앞선 편집만 복구하고 새 편집은 창이 닫힐 때까지 보류해야 합니다. [F-517 판정 §6](/C:/Users/ysh/orca/workspaces/DBModeler/t-p3-107/docs/ux/35-mockup-corrections-p6.md:43)
+
+**[TP6404-02] 높음 · [collab/session.ts:438](/C:/Users/ysh/orca/workspaces/DBModeler/t-p3-107/apps/web/src/pages/model/collab/session.ts:438) · 보류한 편집을 합치면서 정상 편집까지 저장에 실패할 수 있습니다.** 창을 닫으면 보류한 모든 편집을 크기 확인 없이 갱신 한 건으로 보냅니다. 각각은 서버 상한 이하여도 합친 갱신이 기본 1 MiB를 넘으면 서버가 전체를 거부하고 세션이 종료됩니다. 창을 닫으면 보류 편집을 저장한다는 BH-model-036을 충족하려면, 개별 편집과 관계·FK 확정의 원자성을 유지하면서 서버가 수용할 수 있는 단위로 순서대로 보내야 합니다. [BH-model-036](/C:/Users/ysh/orca/workspaces/DBModeler/t-p3-107/docs/impl/trace/behaviors/model.json:507) · [서버 크기 검사](/C:/Users/ysh/orca/workspaces/DBModeler/t-p3-107/apps/collab/src/server.ts:574)
+
+**[TP6404-03] 중간 · [collabPort.ts:306](/C:/Users/ysh/orca/workspaces/DBModeler/t-p3-107/apps/web/src/pages/model/collabPort.ts:306) · 메모리 포트의 이전 ACK가 보류 중 편집까지 저장합니다.** `ackDelay`가 있는 편집 직후 창을 열고 다시 편집하면 기존 타이머가 살아 있습니다. 타이머가 실행되면 `land()`가 최신 문서 전체를 저장 기준본으로 복사하고 미저장 건수를 0으로 만듭니다. ACK가 예약될 때의 갱신만 확인하고, 창을 연 뒤의 편집은 닫힐 때까지 미확인으로 유지해야 합니다.
+
+**[TP6404-04] 중간 · [AreaHead.tsx:52](/C:/Users/ysh/orca/workspaces/DBModeler/t-p3-107/apps/web/src/pages/ddl/AreaHead.tsx:52) · 표준 맞추기와 용어 자동분석의 범위 밖 문구가 공통 목업과 다릅니다.** 빈 `scope`와 버튼 구성은 일치하지만, 두 화면은 각각 화면 이름을 `what`으로 넘깁니다. 공통 목업은 이 경로에서 ‘이 화면’을 표시합니다. DDL과 산출물의 전용 문구를 유지하면서 두 화면의 영역 거부에는 공통 문구를 적용해야 합니다. 모델의 범위 밖 영역 주소는 기존 첫 영역 안내로 처리됩니다. [공통 목업](/C:/Users/ysh/orca/workspaces/DBModeler/t-p3-107/docs/ux/mockups/assets/app.js:999)
+
+**[TP6404-05] 중간 · [sessionIdentity.ts:59](/C:/Users/ysh/orca/workspaces/DBModeler/t-p3-107/apps/web/src/session/sessionIdentity.ts:59) · 오류 화면에서 401이 나면 이전 계정의 `me`가 캐시에 남습니다.** `SessionGate` 경로는 401과 같은 흐름에서 다른 조회·변경 캐시를 비우고 로그인 화면에서 `me`를 정리합니다. 같은 `useMe`를 쓰는 오류 화면은 401 뒤에도 셸 없는 오류 화면에 머물러 로그인 화면의 정리가 실행되지 않습니다. 401 결과를 화면 분기에 전달하면서 만료된 `me` 데이터도 제거하고, 401 이벤트에서 조회·변경 캐시를 함께 단언해야 합니다. 현재 시험의 변경 캐시 단언은 로그인 화면의 정리만으로도 통과할 수 있습니다. [오류 화면 분기](/C:/Users/ysh/orca/workspaces/DBModeler/t-p3-107/apps/web/src/pages/ErrorPage.tsx:294) · [401 단언](/C:/Users/ysh/orca/workspaces/DBModeler/t-p3-107/apps/web/test/session-gate.test.ts:94)
+
+**[TP6404-06] 중간 · [s07-scope-403.spec.ts:140](/C:/Users/ysh/orca/workspaces/DBModeler/t-p3-107/e2e/scenarios/s07-scope-403.spec.ts:140) · 보강한 E2E가 범위 밖 시스템 이름의 노출을 허용합니다.** s07은 시스템 이름을 포함한 `what`도 통과시키고, s08도 그 값을 기대값으로 받아들입니다. F-1769 목업과 D-123 ⑤에 맞춰 영역 주소에서는 `what`을 `DDL` 또는 `산출물`로 고정하고, 오류 화면에서 범위 밖 시스템 이름과 코드가 모두 빠졌는지 단언해야 합니다. [s08 기대값](/C:/Users/ysh/orca/workspaces/DBModeler/t-p3-107/e2e/scenarios/s08-ddl-gate-b.spec.ts:410) · [F-502 판정 §5](/C:/Users/ysh/orca/workspaces/DBModeler/t-p3-107/docs/ux/35-mockup-corrections-p6.md:34)
+
+**검증 범위** · 지정 diff를 읽기 전용으로 검토했습니다. 빈 `scope` 링크는 고정된 내부 경로와 `URLSearchParams`를 사용하며, 열린 리다이렉트나 마크업 주입 경로는 발견하지 못했습니다. 모델의 일반 이탈과 세션 만료 경로에는 세션 종료 전 미확인 편집을 복구 사본에 담는 처리가 있습니다. 추가된 협업 시험은 정상 연결에서 보류·해제만 확인하므로 원격 변경 충돌, 재접속, 이탈, 만료는 실행으로 확인되지 않았습니다.
+
+**환경** · 작업자 보고상 s07·s08은 세 차례 모두 보강 단언에 도달하지 못해 미검증입니다. 기존 BH-model-036 E2E도 미실행이며, 창을 연 채 별도 편집을 만드는 단계가 없습니다. 작업자는 병합이 끝난 T-P6-207 worktree DB를 `-Drop`으로 삭제했다고 보고했습니다. 이번 리뷰에서는 파일 수정, 커밋, 시험 실행을 하지 않았습니다.
+### 조정자 판정(2026-12-18)
+- 높음 01 · 02 → **수정 1**(T-P6-404-fix1.md, opus-5-5 medium). 03(중간)은 같은 원인(저장 미룸 구조)이라 수정 1에 함께. 구조를 지시서에 정함: 창 연 뒤 새 편집만 원래 갱신 단위로 보류 · 닫을 때 하나씩 순서대로 기존 송신 길 · rateHeld/unsent/inflight 복구는 미룸과 무관.
+- 04 → F-1861, 05 → F-1862, 06 → F-1863. s07 · s08 · BH-model-036 E2E는 수정 1에서 실행.
