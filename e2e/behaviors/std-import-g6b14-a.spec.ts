@@ -999,10 +999,11 @@ test.describe('판정 갈래', () => {
   test.beforeAll('엑셀로 영역(사전 용어만 — 가져올 때 이미 표준)', async () => {
     test.setTimeout(300_000);
     area = await importArea('G14판정', [
-      col('G14J_ORD_M', '판정주문', 'CUST_NAME', '고객명', 'VARCHAR2', { length: '100', pk_yn: 'Y', required: 'Y' }),
-      col('G14J_ORD_M', '판정주문', 'ORD_AMT', '주문금액', 'NUMBER', { length: '15' }),
+      col('G14J_ORD_M', '판정주문', 'CUST_NM', '고객명', 'VARCHAR2', { length: '100', pk_yn: 'Y', required: 'Y' }),
+      col('G14J_ORD_M', '판정주문', 'ORDR_AMT', '주문금액', 'NUMBER', { length: '15' }),
     ]);
-    // 가져온 속성의 표준 상태는 이름 기준(목업 import-excel stdOf — D-180): 사전 용어 이름 → 이미 표준(ok). 표준 맞추기로 입힐 것이 없다
+    // 가져온 속성의 표준 상태는 이름 · 물리명이 모두 사전 용어와 같아야 ok(D-182 · F-1763 — 이름만 같으면 comb → T-HAVE okapply):
+    // 사전 용어 고객명 CUST_NM · 주문금액 ORDR_AMT 그대로 → 이미 표준(ok). 표준 맞추기로 입힐 것이 없다
     const mod = await apiAs('tmod');
     try {
       const l = await freshList(mod, area);
