@@ -17,3 +17,8 @@
 - TP6410-02: checkUser가 같은 계정이면 최신 Me, 보관함 run은 guard(세션 · 계정 · 최신 역할 area.manage) 뒤 시스템 이유.
 - 보고: RED web 단위 3건 실패 → GREEN, web 10파일 260 통과, E2E system-p3cov 41/0/1(메모리 11.8 · 11.6GB), lint 통과, 커버리지 AreaLifeDialogs 85.3% · SystemPage 91.7% · userCheck 85.7%. typecheck는 worktree node_modules가 main dist를 봐 web 4건 실패 — 스크래치 tsconfig(worktree dist)로 0 오류 → 병합 뒤 G4에서 확인.
 - 범위 밖 보고: 목업 SYS_OFF [+ 업무 영역] 흐리게가 GoneSystemHome에 없음 → F-1906.
+
+## 재리뷰 1(Sol medium — 9c57d39a..d380485a) — 치명 0 · 높음 1
+- TP6410-01 · 02 해결.
+- [TP6410-RR1-01] 높음(이번 수정이 만든 회귀) · SystemPage.tsx:870 — GoneArchive가 시스템이 바뀌어도 유지돼 이전 시스템의 영구 삭제 확인창이 남음 → 확인하면 이전 시스템 영역 id로 삭제(단위 시험으로 재현됨).
+- 판정: 회귀 높음 → 막는 실패, 수정 2(opus-5-5 medium — key={system.code}).
