@@ -1435,6 +1435,37 @@ describe('state 알림 · 닫기 사유(BH-model-028 · 033 · 034 · 035 · 037
     expect(t.st().save).toMatchObject({ kind: 'err', why: '서버 저장 실패' });
     expect(t.conn().delivered.length, '정리 전 편집 자동 재전송 없음').toBe(sent);
   });
+  it('[TP6G7B-RR1-03] 되살린 뒤 쓰기 허용 알림이 거듭 와도 보류 프레임 자동 전송 없음 — [다시 시도] 뒤에만 다시 보낸다', () => {
+    const t = setup();
+    t.srv.accept();
+    t.srv.deferAcks = true;
+    t.edit('정리 전 1');
+    t.edit('정리 전 2');
+    const mine = Y.decodeStateVector(Y.encodeStateVector(t.ui)).get(t.ui.clientID)! - 1;
+    t.conn().feed.notice({ t: 'state', state: 'edit', readOnly: true, areaClosed: 'deleted' });
+    const sent = t.conn().delivered.length;
+    t.conn().feed.notice({ t: 'state', state: 'edit', readOnly: false });
+    expect(t.st().lock).toBeNull();
+    // collab이 버전 상태를 다시 알림(두 번 이상) — 사용자의 [다시 시도] 없이는 보내지 않는다
+    t.conn().feed.notice({ t: 'state', state: 'edit', readOnly: false });
+    t.conn().feed.notice({ t: 'state', state: 'edit', readOnly: false });
+    expect(t.conn().delivered.length, '보류 프레임 자동 전송 없음').toBe(sent);
+    expect(t.st().save).toMatchObject({ kind: 'err', why: '서버 저장 실패', retry: true });
+    expect(t.st().readOnly).toBe(RO.saveFailed);
+    expect(carries(t.st().held!, t.ui.clientID, mine)).toBe(true);
+    // 연결이 끊겼다 다시 붙어도 자동으로 보내지 않는다
+    t.srv.close(t.conn(), '');
+    vi.advanceTimersByTime(1000);
+    const before = t.conn().delivered.length;
+    t.srv.deferAcks = false;
+    t.srv.accept();
+    expect(t.conn().delivered.slice(before).some((a) => carries(a.payload, t.ui.clientID, mine)), '재연결 자동 전송 없음').toBe(false);
+    // [다시 시도] = 사용자 요청 → 다시 보냄
+    t.session.retry();
+    t.srv.accept();
+    expect(t.conn().delivered.slice(before).some((a) => carries(a.payload, t.ui.clientID, mine)), '[다시 시도] 뒤 전송').toBe(true);
+    expect(t.srvDesc()).toBe('정리 전 2');
+  });
   it('[TP6G7B-05] 모르는 areaClosed 값 · readOnly false와 함께 온 areaClosed = 영역 정리로 잠그지 않음(기존 readOnly 처리)', () => {
     const t = setup();
     t.srv.accept();

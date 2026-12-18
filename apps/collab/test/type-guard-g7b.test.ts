@@ -86,6 +86,28 @@ describe('F-1176 typeUsesOfTransaction', () => {
     expect(TYPE_RETIRED_ISSUE).toBe('type_retired'); // api collabFailureError가 detail.reason retired로 바꾸는 코드
   });
 
+  it('[TP6G7B-RR1-01] 기존 속성은 바뀐 칸만 쓰기 — 옛 중지 축약명이 남은 속성에서 도메인만 지움 · 바꿈은 type을 다시 보지 않음, 새 속성 · 되살림은 두 칸 모두', () => {
+    const doc = new Y.Doc();
+    addEntity(doc, { id: 'e1', name: '옛타입' });
+    let a = '';
+    // 새 속성 — 두 칸 모두
+    expect(usesOf(doc, () => { a = addAttribute(doc, 'e1', { name: '옛', type: 'QZ', dom: '코드V' }); })).toEqual([{ entityId: 'e1', attrId: a, type: 'QZ' }, { entityId: 'e1', attrId: a, dom: '코드V' }]);
+    // D-110: QZ를 중지한 뒤에도 이 속성의 type 칸에는 QZ가 남는다 — 도메인만 바꿈 = dom만
+    expect(usesOf(doc, () => setAttr(doc, 'e1', a, { dom: '명V' }))).toEqual([{ entityId: 'e1', attrId: a, dom: '명V' }]);
+    // 도메인만 지움 = 새로 쓰는 것 없음(남은 type QZ를 다시 보지 않음)
+    expect(usesOf(doc, () => setAttr(doc, 'e1', a, { dom: '' }))).toEqual([]);
+    // 같은 속성에서 type을 다른 값으로 = type만(그 값이 중지면 거절)
+    setAttr(doc, 'e1', a, { dom: '명V' });
+    expect(usesOf(doc, () => setAttr(doc, 'e1', a, { type: 'QY' }))).toEqual([{ entityId: 'e1', attrId: a, type: 'QY' }]);
+    // 두 칸 모두 바꿈 = 두 칸
+    expect(usesOf(doc, () => setAttr(doc, 'e1', a, { type: 'V', dom: '번호V' }))).toEqual([{ entityId: 'e1', attrId: a, type: 'V' }, { entityId: 'e1', attrId: a, dom: '번호V' }]);
+    // 되살림 = 두 칸 모두
+    setAttr(doc, 'e1', a, { type: 'QZ', dom: '코드V' });
+    usesOf(doc, () => deleteAttr(doc, 'e1', a, 'tester'));
+    const mark = (entitiesMap(doc).get('e1')!.get('attrs') as Y.Map<Y.Map<unknown>>).get(a)!.get('del') as { grp: string };
+    expect(usesOf(doc, () => restoreGroup(doc, mark.grp))).toEqual([{ entityId: 'e1', attrId: a, type: 'QZ' }, { entityId: 'e1', attrId: a, dom: '코드V' }]);
+  });
+
   it('TypeRetiredError · 잠금 키', () => {
     const e = new TypeRetiredError(['QZ']);
     expect(e).toBeInstanceOf(Error);
