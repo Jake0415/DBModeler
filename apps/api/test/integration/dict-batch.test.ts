@@ -2379,6 +2379,38 @@ describe('통합: 사전 엑셀 일괄 API(T-P3-103)', () => {
       ]);
     });
 
+    it('[F-1205] 엑셀로 반영한 도메인은 도메인그룹 칸(분류 이름)대로 분류 · 그룹 연결을 저장하고, 연결을 모두 지우면 왕복 확인이 다르다', async () => {
+      const O = pg.owner.pool;
+      await O.query("insert into types.logical_types (ab, name, arg, kind) values ('N', '숫자', 'p,s', 'add') on conflict do nothing");
+      await O.query("insert into dict.domain_groups (id, src, name) values ('G-1205', 'org', '연결수치')");
+      await O.query("insert into dict.domain_classes (id, src, group_id, name) values ('DC-1205', 'org', 'G-1205', '연결액')");
+      const { id, doc } = await submitted('domain', ['도메인그룹', '데이터 타입', '길이', '소수점 길이', '설명'], [['연결액', 'N', '12', '0', '연결 금액']], 'f1205a');
+      await finish(doc);
+      // ① 승인 뒤 분류 · 그룹 연결이 파일의 도메인그룹(분류 이름)대로
+      expect((await O.query("select class_id, group_id from dict.domains where name like '연결액N12%'")).rows).toEqual([{ class_id: 'DC-1205', group_id: 'G-1205' }]);
+      expect((await verify(id)).body).toMatchObject({ total: 1, diff: 0 });
+      // ② 연결을 모두 지우면 이름 앞부분으로 대신 견주지 않는다 — 다름
+      await O.query("update dict.domains set class_id = null, group_id = null where name like '연결액N12%'");
+      expect(((await verify(id)).body.rows as Array<{ fields: J[] }>)[0]!.fields).toEqual([expect.objectContaining({ field: 'dg', file: '연결액', cur: '' })]);
+    });
+
+    it('[F-1205] 도메인도 자체 규격도 없는(무규격) 기존 코드에 값을 더하는 행은 판정에서 코드 그룹 칸 오류이고 신청되지 않는다', async () => {
+      const O = pg.owner.pool;
+      await O.query("insert into dict.codes (id, src, name, abbr, chosung) values ('C-1205', 'org', '무규격코드', 'NOSPEC_CD', '')");
+      await O.query("insert into dict.code_values (code_id, value, meaning, sort, parent_value, status) values ('C-1205', 'A', '가', 1, null, 'active')");
+      const u = await upload('tmod', { kind: 'code', mode: 'init' }, { name: 'f1205b.csv', data: Buffer.from('코드명,코드값,코드값명,순서\n무규격코드,A,가,1\n무규격코드,B,나,2\n') });
+      expect(u.status, u.raw).toBe(202);
+      const id = u.body.id as string;
+      expect(await work(id)).toBe('ready');
+      const why = '도메인도 자체 규격도 없는 코드입니다 — 사전 화면의 변경 폼에서 도메인이나 자체 규격(타입 · 길이)을 먼저 정하세요';
+      expect((await rowsOf(id)).items.map((r) => [r.st, r.bad ?? null, r.st === 'err' ? r.why : null])).toEqual([['same', null, null], ['err', 'grp', why]]);
+      const pl = await req('GET', `/dict-batches/${id}/plan`, { who: 'tmod' });
+      expect(pl.body).toMatchObject({ items: [], blocks: ['신청할 행이 없습니다'] });
+      const sb = await req('POST', `/dict-batches/${id}/submit`, { who: 'tmod', ifMatch: await batchRev(id), idem: 'f1205b', body: { token: pl.body.token, why: '무규격', ackWarn: true } });
+      expect(sb.status, sb.raw).not.toBe(201);
+      expect((await O.query("select value from dict.code_values where code_id = 'C-1205' order by value")).rows).toEqual([{ value: 'A' }]);
+    });
+
     it('[BH-excel-import-075][F-1300] 도메인 길이를 고치면 다시 계산된 도메인명 · 영문약어명도 고친 칸(fixed = 파일 값)으로 남는다', async () => {
       const O = pg.owner.pool;
       await O.query("insert into types.logical_types (ab, name, arg, kind) values ('N', '숫자', 'p,s', 'add') on conflict do nothing");
