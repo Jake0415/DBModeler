@@ -51,3 +51,21 @@
 
 치명 0 · 높음 3 · 중간 1 · 낮음 0
 - 조정자 판정(도구 · 운영 작업 마지막 회차 — 범위 축소): RR1-03 · RR1-01의 거짓 성공 기록 → 수정 2(opus medium). RR1-01의 옛 판 설치 올리기(판 올리기 명령 자체가 없음 — 별도 기능) → F-1950(높음 · [속도]), RR1-02 TLS 준비 중 멈춘 설치 이어 하기 → F-1951(높음 · [속도]), RR1-04 → F-1952(중간). 수정 2 뒤에도 막는 실패가 남으면 원인 점검 없이 조정자 결정(채택 · 범위 축소).
+
+## 재리뷰 2(gpt-6.2-sol medium, 2026-12-19) — 수정 2 커밋 ~76641ee3
+
+치명 0 · 높음 3 · 중간 0 · 낮음 0
+
+**[TP6G7E-RR2-01] 높음 · 운영 역할의 실제 로그인이 실패해도 완료를 기록할 수 있습니다.** `check_ops_role`은 `postgres`로 접속해 `LOGIN` 속성, 검증값, `CONNECT` 권한을 비교한 뒤 `SET ROLE`로 `id`를 읽습니다. 운영 역할의 비밀번호가 만료된 경우에도 이 검사를 통과할 수 있습니다. 수정 2 지시서 §2에 맞춰 job-worker와 같은 자격 증명으로 TCP 인증을 수행하고, 그 연결에서 `id`를 읽은 뒤에만 앱 기동과 완료 기록을 허용해야 합니다. [infra/neodb.sh:1020](/C:/Users/ysh/orca/workspaces/DBModeler/t-p3-105/infra/neodb.sh:1020) · [PostgreSQL SET ROLE](https://www.postgresql.org/docs/18/sql-set-role.html) · [비밀번호 만료 필드](https://www.postgresql.org/docs/18/catalog-pg-authid.html)
+
+**[TP6G7E-RR2-02] 높음 · 운영 역할 검증값이 PostgreSQL 서버 로그에 남을 수 있습니다.** `psql`이 `:'pw'`를 SQL 문자열 리터럴로 치환하므로 서버는 검증값이 포함된 문장을 받습니다. 운영 설정은 500ms 이상 걸린 문장의 SQL을 기록하며, 셸의 출력 리다이렉션은 서버 로그에 영향을 주지 않습니다. 비밀 없이 실제 인증을 확인하는 경로로 바꾸고, 검증값 비교를 유지한다면 바인드 파라미터를 사용하면서 해당 세션의 파라미터 로그도 차단해야 합니다. [infra/neodb.sh:1017](/C:/Users/ysh/orca/workspaces/DBModeler/t-p3-105/infra/neodb.sh:1017) · [infra/postgres/postgresql.conf:18](/C:/Users/ysh/orca/workspaces/DBModeler/t-p3-105/infra/postgres/postgresql.conf:18) · [PostgreSQL 로그 설정](https://www.postgresql.org/docs/18/runtime-config-logging.html)
+
+**[TP6G7E-RR2-03] 높음 · 전체 기동 단계에서 `db-migrate`가 다시 실행됩니다.** 서비스 목록을 생략한 마지막 `up -d`는 `db-migrate`도 기동 대상으로 삼습니다. Compose 5.1.0은 종료된 서비스 컨테이너를 다시 시작하므로 새 설치와 `sync-roles` 재실행 모두 운영 역할 확인 뒤에 두 번째 마이그레이션이 들어갑니다. 수정 2 지시서 §1에 맞춰 먼저 완료한 마이그레이션의 성공 상태를 재사용하고, 후속 기동에서는 남은 서비스의 의존 조건을 유지해야 합니다. [infra/neodb.sh:1059](/C:/Users/ysh/orca/workspaces/DBModeler/t-p3-105/infra/neodb.sh:1059) · [Compose 5.1.0 서비스 기동 구현](https://github.com/docker/compose/blob/v5.1.0/pkg/compose/convergence.go#L797-L847)
+
+- **RR1-03 일부 해결.** DB 기동, 첫 마이그레이션, 역할 맞춤, 운영 역할 확인 중 실패하면 전체 기동 명령 전에 종료 1을 반환합니다. 첫 마이그레이션 호출은 `--no-deps`로 `db-migrate`만 선택하며 종료 시 중지 대상도 그 서비스로 한정됩니다. 전체 기동에서의 재실행은 RR2-03에 남아 있습니다. [Compose 서비스 선택 구현](https://github.com/docker/compose/blob/main/cmd/compose/up.go#L61-L77) · [Compose 종료 처리](https://github.com/docker/compose/blob/main/pkg/compose/up.go#L190-L209)
+- **RR1-01 일부 해결.** `install`과 `sync-roles` 모두 운영 역할 확인이 실패하면 `history`에 완료를 남기지 않습니다. 실제 로그인 확인과 검증값의 서버 로그 노출은 RR2-01·02에 남아 있습니다.
+
+`git diff --check`는 통과했습니다. Vitest는 21개 중 6개가 통과했고 15개는 샌드박스 권한 오류로 실패했습니다. Docker 데몬 연결도 거부되어 실제 설치와 재실행은 확인하지 못했습니다.
+
+치명 0 · 높음 3 · 중간 0 · 낮음 0
+- 조정자 판정(속도 규칙 2 — 운영 작업 수정 2회 끝): 수정 3 없이 채택 · 병합(D-201). RR2-01 → F-1954(높음 [속도]) · RR2-02 → F-1955(중간으로 낮춤) · RR2-03 → F-1956(중간으로 낮춤). G7 실제 설치 확인에서 본다.
