@@ -1142,10 +1142,10 @@
 | F-1134 | DDL 변경문(ALTER)이 UNIQUE 추가 · 삭제를 내보내지 않는다(rules ddl) | 중간 | P3 ⓪ 묶음 끝 | T-P3-014b 수정 1 보고 |
 | F-1135 | 가져오기 취소 API에 ‘남기기’ 칸이 없어 화면이 KEEP_LATER 문구로 남아 있다(ImportUndo.tsx:92) · 검증 일괄 처리의 ‘직전 시점 남기기’ · 양식 내려받기 감사용 화면 API가 없다 | 중간 | 다음 계약 작업 | T-P3-015b 보고 |
 | F-1136 | 숨긴 관계의 트리 행에 ‘· 선 숨김’ 표시가 없다(목업 app.js 3115) · 자기 편집인데 ‘다른 사람이 추가했습니다’ 토스트가 한 번 뜸(ModelPage lastOrigin, 원인 미확인) · s18 시나리오가 옛 문구 ‘차단’을 기대한다(제품은 ‘막음’) | 낮음 | P3 ⓪ 묶음 끝 | T-P3-015b 보고 |
-| F-1137 | [속도] DDL 서명: 같은 속성 id가 두 엔터티에 있을 때 기본값이 섞인다(packages/rules/src/model-check.ts:251 syncSig가 a.defaultValue를 먼저 읽어야 함 · apps/worker/src/outputs/generators.ts:219) | 높음 | P3 ⓪ 묶음 끝 | T-P3-014b 재리뷰 2(R2-01 · 02) |
+| F-1137 | [속도] DDL 서명: 같은 속성 id가 두 엔터티에 있을 때 기본값이 섞인다(packages/rules/src/model-check.ts:251 syncSig가 a.defaultValue를 먼저 읽어야 함 · apps/worker/src/outputs/generators.ts:219) | 높음 | P3 ⓪ 묶음 끝 | T-P3-014b 재리뷰 2(R2-01 · 02)  · **닫음(T-P6-G6B6 · B7 병합)** |
 | F-1138 | 최근 엔터티가 지금 보기에 없을 때 두 번 눌러야 이동한다(RecentEntList.tsx:34). **해결: T-P3-042** | 중간 | P3 ⓪ 묶음 끝 | T-P3-015b 리뷰 1(08) |
 | F-1139 | 후보 큐: 다른 탭의 409 뒤 candLinks를 다시 보냄(05) · 엔터티를 고르지 않고 등록하면 발생 위치 없음(06) · 패널 등록은 늘 첫 미등록 속성에 위치가 적힘(목업대로) | 중간 | P3 ② 묶음 끝 | T-P3-203 리뷰 1 |
-| F-1140 | [속도] 검수 기준: 자릿수 구분자 `_` 정책을 넣었다 되돌린 뒤 다시 검증하면 이름 변경으로 본다(packages/rules/src/dict-batch.ts:56) | 높음 | P3 ③ 묶음 끝 | T-P3-301 재리뷰 1(06) |
+| F-1140 | [속도] 검수 기준: 자릿수 구분자 `_` 정책을 넣었다 되돌린 뒤 다시 검증하면 이름 변경으로 본다(packages/rules/src/dict-batch.ts:56) | 높음 | P3 ③ 묶음 끝 | T-P3-301 재리뷰 1(06)  · **닫음(T-P6-G6B6 · B7 병합)** |
 | F-1141 | 0030 이유 제약이 공백 · 다른 항목도 허용(07) · domain-group.ts:71 파서가 빈 문자열 키를 받음(08) · 구분자 `_` 설정이 새 자릿수 도메인 등록을 막는다는 경고가 목업에 없음(목업 결정 필요) | 중간 | P3 ③ 묶음 끝 | T-P3-301 재리뷰 1(07 · 08) · 수정 1 보고 |
 | F-1142 | [속도] 참조 사본 갱신: 원본 읽기와 적용 사이 수 ms 틈(02) · 두 사람이 같은 참조를 동시에 갱신할 때 | 높음 | P3 ⓪ 묶음 끝 | T-P3-041 리뷰 1(02)  · **닫음(T-P6-G6B3 — 근거 · 시험, 재리뷰 1 통과)** |
 | F-1143 | [속도] 참조 사본 갱신: 원본 읽기의 전체 동시 수 상한이 없다(03) | 높음 | P6 | T-P3-041 리뷰 1(03)  · **닫음(G6P6 점검 A — reviews/G6-P6-followup-audit.md)** |
@@ -1905,10 +1905,11 @@
 | F-1904 | [T-P6-408 확인 ③ · D-195] API는 사용 중지된 시스템 아래 영역의 다시 사용 · 되살리기를 200으로 허용(area-life.service.ts:230 · 246 — 시스템 잠금 · 확인 없음), 시스템은 off로 남음. collab은 408로 조회 전용이지만 목록 · 화면에는 영역이 켜진 채 보임 → 목업 판단(시스템 먼저 다시 사용 요구 409 또는 함께 켜기) 뒤 API 가드. 기록 시험 p6-202-area-life.test.ts. | 중간 | P6(G6 전) | 닫음(T-P6-409 · 410 병합) |
 | F-1905 | [T-P6-408 리뷰 1 TP6408-03] collab saveBatch가 잠금 전 영역 소속으로 시스템 행을 고르고, 잠근 영역의 system_code와 대조하지 않음 — 그사이 영역 이동(area-life.service.ts:417 · 638 보상)이 커밋되면 이전 시스템 상태로 판정(실제 저장으로 이어지는지 미확인). 잠근 시스템 코드와 잠근 영역 system_code 대조, 불일치면 중단 · 재시도. | 중간 | P6 | 열림 |
 | F-1906 | [T-P6-410 수정 1 범위 밖 보고] 목업 system.html SYS_OFF(≈128 ~ 132)는 사용 중지 시스템 홈에 [+ 업무 영역]을 흐리게(‘…새 업무 영역을 만들 수 없습니다’)로 보이나, 화면 GoneSystemHome에는 그 버튼이 없음(UX 작은 불일치 — 만들기는 API가 막음). | 낮음 | P6 | 열림 |
-| F-1907 | T-P6-G6B6 | 작업자 보고 | 높음 | apps/worker/src/outputs/table-def.ts:80 | 테이블 정의서 기본값 열이 extra.attrs[a.id].def만 읽어 같은 속성 id가 두 엔터티에 있으면 기본값이 섞임(F-1137과 같은 문제) — a.defaultValue ?? extra def | T-P6-G6B7 | 열림 |
+| F-1907 | T-P6-G6B6 | 작업자 보고 | 높음 | apps/worker/src/outputs/table-def.ts:80 | 테이블 정의서 기본값 열이 extra.attrs[a.id].def만 읽어 같은 속성 id가 두 엔터티에 있으면 기본값이 섞임(F-1137과 같은 문제) — a.defaultValue ?? extra def | T-P6-G6B7 | 열림  · **닫음(T-P6-G6B6 · B7 병합)** |
 | F-1908 | T-P6-G6B3 리뷰 1 | TP6G6B3-03 | 중간 | ModelPage.tsx:878 | 엔터티만 지정한 주소로 이동해도 이전 속성 선택이 남음 | P6 | 열림 |
 | F-1909 | T-P6-G6B3 리뷰 1 | TP6G6B3-04 | 중간 | refs.tsx:43 | 참조 갱신 한 번에 동일한 원본 판을 여러 번 요청함 | P6 | 열림 |
 | F-1910 | T-P6-G6B4 리뷰 1 | TP6G6B4-03 | 중간 | apps/api/src/model-versions/model-versions.service.ts:485 | 모델 확정 신청이 appr:doc-id 잠금을 잡은 채 기준 저장의 배타 잠금 해제를 기다림 — 기준 판이 바뀌면 전체 재검사까지 잠금 유지(F-1167 수정) | P6 | 열림 |
-| F-1911 | T-P6-G6B6 · B7 리뷰 1 | TP6G6B67-02 | 중간 | apps/worker/src/outputs/generators.ts:246 | F-1137 xVal은 표시 기본값을 맞게 고르지만 변경 여부는 밀린 extra.def까지 비교해, 실제 기본값이 그대로여도 변경 이력에 속성 변경이 남음(G6B7 수정 1에 포함) | T-P6-G6B7 수정 1 | 열림 |
+| F-1911 | T-P6-G6B6 · B7 리뷰 1 | TP6G6B67-02 | 중간 | apps/worker/src/outputs/generators.ts:246 | F-1137 xVal은 표시 기본값을 맞게 고르지만 변경 여부는 밀린 extra.def까지 비교해, 실제 기본값이 그대로여도 변경 이력에 속성 변경이 남음(G6B7 수정 1에 포함) | T-P6-G6B7 수정 1 | 열림  · **닫음(T-P6-G6B6 · B7 병합)** |
 | F-1912 | T-P6-G6B3 재리뷰 1 | TP6G6B3-RR1-01 | 중간 | apps/collab/src/server.ts:651 | F-1148 추가 세션 조회의 DB 오류가 그대로 전파 — Hocuspocus가 4205 Reset Connection으로 처리해 인접 원본 조회의 4500 load-failed와 다른 닫기 코드 | P6 | 열림 |
 | F-1913 | T-P6-G6B3 재리뷰 1 | TP6G6B3-RR1-02 | 중간 | apps/collab/test/integration/p3-041.test.ts:346 | F-1148 시험에서 주기 세션 검사가 먼저 연결을 닫으면 새 재확인 경로를 거치지 않고도 통과할 수 있음(주기 검사 끄거나 순서 고정) | P6 | 열림 |
+| F-1914 | T-P6-G6B7 수정 1 | 작업자 보고 | 낮음 | apps/worker · apps/api 사전 묶음 판정 | 묶음 안 중복 검사 키가 packages/rules rowDomainName을 export 없이 복제 — 규칙이 바뀌면 세 곳이 어긋날 수 있음. 공용 패키지 작업 때 export 하고 복제를 지운다 | 열림 · [속도] 처리 시점 P6 다음 packages 작업 |
