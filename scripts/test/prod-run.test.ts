@@ -130,8 +130,8 @@ describe('[T-P1-18] writeSecrets — 운영 DB 비밀 파일(F-147: 역할 비�
     for (const dir of [join(outside, 'link'), join(outside, 'link', 'secrets')]) expect(() => writeSecrets({ dir, root: repo }), dir).toThrow(/저장소 밖/);
     expect(readdirSync(join(repo, 'inner'))).toEqual([]);
     // 이름이 ..로 시작해도 저장소 밖이면 쓴다
-    expect(writeSecrets({ dir: join(outside, '..secrets'), root: repo })).toHaveLength(13);
-    expect(readdirSync(join(outside, '..secrets'))).toHaveLength(13);
+    expect(writeSecrets({ dir: join(outside, '..secrets'), root: repo })).toHaveLength(15);
+    expect(readdirSync(join(outside, '..secrets'))).toHaveLength(15);
   });
 
   it('[T-P6-701] 앱 비밀 — 있던 값은 그대로(collab RPC 교체 중 두 줄 포함) · 렌더 서명이 32자보다 짧거나 · CRLF · 빈 collab RPC면 멈춘다(값은 싣지 않는다)', () => {
@@ -582,7 +582,7 @@ function stackWorld(over: Over = [], { mount = '400 1000\n400 999' }: { mount?: 
       if (script.includes('/data/files')) return out('1000 750\nfiles=ok\n');
       if (script.includes('/proc/$p/environ')) return out('node=1\nowner=0\ninit=0\n');
       if (script.includes('ls /run/secrets')) return args[1] === N().pg
-        ? out('neodb-secret-db-app-scram neodb-secret-db-backup-scram neodb-secret-db-owner-scram neodb-secret-db-ro-scram neodb-secret-db-super 400 999 ')
+        ? out('neodb-secret-db-app-scram neodb-secret-db-backup-scram neodb-secret-db-ops-worker-scram neodb-secret-db-owner-scram neodb-secret-db-ro-scram neodb-secret-db-super 400 999 ')
         : out(`${secretNames(svcOf(args[1]!)).join(' ')} \n400 1000 \n`);
       return out(proc(args[1] === N().pg ? '999' : args[1] === N().web ? '101' : '1000'));
     }
@@ -681,7 +681,7 @@ describe('[T-P1-18] runComposeCheck — 기동 점검 ① ~ ⑨ 판정과 정리
     expect(names).toMatch(/⑥ \S+-net-data: internal · 붙은 컨테이너 = \[api-1, api-2, erd-collab, job-worker, postgres\]/);
     expect(names).toMatch(/⑦ api-1: \/run\/secrets = compose 설정\(neodb-secret-collab-rpc, neodb-secret-db-app, neodb-secret-dict-row-sig, neodb-secret-erd-render\)/);
     expect(names).toMatch(/⑦ erd-collab: \/run\/secrets = compose 설정\(neodb-secret-collab-rpc, neodb-secret-db-app\)/);
-    expect(names).toMatch(/⑦ job-worker: \/run\/secrets = compose 설정\(neodb-secret-db-app, neodb-secret-dict-row-sig, neodb-secret-erd-render\)/);
+    expect(names).toMatch(/⑦ job-worker: \/run\/secrets = compose 설정\(neodb-secret-db-app, neodb-secret-db-ops-worker, neodb-secret-dict-row-sig, neodb-secret-erd-render\)/);
     expect(names).toMatch(/⑩ WS \/collab 업그레이드: erd-collab 연결 → 101/);
     expect(names).toMatch(/⑩ WS \/collab 업그레이드: erd-collab 중단 → 503/);
     // collab 중단 경우는 이 실행의 프로젝트에서만 멈췄다가 다시 띄운다
@@ -746,8 +746,8 @@ describe('[T-P1-18] runComposeCheck — 기동 점검 ① ~ ⑨ 판정과 정리
       return w.exec(cmd, args, opts);
     };
     const r = run({ ...w, exec: spy });
-    // DB 비밀 9개 + 앱 비밀 3개(T-P6-701) + 백업 저장소 키(T-P6-703) + 시험 TLS 인증서 · 키(T-P1-19)
-    expect(Object.keys(secrets)).toHaveLength(15);
+    // DB 비밀 11개(F-1834 운영 쓰기 역할 2 포함) + 앱 비밀 3개(T-P6-701) + 백업 저장소 키(T-P6-703) + 시험 TLS 인증서 · 키(T-P1-19)
+    expect(Object.keys(secrets)).toHaveLength(17);
     const md = formatCheckReport(r, { when: new Date('2026-12-03T05:00:00Z'), revision: 'abc123', docker: '29.8.2 · Compose 5.5.1' }) as string;
     expect(md).toContain('- 판정: **통과**');
     expect(md).toContain('| ⑥ | 망 분리');

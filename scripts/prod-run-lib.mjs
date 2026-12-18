@@ -88,7 +88,7 @@ export function verifyScram(password, verifier) {
 }
 
 /**
- * 운영 DB 비밀 파일을 만든다(인프라 03 §8 · F-147) — 평문 5개(super · owner · app · ro · backup)와 역할 4개의 SCRAM-SHA-256 검증값.
+ * 운영 DB 비밀 파일을 만든다(인프라 03 §8 · F-147) — 평문 6개(super · owner · app · ro · backup · ops-worker)와 역할 5개의 SCRAM-SHA-256 검증값(ops-worker = F-1834).
  * 있는 평문 파일은 그대로 쓰고(기관이 정한 비밀번호를 넣을 수 있다), 없는 것만 무작위로 만든다. 값은 돌려주지도 출력하지도 않는다.
  * 저장소 안 폴더에는 쓰지 않는다. 돌려주는 값 = [{ file, action }].
  */
@@ -120,7 +120,8 @@ export function writeSecrets({ dir, root, owners = null, fsx = { chmodSync, chow
   for (const [role, names] of Object.entries(DB_SECRETS)) {
     const plainFile = join(abs, names.plain);
     // 평문을 읽는 컨테이너: super = postgres(999), owner · app = api 이미지(1000). ro · backup은 지금 읽는 컨테이너가 없다
-    const plainUid = role === 'super' ? owners?.postgres : (role === 'owner' || role === 'app') ? owners?.api : undefined;
+    // F-1834 — 운영 쓰기 역할(opsWorker) 평문은 job-worker(api 이미지와 같은 UID 1000)가 읽는다
+    const plainUid = role === 'super' ? owners?.postgres : (role === 'owner' || role === 'app' || role === 'opsWorker') ? owners?.api : undefined;
     let password;
     if (existsSync(plainFile)) {
       password = valueOf(names.plain);
@@ -546,7 +547,7 @@ export function runComposeCheck({ exec, root, tag, projectPrefix = 'neodb-t18che
       for (const f of Object.values(APP_SECRETS)) readFileSync(join(secretsDir, f), 'utf8').split('\n').map((l) => l.trim()).filter(Boolean).forEach((v, i) => { secrets[i ? `${f}#${i}` : f] = v; });
       // T-P6-703 백업 저장소 키(UID 999)도 누출 검사 · 가림 대상
       secrets[BACKUP_SECRET] = secretValue(readFileSync(join(secretsDir, BACKUP_SECRET)));
-      check('비밀 파일 13개(평문 5 · SCRAM 검증값 4 · 앱 비밀 3 · 백업 저장소 키 1) — 저장소 밖 임시 폴더', made.length === 13 && Object.keys(secrets).length === 13, `${made.length}개`);
+      check('비밀 파일 15개(평문 6 · SCRAM 검증값 5 · 앱 비밀 3 · 백업 저장소 키 1 — F-1834 운영 쓰기 역할 포함) — 저장소 밖 임시 폴더', made.length === 15 && Object.keys(secrets).length === 15, `${made.length}개`);
       // T-P1-19 — neodb-web의 시험용 자체 서명 인증서 · 키(같은 임시 폴더 — 커밋하지 않고 끝나면 지운다). 키는 누출 검사 · 가림 대상에 넣는다
       cert = certMaker({ exec, dir: secretsDir, cwd: root });
       secrets[TLS_SECRETS.key] = cert.key;
@@ -789,7 +790,7 @@ export function runComposeCheck({ exec, root, tag, projectPrefix = 'neodb-t18che
         const want = secretNames(svcOf(n));
         check(`${short(n)}: /run/secrets = compose 설정(${want.join(', ')})`, want.length > 0 && JSON.stringify(got) === JSON.stringify(want), `${got.join(' ')} · 모드 UID ${modes.trim()}`);
       }
-      check('postgres: /run/secrets에 super + 검증값 4개만(평문 app · owner 없음)', /^neodb-secret-db-app-scram neodb-secret-db-backup-scram neodb-secret-db-owner-scram neodb-secret-db-ro-scram neodb-secret-db-super /.test(mounts[names.pg]), mounts[names.pg].replace(/\r?\n/g, ' '));
+      check('postgres: /run/secrets에 super + 검증값 5개만(평문 app · owner · ops-worker 없음)', /^neodb-secret-db-app-scram neodb-secret-db-backup-scram neodb-secret-db-ops-worker-scram neodb-secret-db-owner-scram neodb-secret-db-ro-scram neodb-secret-db-super /.test(mounts[names.pg]), mounts[names.pg].replace(/\r?\n/g, ' '));
       info.secretMounts = { api: mounts[names.api[0]].replace(/\r?\n/g, ' '), 'erd-collab': mounts[names.collab].replace(/\r?\n/g, ' '), 'job-worker': mounts[names.worker].replace(/\r?\n/g, ' '), postgres: mounts[names.pg].replace(/\r?\n/g, ' ') };
       check(`기동 때 권한 방식 ${info.permsCheck}`, info.permsCheck === 'enforce' || info.notes.some((n) => n.includes('NEODB_PERMS_CHECK=warn')), `마운트에서 본 모드 · UID = ${info.mountPerms}`);
 

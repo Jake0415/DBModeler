@@ -85,7 +85,8 @@ describe('[F-1834] ② compose — 비밀 파일 연결 · 운영 점검 설정'
     for (const n of ['api', 'erd-collab', 'worker-install', 'db-migrate', 'web', 'backup']) expect(sec(cfg.services[n] ?? {})).not.toContain(OPS.plain);
     expect(PROD_POLICY.services.postgres.secrets).toContain(OPS.scram);
     expect(PROD_POLICY.services['job-worker'].secrets).toContain(OPS.plain);
-    for (const n of [OPS.plain, OPS.scram]) expect(cfg.secrets[n].file).toBe(join(secretsDir, n));
+    const slash = (p: string) => p.replace(/\\/g, '/');
+    for (const n of [OPS.plain, OPS.scram]) expect(slash(cfg.secrets[n].file)).toBe(slash(join(secretsDir, n)));
     expect(checkComposePolicy(cfg, PROD_POLICY, { secretsDir })).toEqual([]);
   });
 

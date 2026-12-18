@@ -848,6 +848,11 @@ cmd_install() {
   place_release
   prepare_secrets
   verify_images
+  # F-1834 — DB만 먼저 띄워 역할을 맞춘다: 있는 설치를 올릴 때 운영 쓰기 역할(neodb_ops_worker)에 로그인 · 비밀번호를 붙인 뒤에야
+  #   job-worker가 OPS_DATABASE_URL로 붙는다(새 설치는 postgres 초기화가 이미 했다 — 다시 해도 같다)
+  say "기동(DB 먼저): docker compose -p $NEODB_PROJECT up -d --pull never --wait postgres"
+  compose up -d --pull never --wait postgres || die "$EXIT_FAIL" 'DB(postgres)를 띄우지 못했습니다 — 앱은 띄우지 않았습니다'
+  sync_roles
   say "기동: docker compose -p $NEODB_PROJECT up -d --pull never (이미지 $TAG)"
   compose up -d --pull never || die "$EXIT_FAIL" 'docker compose up 실패 — 레지스트리에서 받으려 했다면 묶음에 없는 이미지가 있는 것'
   verify_running
@@ -986,6 +991,13 @@ restore_guard() {
 }
 # <<< restore_guard
 # postgres 컨테이너 안 psql(소켓 · peer — OS 사용자 postgres). 표준 입력 = SQL
+# F-1834 역할 맞춤 — 이미지의 초기화 스크립트(00 → 10-roles.sql)를 다시 돈다. 비밀번호가 이미 있는 역할은 그대로(다시 맞춤 없이),
+#   비밀번호가 없는 운영 쓰기 역할(neodb_ops_worker — 예전 설치는 NOLOGIN)에만 LOGIN · 비밀 파일의 검증값을 붙인다. 값 · 문장은 출력하지 않는다(10-roles.sql이 로그를 끈다)
+sync_roles() {
+  compose exec -T postgres sh -c '. /docker-entrypoint-initdb.d/00-neodb-role-secrets.sh && exec psql -X -q -v ON_ERROR_STOP=1 -U postgres -d neodb -f /docker-entrypoint-initdb.d/10-roles.sql' </dev/null >/dev/null 2>&1 \
+    || die "$EXIT_FAIL" '역할(운영 쓰기 역할 로그인)을 맞추지 못했습니다 — 앱은 띄우지 않았습니다(DB만 떠 있음)'
+  say '역할 맞춤: neodb_ops_worker 로그인(비밀 파일 neodb-secret-db-ops-worker-scram — 값은 표시하지 않음)'
+}
 pg_sql() { compose exec -T postgres psql -X -q -A -t -v ON_ERROR_STOP=1 -U postgres -d neodb "$@"; }
 step_mark() { _now=$(date +%s); say "@@ step $1 $((_now - STEP_T))"; STEP_T=$_now; }
 
@@ -1097,7 +1109,7 @@ cmd_restore() {
   #     슈퍼유저(postgres)는 소켓 peer로만 쓰므로 원래 서버 비밀번호 그대로 둔다.
   compose exec -T postgres sh -c '. /docker-entrypoint-initdb.d/00-neodb-role-secrets.sh && NEODB_RESET_ROLE_PASSWORDS=1 exec psql -X -q -v ON_ERROR_STOP=1 -U postgres -d neodb -f /docker-entrypoint-initdb.d/10-roles.sql' </dev/null >/dev/null 2>&1 \
     || die "$EXIT_FAIL" '역할 비밀번호를 이 서버의 비밀 파일 값으로 맞추지 못했습니다 — 앱을 띄우지 않았습니다(멈춘 그대로)'
-  say '⑦-2 역할 비밀번호(neodb_owner · app · ro · backup)를 이 서버의 비밀 파일 값으로 다시 맞춤'
+  say '⑦-2 역할 비밀번호(neodb_owner · app · ro · backup · ops_worker)를 이 서버의 비밀 파일 값으로 다시 맞춤'
   step_mark roles
   # ⑧ DB가 가리키는 파일 대조 — file_key · file_sha256 열이 있는 모든 표(분할 자식 표 제외)
   printf '%s\n' "SELECT format('SELECT ''{\"key\":\"'' || file_key || ''\",\"bytes\":null,\"sha256\":\"'' || file_sha256 || ''\"}'' FROM %I.%I WHERE file_key IS NOT NULL', c.table_schema, c.table_name)" \

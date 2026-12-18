@@ -10,6 +10,8 @@ NEODB_OWNER_PASSWORD=$(cat "$_neodb_dir/neodb-secret-db-owner-scram")
 NEODB_APP_PASSWORD=$(cat "$_neodb_dir/neodb-secret-db-app-scram")
 NEODB_RO_PASSWORD=$(cat "$_neodb_dir/neodb-secret-db-ro-scram")
 NEODB_BACKUP_PASSWORD=$(cat "$_neodb_dir/neodb-secret-db-backup-scram")
-export NEODB_OWNER_PASSWORD NEODB_APP_PASSWORD NEODB_RO_PASSWORD NEODB_BACKUP_PASSWORD
+# 운영 쓰기 역할(F-1834) — 10-roles.sql이 neodb_ops_worker에 LOGIN · 이 검증값을 붙인다(job-worker가 OPS_DATABASE_URL로 붙는다)
+NEODB_OPS_WORKER_PASSWORD=$(cat "$_neodb_dir/neodb-secret-db-ops-worker-scram")
+export NEODB_OWNER_PASSWORD NEODB_APP_PASSWORD NEODB_RO_PASSWORD NEODB_BACKUP_PASSWORD NEODB_OPS_WORKER_PASSWORD
 unset _neodb_dir
-echo "neodb: 역할 비밀번호 검증값(SCRAM-SHA-256) 4개를 초기화에 넘깁니다(값은 표시하지 않습니다)"
+echo "neodb: 역할 비밀번호 검증값(SCRAM-SHA-256) 5개를 초기화에 넘깁니다(값은 표시하지 않습니다)"

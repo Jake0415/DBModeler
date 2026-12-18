@@ -330,7 +330,7 @@ exit $s
   const list = imgs.stdout.trim().split('\n').filter(Boolean);
   const listNames = list.map((x) => x.split(':')[0]).sort();
   check('망 분리', `안쪽 이미지 = 묶음의 ${want.images.length}개뿐(원격에서 받은 것 없음)`, want.images.length > 0 && JSON.stringify(listNames) === JSON.stringify(want.images), list.join(', '));
-  // 비밀 파일 — 정확한 이름 15개(compose secrets와 같음) · 이름별 기대 UID(SECRET_UIDS: 1000 api · 앱 비밀 · 999 postgres · 저장소 복호화 키 · 101 nginx · ro · backup 평문 0) · 0400 · 수집 명령 종료 코드(TP115A-08)
+  // 비밀 파일 — 정확한 이름 17개(compose secrets 15 + ro · backup 평문) · 이름별 기대 UID(SECRET_UIDS: 1000 api · 앱 비밀 · 999 postgres · 저장소 복호화 키 · 101 nginx · ro · backup 평문 0) · 0400 · 수집 명령 종료 코드(TP115A-08)
   const perms = inside("set -e; cd /opt/neodb/secrets; for f in $(ls -A); do stat -c '%a %u %n' \"$f\"; done");
   const own = secretOwners(perms);
   check('비밀', `비밀 파일 ${Object.keys(SECRET_UIDS).length}개 — 정확한 이름 · 이름별 기대 UID · 0400 ${own.matched}/${own.total} 일치`, own.ok, own.detail);

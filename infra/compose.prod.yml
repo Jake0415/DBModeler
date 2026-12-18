@@ -3,9 +3,9 @@
 # 실행 순서(오프라인 설치 · 다이제스트 대조 · 첫 관리자 시드는 T-P1-15 · I-05 `neodb.sh install` 몫):
 #   1) 이미지     node scripts/prod-images.mjs                     → neodb/api · neodb/postgres · neodb/web · neodb/erd-collab · neodb/job-worker
 #                 :<주.부.수정>-b<빌드일> + dist/images/(목록 JSON · SBOM)
-#   2) 비밀 파일  node scripts/prod-secrets.mjs --dir <저장소 밖 폴더>  → neodb-secret-db-* (평문 5 + SCRAM 검증값 4) + 앱 비밀 3개(T-P6-701:
+#   2) 비밀 파일  node scripts/prod-secrets.mjs --dir <저장소 밖 폴더>  → neodb-secret-db-* (평문 6 + SCRAM 검증값 5 — ops-worker는 F-1834) + 앱 비밀 3개(T-P6-701:
 #                 neodb-secret-collab-rpc · neodb-secret-erd-render · neodb-secret-dict-row-sig). 운영 서버에서는
-#                 읽는 컨테이너 UID 소유 · 0400으로 둔다(03 §17.3): *-app · *-owner · 앱 비밀 3개 = 1000, *-super · *-scram = 999
+#                 읽는 컨테이너 UID 소유 · 0400으로 둔다(03 §17.3): *-app · *-owner · *-ops-worker · 앱 비밀 3개 = 1000, *-super · *-scram = 999
 #                 TLS(T-P1-19): 기관 인증서(내부 CA 체인 포함 PEM) → neodb-tls-cert, 개인 키(PEM) → neodb-tls-key — 같은 폴더, UID 101 소유 · 0400
 #   3) 확인       NEODB_VERSION=<태그> NEODB_SECRETS_DIR=<폴더> docker compose -f infra/compose.prod.yml config
 #   4) 기동       같은 변수로 … up -d   (postgres healthy → db-migrate 성공 종료 → api 2개 · erd-collab healthy · worker-install 성공 종료
@@ -64,7 +64,7 @@ services:
     environment:
       POSTGRES_DB: neodb
       POSTGRES_USER: postgres
-      # 슈퍼유저 비밀번호는 파일로(공식 이미지의 *_FILE). 역할 4개는 SCRAM 검증값 파일(F-147 — 이미지의 00-neodb-role-secrets.sh)
+      # 슈퍼유저 비밀번호는 파일로(공식 이미지의 *_FILE). 역할 4개 + 운영 쓰기 역할(F-1834)은 SCRAM 검증값 파일(F-147 — 이미지의 00-neodb-role-secrets.sh)
       POSTGRES_PASSWORD_FILE: /run/secrets/neodb-secret-db-super
       # 인코딩 UTF8 · 정렬(LC_COLLATE)은 C(바이트 순 — 색인 순서가 OS glibc 판에 묶이지 않는다).
       # 문자 분류(LC_CTYPE)만 C.utf8(T-P2-010): C면 pg_trgm이 한글을 글자로 보지 않아 show_trgm('고객번') = {} —
@@ -80,6 +80,8 @@ services:
       - neodb-secret-db-app-scram
       - neodb-secret-db-ro-scram
       - neodb-secret-db-backup-scram
+      # 운영 쓰기 역할(neodb_ops_worker) 검증값(F-1834 — 00-neodb-role-secrets.sh → 10-roles.sql LOGIN · 비밀번호)
+      - neodb-secret-db-ops-worker-scram
       # 백업 저장소 키(T-P6-703) — archive_command(neodb-pgbackrest archive-push) · 복원 뒤 restore_command(archive-get)가 읽는다
       - neodb-secret-backup-cipher
     volumes:
@@ -214,6 +216,9 @@ services:
       # collab 내부 RPC(T-P6-701 — 03 §4 api → collab 4321, 공유 비밀 + 컨테이너 네트워크 한정). 주소가 있어야 확정 신청 고정 · 영역 적용 · 되돌리기가 collab을 거친다
       COLLAB_RPC_URL: http://erd-collab:4321
       COLLAB_RPC_SECRET_FILE: /run/secrets/neodb-secret-collab-rpc
+      # 시스템 상태 화면이 요청 때 묻는 서비스 준비 상태(F-1834 · T-P6-201 OpsProbe) — 서비스 이름(OPS_SERVICES) = net-app 안 주소. DB는 상태 API가 직접 읽는다.
+      #   web은 인쇄 전용 입구(8082 — net-app 서브넷만 받음 · TLS 없음)의 화면 파일로 nginx가 살아 있는지 본다. api 두 개는 컨테이너 이름(복제본 번호)으로
+      OPS_READYZ_URLS: neodb-web=http://web:8082/index.html,neodb-api-1=http://${COMPOSE_PROJECT_NAME}-api-1:4310/readyz,neodb-api-2=http://${COMPOSE_PROJECT_NAME}-api-2:4310/readyz,neodb-erd-collab=http://erd-collab:4320/healthz,neodb-job-worker=http://job-worker:4330/readyz
     # DB 앱 계정 + 앱 비밀 3개(T-P6-701). ERD_RENDER_SECRET · DICT_ROW_SIG_KEY는 진입 스크립트가 파일에서 이 프로세스에만 넣는다(environment에 없다)
     secrets:
       - neodb-secret-db-app
@@ -362,12 +367,23 @@ services:
       NEODB_DB_PORT: "5432"
       NEODB_DB_NAME: neodb
       NEODB_PERMS_CHECK: ${NEODB_PERMS_CHECK:-enforce}
+      # 운영 점검(F-1834 · T-P6-201 — ops.check 5분 · ops.retention). 운영 쓰기 주소(OPS_DATABASE_URL — neodb_ops_worker 로그인)는 environment에 두지 않는다:
+      #   진입 스크립트가 /run/secrets/neodb-secret-db-ops-worker를 읽어 이 프로세스에만 넣는다(없으면 점검 · 보존은 경고만 남기고 건너뜀)
+      # 호스트 요약(아래 neodb-ops-host 볼륨 — 읽기만) · 인증서 만료일(neodb-web TLS 입구 — net-app) · 설치 매니페스트(이미지 빌드가 만든 파일, TP6201-09)
+      OPS_HOST_SUMMARY: /var/lib/neodb/ops/host-summary.json
+      OPS_TLS_URL: https://web:8443
+      OPS_RELEASE_MANIFEST: /app/ops-release.json
     secrets:
       - neodb-secret-db-app
       - neodb-secret-erd-render
       - neodb-secret-dict-row-sig
+      - neodb-secret-db-ops-worker
     volumes:
       - neodb-files:/data/files
+      - type: volume
+        source: neodb-ops-host
+        target: /var/lib/neodb/ops
+        read_only: true
     # Chromium 프로필 · 내려받기 임시(HOME=/tmp) — 렌더 하나에 수십 MB
     tmpfs:
       - /tmp:size=512m,mode=1777,nosuid,nodev
@@ -479,6 +495,10 @@ volumes:
   # postgres 소켓 폴더(T-P6-703) — postgres · backup이 함께 붙인다
   neodb-pgrun:
     name: ${COMPOSE_PROJECT_NAME}-pgrun
+  # 호스트 요약(F-1834 · 04 §8.5 — host-summary.json: 디스크 · 시각 동기 · 서비스 버전) — 호스트 예약 실행기가 쓰고 job-worker 점검이 읽기만 한다.
+  #   호스트 경로 마운트는 쓰지 않는다(정책) — 쓰는 쪽은 이 볼륨을 붙인 일회 컨테이너로 넣는다. 비어 있으면 점검은 ‘확인 안 됨’
+  neodb-ops-host:
+    name: ${COMPOSE_PROJECT_NAME}-ops-host
 
 # 비밀값은 파일로만 — 컨테이너 안 /run/secrets/<이름>(03 §5.1 · §8). 역할마다 값이 달라 neodb-secret-db-<역할>로 나눈다.
 # compose 단독(swarm 아님)의 file 비밀은 호스트 파일을 그대로 붙인다(bind) — uid · mode를 여기 적어도 적용되지 않으므로
@@ -498,6 +518,12 @@ secrets:
     file: ${NEODB_SECRETS_DIR:?NEODB_SECRETS_DIR(비밀 파일 폴더 — 저장소 밖)이 필요합니다}/neodb-secret-db-ro-scram
   neodb-secret-db-backup-scram:
     file: ${NEODB_SECRETS_DIR:?NEODB_SECRETS_DIR(비밀 파일 폴더 — 저장소 밖)이 필요합니다}/neodb-secret-db-backup-scram
+  # 운영 쓰기 역할 neodb_ops_worker(F-1834 — 점검 · 알림 전이 · 보존): 평문 = job-worker(UID 1000 · 진입 스크립트가 OPS_DATABASE_URL로),
+  #   검증값 = postgres 초기화(UID 999 — 10-roles.sql이 LOGIN · 비밀번호, 있는 설치는 neodb.sh install의 역할 맞춤)
+  neodb-secret-db-ops-worker:
+    file: ${NEODB_SECRETS_DIR:?NEODB_SECRETS_DIR(비밀 파일 폴더 — 저장소 밖)이 필요합니다}/neodb-secret-db-ops-worker
+  neodb-secret-db-ops-worker-scram:
+    file: ${NEODB_SECRETS_DIR:?NEODB_SECRETS_DIR(비밀 파일 폴더 — 저장소 밖)이 필요합니다}/neodb-secret-db-ops-worker-scram
   # TLS(T-P1-19 · 03 §5.1 neodb-tls-cert · §8): 인증서(체인 포함) · 개인 키 — neodb-web(UID 101)만 읽는다
   neodb-tls-cert:
     file: ${NEODB_SECRETS_DIR:?NEODB_SECRETS_DIR(비밀 파일 폴더 — 저장소 밖)이 필요합니다}/neodb-tls-cert

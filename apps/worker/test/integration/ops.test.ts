@@ -347,7 +347,8 @@ describe('[F-1834] 운영 DB 계정 — neodb_ops_worker 로그인 · OPS_DATABA
     const o = createOpsDb(c!, 1);
     try {
       expect((await o.db.execute(`select current_user as u, session_user as s` as never)).rows[0]).toEqual({ u: 'neodb_ops_worker', s: 'neodb_ops_worker' });
-      expect((await o.db.execute(`select has_table_privilege('ops.checks', 'insert') as w, has_table_privilege('iam.users', 'select') as r` as never)).rows[0]).toEqual({ w: true, r: false });
+      // iam 스키마는 사용 권한조차 없다 — 이름 풀이부터 거부(아래 select도 거부)
+      expect((await o.db.execute(`select has_table_privilege('ops.checks', 'insert') as w, has_schema_privilege('iam', 'usage') as r` as never)).rows[0]).toEqual({ w: true, r: false });
       await o.db.execute(`select count(*) from ops.checks` as never);
       await expect(o.db.execute(`select count(*) from iam.users` as never)).rejects.toThrow();
     } finally {
