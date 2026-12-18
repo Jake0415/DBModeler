@@ -42,9 +42,11 @@ function apiScene(id: string, o: { content?: string | Buffer | null; mode?: stri
     env: { ...(role ? { NEODB_DB_ROLE: role } : {}), ...o.env }, args: o.args ?? '/w/bin/show-url' });
 }
 /** postgres 진입 스크립트 장면 — 기본: UID 999 · 비밀 5개(소유 999 · 0400) · 빈 데이터 폴더(첫 기동) · `postgres --version` */
-function pgScene(id: string, o: { mode?: string; owner?: number; uid?: number; data?: 'empty' | 'existing'; env?: Record<string, string>; args?: string; over?: Record<string, string | Buffer> } = {}) {
+function pgScene(id: string, o: { mode?: string; owner?: number; uid?: number; data?: 'empty' | 'existing'; env?: Record<string, string>; args?: string; over?: Record<string, string | Buffer>; drop?: string[] } = {}) {
+  // F-1834 — 운영 쓰기 역할(neodb_ops_worker) 검증값도 postgres가 받는다(비밀 6개)
   const contents: Record<string, string | Buffer> = { 'neodb-secret-db-super': PW,
-    ...Object.fromEntries(['owner', 'app', 'ro', 'backup'].map((r) => [`neodb-secret-db-${r}-scram`, VERIFIER])), ...o.over };
+    ...Object.fromEntries(['owner', 'app', 'ro', 'backup', 'ops-worker'].map((r) => [`neodb-secret-db-${r}-scram`, VERIFIER])), ...o.over };
+  for (const n of o.drop ?? []) delete contents[n];
   scenes.push({ id, entry: 'pg', uid: o.uid ?? 999, data: o.data ?? 'empty', env: o.env ?? {}, args: o.args ?? 'postgres --version',
     files: Object.entries(contents).map(([name, content]) => ({ name, content, mode: o.mode ?? '0400', owner: o.owner ?? 999 })) });
 }
@@ -108,6 +110,21 @@ apiScene('k-rpc-600', { args: SHOW_KEYS, extra: [app('collab-rpc', 'rpc-secret',
 apiScene('k-rpc-empty', { args: SHOW_KEYS, extra: [app('collab-rpc', '')] });
 apiScene('k-warn', { args: SHOW_KEYS, env: { NEODB_PERMS_CHECK: 'warn' }, extra: [app('erd-render', ERD_KEY, '0644'), app('collab-rpc', 'rpc', '0644')] });
 
+// ── F-1834 — 운영 쓰기 역할(neodb_ops_worker) 로그인: job-worker는 비밀 파일 neodb-secret-db-ops-worker → OPS_DATABASE_URL,
+//    postgres 초기화(00)는 neodb-secret-db-ops-worker-scram → NEODB_OPS_WORKER_PASSWORD(10-roles.sql이 LOGIN · 비밀번호), 15가 지운다
+const OPS_PW = 'Ops-Worker_Pw~42!@:/';
+const SHOW_OPS = '/w/bin/show-ops';
+apiScene('o-ops', { args: SHOW_OPS, extra: [app('db-ops-worker', `${OPS_PW}\n`)] });
+apiScene('o-none', { args: SHOW_OPS, env: { OPS_DATABASE_URL: 'postgres://neodb_owner:from-env@h/d', OPS_DATABASE_ROLE: 'neodb_ops_worker' } });
+apiScene('o-600', { args: SHOW_OPS, extra: [app('db-ops-worker', OPS_PW, '0600')] });
+apiScene('o-crlf', { args: SHOW_OPS, extra: [app('db-ops-worker', `${OPS_PW}\r\n`)] });
+apiScene('o-empty', { args: SHOW_OPS, extra: [app('db-ops-worker', '')] });
+apiScene('o-owner-role', { role: 'owner', content: OWNER_PW, args: SHOW_OPS, extra: [app('db-ops-worker', OPS_PW)] });
+pgScene('p-ops-missing', { drop: ['neodb-secret-db-ops-worker-scram'] });
+pgScene('p-ops-plain', { over: { 'neodb-secret-db-ops-worker-scram': 'plain-not-a-verifier' } });
+pgScene('p-ops-restart-missing', { data: 'existing', drop: ['neodb-secret-db-ops-worker-scram'] });
+pgScene('p-pw', { args: '/w/bin/show-pgpw' });
+
 pgScene('p-first-400');
 pgScene('p-first-600', { mode: '0600' });
 pgScene('p-first-444', { mode: '0444' });
@@ -132,7 +149,12 @@ function driver(): string {
     `echo ${b64(read('infra/docker/postgres/neodb-postgres-entrypoint.sh'))} | base64 -d | sed 's/\\r$//' > /w/bin/neodb-postgres-entrypoint`,
     `printf '%s\\n' '#!/bin/sh' 'printf "%s|%s" "\${DATABASE_URL-unset}" "\${DATABASE_OWNER_URL-unset}"' > /w/bin/show-url`,
     `printf '%s\\n' '#!/bin/sh' 'printf "%s|%s|%s" "\${DATABASE_URL-unset}" "\${ERD_RENDER_SECRET-unset}" "\${DICT_ROW_SIG_KEY-unset}"' > /w/bin/show-keys`,
-    'chmod 755 /w/bin/*', 'echo 18 > /w/data/existing/PG_VERSION', 'chown -R 999:999 /w/data'];
+    // F-1834 — job-worker의 운영 쓰기 주소 · postgres 초기화 보조(00 · 15)가 넘기는 검증값
+    `printf '%s\\n' '#!/bin/sh' 'printf "%s|%s|%s" "\${OPS_DATABASE_URL-unset}" "\${OPS_DATABASE_ROLE-unset}" "\${DATABASE_URL-unset}"' > /w/bin/show-ops`,
+    `echo ${b64(read('infra/docker/postgres/00-neodb-role-secrets.sh'))} | base64 -d | sed 's/\\r$//' > /w/bin/role-secrets.sh`,
+    `echo ${b64(read('infra/docker/postgres/15-neodb-role-secrets-unset.sh'))} | base64 -d | sed 's/\\r$//' > /w/bin/role-secrets-unset.sh`,
+    `printf '%s\\n' '#!/bin/sh' '. /w/bin/role-secrets.sh >/dev/null' 'printf "%s|%s" "\${NEODB_APP_PASSWORD-unset}" "\${NEODB_OPS_WORKER_PASSWORD-unset}"' '. /w/bin/role-secrets-unset.sh >/dev/null' 'printf "|%s" "\${NEODB_OPS_WORKER_PASSWORD-unset}"' > /w/bin/show-pgpw`,
+    'chmod 755 /w/bin/*','echo 18 > /w/data/existing/PG_VERSION', 'chown -R 999:999 /w/data'];
   for (const s of scenes) {
     const dir = `/w/s/${s.id}`;
     lines.push(`mkdir -p ${dir}`);
@@ -265,7 +287,7 @@ describe('[T-P1-18] 비밀 파일 값 풀이 — 만드는 쪽과 읽는 쪽이 
   it('[T-P1-18] prod-secrets가 새로 만드는 파일에는 줄바꿈이 없다', () => {
     const dir = mkdtempSync(join(tmp, 'new-'));
     const made = writeSecrets({ dir, root: ROOT }) as Array<{ file: string }>;
-    expect(made).toHaveLength(13); // T-P6-703 백업 저장소 키 포함
+    expect(made).toHaveLength(15); // T-P6-703 백업 저장소 키 · F-1834 운영 쓰기 역할 2개 포함
     for (const m of made) expect(readFileSync(join(dir, m.file), 'utf8')).toMatch(/^[\x21-\x7e]+$/);
   });
 });
@@ -340,9 +362,44 @@ describe('[T-P6-701] api 진입 스크립트 — 큐 설치 역할 · 앱 비밀
   });
 });
 
+describe('[F-1834] 운영 쓰기 역할(neodb_ops_worker) 로그인 — 비밀 파일로만', () => {
+  it('[F-1834] job-worker: neodb-secret-db-ops-worker가 붙어 있으면 OPS_DATABASE_URL(neodb_ops_worker · 모든 바이트 %XX)을 이 프로세스에만 · OPS_DATABASE_ROLE은 없다', () => {
+    expect(got('o-ops')).toEqual({ code: 0, out: `${urlOf('neodb_ops_worker', OPS_PW)}|unset|${urlOf('neodb_app', PW)}`, err: '' });
+  });
+
+  it('[F-1834] 비밀 파일이 없으면 두 값 모두 없다 — environment로 들어온 OPS_DATABASE_URL · OPS_DATABASE_ROLE도 지운다(주소는 파일로만)', () => {
+    expect(got('o-none')).toEqual({ code: 0, out: `unset|unset|${urlOf('neodb_app', PW)}`, err: '' });
+  });
+
+  it('[F-1834] 운영 쓰기 주소는 앱 계정 역할(app)일 때만 — 소유 계정(db-migrate)에는 붙어 있어도 넣지 않는다', () => {
+    expect(got('o-owner-role')).toEqual({ code: 0, out: 'unset|unset|unset', err: '' });
+  });
+
+  it.each([['o-600', /비밀 파일 권한이 맞지 않습니다\(지금 모드 600[^\n]*neodb-secret-db-ops-worker/], ['o-crlf', /CR\(CRLF 줄 끝\)[^\n]*neodb-secret-db-ops-worker/],
+    ['o-empty', /비어 있습니다[^\n]*neodb-secret-db-ops-worker/]])('[F-1834] %s → 종료 78 · 실행하지 않음', (id, msg) => {
+    const r = got(id);
+    expect(r.code).toBe(78);
+    expect(r.out).toBe('');
+    expect(r.err).toMatch(msg);
+  });
+
+  it('[F-1834] postgres: 검증값 파일 neodb-secret-db-ops-worker-scram도 매 기동 권한 · 첫 기동 꼴을 본다(없으면 종료 78)', () => {
+    for (const id of ['p-ops-missing', 'p-ops-restart-missing']) {
+      expect(got(id).code).toBe(78);
+      expect(got(id).err).toMatch(/비밀 파일이 없습니다[^\n]*neodb-secret-db-ops-worker-scram/);
+    }
+    expect(got('p-ops-plain').code).toBe(78);
+    expect(got('p-ops-plain').err).toMatch(/SCRAM-SHA-256 검증값 꼴이 아닙니다[^\n]*neodb-secret-db-ops-worker-scram/);
+  });
+
+  it('[F-1834] 초기화 보조 00이 검증값을 NEODB_OPS_WORKER_PASSWORD로 넘기고 15가 지운다(평문 아님)', () => {
+    expect(got('p-pw')).toEqual({ code: 0, out: `${VERIFIER}|${VERIFIER}|unset`, err: '' });
+  });
+});
+
 describe('[T-P1-18] 진입 스크립트 출력에 비밀값이 없다', () => {
   it('[T-P1-18] 실패 · 경고 장면의 stdout · stderr에 비밀번호 · 검증값이 어떤 꼴로도 나오지 않는다', () => {
-    const secrets = { PW, OWNER_PW, SCRAM_PW, VERIFIER, ERD_KEY, ROW_KEY };
+    const secrets = { PW, OWNER_PW, SCRAM_PW, VERIFIER, ERD_KEY, ROW_KEY, OPS_PW };
     for (const s of scenes) {
       const r = got(s.id);
       expect(findSecretLeaks(r.err, secrets), `${s.id} stderr`).toEqual([]);

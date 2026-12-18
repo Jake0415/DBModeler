@@ -114,7 +114,7 @@ export function parseReleaseManifest(text: string): ReleaseManifest | null {
  * 버전 판정 — 기대와 다른 것이 하나라도 있으면 same false(mismatch). 정상(true)은 매니페스트의 서비스 **모두**의 관측값이 있고 맞으며 스키마도 확인됐을 때만.
  * 확인된 불일치가 없는데 관측값이 하나라도 빠졌으면 null(확인 안 됨 — TP6201-RR1-05).
  */
-export function judgeVersion(host: HostSummary | null | 'error', man: ReleaseManifest | null, schemaLevel: number | null): { version: string | null; same: boolean | null; mismatch?: string[] } {
+export function judgeVersion(host: HostSummary | null | 'error', man: ReleaseManifest | null, schemaLevel: number | null, schemaWhy?: string): { version: string | null; same: boolean | null; mismatch?: string[]; unknown?: string[] } {
   if (!man) return { version: null, same: null };
   const mismatch: string[] = [];
   let compared = 0;
@@ -132,7 +132,35 @@ export function judgeVersion(host: HostSummary | null | 'error', man: ReleaseMan
     else if (schemaLevel < man.schema.min || schemaLevel > man.schema.max) mismatch.push(`DB 스키마 ${schemaLevel}(호환 ${man.schema.min} ~ ${man.schema.max})`);
   }
   if (mismatch.length) return { version: man.version, same: false, mismatch };
-  return { version: man.version, same: compared > 0 && missing === 0 && schemaKnown ? true : null };
+  const same = compared > 0 && missing === 0 && schemaKnown ? true : null;
+  return !schemaKnown && schemaWhy ? { version: man.version, same, unknown: [schemaWhy] } : { version: man.version, same };
+}
+
+/** 스키마 수준을 읽지 못한 이유(TP6G7E-02 — 확인 안 됨을 이유로 가른다) */
+export const SCHEMA_UNKNOWN = {
+  noOpsDb: 'DB 스키마 수준 확인 안 됨 — 운영 쓰기 연결(OPS_DATABASE_URL)이 없습니다',
+  denied: 'DB 스키마 수준 확인 안 됨 — 점검 계정(neodb_ops_worker)에 마이그레이션 기록 읽기 권한이 없습니다(서버에서 neodb.sh sync-roles로 역할 맞춤)',
+  error: 'DB 스키마 수준 확인 안 됨 — 마이그레이션 기록을 읽지 못했습니다',
+} as const;
+
+/** 권한 거부(SQLSTATE 42501) — drizzle는 ‘Failed query’로 감싸므로 원인 사슬까지 본다 */
+function isDenied(e: unknown): boolean {
+  for (let x = e as { code?: unknown; cause?: unknown } | undefined, i = 0; x && i < 5; x = x.cause as typeof x, i++) if (x.code === '42501') return true;
+  return false;
+}
+
+/**
+ * 스키마 수준(적용된 마이그레이션 수) — 운영 점검 역할 연결(neodb_ops_worker — 10-roles.sql이 마이그레이션 기록의 id 열 읽기만 준다)로 읽는다.
+ * 앱 연결(neodb_app)은 마이그레이션 기록을 읽을 권한이 없다(0002 — 소유 계정만). 못 읽으면 이유와 함께 확인 안 됨
+ */
+async function readSchemaLevel(opsDb: Db | null, ms: number): Promise<{ level: number } | { why: string }> {
+  if (!opsDb) return { why: SCHEMA_UNKNOWN.noOpsDb };
+  try {
+    const n = Number(((await withTimeout(opsDb.execute(sql`select count(id)::int as n from drizzle.__drizzle_migrations`), ms)).rows as Row[])[0]?.n);
+    return Number.isFinite(n) ? { level: n } : { why: SCHEMA_UNKNOWN.error };
+  } catch (e) {
+    return { why: isDenied(e) ? SCHEMA_UNKNOWN.denied : SCHEMA_UNKNOWN.error };
+  }
 }
 
 export function parseHostSummary(text: string): HostSummary | 'error' {
@@ -174,6 +202,8 @@ const kstDate = (d: Date) => new Date(d.getTime() + KST_MS).toISOString().slice(
 
 export interface MeasureDeps {
   appDb: Db;
+  /** 운영 점검 역할 연결(neodb_ops_worker — OPS_DATABASE_URL) — DB 스키마 수준(마이그레이션 기록의 적용 수준)만 이것으로 읽는다(TP6G7E-02). 없으면 확인 안 됨 */
+  opsDb?: Db | null;
   now: () => Date;
   hostSummaryPath: string | null;
   tlsUrl: string | null;
@@ -218,10 +248,8 @@ export async function measureOps(d: MeasureDeps): Promise<OpsMeasures> {
       ? withTimeout(readSmallFile(d.manifestPath, ms), ms).then((t) => (t === null || t === 'error' ? null : parseReleaseManifest(t)), () => null)
       : Promise.resolve(null),
   ]);
-  // 스키마 수준(적용된 마이그레이션 수) — 매니페스트가 호환 범위를 줄 때만 읽는다. 못 읽으면 null(확인 안 됨)
-  const schemaLevel = manifest?.schema
-    ? await orError(async () => Number((await q(sql`select count(*)::int as n from drizzle.__drizzle_migrations`))[0]?.n), ms).then((n) => (n === 'error' || !Number.isFinite(n) ? null : n))
-    : null;
+  // 스키마 수준(적용된 마이그레이션 수) — 매니페스트가 호환 범위를 줄 때만 읽는다. 못 읽으면 확인 안 됨 + 이유(권한 · 연결 없음 · 그 밖 — TP6G7E-02)
+  const schema = manifest?.schema ? await readSchemaLevel(d.opsDb ?? null, ms) : null;
   return {
     now: d.now(),
     host,
@@ -230,7 +258,7 @@ export async function measureOps(d: MeasureDeps): Promise<OpsMeasures> {
     backup: backup === 'error' ? 'error' : backup,
     jobs: jobs === 'error' ? {} : jobs,
     cert,
-    version: judgeVersion(host, manifest, schemaLevel),
+    version: judgeVersion(host, manifest, schema && 'level' in schema ? schema.level : null, schema && 'why' in schema ? schema.why : undefined),
     restarts: restarts === 'error' ? {} : restarts,
   };
 }

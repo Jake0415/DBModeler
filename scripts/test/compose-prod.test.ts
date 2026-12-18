@@ -70,7 +70,8 @@ describe('[T-P1-18] infra/compose.prod.yml — 실제 config 결과가 정책 �
     expect(cfg.services.web.container_name).toBe('neodb-web');
     expect(Object.values(cfg.networks).map((n: any) => n.name).sort()).toEqual(['neodb-net-app', 'neodb-net-data', 'neodb-net-edge']);
     // T-P6-703 — 백업 저장소 · postgres 소켓 폴더(postgres · backup이 함께 붙인다)
-    expect(Object.values(cfg.volumes).map((v: any) => v.name).sort()).toEqual(['neodb-backup-repo', 'neodb-files', 'neodb-pgdata', 'neodb-pgrun']);
+    // F-1834 — neodb-ops-host(호스트 예약 실행기가 쓰는 호스트 요약 — job-worker는 읽기만)
+    expect(Object.values(cfg.volumes).map((v: any) => v.name).sort()).toEqual(['neodb-backup-repo', 'neodb-files', 'neodb-ops-host', 'neodb-pgdata', 'neodb-pgrun']);
     expect(cfg.services.backup.container_name).toBe('neodb-backup');
   });
 
@@ -565,9 +566,10 @@ describe('[T-P6-701] erd-collab · job-worker — compose 정책(03 §5.0 · §5
     expect(w.healthcheck.test.join(' ')).toContain('/readyz');
     expect(w.depends_on['worker-install'].condition).toBe('service_completed_successfully');
     expect(w.depends_on.postgres.condition).toBe('service_healthy');
-    expect(w.volumes.map((v: any) => `${v.source}:${v.target}:${v.read_only ? 'ro' : 'rw'}`)).toEqual(['neodb-files:/data/files:rw']);
+    // F-1834 — 호스트 요약 볼륨(읽기만) · 운영 쓰기 역할 비밀(진입 스크립트가 OPS_DATABASE_URL로)
+    expect(w.volumes.map((v: any) => `${v.source}:${v.target}:${v.read_only ? 'ro' : 'rw'}`)).toEqual(['neodb-files:/data/files:rw', 'neodb-ops-host:/var/lib/neodb/ops:ro']);
     expect(w.tmpfs.map((t: string) => t.split(':')[0])).toEqual(['/tmp']);
-    expect(sec(w)).toEqual([APP_SECRETS.dictRowSig, APP_SECRETS.erdRender, DB_SECRETS.app.plain].sort());
+    expect(sec(w)).toEqual([APP_SECRETS.dictRowSig, APP_SECRETS.erdRender, DB_SECRETS.app.plain, DB_SECRETS.opsWorker.plain].sort());
     expect(w.environment).toMatchObject({
       NODE_ENV: 'production', NEODB_DB_ROLE: 'app', WORKER_HEALTH_PORT: '4330', FILES_DIR: '/data/files',
       // F-1024 · F-1038 — 이미지 안 Chromium · 인쇄 화면은 neodb-web의 net-app 안 인쇄 전용 입구(8082)

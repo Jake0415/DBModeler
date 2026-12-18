@@ -35,6 +35,9 @@ SET debug_print_plan = off;
 \set pw_ro ''
 \set pw_backup ''
 \set reset_pw ''
+-- F-1834 운영 쓰기 역할(neodb_ops_worker) — 운영만 넘긴다(00이 검증값). 개발 · worktree는 넘기지 않아 NOLOGIN 그대로(SET ROLE로 시험)
+\set pw_ops_worker ''
+\getenv pw_ops_worker NEODB_OPS_WORKER_PASSWORD
 \getenv pw_owner NEODB_OWNER_PASSWORD
 \getenv pw_app NEODB_APP_PASSWORD
 \getenv pw_ro NEODB_RO_PASSWORD
@@ -45,7 +48,8 @@ SELECT set_config('neodb.pw_neodb_owner', :'pw_owner', false) AS _1,
        set_config('neodb.pw_neodb_app', :'pw_app', false) AS _2,
        set_config('neodb.pw_neodb_ro', :'pw_ro', false) AS _3,
        set_config('neodb.pw_neodb_backup', :'pw_backup', false) AS _4,
-       set_config('neodb.reset_pw', :'reset_pw', false) AS _5 \gset
+       set_config('neodb.reset_pw', :'reset_pw', false) AS _5,
+       set_config('neodb.pw_neodb_ops_worker', :'pw_ops_worker', false) AS _6 \gset
 
 DO $roles$
 DECLARE
@@ -122,6 +126,8 @@ $roles$;
 DO $ops_roles$
 DECLARE
 	r record;
+	v_pw text := coalesce(current_setting('neodb.pw_neodb_ops_worker', true), '');
+	v_reset boolean := coalesce(current_setting('neodb.reset_pw', true), '') = '1';
 BEGIN
 	FOR r IN SELECT x AS name FROM unnest(ARRAY['neodb_ops_writer', 'neodb_ops_worker']) x LOOP
 		IF NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = r.name) THEN
@@ -132,6 +138,19 @@ BEGIN
 		END IF;
 		EXECUTE format('ALTER ROLE %I WITH NOSUPERUSER NOCREATEDB NOCREATEROLE NOBYPASSRLS NOREPLICATION INHERIT', r.name);
 	END LOOP;
+	-- F-1834 운영 쓰기 역할 로그인(job-worker OPS_DATABASE_URL) — 비밀번호(운영 = SCRAM 검증값)를 넘겼을 때만. 권한 · 소속은 위 · 아래 그대로(넓히지 않는다).
+	--   비밀번호가 아직 없는 역할(새로 만듦 · 지금까지 NOLOGIN)이면 LOGIN + 그 값, 이미 있으면 값은 그대로 두고 LOGIN만 —
+	--   NEODB_RESET_ROLE_PASSWORDS=1(복원 ⑦-2 · db:roles --reset-passwords)일 때만 다시 맞춘다. 넘기지 않으면 로그인 여부를 건드리지 않는다.
+	--   neodb_ops_writer(호스트 예약 실행기)는 로그인을 붙이지 않는다(그 실행기 작업 몫).
+	IF v_pw <> '' THEN
+		IF v_reset OR (SELECT rolpassword IS NULL FROM pg_authid WHERE rolname = 'neodb_ops_worker') THEN
+			EXECUTE format('ALTER ROLE neodb_ops_worker WITH LOGIN PASSWORD %L', v_pw);
+			RAISE NOTICE '역할 neodb_ops_worker: 로그인 · 비밀번호 맞춤';
+		ELSE
+			ALTER ROLE neodb_ops_worker WITH LOGIN;
+			RAISE NOTICE '역할 neodb_ops_worker: 로그인 · 비밀번호 그대로';
+		END IF;
+	END IF;
 	FOR r IN
 		SELECT g.rolname AS grp, m.rolname AS mem, pg_get_userbyid(am.grantor) AS granted_by
 		FROM pg_auth_members am JOIN pg_roles g ON g.oid = am.roleid JOIN pg_roles m ON m.oid = am.member
@@ -185,7 +204,24 @@ BEGIN
 END
 $ops_grants$;
 
+-- TP6G7E-02 운영 점검의 DB 스키마 수준(적용된 마이그레이션 수 — 버전 점검이 설치 매니페스트의 호환 범위와 대조) — neodb_ops_worker에 마이그레이션 기록의
+--   id 열 읽기만 준다(행 수를 센다). hash · created_at 등 다른 열 · 쓰기 · 다른 drizzle 개체는 주지 않고, 마이그레이션 기록의 기존 권한(0002 — 소유 계정만,
+--   앱 · 읽기 전용 · 백업 · PUBLIC 거부)은 그대로 둔다. drizzle 스키마는 마이그레이션이 만든다 — 기록이 없으면 건너뛴다(새 설치 초기화 · worktree 준비).
+--   운영 설치(neodb.sh install · sync-roles)는 기동(마이그레이션) 뒤 이 파일을 다시 돌려 이 권한을 준다. 복원(⑦-2)도 이 파일을 돌린다
+DO $ops_schema_level$
+BEGIN
+	IF to_regclass('drizzle.__drizzle_migrations') IS NULL THEN
+		RAISE NOTICE '마이그레이션 기록 없음(DB %) — 운영 점검의 스키마 수준 읽기는 마이그레이션 뒤 다시 실행할 때 준다', current_database();
+		RETURN;
+	END IF;
+	REVOKE ALL ON drizzle.__drizzle_migrations FROM neodb_ops_worker;
+	GRANT USAGE ON SCHEMA drizzle TO neodb_ops_worker;
+	GRANT SELECT (id) ON drizzle.__drizzle_migrations TO neodb_ops_worker;
+	RAISE NOTICE 'DB %: 운영 점검 역할에 마이그레이션 기록 적용 수준 읽기', current_database();
+END
+$ops_schema_level$;
+
 -- 세션에 남은 비밀번호 설정을 지운다
 SELECT set_config('neodb.pw_neodb_owner', '', false) AS _1, set_config('neodb.pw_neodb_app', '', false) AS _2,
        set_config('neodb.pw_neodb_ro', '', false) AS _3, set_config('neodb.pw_neodb_backup', '', false) AS _4,
-       set_config('neodb.reset_pw', '', false) AS _5 \gset
+       set_config('neodb.reset_pw', '', false) AS _5, set_config('neodb.pw_neodb_ops_worker', '', false) AS _6 \gset

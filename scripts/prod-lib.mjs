@@ -19,6 +19,8 @@ export const DB_SECRETS = {
   app: { plain: 'neodb-secret-db-app', scram: 'neodb-secret-db-app-scram' },
   ro: { plain: 'neodb-secret-db-ro', scram: 'neodb-secret-db-ro-scram' },
   backup: { plain: 'neodb-secret-db-backup', scram: 'neodb-secret-db-backup-scram' },
+  // F-1834 운영 쓰기 역할(neodb_ops_worker — 점검 · 알림 전이 · 보존). 평문 = job-worker(진입 스크립트가 OPS_DATABASE_URL로), 검증값 = postgres 초기화(LOGIN · 비밀번호)
+  opsWorker: { plain: 'neodb-secret-db-ops-worker', scram: 'neodb-secret-db-ops-worker-scram' },
 };
 
 /** neodb-web의 TLS 인증서(체인 포함 PEM) · 개인 키 비밀 파일(T-P1-19 — 03 §5.1 neodb-tls-cert · §8) */
@@ -52,12 +54,13 @@ export const PROD_POLICY = {
   },
   // T-P1-15b · T-P6-703: neodb-backup-repo = 백업 저장소(pgBackRest · 파일 스냅샷 — 운영은 기관 백업 저장소에 둔다) ·
   //   neodb-pgrun = postgres 소켓 폴더(backup 컨테이너가 같은 소켓으로 peer 접속 — pgBackRest는 로컬 소켓으로만 DB에 붙는다)
-  volumes: ['neodb-pgdata', 'neodb-files', 'neodb-backup-repo', 'neodb-pgrun'],
+  //   F-1834: neodb-ops-host = 호스트 요약(host-summary.json — 호스트 예약 실행기가 쓰고 job-worker 점검이 읽기만)
+  volumes: ['neodb-pgdata', 'neodb-files', 'neodb-backup-repo', 'neodb-pgrun', 'neodb-ops-host'],
   services: {
     postgres: {
       image: 'neodb/postgres', containerName: '<project>-postgres', networks: ['neodb-net-data'], user: '999:999',
       cpus: 3, memory: 12 * GIB, restart: 'always', health: 'pg_isready', replicas: 1,
-      secrets: ['neodb-secret-db-super', 'neodb-secret-db-owner-scram', 'neodb-secret-db-app-scram', 'neodb-secret-db-ro-scram', 'neodb-secret-db-backup-scram', BACKUP_SECRET],
+      secrets: ['neodb-secret-db-super', 'neodb-secret-db-owner-scram', 'neodb-secret-db-app-scram', 'neodb-secret-db-ro-scram', 'neodb-secret-db-backup-scram', DB_SECRETS.opsWorker.scram, BACKUP_SECRET],
       volumes: { 'neodb-pgdata': '/var/lib/postgresql', 'neodb-backup-repo': '/var/lib/pgbackrest', 'neodb-pgrun': '/var/run/postgresql' }, tmpfs: ['/tmp'], dependsOn: {},
     },
     // T-P1-15b · T-P6-703 백업(03 §5.0 8번 · §5.2 · §17.1) — 일시(늘 떠 있지 않음): compose up 때는 상태 확인(status)만 하고 성공 종료,
@@ -101,7 +104,9 @@ export const PROD_POLICY = {
     'job-worker': {
       image: 'neodb/job-worker', containerName: '<project>-job-worker', networks: ['neodb-net-app', 'neodb-net-data'], user: '1000:1000',
       cpus: 2, memory: 4 * GIB, restart: 'always', health: '/readyz', replicas: 1,
-      secrets: ['neodb-secret-db-app', APP_SECRETS.erdRender, APP_SECRETS.dictRowSig], volumes: { 'neodb-files': '/data/files' }, tmpfs: ['/tmp'],
+      // F-1834 — 운영 쓰기 역할 비밀(OPS_DATABASE_URL) · 호스트 요약 볼륨(호스트 예약 실행기가 쓰고 worker는 읽기만)
+      secrets: ['neodb-secret-db-app', APP_SECRETS.erdRender, APP_SECRETS.dictRowSig, DB_SECRETS.opsWorker.plain],
+      volumes: { 'neodb-files': '/data/files', 'neodb-ops-host': '/var/lib/neodb/ops' }, readOnly: ['neodb-ops-host'], tmpfs: ['/tmp'],
       dependsOn: { postgres: 'service_healthy', 'worker-install': 'service_completed_successfully' },
     },
     // T-P1-19 사용자 입구(nginx). 호스트에 게시하는 유일한 서비스 — 컨테이너 8443(HTTPS) · 8080(80 → 443 이동)만

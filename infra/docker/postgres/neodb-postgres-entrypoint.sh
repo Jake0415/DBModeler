@@ -71,12 +71,13 @@ check_value() {
 
 if [ "${1:-}" = postgres ]; then
 	super="${POSTGRES_PASSWORD_FILE:-$secrets_dir/neodb-secret-db-super}"
-	for f in "$super" "$secrets_dir/neodb-secret-db-owner-scram" "$secrets_dir/neodb-secret-db-app-scram" "$secrets_dir/neodb-secret-db-ro-scram" "$secrets_dir/neodb-secret-db-backup-scram"; do
+	for f in "$super" "$secrets_dir/neodb-secret-db-owner-scram" "$secrets_dir/neodb-secret-db-app-scram" "$secrets_dir/neodb-secret-db-ro-scram" "$secrets_dir/neodb-secret-db-backup-scram" "$secrets_dir/neodb-secret-db-ops-worker-scram"; do
 		check_perms "$f"
 	done
 	if [ ! -s "${PGDATA:?}/PG_VERSION" ]; then
 		check_value "$super"
-		for role in owner app ro backup; do
+		# ops-worker = 운영 쓰기 역할 neodb_ops_worker(F-1834)
+		for role in owner app ro backup ops-worker; do
 			f="$secrets_dir/neodb-secret-db-$role-scram"
 			check_value "$f"
 			# 평문이 잘못 들어오면 서버가 평문으로 받아 다시 해시한다 — 검증값 꼴이 아니면 여기서 멈춘다(F-147). 값 규칙을 통과했으므로 한 줄이다

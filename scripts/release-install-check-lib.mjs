@@ -1,7 +1,7 @@
 // 망 분리 설치 확인(scripts/release-install-check.mjs)의 판정 — 전후 비교 · 비밀 파일 소유(TP115A-08).
 // 수집 명령의 종료 코드와 결과 완전성까지 보고, 실패 · 불완전 결과 두 개를 ‘같음’으로 판정하지 않는다.
 
-/** 비밀 폴더의 파일 15개(= 설치가 만드는 파일: writeSecrets 13 + TLS 사본 2 — compose.prod.yml secrets 13개를 모두 포함, 시험이 대조) — 이름별 기대 소유 UID(읽는 컨테이너). 03 §17.3 · prod-run-lib writeSecrets(--chown)
+/** 비밀 폴더의 파일 17개(= 설치가 만드는 파일: writeSecrets 15 + TLS 사본 2 — compose.prod.yml secrets 15개를 모두 포함, 시험이 대조) — 이름별 기대 소유 UID(읽는 컨테이너). 03 §17.3 · prod-run-lib writeSecrets(--chown)
  *  *-super · *-scram · 저장소 복호화 키(backup-cipher — postgres archive-push · backup 컨테이너) = 999(postgres) · *-owner · *-app · 앱 비밀 3개(collab-rpc · erd-render · dict-row-sig) = 1000(api · erd-collab · job-worker) ·
  *  TLS 사본 = 101(nginx) · ro · backup 평문 = 0(읽는 컨테이너 없음 — pgBackRest는 소켓 peer(postgres)로 접속해 neodb_backup 비밀번호를 쓰지 않는다, T-P6-703) */
 export const SECRET_UIDS = Object.freeze({
@@ -17,6 +17,9 @@ export const SECRET_UIDS = Object.freeze({
   'neodb-secret-db-app-scram': 999,
   'neodb-secret-db-ro-scram': 999,
   'neodb-secret-db-backup-scram': 999,
+  // F-1834 운영 쓰기 역할(neodb_ops_worker) — 평문 = job-worker, 검증값 = postgres 초기화
+  'neodb-secret-db-ops-worker': 1000,
+  'neodb-secret-db-ops-worker-scram': 999,
   'neodb-secret-backup-cipher': 999,
   'neodb-tls-cert': 101,
   'neodb-tls-key': 101,
@@ -144,7 +147,7 @@ export function parseSnap(r, { tlsNames = ['cert.pem', 'key.pem'] } = {}) {
 /** 두 수집 결과가 모두 완전하고 같은가(TLS 원본은 이름별 유형 · 소유 · 권한 · 해시까지) */
 export const sameSnap = (a, b) => Boolean(a?.ok && b?.ok) && a.digest === b.digest && a.files === b.files && a.hashed === b.hashed && a.names === b.names && a.tls === b.tls;
 
-/** `stat -c '%a %u %n'` 결과(이름만) → 비밀 파일 15개(SECRET_UIDS)의 정확한 이름 집합 · 이름별 기대 UID · 0400 판정 */
+/** `stat -c '%a %u %n'` 결과(이름만) → 비밀 파일 17개(SECRET_UIDS — F-1834 운영 쓰기 역할 2개 포함)의 정확한 이름 집합 · 이름별 기대 UID · 0400 판정 */
 export function secretOwners(r) {
   const rows = String(r?.stdout ?? '').trim().split(/\r?\n/).filter(Boolean).map((l) => l.split(' '));
   const names = rows.map((x) => x[2]);

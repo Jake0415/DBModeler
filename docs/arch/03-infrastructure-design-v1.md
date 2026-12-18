@@ -164,7 +164,7 @@
 
 ### 6.1 PostgreSQL
 - 버전 16, 확장 `pg_trgm`(사전 검색 3열 색인 — 23 §6-1). 인코딩 UTF-8, 정렬 `C`(+ 한글 정렬은 질의에서 `ko-KR` ICU 콜레이션).
-- 시작 설정(32GB 서버): `shared_buffers=8GB` · `effective_cache_size=20GB` · `work_mem=32MB` · `maintenance_work_mem=1GB` · `max_connections=100`(api 2×20 · collab 10 · worker 10 · 여유) · `wal_level=replica` · `archive_mode=on` · `max_wal_size=4GB` · `checkpoint_timeout=15min` · `log_min_duration_statement=500ms`.
+- 시작 설정(32GB 서버): `shared_buffers=8GB` · `effective_cache_size=20GB` · `work_mem=32MB` · `maintenance_work_mem=1GB` · `max_connections=100`(api 2×20 · collab 10 · worker 최대 50(기본 동시성 2 = 40) — worker 연결 예산은 apps/worker config.ts `WORKER_CONN_BUDGET_DEFAULT`, 운영 쓰기 역할 1 · 점검 전용 2 포함 — F-1019 · F-1834) · `wal_level=replica` · `archive_mode=on` · `max_wal_size=4GB` · `checkpoint_timeout=15min` · `log_min_duration_statement=500ms`.
 - **역할 분리**
   | DB 역할 | 권한 | 쓰는 곳 |
   |---|---|---|

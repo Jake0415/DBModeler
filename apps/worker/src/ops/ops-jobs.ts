@@ -100,7 +100,7 @@ export async function runOpsCheck(d: OpsJobDeps): Promise<{ events: number; fail
     }
   }
   const m = await (d.measure ?? measureOps)({
-    appDb: app, now: () => now, hostSummaryPath: d.hostSummaryPath ?? null, tlsUrl: d.tlsUrl ?? null, retryLimits: d.retryLimits ?? {},
+    appDb: app, opsDb: ops, now: () => now, hostSummaryPath: d.hostSummaryPath ?? null, tlsUrl: d.tlsUrl ?? null, retryLimits: d.retryLimits ?? {},
     jobQueues: Object.fromEntries(Object.entries(jobQueues).map(([k, v]) => [k, v.queue])), manifestPath: d.manifestPath ?? null,
   });
   const results = evaluateChecks(m);

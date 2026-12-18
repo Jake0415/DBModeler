@@ -42,6 +42,9 @@ RUN npx tsc -b packages/domain packages/rules packages/db packages/model-doc app
  && find apps/worker/dist packages/domain/dist packages/rules/dist packages/db/dist packages/model-doc/dist -type f \( -name '*.d.ts' -o -name '*.map' \) -delete \
  && rm -f packages/db/dist/scripts/seed-test.js packages/db/dist/scripts/roles.js \
  && test -f apps/worker/dist/main.js && test -f apps/worker/dist/install-cli.js
+# 설치 매니페스트(F-1834 · TP6201-09) — 서비스별 기대 버전 = 이 이미지 태그, 스키마 호환 범위 = 이 판의 마이그레이션 수. 운영 점검이 OPS_RELEASE_MANIFEST로 읽는다
+ARG VERSION=0.0.0-b00000000
+RUN node apps/worker/dist/ops/release-manifest-cli.js --version "$VERSION" --journal packages/db/migrations/meta/_journal.json --out /app/ops-release.json
 
 # 운영 의존성 단계 — worker workspace와 그것이 쓰는 workspace의 운영 의존성만(playwright-core는 브라우저를 내려받지 않는다 — --ignore-scripts)
 FROM manifests AS deps
@@ -83,6 +86,7 @@ COPY --from=build /app/packages/rules/dist/ /app/packages/rules/dist/
 COPY --from=build /app/packages/db/dist/ /app/packages/db/dist/
 COPY --from=build /app/packages/model-doc/dist/ /app/packages/model-doc/dist/
 COPY --from=build /app/apps/worker/dist/ /app/apps/worker/dist/
+COPY --from=build /app/ops-release.json /app/ops-release.json
 COPY --chmod=0755 infra/docker/api-entrypoint.sh /usr/local/bin/neodb-api-entrypoint
 # 빌드 PC의 줄 끝과 무관하게 LF(#! 줄 보호)
 RUN sed -i 's/\r$//' /usr/local/bin/neodb-api-entrypoint

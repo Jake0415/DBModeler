@@ -36,24 +36,26 @@ describe('[T-P1-15a][I-08] 설치 확인 기대값 = 지금 묶음 · compose �
   it('묶음에 없는 이미지를 compose가 쓰면 기대값을 만들지 않는다(설정 어긋남)', () => {
     expect(() => installExpect(COMPOSE, BUNDLE_IMAGES.filter((b) => b.name !== 'neodb/backup'))).toThrow(/neodb\/backup/);
   });
-  it('비밀 파일 기대 목록 15개 = 설치가 실제로 만드는 파일(writeSecrets — DB 9 · 저장소 키 · 앱 3 + TLS 사본 2) — compose secrets(13)를 모두 포함, 앱 비밀은 UID 1000', () => {
+  it('비밀 파일 기대 목록 17개 = 설치가 실제로 만드는 파일(writeSecrets — DB 11(F-1834 운영 쓰기 역할 2 포함) · 저장소 키 · 앱 3 + TLS 사본 2) — compose secrets(15)를 모두 포함, 앱 비밀은 UID 1000', () => {
     const dir = mkdtempSync(join(tmpdir(), 'neodb-sec-'));
     try {
       const fsx = { chmodSync: () => {}, chownSync: () => {}, statSync };
       writeSecrets({ dir, root: ROOT, owners: { api: 1000, postgres: 999 }, fsx, platform: 'win32' });
       const made = [...readdirSync(dir), 'neodb-tls-cert', 'neodb-tls-key'].sort();
-      expect(made).toHaveLength(15);
+      expect(made).toHaveLength(17);
       expect(Object.keys(SECRET_UIDS).sort()).toEqual(made);
     } finally { rmSync(dir, { recursive: true, force: true }); }
     const names = composeSecrets(COMPOSE);
-    expect(names).toHaveLength(13);
+    expect(names).toHaveLength(15);
+    // F-1834 — 운영 쓰기 역할 평문은 job-worker(1000), 검증값은 postgres(999)
+    expect([SECRET_UIDS['neodb-secret-db-ops-worker' as keyof typeof SECRET_UIDS], SECRET_UIDS['neodb-secret-db-ops-worker-scram' as keyof typeof SECRET_UIDS]]).toEqual([1000, 999]);
     for (const n of names) expect(Object.keys(SECRET_UIDS)).toContain(n);
     for (const n of Object.values(APP_SECRETS)) expect(SECRET_UIDS[n as keyof typeof SECRET_UIDS]).toBe(1000);
     expect(SECRET_UIDS[BACKUP_SECRET as keyof typeof SECRET_UIDS]).toBe(999);
   });
-  it('secretOwners: 15개가 모두 0400 · 기대 UID면 통과, 앱 비밀이 빠진 12개(옛 기대)는 실패', () => {
+  it('secretOwners: 17개가 모두 0400 · 기대 UID면 통과, 앱 비밀이 빠진 14개(옛 기대)는 실패', () => {
     const rows = Object.entries(SECRET_UIDS).map(([n, u]) => `400 ${u} ${n}`);
-    expect(secretOwners({ code: 0, stdout: rows.join('\n') })).toMatchObject({ ok: true, matched: 15, total: 15 });
+    expect(secretOwners({ code: 0, stdout: rows.join('\n') })).toMatchObject({ ok: true, matched: 17, total: 17 });
     const old = rows.filter((l) => !Object.values(APP_SECRETS).some((n) => l.endsWith(` ${n}`)));
     const r = secretOwners({ code: 0, stdout: old.join('\n') });
     expect(r.ok).toBe(false);

@@ -10,6 +10,10 @@
 #       멈춤 → DB 복원(시점까지 WAL 재생 · 승격) → 파일 복원(시점 이전 마지막 스냅샷 · manifest 대조) → 모든 세션 무효화(sess_rev 일괄 +1 · 세션 행 삭제) →
 #       역할 비밀번호를 이 서버 비밀 파일 값으로 다시 맞춤 → DB가 가리키는 파일 대조(없는 파일 = ‘복구 확인 필요’) → job-worker를 뺀 서비스 기동(메일 · 외부 전송 끔 — 03 §17.1) → 준비 확인
 #   neodb.sh resume-jobs   복원 뒤 복구점 이후 보낸 메일 · 처리한 작업을 대조한 다음 job-worker를 다시 띄운다
+#   neodb.sh sync-roles    설치된 판에 역할 맞춤(운영 쓰기 역할 neodb_ops_worker 로그인 · 비밀 파일 값 · 운영 점검의 스키마 수준 읽기)을 적용하고 띄운다(TP6G7E-01).
+#       기존 설치에 반영하거나, install이 게시 뒤(DB 기동 · 역할 맞춤 · 기동 · 준비 확인)에서 멈췄을 때 원인을 고친 뒤 이어서 실행한다 — install은 이미 설치된 홈을 다시 받지 않는다.
+#       설치된 판의 이미지 다이제스트 확인 → 빠진 비밀 파일만 만듦(있는 파일은 그대로) → DB만 기동 → 일회성 마이그레이션 → 역할 맞춤 → 운영 역할 확인
+#       (실패하면 앱을 띄우지 않고 종료 1 · 완료를 기록하지 않음) → 전체 기동 · 준비 확인 → history에 sync-roles
 #   neodb.sh upgrade | rollback | status | rotate-secrets | admin-bootstrap   아직 없음(종료 2)
 #
 # install 순서 — 앞 단계가 실패하면 다음으로 가지 않는다:
@@ -71,6 +75,8 @@ TLS_TMP_ID=""
 # 게시 완료는 값 하나(PUBLISHED=1 — 할당 한 번)로만 판정한다: 1이면 cleanup은 아무것도 되돌리지 않고, 0이면 기록대로 되돌린다
 PUBLISHED=0
 UNDO=""
+# 이어 실행 안내(TP6G7E-01) — install은 게시 뒤, sync-roles는 처음부터 넣는다. 역할 맞춤 · 기동 실패 글에 붙는다
+RESUME_HINT=""
 # 같은 마운트 시험 링크(F-261 — mount_probe): 지금 걸려 있는 시험 링크 경로(줄마다) · 시험 파일의 장치:inode
 PROBES=""
 PROBE_ID=""
@@ -140,6 +146,7 @@ usage() {
   say '        neodb.sh backup [--type auto|full|diff|incr]'
   say "        neodb.sh restore (--time '<시간대가 있는 시각 — 예 2026-12-17T03:15:00Z>' | --latest) [--force]"
   say '        neodb.sh resume-jobs'
+  say '        neodb.sh sync-roles   (설치된 판에 역할 맞춤 적용 · 멈춘 설치 이어서)'
   say '        neodb.sh upgrade | rollback | status | rotate-secrets | admin-bootstrap   (아직 없음)'
 }
 usage_exit() { usage >&2; exit "$EXIT_USAGE"; }
@@ -499,10 +506,10 @@ preflight() {
   # 설치 홈이 이미 쓰이는가 — 프로젝트 이름과 상관없이 기록 · current · 릴리스가 있으면 install하지 않는다
   if [ -e "$NEODB_HOME/current" ] || [ -L "$NEODB_HOME/current" ] || [ -e "$NEODB_HOME/current-version" ] || [ -e "$NEODB_HOME/history" ] \
     || [ -n "$(ls -A "$NEODB_HOME/releases" 2>/dev/null)" ]; then
-    die "$EXIT_FAIL" "이미 설치된 설치 홈입니다($NEODB_HOME — history · current · releases 있음). 새 판 반영은 upgrade(아직 없음) 몫 — 다른 프로젝트 이름으로도 같은 홈에 install하지 않습니다"
+    die "$EXIT_FAIL" "이미 설치된 설치 홈입니다($NEODB_HOME — history · current · releases 있음). 새 판 반영은 upgrade(아직 없음) 몫 — 다른 프로젝트 이름으로도 같은 홈에 install하지 않습니다. 설치된 판에 역할 맞춤을 적용하거나 멈춘 설치를 이어서 끝내려면 sh neodb.sh sync-roles"
   fi
   if [ -n "$(docker ps -a -q --filter "label=com.docker.compose.project=$NEODB_PROJECT")" ]; then
-    die "$EXIT_FAIL" "프로젝트 $NEODB_PROJECT가 이미 설치돼 있습니다 — 새 판 반영은 upgrade(아직 없음) 몫"
+    die "$EXIT_FAIL" "프로젝트 $NEODB_PROJECT가 이미 설치돼 있습니다 — 새 판 반영은 upgrade(아직 없음) 몫. 설치된 판에 역할 맞춤을 적용하거나 멈춘 설치를 이어서 끝내려면 sh neodb.sh sync-roles"
   fi
 }
 
@@ -699,16 +706,20 @@ place_release() {
 
 # ── 6) 비밀 값 — prod-secrets 방식(있는 파일은 그대로) · TLS는 사본만 ──────────────────
 # 보조 컨테이너는 검증한 이미지 ID($API_ID — sha256:…)로만 실행한다(태그는 검증 뒤에 바뀔 수 있다)
+# 비밀 파일 — 설치된 판의 prod-secrets 도구($REL_DIR/tools)로 빠진 것만 만든다(있는 파일은 덮지 않는다 — install · sync-roles 같은 길).
+# 운영 서버에 Node가 없어도 되게 neodb/api 이미지의 node로 돌린다 — 망 없이 · 받지 않음 · 읽기 전용 루트 · 소유 바꾸기에 필요한 권한만
+ensure_secret_files() {
+  SECRETS_OUT=$(docker run --rm --pull never --network none --read-only --user 0:0 --cap-drop ALL --cap-add CHOWN --cap-add DAC_OVERRIDE --cap-add FOWNER \
+    --security-opt no-new-privileges:true --entrypoint node \
+    -v "$NEODB_SECRETS_DIR:/secrets" -v "$REL_DIR/tools:/tools:ro" "$API_ID" /tools/scripts/prod-secrets.mjs --dir /secrets --chown 2>&1 </dev/null) \
+    || { printf '%s\n' "$SECRETS_OUT" >&2; die "$EXIT_FAIL" "비밀 파일을 준비하지 못했습니다${RESUME_HINT:+ — $RESUME_HINT}"; }
+}
 prepare_secrets() {
   # 한 칸씩 만들며 칸마다 신뢰 경계(소유 · 권한 — 조상까지), 이어서 실제 경로로 겹침 확인 — 쓰기(권한 · 비밀 · TLS 사본) 전에 멈춘다
   trust_make NEODB_SECRETS_DIR "$NEODB_SECRETS_DIR" '비밀 폴더를 만든 뒤(한 칸씩) — 비밀 파일 · TLS 사본을 쓰기 전에 멈췄습니다'
   check_tls_apart '비밀 폴더를 만든 뒤'
   chmod 0700 "$NEODB_SECRETS_DIR" 2>/dev/null || die "$EXIT_FAIL" "비밀 폴더를 준비하지 못했습니다(0700): $NEODB_SECRETS_DIR"
-  # 운영 서버에 Node가 없어도 되게 neodb/api 이미지의 node로 돌린다 — 망 없이 · 받지 않음 · 읽기 전용 루트 · 소유 바꾸기에 필요한 권한만
-  SECRETS_OUT=$(docker run --rm --pull never --network none --read-only --user 0:0 --cap-drop ALL --cap-add CHOWN --cap-add DAC_OVERRIDE --cap-add FOWNER \
-    --security-opt no-new-privileges:true --entrypoint node \
-    -v "$NEODB_SECRETS_DIR:/secrets" -v "$REL_DIR/tools:/tools:ro" "$API_ID" /tools/scripts/prod-secrets.mjs --dir /secrets --chown 2>&1) \
-    || { printf '%s\n' "$SECRETS_OUT" >&2; die "$EXIT_FAIL" '비밀 파일을 준비하지 못했습니다'; }
+  ensure_secret_files
   # TLS: 운영자 원본을 이 실행만의 비공개 임시 폴더(mktemp -d · 0700, 비밀 폴더 안 — 같은 파일 시스템이라 옮기기가 원자적)로 복사한 뒤
   # 사본 자리로 옮긴다. 원본은 읽기만 한다(사전 점검에서 원본이 설치 홈 · 비밀 폴더와 겹치지 않음을 확인했다). 정리는 이 임시 폴더만
   make_temp "$NEODB_SECRETS_DIR" .tls-install || { crit_end; die "$EXIT_FAIL" 'TLS 사본용 임시 폴더를 만들지 못했습니다'; }
@@ -846,12 +857,13 @@ cmd_install() {
   load_images
   verify_images show
   place_release
+  # 여기부터는 게시가 끝났다 — 이 뒤에서 멈추면 같은 묶음으로 install을 다시 받지 않으므로(이미 설치된 홈) sync-roles로 이어서 끝낸다(TP6G7E-01)
+  RESUME_HINT='설치 파일은 게시됐습니다 — 원인을 고친 뒤 sh neodb.sh sync-roles로 이어서 실행합니다(install을 다시 돌리지 않음).'
   prepare_secrets
   verify_images
-  say "기동: docker compose -p $NEODB_PROJECT up -d --pull never (이미지 $TAG)"
-  compose up -d --pull never || die "$EXIT_FAIL" 'docker compose up 실패 — 레지스트리에서 받으려 했다면 묶음에 없는 이미지가 있는 것'
-  verify_running
-  wait_ready
+  # F-1834 · TP6G7E-01 · RR1-01 · RR1-03 — DB 먼저 → 일회성 마이그레이션 → 역할 맞춤 → 운영 역할 확인(실패하면 앱 기동 없이 멈춤 · 완료 기록 없음) →
+  #   전체 기동 → 이미지 · 개수 · 준비 확인(sync-roles와 같은 길)
+  roles_then_start
   printf '%s %s %s\n' "$(date -u +%Y-%m-%dT%H:%M:%SZ)" install "$VERSION" >> "$NEODB_HOME/history"
   say ''
   say "설치 완료 — NeoDB $VERSION (이미지 $TAG · 프로젝트 $NEODB_PROJECT)"
@@ -986,6 +998,88 @@ restore_guard() {
 }
 # <<< restore_guard
 # postgres 컨테이너 안 psql(소켓 · peer — OS 사용자 postgres). 표준 입력 = SQL
+# >>> roles_start — 역할 맞춤 · 기동(install · sync-roles 같은 길 — scripts/test/neodb-sync-roles.test.ts가 이 구간만 떼어 시험한다)
+# F-1834 역할 맞춤 — 이미지의 초기화 스크립트(00 → 10-roles.sql)를 다시 돈다. 비밀번호가 이미 있는 역할은 그대로(다시 맞춤 없이),
+#   비밀번호가 없는 운영 쓰기 역할(neodb_ops_worker — 예전 설치는 NOLOGIN)에만 LOGIN · 비밀 파일의 검증값을 붙인다. 마이그레이션 기록이 있으면
+#   그 역할에 적용 수준(id 열) 읽기도 준다(TP6G7E-02 — 운영 점검의 DB 스키마 수준). 값 · 문장은 출력하지 않는다(10-roles.sql이 로그를 끈다).
+#   $1 = 실패 때 알릴 글(무엇이 멈췄는지) — 이어 실행 안내(RESUME_HINT)를 붙인다
+sync_roles() {
+  compose exec -T postgres sh -c '. /docker-entrypoint-initdb.d/00-neodb-role-secrets.sh && exec psql -X -q -v ON_ERROR_STOP=1 -U postgres -d neodb -f /docker-entrypoint-initdb.d/10-roles.sql' </dev/null >/dev/null 2>&1 \
+    || die "$EXIT_FAIL" "$1${RESUME_HINT:+ $RESUME_HINT}"
+}
+# TP6G7E-RR1-01 — 운영 역할(neodb_ops_worker)이 실제로 쓸 수 있는지 확인한다(완료 기록 · 앱 기동 전에). postgres 컨테이너 안에서만, 값은 출력하지 않는다:
+#   ① 이 설치 판이 비밀 검증값(neodb-secret-db-ops-worker-scram → NEODB_OPS_WORKER_PASSWORD)을 넘기는지 — 없으면 NOCONF(G7E 이전 판 산출물)
+#   ② 그 역할이 LOGIN이고 저장된 검증값이 비밀 파일 값과 같은지 · DB 접속 권한 — 아니면 NOLOGIN
+#   ③ 마이그레이션 기록(drizzle.__drizzle_migrations)의 id 열 읽기 권한 — 아니면 NOREAD, 있으면 그 역할로 실제로 읽어 본다(READ_OK)
+#   검증값은 psql 변수(\getenv)로만 다루고 SQL 안에서 대조한다 — 명령 줄 · 표준 출력에 나오지 않는다. 실패면 이유와 함께 종료 1(앱은 띄우지 않음)
+check_ops_role() {
+  _co_sql="\set pw ''
+\getenv pw NEODB_OPS_WORKER_PASSWORD
+SELECT v, v = 'OK' AS ok FROM (SELECT CASE
+  WHEN :'pw' = '' THEN 'NOCONF'
+  WHEN NOT EXISTS (SELECT 1 FROM pg_authid WHERE rolname = 'neodb_ops_worker' AND rolcanlogin AND rolpassword = :'pw') THEN 'NOLOGIN'
+  WHEN NOT has_database_privilege('neodb_ops_worker', current_database(), 'CONNECT') THEN 'NOLOGIN'
+  WHEN to_regclass('drizzle.__drizzle_migrations') IS NULL OR NOT has_column_privilege('neodb_ops_worker', 'drizzle.__drizzle_migrations', 'id', 'SELECT') THEN 'NOREAD'
+  ELSE 'OK' END AS v) s \gset
+\unset pw
+\echo :v
+\if :ok
+SET ROLE neodb_ops_worker;
+SELECT count(id) FROM drizzle.__drizzle_migrations \gset ops_
+RESET ROLE;
+\echo READ_OK
+\endif"
+  _co_out=$(printf '%s\n' "$_co_sql" | compose exec -T postgres sh -c '. /docker-entrypoint-initdb.d/00-neodb-role-secrets.sh >/dev/null 2>&1; exec psql -X -q -t -A -v ON_ERROR_STOP=1 -U postgres -d neodb' 2>/dev/null)
+  _co_rc=$?
+  if [ "$_co_rc" = 0 ] && printf '%s\n' "$_co_out" | grep -qx 'READ_OK'; then
+    return 0
+  fi
+  _co_stop='앱은 띄우지 않았습니다(DB만 떠 있음) — 완료로 기록하지 않았습니다.'
+  case "$(printf '%s\n' "$_co_out" | head -n 1)" in
+    NOCONF) die "$EXIT_FAIL" "운영 역할 확인: 이 설치 판에는 운영 역할 설정이 없습니다(postgres가 neodb_ops_worker의 비밀 검증값 neodb-secret-db-ops-worker-scram을 받지 않음) — neodb_ops_worker를 로그인시킬 수 없습니다. $_co_stop 운영 역할을 넣은 새 판 묶음으로 설치합니다(설치된 판 올리기는 판 올리기 기능이 생긴 뒤 그것으로)." ;;
+    NOLOGIN) die "$EXIT_FAIL" "운영 역할 확인: neodb_ops_worker가 로그인할 수 없습니다(LOGIN 아님 · 저장된 비밀번호가 비밀 파일 neodb-secret-db-ops-worker-scram 값과 다름 · DB 접속 권한 없음 중 하나 — 값은 표시하지 않음). $_co_stop${RESUME_HINT:+ $RESUME_HINT}" ;;
+    NOREAD | OK) die "$EXIT_FAIL" "운영 역할 확인: neodb_ops_worker가 마이그레이션 기록(drizzle.__drizzle_migrations)의 id 열을 읽지 못합니다(운영 점검의 DB 스키마 수준). $_co_stop${RESUME_HINT:+ $RESUME_HINT}" ;;
+    *) die "$EXIT_FAIL" "운영 역할 확인: neodb_ops_worker를 확인하지 못했습니다(DB 접속 · psql 실행 실패 — 종료 $_co_rc). $_co_stop${RESUME_HINT:+ $RESUME_HINT}" ;;
+  esac
+}
+# TP6G7E-RR1-03 — DB만 먼저 띄우고, 일회성 마이그레이션(db-migrate)을 끝낸 뒤 역할 맞춤(로그인 · 비밀 · 스키마 수준 읽기 — 마이그레이션 기록이 이제 있으므로 한 번에) ·
+#   운영 역할 확인까지 마친 다음에야 앱(api · web · job-worker · erd-collab …)을 띄운다. 어느 단계든 실패하면 앱은 띄우지 않고 종료 1(DB만 떠 있음 —
+#   앱 · job-worker가 맞지 않은 역할로 붙지 않게, 서비스가 요청을 받는 채로 실패가 되지 않게). 앱 기동 뒤에는 역할을 다시 맞추지 않는다.
+# 앞에서 검증한 이미지 ID($STAGE/ids — verify_images)가 있어야 한다. 실패마다 이어 실행 안내(RESUME_HINT)를 붙인다
+roles_then_start() {
+  say "기동(DB 먼저): docker compose -p $NEODB_PROJECT up -d --pull never --wait postgres"
+  compose up -d --pull never --wait postgres </dev/null || die "$EXIT_FAIL" "DB(postgres)를 띄우지 못했습니다 — 앱은 띄우지 않았습니다.${RESUME_HINT:+ $RESUME_HINT}"
+  say "DB 구조 올리기(일회성 db-migrate — 앱보다 먼저): docker compose -p $NEODB_PROJECT up --pull never --no-deps --exit-code-from db-migrate db-migrate"
+  compose up --pull never --no-deps --exit-code-from db-migrate db-migrate </dev/null \
+    || die "$EXIT_FAIL" "DB 구조 올리기(db-migrate)가 실패했습니다 — 앱은 띄우지 않았습니다(DB만 떠 있음). 위 로그로 원인을 봅니다.${RESUME_HINT:+ $RESUME_HINT}"
+  sync_roles '역할(운영 쓰기 역할 로그인 · 운영 점검의 DB 스키마 수준 읽기)을 맞추지 못했습니다 — 앱은 띄우지 않았습니다(DB만 떠 있음).'
+  check_ops_role
+  say '역할 맞춤 · 확인: neodb_ops_worker 로그인(비밀 파일 neodb-secret-db-ops-worker-scram — 값은 표시하지 않음) · 마이그레이션 기록의 적용 수준(id 열) 읽기'
+  say "기동: docker compose -p $NEODB_PROJECT up -d --pull never (이미지 $TAG)"
+  compose up -d --pull never </dev/null || die "$EXIT_FAIL" "docker compose up 실패 — 레지스트리에서 받으려 했다면 묶음에 없는 이미지가 있는 것.${RESUME_HINT:+ $RESUME_HINT}"
+  verify_running
+  wait_ready
+}
+# TP6G7E-01 — 설치된 판에 역할 맞춤을 적용하고 띄운다: 기존 설치에 반영하거나, install이 게시 뒤에 멈췄을 때 이어서 끝낸다.
+#   설치된 판 읽기(root · 경로 규칙 · 신뢰 경계 · 운영 잠금 — load_installed) → 설치된 판의 DIGESTS로 이미지 다이제스트 · 플랫폼 확인(install 기동 직전과 같은 검사) →
+#   빠진 비밀 파일만 만듦(있는 파일 · 비밀번호는 그대로) → roles_then_start → history에 sync-roles. 다시 실행해도 같다(역할 맞춤 · compose up 모두 같은 결과)
+cmd_sync_roles() {
+  [ $# -eq 0 ] || usage_exit
+  load_installed sync-roles
+  RESUME_HINT='원인을 고친 뒤 sh neodb.sh sync-roles로 이어서 실행합니다(있는 비밀번호 · 데이터는 그대로).'
+  ROWS="$STAGE/digests"
+  grep -v -e '^#' -e '^$' "$REL_DIR/images/DIGESTS" > "$ROWS" 2>/dev/null
+  [ -s "$ROWS" ] || die "$EXIT_INTEGRITY" "설치된 판의 images/DIGESTS가 없거나 비었습니다 — 기동하지 않았습니다"
+  verify_images
+  ensure_secret_files
+  roles_then_start
+  printf '%s %s %s\n' "$(date -u +%Y-%m-%dT%H:%M:%SZ)" sync-roles "$VERSION" >> "$NEODB_HOME/history"
+  say ''
+  say "역할 맞춤 · 기동 완료 — NeoDB $VERSION (이미지 $TAG · 프로젝트 $NEODB_PROJECT)"
+  say "  서비스별 컨테이너 수 = compose 설정: ${EXPECT_SUMMARY:-}"
+  say "  준비 확인:${READY_LINES:-}"
+}
+# <<< roles_start
 pg_sql() { compose exec -T postgres psql -X -q -A -t -v ON_ERROR_STOP=1 -U postgres -d neodb "$@"; }
 step_mark() { _now=$(date +%s); say "@@ step $1 $((_now - STEP_T))"; STEP_T=$_now; }
 
@@ -1097,7 +1191,7 @@ cmd_restore() {
   #     슈퍼유저(postgres)는 소켓 peer로만 쓰므로 원래 서버 비밀번호 그대로 둔다.
   compose exec -T postgres sh -c '. /docker-entrypoint-initdb.d/00-neodb-role-secrets.sh && NEODB_RESET_ROLE_PASSWORDS=1 exec psql -X -q -v ON_ERROR_STOP=1 -U postgres -d neodb -f /docker-entrypoint-initdb.d/10-roles.sql' </dev/null >/dev/null 2>&1 \
     || die "$EXIT_FAIL" '역할 비밀번호를 이 서버의 비밀 파일 값으로 맞추지 못했습니다 — 앱을 띄우지 않았습니다(멈춘 그대로)'
-  say '⑦-2 역할 비밀번호(neodb_owner · app · ro · backup)를 이 서버의 비밀 파일 값으로 다시 맞춤'
+  say '⑦-2 역할 비밀번호(neodb_owner · app · ro · backup · ops_worker)를 이 서버의 비밀 파일 값으로 다시 맞춤'
   step_mark roles
   # ⑧ DB가 가리키는 파일 대조 — file_key · file_sha256 열이 있는 모든 표(분할 자식 표 제외)
   printf '%s\n' "SELECT format('SELECT ''{\"key\":\"'' || file_key || ''\",\"bytes\":null,\"sha256\":\"'' || file_sha256 || ''\"}'' FROM %I.%I WHERE file_key IS NOT NULL', c.table_schema, c.table_name)" \
@@ -1156,6 +1250,7 @@ case "$cmd" in
   backup) cmd_backup "$@" ;;
   restore) cmd_restore "$@" ;;
   resume-jobs) cmd_resume_jobs "$@" ;;
+  sync-roles) cmd_sync_roles "$@" ;;
   upgrade|rollback|status|rotate-secrets|admin-bootstrap)
     say "neodb.sh $cmd: 아직 없음 — 이후 작업(I-05 나머지)에서 만든다" >&2; exit "$EXIT_TODO" ;;
   ''|-h|--help|help) usage; [ -n "$cmd" ] || exit "$EXIT_USAGE" ;;
