@@ -740,6 +740,71 @@ describe('통합: 사전 엑셀 일괄 API(T-P3-103)', () => {
     expect([...(await endedWaitDocs(pg.db as never, []))]).toEqual([]);
   });
 
+  /**
+   * F-1131(남은 틈) — 신청이 ‘선행 문서가 아직 검토 중’을 확인한 뒤 커밋하기까지 다른 연결이 그 문서를 끝내지 못한다(선행 문서 행 FOR SHARE).
+   * 결재 신청(createDict)이 돌아온 뒤 — 커밋 전 — 에 다른 연결(API)이 선행 문서를 반려 · 최종 승인하려 한다: 그 전이는 신청이 커밋할 때까지 기다리고,
+   * 신청은 아직 검토 중인 문서를 기다리는 보류로 커밋된다. 둘 다 끝나고(교착 40P01 없음 — 409 · 500 아님) 시간 제한 안. 뒤이은 알림 처리가 보류를 푼다.
+   */
+  async function waitAfterSubmitLocks(k: string, x: string, how: 'reject' | 'final') {
+    const bk = await req('POST', '/approvals', { who: 'tmod2', idem: `bk-${k}`, body: { type: 'dict', basket: `bk-${k}`, title: x, why: '먼저', items: [{ key: 'a', kind: 'word', op: 'add', name: x, abbr: `${k}A`, after: { eng: 'first' } }] } });
+    expect(bk.status, JSON.stringify(bk.body)).toBe(201);
+    const doc = bk.body.id as string;
+    if (how === 'final') expect((await act('tda', doc, 'approve')).status).toBe(200);
+    const u = await upload('tmod', { kind: 'word', mode: 'init' }, { name: `${k}.xlsx`, data: await xlsxOf(['단어명', '영문약어명', '영문명', '설명'], [[x, `${k}X`, 'second', ''], [`${x}나머지`, `${k}Z`, 'other', '']]) });
+    const id = u.body.id as string;
+    expect(await work(id)).toBe('ready');
+    expect((await rowsOf(id)).items.map((r) => r.st)).toEqual(['waitDiff', 'new']);
+    const orig = ApprovalsService.prototype.createDict;
+    let other: Promise<Reply> = Promise.resolve({ status: 0, body: {} } as Reply);
+    let settledInside = true;
+    const spy = vi.spyOn(ApprovalsService.prototype, 'createDict').mockImplementationOnce(async function (this: ApprovalsService, ...a: Parameters<typeof orig>) {
+      const out = await orig.apply(this, a);
+      // 신청 트랜잭션이 열린 채 — 다른 연결의 전이를 시작하고 1.5초 동안 끝나지 않는지 본다
+      other = how === 'reject' ? act('tda', doc, 'reject', { why: '반려' }) : act('town', doc, 'approve');
+      settledInside = await Promise.race([other.then(() => true, () => true), new Promise<boolean>((r) => setTimeout(() => r(false), 1500))]);
+      return out;
+    });
+    const t0 = Date.now();
+    const sb = await submitNow(id, `s-${k}`).finally(() => spy.mockRestore());
+    const done = await other;
+    expect(Date.now() - t0).toBeLessThan(20_000);
+    expect(settledInside, '신청 커밋 전에는 선행 문서 전이가 끝나지 않는다(FOR SHARE)').toBe(false);
+    expect(sb.status, JSON.stringify(sb.body)).toBe(201);
+    expect(done.status, JSON.stringify(done.body)).toBe(200);
+    const HD = schema.dictBatchHolds;
+    expect((await pg.db.select({ n: HD.n, waitDoc: HD.waitDoc }).from(HD).where(eq(HD.batchId, id)))).toEqual([{ n: 1, waitDoc: doc }]);
+    expect((await pg.db.select({ step: D.step }).from(D).where(eq(D.id, doc)))[0]!.step).toBe(how === 'reject' ? 'rejected' : 'done');
+    await releaseHoldsForDoc(pg.db as never, doc);
+    return { id, doc };
+  }
+
+  it('[F-1131] 신청 확인 ~ 커밋 사이 — 다른 연결의 선행 문서 반려는 신청 커밋까지 기다린다(둘 다 끝남 · 교착 없음), 보류는 알림 처리가 푼다', async () => {
+    await waitAfterSubmitLocks('QHS', '자틈반려', 'reject');
+  }, 60_000);
+
+  it('[F-1131] 신청 확인 ~ 커밋 사이 — 다른 연결의 선행 문서 최종 승인(사전 반영 · 세대 올림)도 기다릴 뿐 교착하지 않는다', async () => {
+    await waitAfterSubmitLocks('QHT', '차틈승인', 'final');
+    expect((await pg.db.select({ abbr: schema.words.abbr }).from(schema.words).where(eq(schema.words.name, '차틈승인')))[0]).toEqual({ abbr: 'QHTA' });
+  }, 60_000);
+
+  it('[F-1131] 선행 문서 7만 건 — 끝남 확인 + 공유 잠금이 매개변수 한도 없이 되고, 잠근 동안 다른 연결은 그 문서를 고치지 못한다', async () => {
+    const r = await req('POST', '/approvals', { who: 'tmod2', idem: 'bk-F1131L', body: { type: 'dict', basket: 'bk-F1131L', title: '카칠만', why: '먼저', items: [{ key: 'a', kind: 'word', op: 'add', name: '카칠만', abbr: 'QFLA', after: { eng: 'f1131l' } }] } });
+    expect(r.status, JSON.stringify(r.body)).toBe(201);
+    const base = r.body.id as string;
+    // 시험 DB에서만 — 같은 검토 중 문서를 7만 건 복사(id · key만 다르게)
+    await pg.owner.db.execute(sql`insert into appr.documents select (jsonb_populate_record(null::appr.documents, to_jsonb(d) || jsonb_build_object('id', 'F1131L-' || g, 'key', 'F1131L-' || g))).* from appr.documents d cross join generate_series(1, 70000) g where d.id = ${base}`);
+    const ended = await req('POST', '/approvals', { who: 'tmod2', idem: 'bk-F1131M', body: { type: 'dict', basket: 'bk-F1131M', title: '카끝남', why: '먼저', items: [{ key: 'a', kind: 'word', op: 'add', name: '카끝남', abbr: 'QFLB', after: { eng: 'f1131m' } }] } });
+    expect((await act('tda', ended.body.id as string, 'reject', { why: '반려' })).status).toBe(200);
+    const ids = [base, ended.body.id as string, ...Array.from({ length: 70_000 }, (_, i) => `F1131L-${i + 1}`)];
+    const blocked = await pg.db.transaction(async (tx) => {
+      const got = await endedWaitDocs(tx as never, ids, { lock: true });
+      expect([...got]).toEqual([ended.body.id]);
+      // 다른 연결 — 잠근 문서(마지막 복사본)를 고치려는 잠금은 바로 실패해야 한다
+      return pg.owner.db.execute(sql`select id from appr.documents where id = 'F1131L-70000' for update nowait`).then(() => 'free', (e: { code?: string; cause?: { code?: string } }) => String(e.code ?? e.cause?.code ?? e));
+    });
+    expect(blocked).toBe('55P03');
+  }, 120_000);
+
   it('[T-P3-045][BH-uploads-027] 일부만 끝났으면 — 새 묶음을 만들고 신청 가능 · 아직 대기 수를 답하며, 남은 행은 그 문서가 끝나면 새 묶음에서 풀린다', async () => {
     const first = async (k: string, x: string) => {
       const r = await req('POST', '/approvals', { who: 'tmod2', idem: `bk-${k}`, body: { type: 'dict', basket: `bk-${k}`, title: x, why: '먼저', items: [{ key: 'a', kind: 'word', op: 'add', name: x, abbr: `${k}A`, after: { eng: 'first' } }] } });
