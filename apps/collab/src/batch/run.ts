@@ -20,6 +20,7 @@ import type { Store } from '../store.js';
 import type { MoveHoldChange, MoveHolds } from '../move-hold.js';
 import { runBatchTx, type BatchTxInput } from './tx.js';
 import { secChangesBetween, splitInheritedSec } from '../sec-audit.js';
+import { liveTypeUses, typeUsesOfTransaction, type TypeUse } from '../type-guard.js';
 import { beginMoveIn, type MoveRefs } from './move-follow.js';
 import { BatchError, CommitUnknownError, type BatchKindHandler, type BatchWhere, type BuildResult, type ExtraDocRef } from './types.js';
 
@@ -427,6 +428,9 @@ export function planBatch(
     const cpStats = checkpointStats(copy);
     const keys = new Set<string>();
     copy.on('afterTransaction', (tr: Y.Transaction) => { for (const k of itemKeysOfTransaction(tr)) keys.add(k); });
+    // 수정 1 TP6G7B-03: 묶음이 새로 쓰는 타입(type · dom 칸) — 묶음 트랜잭션이 types.rules 공유 잠금 아래에서 중지 여부를 본다(옮기기 · 복제만 하는 묶음은 빼고)
+    const typeSeen: TypeUse[] = [];
+    if (!h.keepsTypes) copy.on('afterTransaction', (tr: Y.Transaction) => { typeSeen.push(...typeUsesOfTransaction(tr)); });
     let built;
     try {
       built = h.build(copy, req, ctx, prepared);
@@ -461,7 +465,8 @@ export function planBatch(
       deps.log(`${tag} — 반영 순번 ${seq} · 묶음 ${changeBatchId}`);
       return ok({ seqFrom: seq, seqTo: seq, changeBatchId, createdIds: built.createdIds, linkedRelIds: built.linkedRelIds, replayed: false, ...(built.applied !== undefined ? { applied: built.applied } : {}), ...(built.skipped ? { review: built.skipped } : {}), ...(built.areaDoc ? { areaDoc: built.areaDoc } : {}) });
     };
-    const input = { db: deps.store.db, areaId, ver, req, handler: h, ctx, built, update, keys: [...keys], sec, seq, cpSeq, cpState: before, cpStats, editors: () => ctl.userIds(), deadline, now, signal: deps.signal, memFrozen: ctl.isFrozen };
+    const typeUses = liveTypeUses(copy, typeSeen);
+    const input = { db: deps.store.db, areaId, ver, req, handler: h, ctx, built, update, keys: [...keys], sec, seq, cpSeq, cpState: before, cpStats, editors: () => ctl.userIds(), deadline, now, signal: deps.signal, memFrozen: ctl.isFrozen, ...(typeUses.length > 0 ? { typeUses } : {}) };
     return { input, applied };
   } finally {
     copy.destroy();

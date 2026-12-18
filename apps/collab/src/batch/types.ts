@@ -81,6 +81,12 @@ export interface BatchKindHandler {
    * 업무 상태(edit 아님 · 확정 · 삭제)는 그대로 본다.
    */
   systemRecovery?: boolean;
+  /**
+   * (선택 · 수정 1 TP6G7B-03) 이미 쓰던 내용을 옮기기 · 복제 · 되살리기만 하는 묶음(엔터티 영역 이동 · 영역 옮기기 · 복제 작업본) — 중지 타입 새로 쓰기 판정을 하지 않는다.
+   * 쓰는 곳이 있는 타입은 사용 중지되지 않으므로(api usedAnywhere) 옮기는 내용에 중지 타입이 새로 생길 수 없고, 옮긴 축약명(D-110 — 이미 쓰던 곳은 그대로) 때문에 이동이 막히면 안 된다.
+   * 그 밖의 묶음(시점 되돌리기 · 지운 항목 되살리기 · 가져오기 · 표준 맞추기 · 라이브러리 표시)은 사용자 저장과 같이 types.rules 공유 잠금 아래에서 판정한다(batch/tx.ts)
+   */
+  keepsTypes?: boolean;
   /** (선택 · T-P6-303) 실행자 재검사 권한 — 기본 model.edit(그 시스템). 영역 옮기기 · 복제 작업본 묶음(area_retype · area_clone)은 area.manage */
   actorPerm?: 'model.edit' | 'area.manage';
   /**

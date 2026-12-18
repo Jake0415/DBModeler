@@ -1,5 +1,6 @@
 // 서버 묶음의 DB 트랜잭션 하나(T-P2-403b 할 일 2 · F-422 · §13.5 — 트랜잭션 주인 = collab).
 // 전역 잠금 순서(api writeTx와 같은 앞부분 — 뒤집힘 없음):
+//   (묶음이 타입을 새로 쓰면) types.rules 공유 자문 잠금(수정 1 TP6G7B-03 — api 타입 쓰기 · 매핑 수정과 같은 방향) →
 //   catalog.systems(그 시스템 행, FOR NO KEY UPDATE) → 가져오기 묶음 행(FOR UPDATE) → iam.users(실행자, FOR SHARE) →
 //   catalog.areas(FOR SHARE, deleted_at) → model.model_versions(FOR NO KEY UPDATE — FOR UPDATE 금지: 외래 키 확인 FOR KEY SHARE와 충돌하지 않게) →
 //   (멱등 재응답 · 업무 상태 확인 · 동료 편집 보호) → 시점 체크포인트 → change_batches → 갱신 · 항목 변경 → 업무 상태 → 감사 → 커밋.
@@ -14,7 +15,8 @@ import { rulesCtx } from '../access.js';
 import { USER_COLUMNS, todayStr, toActor, userFromRow, userRevoked, type UserRow } from '../auth/session.js';
 import { notifyOutbox } from '@neodb/domain';
 import { putOutbox } from '../outbox.js';
-import { ITEM_CHUNK } from '../store.js';
+import { ITEM_CHUNK, lockTypeKeys, retiredAbs } from '../store.js';
+import { TYPE_RETIRED_ISSUE, typeAbsOf, typeUseKey, type TypeUse } from '../type-guard.js';
 import { AuditFailedError, lockVersion, recordWork } from '../work.js';
 import { rowsOf } from './kinds/shared.js';
 import { secAuditInputs, type SecChange } from '../sec-audit.js';
@@ -56,6 +58,8 @@ export interface BatchTxInput {
   keys: readonly string[];
   /** 묶음 전후로 보안 값이 바뀐 속성(수정 1 TP5407-02 — 속성마다 보안 감사) */
   sec?: readonly SecChange[];
+  /** 묶음이 새로 쓰는 타입(type · dom 칸 — 수정 1 TP6G7B-03). 있으면 트랜잭션 첫 잠금으로 types.rules 공유 잠금 뒤 중지 타입이면 rejected(type_retired) */
+  typeUses?: readonly TypeUse[];
   /** 묶음 갱신의 순번(= 지금 마지막 순번 + 1) · 시점 체크포인트 순번(= 지금 마지막 순번) · 그 상태 */
   seq: number;
   cpSeq: number;
@@ -108,6 +112,17 @@ export async function runBatchTx(start: BatchTxInput | PendingMoveIn): Promise<B
       await tx.execute(sql.raw(`set local statement_timeout = ${ms}; set local lock_timeout = ${ms}`));
     };
     await step();
+    // F-1176 · 수정 1 TP6G7B-03: 중지 타입 새로 쓰기 판정 — 가장 먼저 types.rules 공유 자문 잠금(api 타입 쓰기 · 매핑 수정 = types.rules 배타 → 시스템 행과 같은 방향).
+    // 시스템 행(FOR NO KEY UPDATE)을 쥔 뒤 잡으면 매핑 수정과 교착한다. 중지면 아무것도 넣지 않고 422 rejected(issues type_retired — api가 CONFLICT_STATE · retired로)
+    const typeUses = 'plan' in start ? undefined : start.typeUses;
+    if (typeUses && typeUses.length > 0) {
+      const judged = await lockTypeKeys(tx, typeAbsOf(typeUses));
+      const paths = [...new Set(typeUses.filter((u) => judged.get(typeUseKey(u)) != null).map((u) => `entities.${u.entityId}.attrs.${u.attrId}`))].sort();
+      if (paths.length > 0) {
+        throw new BatchError('rejected', { issues: paths.map((path) => ({ code: TYPE_RETIRED_ISSUE, path })) }, `사용 중지한 타입(${retiredAbs(judged).join(', ')})을 다시 쓰는 묶음이라 거절함`);
+      }
+      await step();
+    }
     // 시스템 코드(잠금 전 읽기 — 잠글 행을 고르기 위해서만)
     const [a0] = rowsOf<{ system_code: string; name: string }>(await tx.execute(sql`select system_code, name from catalog.areas where id = ${areaId}`));
     if (!a0) throw new BatchError('not_found');

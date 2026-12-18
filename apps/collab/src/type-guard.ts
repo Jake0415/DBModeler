@@ -4,10 +4,33 @@
 //    (api 타입 중지 거절 CONFLICT_STATE · reason retired와 같은 코드 · 문구 TYPE_CONFLICT_MSG.retired).
 //  · 저장 트랜잭션(Store.saveBatch): 판정 뒤 · 커밋 전에 중지가 커밋되는 틈 — types.rules를 공유 자문 잠금으로 잡고 다시 보고, 중지면 TypeRetiredError(아무것도 넣지 않음).
 // ‘쓴다’ = 살아 있는 속성의 type 칸(축약)이 이 갱신에서 생김 · 바뀜 · 되살아남. 참조 사본(ref — 다른 영역 확정본 복사)은 새로 쓰는 것이 아니다(D-110 — 이미 쓰던 곳은 그대로).
+// 수정 1 TP6G7B-02: dom 칸(도메인명)도 쓴다 — api usedAnywhere와 같은 규칙(type 축약 또는 parseDomName(dom)의 축약).
+// 수정 1 TP6G7B-03: 서버 묶음(시점 되돌리기 · 가져오기 · 표준 맞추기 등)도 같은 판정을 묶음 트랜잭션에서 한다(batch/tx.ts).
 import * as Y from 'yjs';
+import { parseDomName } from '@neodb/rules';
 
-/** 이 갱신이 새로 쓰는 타입 한 곳 */
-export interface TypeUse { entityId: string; attrId: string; type: string }
+/** 이 갱신이 새로 쓰는 타입 한 곳 — type 칸(축약) 또는 dom 칸(도메인명 — 축약은 parseDomName으로) */
+export type TypeUse = { entityId: string; attrId: string; type: string } | { entityId: string; attrId: string; dom: string };
+
+/** 판정 키 앞붙이 — dom 칸 값(축약 키 [A-Z]{1,3}와 겹치지 않음) */
+export const DOM_USE = 'dom:';
+/** 쓴 곳 하나의 판정 키 — type = 축약 그대로, dom = DOM_USE + 도메인명 */
+export const typeUseKey = (u: TypeUse): string => ('type' in u ? u.type : `${DOM_USE}${u.dom}`);
+
+/**
+ * 판정 키 → 사용 중지한 타입 축약(아니면 null). types = 논리 타입 전부(상태 포함 — 도메인명 해석에 중지 타입도 쓴다).
+ * 축약 키는 그 행, 도메인명은 parseDomName(api usedAnywhere와 같은 해석)의 축약 행. 표에 없음 · 해석 못 함 · 사용 = null
+ */
+export function retiredOfKeys(keys: readonly string[], types: ReadonlyArray<{ ab: string; status: string }>): Map<string, string | null> {
+  const status = new Map(types.map((t) => [t.ab, t.status]));
+  const out = new Map<string, string | null>();
+  for (const k of keys) {
+    const ab = k.startsWith(DOM_USE) ? parseDomName(k.slice(DOM_USE.length), types)?.ab : k;
+    const s = ab === undefined ? undefined : status.get(ab);
+    out.set(k, ab !== undefined && s !== undefined && s !== '사용' ? ab : null);
+  }
+  return out;
+}
 
 const live = (m: Y.Map<unknown>): boolean => m.get('del') === undefined || m.get('del') === null;
 const isRefCopy = (ent: Y.Map<unknown>): boolean => {
@@ -25,7 +48,9 @@ export function typeUsesOfTransaction(tr: Y.Transaction): TypeUse[] {
   const put = (ent: Y.Map<unknown>, entityId: string, attr: unknown, attrId: string): void => {
     if (!(attr instanceof Y.Map) || !live(attr) || !live(ent) || isRefCopy(ent)) return;
     const t = attr.get('type');
-    if (typeof t === 'string' && t !== '') out.set(`${entityId}\u0000${attrId}`, { entityId, attrId, type: t });
+    if (typeof t === 'string' && t !== '') out.set(`${entityId}\u0000${attrId}\u0000t`, { entityId, attrId, type: t });
+    const d = attr.get('dom');
+    if (typeof d === 'string' && d !== '') out.set(`${entityId}\u0000${attrId}\u0000u`, { entityId, attrId, dom: d });
   };
   const all = (ent: unknown, entityId: string): void => {
     if (!(ent instanceof Y.Map)) return;
@@ -52,18 +77,43 @@ export function typeUsesOfTransaction(tr: Y.Transaction): TypeUse[] {
       }
       continue;
     }
-    // 속성 하나 — type 칸 바뀜 · 되살림
-    if (!subs.has('type') && !subs.has('del')) continue;
+    // 속성 하나 — type · dom 칸 바뀜 · 되살림
+    if (!subs.has('type') && !subs.has('dom') && !subs.has('del')) continue;
     const attrs: unknown = m._item.parent;
     if (!(attrs instanceof Y.Map) || !attrs._item || attrs._item.parentSub !== 'attrs') continue;
     const ent: unknown = attrs._item.parent;
     if (ent instanceof Y.Map && ent._item?.parent === ents && ent._item.parentSub !== null) put(ent, ent._item.parentSub, m, m._item.parentSub);
   }
-  return [...out.values()].sort((a, b) => (a.entityId === b.entityId ? (a.attrId < b.attrId ? -1 : a.attrId > b.attrId ? 1 : 0) : a.entityId < b.entityId ? -1 : 1));
+  // 순서: 엔터티 id · 속성 id · type 먼저
+  return [...out.entries()].sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0)).map(([, u]) => u);
 }
 
-/** 쓴 타입 축약(중복 없음 · 정렬) */
-export const typeAbsOf = (uses: readonly TypeUse[]): string[] => [...new Set(uses.map((u) => u.type))].sort();
+/**
+ * 여러 트랜잭션에서 모은 쓴 곳 중 지금 문서에도 그대로 남은 것만(중복 없음 · 순서 유지) — 서버 묶음(run.ts planBatch)이 작업용 사본에서 모은 뒤 부른다.
+ * 묶음 안에서 나중에 지우거나 값을 바꾼 속성은 빠진다(나중 값은 그 트랜잭션에서 따로 모인다)
+ */
+export function liveTypeUses(doc: Y.Doc, uses: readonly TypeUse[]): TypeUse[] {
+  const seen = new Set<string>();
+  const out: TypeUse[] = [];
+  for (const u of uses) {
+    const k = `${u.entityId}\u0000${u.attrId}\u0000${typeUseKey(u)}`;
+    if (seen.has(k)) continue;
+    seen.add(k);
+    const ent: unknown = doc.getMap('entities').get(u.entityId);
+    if (!(ent instanceof Y.Map) || !live(ent) || isRefCopy(ent)) continue;
+    const attrs: unknown = ent.get('attrs');
+    const attr: unknown = attrs instanceof Y.Map ? attrs.get(u.attrId) : undefined;
+    if (!(attr instanceof Y.Map) || !live(attr)) continue;
+    if ('type' in u ? attr.get('type') === u.type : attr.get('dom') === u.dom) out.push(u);
+  }
+  return out;
+}
+
+/** 서버 묶음이 사용 중지한 타입을 쓸 때의 거절 이유(BatchFailure issues[].code — path = entities.<엔터티>.attrs.<속성>). api collabFailureError가 detail.reason retired로 바꾼다 */
+export const TYPE_RETIRED_ISSUE = 'type_retired';
+
+/** 쓴 곳의 판정 키(typeUseKey — 중복 없음 · 정렬) */
+export const typeAbsOf = (uses: readonly TypeUse[]): string[] => [...new Set(uses.map(typeUseKey))].sort();
 
 /** 저장 트랜잭션이 중지 타입을 보고 거절함(F-1176) — 아무것도 넣기 전에 던지므로 커밋되지 않은 것이 분명하다 */
 export class TypeRetiredError extends Error {

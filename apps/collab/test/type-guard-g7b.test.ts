@@ -2,7 +2,7 @@
 import * as Y from 'yjs';
 import { describe, expect, it } from 'vitest';
 import { addAttribute, addEntity, deleteAttr, restoreGroup, setAttr, entitiesMap } from '@neodb/model-doc';
-import { DOM_USE, TYPE_RULES_LOCK_KEY, TypeRetiredError, retiredOfKeys, typeAbsOf, typeUsesOfTransaction, type TypeUse } from '../src/type-guard.js';
+import { DOM_USE, TYPE_RETIRED_ISSUE, TYPE_RULES_LOCK_KEY, TypeRetiredError, liveTypeUses, retiredOfKeys, typeAbsOf, typeUsesOfTransaction, type TypeUse } from '../src/type-guard.js';
 
 /** 한 편집이 새로 쓴 타입 */
 function usesOf(doc: Y.Doc, fn: () => void): TypeUse[] {
@@ -64,6 +64,26 @@ describe('F-1176 typeUsesOfTransaction', () => {
     const types = [{ ab: 'QZ', status: '중지' }, { ab: 'V', status: '사용' }, { ab: 'Z', status: '사용' }];
     const got = retiredOfKeys(['QZ', `${DOM_USE}코드QZ`, `${DOM_USE}없는도메인`, 'V', `${DOM_USE}명V`, 'XX'], types);
     expect(Object.fromEntries(got)).toEqual({ QZ: 'QZ', [`${DOM_USE}코드QZ`]: 'QZ', [`${DOM_USE}없는도메인`]: null, V: null, [`${DOM_USE}명V`]: null, XX: null });
+  });
+
+  it('[TP6G7B-03] liveTypeUses — 묶음 안 여러 트랜잭션에서 모은 쓴 곳 중 지금 문서에 그대로 남은 것만(중복 · 나중에 바뀜 · 지움 · 참조 사본 · 없는 엔터티 빠짐)', () => {
+    const doc = new Y.Doc();
+    addEntity(doc, { id: 'e1', name: '남음' });
+    const a = addAttribute(doc, 'e1', { name: 'a', type: 'V', dom: '명V' });
+    const b = addAttribute(doc, 'e1', { name: 'b', type: 'N' });
+    const c = addAttribute(doc, 'e1', { name: 'c', type: 'D' });
+    addEntity(doc, { id: 'e2', name: '참조' });
+    const r = addAttribute(doc, 'e2', { name: 'r', type: 'V' });
+    doc.transact(() => entitiesMap(doc).get('e2')!.set('ref', { area: 'x', ver: 1 }));
+    setAttr(doc, 'e1', b, { type: 'Q' });
+    deleteAttr(doc, 'e1', c, 'tester');
+    const uses: TypeUse[] = [
+      { entityId: 'e1', attrId: a, type: 'V' }, { entityId: 'e1', attrId: a, type: 'V' }, { entityId: 'e1', attrId: a, dom: '명V' },
+      { entityId: 'e1', attrId: b, type: 'N' }, { entityId: 'e1', attrId: b, type: 'Q' }, { entityId: 'e1', attrId: c, type: 'D' },
+      { entityId: 'e2', attrId: r, type: 'V' }, { entityId: 'e-없음', attrId: 'x', type: 'V' }, { entityId: 'e1', attrId: 'a-없음', type: 'V' },
+    ];
+    expect(liveTypeUses(doc, uses)).toEqual([{ entityId: 'e1', attrId: a, type: 'V' }, { entityId: 'e1', attrId: a, dom: '명V' }, { entityId: 'e1', attrId: b, type: 'Q' }]);
+    expect(TYPE_RETIRED_ISSUE).toBe('type_retired'); // api collabFailureError가 detail.reason retired로 바꾸는 코드
   });
 
   it('TypeRetiredError · 잠금 키', () => {

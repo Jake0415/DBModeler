@@ -83,6 +83,7 @@ function result(req: BatchRequest, label: string, c: AreaDocCounts, extra: Parti
 }
 
 export const areaRetypeKind: BatchKindHandler = {
+  keepsTypes: true, // TP6G7B-03 — 옮기기 · 복제만(중지 타입 판정 없음)
   kind: 'area_retype',
   checkpointKind: 'before_bulk',
   batchKind: 'bulk',
@@ -99,6 +100,7 @@ export const areaRetypeKind: BatchKindHandler = {
 };
 
 export const areaCloneKind: BatchKindHandler = {
+  keepsTypes: true,
   kind: 'area_clone',
   checkpointKind: 'before_bulk',
   batchKind: 'bulk',
@@ -122,6 +124,7 @@ export const areaCloneKind: BatchKindHandler = {
 type RevertPlan = { undo: AreaDocUndo } | { clear: true } | { none: true };
 
 export const areaRevertKind: BatchKindHandler = {
+  keepsTypes: true,
   kind: 'area_revert',
   checkpointKind: 'before_bulk',
   batchKind: 'bulk',

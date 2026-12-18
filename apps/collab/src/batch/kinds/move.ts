@@ -87,6 +87,7 @@ function entityKeys(doc: Y.Doc, id: string): string[] {
 }
 
 export const moveOutKind: BatchKindHandler = {
+  keepsTypes: true, // TP6G7B-03 — 옮기기만(중지 타입 판정 없음)
   kind: 'move_out',
   checkpointKind: 'before_bulk',
   batchKind: 'move',
@@ -131,6 +132,7 @@ export const moveOutKind: BatchKindHandler = {
 };
 
 export const moveInKind: BatchKindHandler = {
+  keepsTypes: true,
   kind: 'move_in',
   checkpointKind: 'before_bulk',
   batchKind: 'move',
@@ -170,6 +172,7 @@ export const moveInKind: BatchKindHandler = {
 };
 
 export const moveRevertKind: BatchKindHandler = {
+  keepsTypes: true,
   kind: 'move_revert',
   checkpointKind: 'before_restore',
   batchKind: 'move',
@@ -201,6 +204,7 @@ export const moveRevertKind: BatchKindHandler = {
 };
 
 export const moveFollowKind: BatchKindHandler = {
+  keepsTypes: true,
   kind: 'move_follow',
   checkpointKind: 'before_bulk',
   batchKind: 'move',

@@ -26,7 +26,7 @@ import { asContent } from './send-gate.js';
 import type { SecAuditOf, Store, UpdateRow } from './store.js';
 import { AreaClosedError } from './area-state.js';
 import { secChangesOfTransaction, type SecChange } from './sec-audit.js';
-import { TypeRetiredError, typeAbsOf, typeUsesOfTransaction, type TypeUse } from './type-guard.js';
+import { TypeRetiredError, typeAbsOf, typeUseKey, typeUsesOfTransaction, type TypeUse } from './type-guard.js';
 
 /** 연결 문맥 — onAuthenticate가 정하고, 회수 · 역할 변경 알림이 actor를 고친다 */
 export interface Ctx {
@@ -559,7 +559,7 @@ export class DocCtl implements VersionGate {
     if (uses.length > 0) {
       const unknown = typeAbsOf(uses).filter((ab) => !typeRetired?.has(ab));
       if (unknown.length > 0) { this.rebuildShadow(); return { ok: false, reason: 'CONFLICT_STATE', types: unknown }; }
-      const bad = uses.find((u) => typeRetired?.get(u.type) === true);
+      const bad = uses.find((u) => typeRetired?.get(typeUseKey(u)) === true); // type 칸 · dom 칸(수정 1 TP6G7B-02)
       if (bad) { this.rebuildShadow(); return { ok: false, reason: 'CONFLICT_STATE', detail: { entityId: bad.entityId, reason: 'retired' } }; }
     }
     this.baseline = null;

@@ -10,10 +10,20 @@ import { sourceEntity, type FoundSource, type RefWant } from './ref-source.js';
 import { isDoing, touchWork } from './work.js';
 import { secAuditInputs, type SecChange } from './sec-audit.js';
 import { AreaClosedError } from './area-state.js';
-import { TYPE_RULES_LOCK_KEY, TypeRetiredError } from './type-guard.js';
+import { TYPE_RULES_LOCK_KEY, TypeRetiredError, retiredOfKeys } from './type-guard.js';
 
 /** 표에 있을 수 있는 축약만(logical_types_ab_ck ^[A-Z]{1,3}$) — 중복 없음 · 정렬 */
-const typeKeys = (abs: readonly string[]): string[] => [...new Set(abs.filter((ab) => /^[A-Z]{1,3}$/.test(ab)))].sort();
+/**
+ * F-1176 types.rules 공유 자문 잠금(api lockTypeRules = 같은 키 배타) 뒤 판정 키(typeUseKey)마다 중지 타입 축약(아니면 null).
+ * 잠금 순서: 이 잠금이 그 트랜잭션의 첫 잠금이어야 한다(api와 같은 방향 — types.rules → 시스템 → 영역 → 버전 · TP6G7B-01). 저장(saveBatch)과 서버 묶음(batch/tx)이 쓴다
+ */
+export async function lockTypeKeys(tx: DbTx, keys: readonly string[]): Promise<Map<string, string | null>> {
+  await tx.execute(sql`select pg_advisory_xact_lock_shared(hashtext(${TYPE_RULES_LOCK_KEY}))`);
+  const rows = (await tx.execute(sql`select ab, status from types.logical_types`)).rows as Array<{ ab: string; status: string }>;
+  return retiredOfKeys(keys, rows);
+}
+/** 판정 결과의 중지 타입 축약(중복 없음 · 정렬) */
+export const retiredAbs = (m: ReadonlyMap<string, string | null>): string[] => [...new Set([...m.values()].filter((x): x is string => x !== null))].sort();
 
 /** 버전 행 + 고정 칸(0009) */
 /** 열기 대상 — deleted = 삭제(30일 보관) 영역(held로 읽었을 때만 참일 수 있다 · T-P6-405) */
@@ -76,13 +86,11 @@ export class Store {
   /**
    * 논리 타입 축약 → 사용 중지인가(F-1176 쓰기 판정 근거 — 잠그지 않음, 최종 판단은 saveBatch). 표에 없는 축약 · 축약 꼴이 아닌 값은 false(중지 아님)
    */
-  async retiredTypes(abs: readonly string[]): Promise<Map<string, boolean>> {
-    const out = new Map<string, boolean>(abs.map((ab) => [ab, false]));
-    const keys = typeKeys(abs);
-    if (keys.length === 0) return out;
-    const r = await this.pool.query(`select ab from types.logical_types where ab = any($1::text[]) and status <> '사용'`, [keys]);
-    for (const row of r.rows as Array<{ ab: string }>) out.set(row.ab, true);
-    return out;
+  async retiredTypes(keys: readonly string[]): Promise<Map<string, boolean>> {
+    if (keys.length === 0) return new Map();
+    // 수정 1 TP6G7B-02: 판정 키 = 축약 또는 dom:도메인명 — 도메인명 해석에 타입 전부(상태 포함)가 필요하다(표는 작다)
+    const r = await this.pool.query(`select ab, status from types.logical_types`);
+    return new Map([...retiredOfKeys(keys, r.rows as Array<{ ab: string; status: string }>)].map(([k, ab]) => [k, ab !== null]));
   }
 
   /** 영역 정리 상태(T-P6-407 · D-194 ② — 알림 · 쓰기 때 다시 본다). 행이 없으면(영구 삭제) null */
@@ -251,21 +259,21 @@ export class Store {
   /** 갱신 여러 행 + 항목 변경 + (있으면) 체크포인트를 한 트랜잭션으로. 같은 순번이 이미 있으면 예외(seqConflict로 가린다) */
   async saveBatch(areaId: string, ver: number, rows: readonly UpdateRow[], cp?: CheckpointRow): Promise<void> {
     await this.db.transaction(async (tx) => {
-      // 영역 행을 가장 먼저 FOR SHARE로 잠그고 정리 상태를 본다(TP6407-01 · D-194 ②의 최종 판단) — 사용 중지 · 삭제 · 영구 삭제면 아무것도 넣지 않고 거절(ACK 없음).
+      // F-1176 타입을 새로 쓴 갱신이 있으면 **가장 먼저** types.rules 공유 자문 잠금 뒤 중지 여부를 본다 — 아무것도 넣기 전(수정 1 TP6G7B-01).
+      // api는 types.rules(배타)를 어떤 행 잠금보다 먼저 잡는다(타입 쓰기 · 요청 처리 · 시스템 등록 · 매핑 수정 = types.rules → 시스템 행 FOR NO KEY UPDATE).
+      // 저장이 시스템 행(FOR SHARE)을 쥔 채 types.rules를 기다리면 매핑 수정과 교착하므로, 같은 방향(types.rules → 시스템 → 영역 → 버전)으로 잡는다.
+      // 사용 중지 · 옮기기가 먼저 잡았으면 커밋까지 기다렸다가 중지를 보고 거절, 저장이 먼저면 중지가 커밋까지 기다린다(그 뒤 쓰는 곳 판정이 이 저장을 본다)
+      const typeUses = [...new Set(rows.flatMap((r) => r.types ?? []))].sort();
+      if (typeUses.length > 0) {
+        const bad = retiredAbs(await lockTypeKeys(tx, typeUses));
+        if (bad.length > 0) throw new TypeRetiredError(bad);
+      }
+      // 영역 행을 FOR SHARE로 잠그고 정리 상태를 본다(TP6407-01 · D-194 ②의 최종 판단) — 사용 중지 · 삭제 · 영구 삭제면 아무것도 넣지 않고 거절(ACK 없음).
       // api 정리(area-life lockArea FOR UPDATE → lockVersions)와 같은 순서(영역 → 버전)라 교착이 없다. 정리가 먼저 커밋되면 여기서 거절, 저장이 먼저면 정리가 커밋까지 기다린다
       // 그보다 먼저 그 영역 시스템 행을 FOR SHARE로 잠그고 본다(T-P6-408 · D-195 — 잠금 순서 시스템 → 영역 → 버전 = api 공통 순서). 시스템 사용 중지 · 삭제면 영역 사용 중지와 같이 거절
       const [s] = (await tx.execute(sql`select off or deleted_at is not null as closed from catalog.systems where code = (select system_code from catalog.areas where id = ${areaId}::uuid) for share`)).rows as Array<{ closed: boolean }>;
       const [a] = (await tx.execute(sql`select deleted_at is not null as deleted, off_at is not null as off from catalog.areas where id = ${areaId}::uuid for share`)).rows as Array<{ deleted: boolean; off: boolean }>;
       if (!a || a.deleted === true || a.off === true || s?.closed === true) throw new AreaClosedError(a ? { deleted: a.deleted === true, off: a.off === true || s?.closed === true } : null);
-      // F-1176 타입을 새로 쓴 갱신이 있으면 types.rules 공유 자문 잠금(api 타입 쓰기 lockTypeRules = 같은 키 배타) 뒤 중지 여부를 본다 — 아무것도 넣기 전.
-      // 순서: 시스템 → 영역(행 FOR SHARE) → types.rules(공유 자문) → 버전. api 타입 쓰기는 types.rules(배타)를 먼저 잡고 시스템 · 영역 · 버전 행을 잠그지 않으므로 교착이 없다.
-      // 사용 중지 · 옮기기가 먼저 잡았으면 커밋까지 기다렸다가 중지를 보고 거절, 저장이 먼저면 중지가 커밋까지 기다린다(그 뒤 쓰는 곳 판정이 이 저장을 본다)
-      const types = typeKeys(rows.flatMap((r) => r.types ?? []));
-      if (types.length > 0) {
-        await tx.execute(sql`select pg_advisory_xact_lock_shared(hashtext(${TYPE_RULES_LOCK_KEY}))`);
-        const bad = (await tx.execute(sql`select ab from types.logical_types where ab = any(${`{${types.join(',')}}`}::text[]) and status <> '사용' order by ab`)).rows as Array<{ ab: string }>;
-        if (bad.length > 0) throw new TypeRetiredError(bad.map((b) => b.ab));
-      }
       // 그다음 버전 행 잠금(잠금 순서) — 작성 상태 기록(work.ts). 사람의 편집이 없는 저장(서버 보정만)은 기록하지 않는다
       const by = rows.findLast((r) => r.userId !== null)?.userId;
       // 이미 작업 중이면 잠그지 않는다(TP3013-05)
