@@ -70,6 +70,7 @@ import {
   pastedValue,
   reflectBasket,
   ldKeys,
+  ldCmpKeys,
   ldStep,
   fragsOf,
   resolveOpt,
@@ -341,6 +342,8 @@ function DictGridInner() {
         // 불러온 이름(ld)의 단어도 찾는다 — 사용자가 이름을 먼저 바꿔도 불러온 약어를 그 이름으로 판별한다(R3-01).
         // 표의 단어는 빼고 찾는다 — 단어 탭에 같은 단어를 써도 조회 대상이 줄지 않고, 이 조회가 끝나야 판별한다(R4-01)
         if (r.ld) ldKeys(r.ld.name, lk).forEach((s) => want.add(s));
+        // 견주는 자동값(표 단어를 넣은 분해)의 모르는 조각도 찾는다 — 판별은 이 조회도 끝나야 한다(F-720)
+        if (r.ld) ldCmpKeys(r.ld.name, bw, lk).forEach((s) => want.add(s));
         if (!r.an || r.sent) continue;
         const parts = decomp(headOf(k, r.an, POL), bw, lk);
         fragsOf(parts).forEach((s) => want.add(s));
