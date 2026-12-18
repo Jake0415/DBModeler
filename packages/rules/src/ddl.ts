@@ -8,6 +8,7 @@ import { isDbmsReserved, modelRuleProblems } from './dict-check.js';
 import { physName } from './naming.js';
 import { logicalTypeOf } from './datatype.js';
 import { dbmsKey, defaultTypeRules, physType, typeFits, type SystemTypeMap } from './type-map.js';
+import type { TermSig } from '@neodb/model-doc';
 
 /**
  * 물리 타입 한 가지의 인수 모양 — 매핑 규칙 형식(type-map PH_RE: 이름 + (n) · (p,s) · (숫자))에서 온다.
@@ -125,7 +126,7 @@ function physTypeOut(raw: string, len: number | null | undefined, scale: number 
 /**
  * DDL 변환(T-P2-701) — 설계 §5.5 `rules.ddl(snapshot, dbms, 명명 템플릿, 타입 매핑)`, 목업 ddl.html draw() 202 ~ 299줄.
  * 브라우저 · 서버 공통 순수 함수(시각 · 난수 · Node API 없음) — 같은 입력이면 같은 글자(§13.7). 게이트 B(gateB)는 같은 계산의 점검 부분이다.
- * 입력 모델은 @neodb/model-doc Snapshot의 구조적 부분집합(rules는 model-doc에 의존하지 않는다) — 스냅샷을 그대로 넘겨도 된다.
+ * 입력 모델은 @neodb/model-doc Snapshot의 구조적 부분집합(형은 TermSig만 model-doc에서 가져온다 — T-P6-302b) — 스냅샷을 그대로 넘겨도 된다.
  * 지운 항목(del 표시가 있는 작업본 투영)과 참조 사본(ref)은 DDL에서 뺀다(§13.1).
  */
 
@@ -151,13 +152,17 @@ export interface DdlExtra {
   /** 속성 id → 기본값(SQL 식 그대로) · 표준 상태 · 예외 사유 */
   attrs?: Readonly<Record<string, { def?: string; s?: StdStatus; exReason?: string; /** 연결한 용어 신청 문서(s = req) — stdJudge 신청 상태 */ reqDoc?: string;
     /** T-P2-501 표준 맞추기 칸(model-doc 칸이 생기면 503이 옮긴다 — @neodb/domain STD_ALIGN_FIELDS): 연결 용어 id · 도메인 id · 후보 연결 · 비대상 사유 */
-    term?: string; domain?: string; cand?: boolean; naReason?: string }>>;
+    term?: string; domain?: string; cand?: boolean; naReason?: string;
+    /** T-P6-302b 연결 당시 참조 서명(model-doc AttrSnap.sig — D-188) — 판정 지문 attrJudgeSig · worker ‘연결 기준 변경’ 비교가 읽는다 */
+    sig?: TermSig }>>;
   /** 관계 id → FK 제외 사유 */
   relations?: Readonly<Record<string, { noFk?: string }>>;
   /** 엔터티 id → UK 열 묶음(속성 id 목록마다 UNIQUE 하나) */
   entities?: Readonly<Record<string, { uks?: ReadonlyArray<readonly string[]>; /** 연결한 엔터티 용어 신청 문서 — stdJudge 엔터티 행 */ reqDoc?: string;
     /** T-P2-501 표준 맞추기 칸: 엔터티 용어 id · 예외 표시 · 예외 사유 */
-    term?: string; ex?: boolean; exReason?: string }>>;
+    term?: string; ex?: boolean; exReason?: string;
+    /** T-P6-302b 엔터티 용어 연결 당시 참조 서명(model-doc EntitySnap.sig — D-188) */
+    sig?: TermSig }>>;
 }
 export interface DdlModel { entities: readonly DdlEntity[]; relations: readonly DdlRelation[]; extra?: DdlExtra }
 

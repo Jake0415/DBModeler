@@ -37,6 +37,7 @@ export * from './common-edition.js';
 export * from './term-analysis.js';
 export * from './std-judge.js';
 export * from './judge-sig.js';
+export * from './term-sig-hash.js';
 export * from './std-align.js';
 export * from './model-check.js';
 export * from './model-diff.js';

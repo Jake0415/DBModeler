@@ -5233,6 +5233,17 @@ export type DictSearchItem = {
      * 적용 범위 — 다섯 종류 모두(단어 · 용어 · 엔터티 용어 · 도메인 — 0022, 코드 — dict.codes.scope · D-073 · F-693). common = 기관 공통 · system = 시스템 전용(‘{시스템} 전용’ 배지 — 목업 318줄, BH-dictionary-058 · 069). 선택 칸(T-P2-G6F15 · T-P3-007)
      */
     scope?: 'common' | 'system';
+    /**
+     * 참조 서명(T-P6-302b · D-188 · F-696, model-doc TermSig 모양) — 용어 · 단어(wordIds 순서) · 도메인 · 분류 · 그룹 id + 판 해시 h(@neodb/rules termSigHash). 화면이 용어를 연결할 때(사전 끌어 놓기 · 자동완성 확정) 속성 sig로 그대로 기록한다. 선택 칸 — kind=term 행에만(채우는 구현은 T-P6-302c)
+     */
+    sig?: {
+        cls?: string;
+        dom?: string;
+        grp?: string;
+        h: string;
+        term: string;
+        words?: Array<string>;
+    };
     src: DictSrc;
     status: DictStatus;
     /**

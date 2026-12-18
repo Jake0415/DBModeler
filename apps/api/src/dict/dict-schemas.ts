@@ -189,6 +189,40 @@ export const DICT_SCHEMAS = {
       "life": {
         "$ref": "#/components/schemas/DictLife",
         "description": "생애 — archived(삭제 보관)는 검색어가 있을 때만 목록에 나온다(BH-dictionary-033)"
+      },
+      "sig": {
+        "type": "object",
+        "required": [
+          "term",
+          "h"
+        ],
+        "additionalProperties": false,
+        "properties": {
+          "term": {
+            "type": "string",
+            "minLength": 1
+          },
+          "words": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "dom": {
+            "type": "string"
+          },
+          "cls": {
+            "type": "string"
+          },
+          "grp": {
+            "type": "string"
+          },
+          "h": {
+            "type": "string",
+            "minLength": 1
+          }
+        },
+        "description": "참조 서명(T-P6-302b · D-188 · F-696, model-doc TermSig 모양) — 용어 · 단어(wordIds 순서) · 도메인 · 분류 · 그룹 id + 판 해시 h(@neodb/rules termSigHash). 화면이 용어를 연결할 때(사전 끌어 놓기 · 자동완성 확정) 속성 sig로 그대로 기록한다. 선택 칸 — kind=term 행에만(채우는 구현은 T-P6-302c)"
       }
     }
   },
