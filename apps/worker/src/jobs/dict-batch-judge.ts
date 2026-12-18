@@ -119,6 +119,13 @@ function domainNames(v: DictRowValuesR, pol: CheckPolicy | undefined): string[] 
   return [...new Set([domainNameOf(v, pol).trim(), domainNameOf(v).trim()])];
 }
 
+/** 행의 도메인 이름 — rules classifyDictRow(rowDomainName)가 정하는 이름과 같다: 이미 있는 항목이 허용 소수점 기호(',' · '_') 중 하나로 만든 같은 이름이면 그대로(F-1140 · TP6G6B67-01) */
+function keptDomainName(x: DictRowInput, pol: CheckPolicy | undefined): string {
+  const cur = x.cur?.values.name;
+  const kept = cur !== undefined && ([',', '_'] as const).some((s) => cur === domainNameOf(x.values, { naming: { scaleSep: s } as CheckPolicy['naming'] }));
+  return kept ? cur : domainNameOf(x.values, pol);
+}
+
 /** 짝짓기 — 색인으로 후보를 좁혀 rules pairDictRow(같은 결과) */
 export function pairWithIndex(idx: DictIndex, kind: DictBatchKindR, itemId: string | null, v: DictRowValuesR): CheckDictEntry | null {
   if (itemId || kind !== 'domain' || v.name) return pairDictRow({ kind, itemId, values: v }, idx.pairCands(itemId, pairNameOf(kind, v, idx.pol))).entry;
@@ -243,9 +250,8 @@ export class DictJudgeStream {
       if (j.st !== 'err') this.codeSeen.set(key, { r: x.r, nm: x.values.nm ?? '' });
       return j;
     }
-    // rules classifyDictRow가 정하는 이름과 같게 — 이미 있는 항목이 쉼표 이름이면 그대로
-    const old = domainNameOf(x.values);
-    const nameKey = (x.kind === 'domain' ? (x.cur?.values.name === old ? old : domainNameOf(x.values, this.ctx.policy)) : (x.values.name ?? '')).trim();
+    // rules classifyDictRow가 정하는 이름과 같게 — 이미 있는 항목이 허용 소수점 기호(',' · '_')로 만든 이름이면 그대로(F-1140 · TP6G6B67-01)
+    const nameKey = (x.kind === 'domain' ? keptDomainName(x, this.ctx.policy) : (x.values.name ?? '')).trim();
     if (!fileRule && !x.cur && nameKey && this.names.has(nameKey)) return errJ(baseJ(x), 'X-NAMEDUP', 'name', '같이 작성 중인 행과 이름이 겹침');
     const j = classifyDictRow({ ...x, fileRule }, this.rowCtx(x));
     if (nameKey && j.st !== 'err') this.names.add(nameKey);

@@ -56,8 +56,11 @@ export const domainLen = (len: string | undefined, scale: string | undefined): s
 /** 도메인명 = 분류 + 타입 + 길이(목업 derive — 계산 칸). 소수점 기호는 정책(pol)의 것, 없으면 쉼표 */
 export const domainNameOf = (v: DictRowValuesR, pol?: Pick<CheckPolicy, 'naming'>): string =>
   `${(v.dg ?? '').trim()}${(v.type ?? '').trim()}${(v.len ?? '').trim()}${v.scale?.trim() ? scaleSepOf(pol) + v.scale.trim() : ''}`;
-/** 행의 도메인명 — 이미 있는 항목이 쉼표로 만든 같은 이름이면 그 이름 그대로(소수점 기호를 바꿔도 이미 있는 이름은 고치지 않는다 — 31 §6 Q3) */
-const rowDomainName = (v: DictRowValuesR, cur: string | undefined, pol: CheckPolicy | undefined): string => (cur !== undefined && cur === domainNameOf(v) ? cur : domainNameOf(v, pol));
+/** 허용 소수점 기호(정책 naming.scaleSep 값) */
+const SCALE_SEPS = [',', '_'] as const;
+/** 행의 도메인명 — 이미 있는 항목이 허용 기호(',' · '_') 중 하나로 만든 같은 이름이면 그 이름 그대로(소수점 기호를 바꾸거나 되돌려도 이미 있는 이름은 고치지 않는다 — 31 §6 Q3 · F-1140) */
+const rowDomainName = (v: DictRowValuesR, cur: string | undefined, pol: CheckPolicy | undefined): string =>
+  (cur !== undefined && SCALE_SEPS.some((s) => cur === domainNameOf(v, { naming: { scaleSep: s } as CheckPolicy['naming'] })) ? cur : domainNameOf(v, pol));
 /** 적힌 도메인명의 분류 부분(TP4002c-01) — 끝이 타입 + 길이[소수점]이면 그 앞, 아니면 '' */
 export const domainNamePrefix = (name: string, v: DictRowValuesR, pol: CheckPolicy | undefined): string => {
   const tails = [domainNameOf({ ...v, dg: '' }), domainNameOf({ ...v, dg: '' }, pol)].filter(Boolean);

@@ -136,6 +136,32 @@ describe('[OUT-R04] T-P3-502 산출물 생성기 — 목업 카드 열 순서', 
     expect(changeLogSheets(base, base, 4)[0]!.rows).toEqual([]);
   });
 
+  it('[OUT-R04] F-1137 — 변경 이력 기본값: 속성 defaultValue를 extra def보다 먼저 · 같은 속성 id의 두 엔터티가 섞이지 않음', () => {
+    const two = (d1: string, d2: string): GenModel => ({
+      entities: [
+        { id: 'e1', name: '사원', phys: 'EMP', desc: '', ref: null, attrs: [attr('st', '상태', 'ST_CD', { defaultValue: d1 })] },
+        { id: 'e2', name: '부서', phys: 'DEPT', desc: '', ref: null, attrs: [attr('st', '상태', 'ST_CD', { defaultValue: d2 })] },
+      ],
+      relations: [],
+      extra: { attrs: { st: { def: "'Z'" } } },
+    });
+    expect(changeLogSheets(two("'Y'", "'Y'"), two("'N'", "'Y'"), 4)[0]!.rows).toEqual([['변경', '사원.상태', "기본값 'Y' → 'N'"]]);
+    expect(changeLogSheets(two("'Y'", "'A'"), two("'Y'", "'B'"), 4)[0]!.rows).toEqual([['변경', '부서.상태', "기본값 'A' → 'B'"]]);
+    expect(changeLogSheets(two("'Y'", "'Y'"), two("'Y'", "'Y'"), 4)[0]!.rows).toEqual([]);
+  });
+
+  it('[OUT-R04][TP6G6B67-02] F-1137 — 변경 이력: defaultValue는 그대로 · 우선순위에서 밀린 extra def만 다름 → 변경 행 없음', () => {
+    const two = (def: string): GenModel => ({
+      entities: [
+        { id: 'e1', name: '사원', phys: 'EMP', desc: '', ref: null, attrs: [attr('st', '상태', 'ST_CD', { defaultValue: '1' })] },
+        { id: 'e2', name: '부서', phys: 'DEPT', desc: '', ref: null, attrs: [attr('st', '상태', 'ST_CD', { defaultValue: '2' })] },
+      ],
+      relations: [],
+      extra: { attrs: { st: { def } } },
+    });
+    expect(changeLogSheets(two('9'), two('8'), 4)[0]!.rows).toEqual([]);
+  });
+
   it('[OUT-R04] T-P3-803 — 변경 이력: 개인정보 직접 지정 · 코드 그룹이 바뀌면 이름과 전후 값으로', () => {
     const one = (o: object): GenModel => ({ entities: [{ id: 'e1', name: '사원', phys: 'EMP', desc: '', ref: null, attrs: [{ ...attr('a2', '상태', 'ST_CD'), ...o }] }], relations: [] });
     const sec = { kind: 'unique', enc: 'two', basis: null, why: '주민번호를 담음' };
