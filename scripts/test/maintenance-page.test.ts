@@ -84,7 +84,7 @@ describe('[T-P6-704] nginx — 문서 요청만 준비 확인(auth_request → �
   it('저장소 설정은 위반 0 · index.html 위치에 auth_request + error_page =503 /maintenance.html · 준비 위치는 internal · /readyz · 짧은 시간 제한', () => {
     expect(checkNginxConf(files())).toEqual([]);
     const conf = files()[MAIN]!;
-    expect(conf).toMatch(/location = \/index\.html \{\n\s+expires epoch;\n\s+auth_request \/_neodb_ready;\n\s+error_page 500 502 503 504 =503 \/maintenance\.html;\n\s+\}/);
+    expect(conf).toMatch(/location = \/index\.html \{\n\s+expires epoch;\n\s+limit_req zone=neodb_doc burst=50 nodelay;\n\s+error_page 429 = @rate_limited;\n\s+auth_request \/_neodb_ready;\n\s+error_page 500 502 503 504 =503 \/maintenance\.html;\n\s+\}/);
     expect(conf).toMatch(/location = \/_neodb_ready \{\n\s+internal;\n[\s\S]*?proxy_pass http:\/\/neodb_api\/readyz;\n[\s\S]*?\}/);
     const ready = /location = \/_neodb_ready \{([\s\S]*?)\n {8}\}/.exec(conf)?.[1] ?? '';
     for (const d of ['proxy_pass_request_body off;', 'proxy_set_header Content-Length "";', 'proxy_connect_timeout 2s;', 'proxy_read_timeout 3s;']) expect(ready).toContain(d);
@@ -145,6 +145,61 @@ describe('[T-P6-704] nginx — 문서 요청만 준비 확인(auth_request → �
     expect(checkNginxConf(mutate(MHDR, /add_header Cache-Control "no-store" always;\n/, ''))).toEqual(expect.arrayContaining([expect.stringMatching(/점검 페이지.*no-store/)]));
     expect(checkNginxConf(mutate(MHDR, /add_header X-Content-Type-Options nosniff always;\n/, ''))).toEqual(expect.arrayContaining([expect.stringMatching(/maintenance\.html.*X-Content-Type-Options/)]));
     expect(checkNginxConf(mutate(MHDR, /script-src '[^']+'/, "script-src 'unsafe-inline'"))).toEqual(expect.arrayContaining([expect.stringMatching(/unsafe-inline/)]));
+  });
+});
+
+// TP6704-RR1-01(재리뷰 1 높음 · 수정 1 회귀): 준비 확인의 기본 재시도는 연결 오류 · 시간 초과뿐 — api-1 /readyz가 503이면 api-2가 200이어도 점검 페이지.
+// 운영 설계 04 §8.3: 한쪽이 준비 안 됨 → 다른 쪽. 그래서 준비 위치에 proxy_next_upstream error timeout http_502 http_503 http_504 · 시도 2(api 두 대) · 넘길 시간 6s.
+// TP6704-RR1-02(재리뷰 1 높음 · 수정 1 회귀): 준비 확인이 API 칸(neodb_api)을 함께 써서 화면 열기가 몰리면 /api/ · /collab이 먼저 막히고, 하위 요청의 429는 503 점검 화면이 됐다.
+// 그래서 문서 칸(neodb_doc)을 따로 두고 location = /index.html(auth_request 앞 단계)에서 건다 — 넘치면 429 JSON(@rate_limited) 그대로. 준비 위치에는 한도를 걸지 않는다.
+const READY = 'location = /_neodb_ready {';
+const NEXT = 'proxy_next_upstream error timeout http_502 http_503 http_504;';
+const DOC_LR = 'limit_req zone=neodb_doc burst=50 nodelay;';
+describe('[T-P6-704 수정 2] 준비 확인 — 한 대가 503이면 다른 api로(RR1-01) · 문서 요청은 따로 된 한도(RR1-02)', () => {
+  const ready = (conf: string) => /location = \/_neodb_ready \{([\s\S]*?)\n {8}\}/.exec(conf)?.[1] ?? '';
+  const doc = (conf: string) => /location = \/index\.html \{([\s\S]*?)\n {8}\}/.exec(conf.slice(conf.indexOf('listen 8443')))?.[1] ?? '';
+  it('RR1-01 저장소 — 준비 위치가 502 · 503 · 504 · 연결 오류 · 시간 초과면 다음 api로(시도 2 · 6s 안)', () => {
+    const r = ready(files()[MAIN]!);
+    expect(r).toContain(NEXT);
+    expect(r).toContain('proxy_next_upstream_tries 2;');
+    expect(r).toContain('proxy_next_upstream_timeout 6s;');
+  });
+  it('RR1-01 준비 위치에 proxy_next_upstream이 없거나 http_503이 빠지면 위반(api-1 503 · api-2 200인데 점검 페이지)', () => {
+    expect(checkNginxConf(mutate(MAIN, `\n            ${NEXT}`, ''))).toEqual(expect.arrayContaining([expect.stringMatching(/점검 페이지.*_neodb_ready.*proxy_next_upstream.*http_503/)]));
+    for (const to of ['proxy_next_upstream error timeout;', 'proxy_next_upstream error timeout http_502 http_504;', 'proxy_next_upstream off;']) {
+      expect(checkNginxConf(mutate(MAIN, NEXT, to)), to).toEqual(expect.arrayContaining([expect.stringMatching(/점검 페이지.*_neodb_ready.*proxy_next_upstream.*http_503/)]));
+    }
+  });
+  it('RR1-01 시도 수가 2보다 적거나 넘길 시간이 없거나 길면 위반', () => {
+    expect(checkNginxConf(mutate(MAIN, 'proxy_next_upstream_tries 2;', 'proxy_next_upstream_tries 1;'))).toEqual(expect.arrayContaining([expect.stringMatching(/점검 페이지.*proxy_next_upstream_tries/)]));
+    expect(checkNginxConf(mutate(MAIN, /\n\s+proxy_next_upstream_timeout 6s;/, ''))).toEqual(expect.arrayContaining([expect.stringMatching(/점검 페이지.*proxy_next_upstream_timeout/)]));
+    expect(checkNginxConf(mutate(MAIN, 'proxy_next_upstream_timeout 6s;', 'proxy_next_upstream_timeout 30s;'))).toEqual(expect.arrayContaining([expect.stringMatching(/점검 페이지.*proxy_next_upstream_timeout/)]));
+  });
+  it('RR1-02 저장소 — 문서 칸 neodb_doc(출처 IP)이 따로 있고, index.html 위치가 그 칸을 auth_request 앞에 · 429는 @rate_limited · 준비 위치에는 한도 없음', () => {
+    const conf = files()[MAIN]!;
+    expect(conf).toMatch(/\n {4}limit_req_zone \$binary_remote_addr zone=neodb_doc:10m rate=10r\/s;\n/);
+    const d = doc(conf);
+    expect(d).toContain(DOC_LR);
+    expect(d).toContain('error_page 429 = @rate_limited;');
+    expect(d.indexOf(DOC_LR)).toBeLessThan(d.indexOf('auth_request /_neodb_ready;'));
+    expect(d).not.toContain('zone=neodb_api');
+    expect(ready(conf)).not.toMatch(/limit_req/);
+  });
+  it('RR1-02 준비 위치에 한도(API 칸이든 문서 칸이든)를 걸면 위반 — /api/ · /collab 한도 소모 · 429가 503 점검으로 바뀜', () => {
+    for (const z of ['neodb_api burst=100', 'neodb_doc burst=50']) {
+      expect(checkNginxConf(mutate(MAIN, `${READY}\n            internal;\n`, `${READY}\n            internal;\n            limit_req zone=${z} nodelay;\n`)), z)
+        .toEqual(expect.arrayContaining([expect.stringMatching(/점검 페이지.*_neodb_ready.*limit_req/)]));
+    }
+  });
+  it('RR1-02 index.html 위치에 문서 한도가 없거나 API · 로그인 칸을 쓰거나 429 처리가 없으면 위반', () => {
+    expect(checkNginxConf(mutate(MAIN, `\n            ${DOC_LR}`, ''))).toEqual(expect.arrayContaining([expect.stringMatching(/점검 페이지.*index\.html.*limit_req/)]));
+    expect(checkNginxConf(mutate(MAIN, DOC_LR, 'limit_req zone=neodb_api burst=100 nodelay;'))).toEqual(expect.arrayContaining([expect.stringMatching(/점검 페이지.*index\.html.*limit_req/)]));
+    expect(checkNginxConf(mutate(MAIN, DOC_LR, 'limit_req zone=neodb_login burst=9 nodelay;'))).toEqual(expect.arrayContaining([expect.stringMatching(/점검 페이지.*index\.html.*limit_req/)]));
+    expect(checkNginxConf(mutate(MAIN, /\n\s+error_page 429 = @rate_limited;\n(\s+auth_request)/, '\n$1'))).toEqual(expect.arrayContaining([expect.stringMatching(/점검 페이지.*index\.html.*429/)]));
+  });
+  it('RR1-02 문서 칸이 생겨도 로그인 칸 판정 · API 위치 검사는 그대로(로그인 rate 바꾸면 위반 · /api/ 한도 빼면 위반)', () => {
+    expect(checkNginxConf(mutate(MAIN, 'neodb_login:10m rate=1r/m', 'neodb_login:10m rate=60r/m'))).toEqual(expect.arrayContaining([expect.stringMatching(/로그인 속도 제한/)]));
+    expect(checkNginxConf(mutate(MAIN, /(location \/api\/ \{\n)\s*limit_req zone=neodb_api burst=100 nodelay;\n/, '$1'))).toEqual(expect.arrayContaining([expect.stringMatching(/위치 \/api\/.*limit_req/)]));
   });
 });
 
