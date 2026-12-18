@@ -758,3 +758,35 @@ test('올리기 응답이 일시 오류(503)면 같은 키로 다시 보내 열 
   await c.dispose();
   expect(list.items.filter((b) => b.fileName === '일시오류.xlsx').map((b) => b.id)).toEqual([id]);
 });
+
+test('[F-987] town(사전 신청 권한 없음) — 조회 전용 배너 · 결과 검토 단계에 [다음](신청 준비) DOM 없음', async ({ page, accountAuth }) => {
+  await login(page, accountAuth, 'town');
+  await toReview(page, '단어', 'town조회.xlsx', await smallXlsx(WORD_HEAD, [[`${M}town`, 'WTWN', 'town word', '조회 전용']]));
+  await expect(page.locator('#ro-banner')).toContainText('사전 신청 권한이 없어');
+  await expect(page.locator('#hint')).toContainText('조회 전용');
+  await expect(page.locator('#next'), '[신청 준비] 없음').toHaveCount(0);
+});
+
+test('[F-987] tmod(외부 모델러) — 5단계 결과 검토 분류 건수 · 행 상태가 tmodin과 같다', async ({ page, accountAuth }) => {
+  await login(page, accountAuth, 'tmod');
+  await toReview(page, '단어', 'tmod분류.xlsx', await mixed('외부', 'WKM'));
+  await expect(step(page)).toContainText('결과 검토');
+  await expect(page.locator('#ro-banner')).toHaveCount(0);
+  for (const [st, n] of [['', 8], ['err', 3], ['conflict', 0], ['pick', 0], ['new', 1], ['chg', 1]] as const) await expect(chip(page, st).locator('.n')).toHaveText(String(n));
+  const st = (r: number) => rowAt(page, r).locator('.st .badge');
+  for (const [r, t] of [[2, '신규'], [3, '동일'], [4, '변경'], [5, '오류'], [6, '오류'], [7, '오류'], [8, '같은 내용 결재 중'], [9, '다른 내용 결재 중']] as const) await expect(st(r)).toHaveText(t);
+  await expect(page.locator('#errbar')).toContainText('오류 3');
+});
+
+test('[F-987] tda(excel.viewall) — 1단계 최근 업로드는 who=all로 묻는다 · tmodin은 who=me', async ({ page, accountAuth }) => {
+  const whoOf = (p: Page) => p.waitForRequest((r) => r.method() === 'GET' && new URL(r.url()).pathname === '/api/v1/dict-batches').then((r) => new URL(r.url()).searchParams.get('who'));
+  await login(page, accountAuth, 'tda');
+  const tda = whoOf(page);
+  await page.goto('/excel-import?kind=단어');
+  expect(await tda).toBe('all');
+  await expect(page.locator('#recent')).toBeVisible();
+  await login(page, accountAuth, 'tmodin');
+  const me = whoOf(page);
+  await page.goto('/excel-import?kind=단어');
+  expect(await me).toBe('me');
+});

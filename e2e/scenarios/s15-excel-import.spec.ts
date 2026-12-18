@@ -215,7 +215,10 @@ test('[S-15][BH-import-excel-068][BH-import-excel-096] 5 저장 확인 — tmod:
   await gap('5 버전 v1 작업 중', async () => expect({ ver: area.version.ver, state: area.version.state }).toEqual({ ver: 1, state: 'edit' }));
   note(`5 영역 설명 실제값 = ‘${area.description}’`);
   await gap('5 설명 ‘엑셀 ‘<파일>’에서 가져옴’(BH-068)', async () => expect(area.description).toBe(`엑셀 ‘${FILE}’에서 가져옴`));
-  // [F-457] T-P2-602 병합 뒤 되살림 — 버전 목록(modelVersionsList GET /areas/{id}/versions)은 602 전이라 404. 그때까지 같은 v1 edit을 위 areasGet.version으로 확인한다.
+  // [F-457] T-P2-602 병합 뒤 되살림 — 버전 목록(modelVersionsList GET /areas/{id}/versions)이 버전 1개 v1 작업 중 · 확정 없음
+  const vers = await json<{ items: { ver: number; state: string }[]; latestConfirmed: number | null }>(await api('tmod').get(`/api/v1/areas/${areaId}/versions`));
+  await gap('5 [F-457] 버전 목록 1개 v1 작업 중(modelVersionsList)', async () =>
+    expect({ items: vers.items.map((v) => ({ ver: v.ver, state: v.state })), latestConfirmed: vers.latestConfirmed }).toEqual({ items: [{ ver: 1, state: 'edit' }], latestConfirmed: null }));
   const hist = await json<{ items: Hist[] }>(await api('tmod').get(`/api/v1/areas/${areaId}/model-imports`));
   await gap('5 가져오기 이력 1건(파일 · 올린 사람 tmod)', async () =>
     expect(hist.items.map((h) => ({ fileName: h.fileName, byName: h.byName, status: h.status }))).toEqual([{ fileName: FILE, byName: acct('tmod').name, status: 'applied' }]));
@@ -230,8 +233,8 @@ test('[S-15] 6 조회만 보기 — tview: 시스템 홈에 S15인사 · 조회 
   const p = P.tview;
   await p.goto(`/system?system=${ERP.code}`);
   await gap('6 tview 시스템 홈에 S15인사', () => expect(p.locator(`#area-${areaId}`)).toContainText(AREA));
-  // [F-457] T-P2-602 병합 뒤 되살림 — `/api/v1/areas/${areaId}/versions`(modelVersionsList) 200 확인. 그때까지 v1 edit은 areasGet.version으로.
-  for (const path of [`/api/v1/areas/${areaId}`, `/api/v1/areas/${areaId}/model-imports`, `/api/v1/systems/${ERP.code}/areas`]) {
+  // [F-457] T-P2-602 병합 뒤 되살림 — `/api/v1/areas/${areaId}/versions`(modelVersionsList) 200 확인
+  for (const path of [`/api/v1/areas/${areaId}`, `/api/v1/areas/${areaId}/model-imports`, `/api/v1/systems/${ERP.code}/areas`, `/api/v1/areas/${areaId}/versions`]) {
     const r = await api('tview').get(path);
     await gap(`6 tview GET ${path} 200`, async () => expect(r.status()).toBe(200));
   }

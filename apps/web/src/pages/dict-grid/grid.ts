@@ -324,8 +324,12 @@ export type LdStep = 'none' | 'wait' | 'auto' | 'lock';
 export function ldStep(r: GridRow, bw: ReadonlyMap<string, string>, lk: Lookup, sep: string, looked: ReadonlySet<string> = NO_KEYS): LdStep {
   if (!r.ld) return 'none';
   if (ldKeys(r.ld.name, lk).some((x) => !looked.has(x))) return 'wait';
+  // 견주는 자동값(표 단어를 넣은 분해)의 모르는 조각도 조회가 성공으로 끝나야 판별한다 — 그 조각만 실패하면 ‘?’와 견줘 잠그지 않는다(F-720)
+  if (ldCmpKeys(r.ld.name, bw, lk).some((x) => !looked.has(x))) return 'wait';
   return r.ld.abbr === abbrOf(decomp(r.ld.name, abbrWords(bw), lk), sep) ? 'auto' : 'lock';
 }
+/** 불러온 이름을 견주는 자동값으로 분해할 때(표 단어 — 약어가 있는 행만 + 사전) 남는 모르는 조각의 검색어(F-720) */
+export const ldCmpKeys = (name: string, bw: ReadonlyMap<string, string>, lk: Lookup): string[] => fragsOf(decomp(name, abbrWords(bw), lk));
 /**
  * 바구니에서 새로 불러온 용어 행을 ‘미정’으로 만든다(rowFromItem 전용) — 약어가 있으면 지금 이름 · 약어를 ‘불러온 값’(ld)으로 적는다(값은 바꾸지 않는다).
  * 저장본을 읽을 때는 쓰지 않는다 — 저장본의 abbrT · ld를 그대로 믿는다(R3-02).
