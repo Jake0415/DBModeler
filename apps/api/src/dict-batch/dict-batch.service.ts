@@ -667,6 +667,21 @@ export class DictBatchService {
           throw fail('DICT_BATCH_CHANGED', undefined, { detail: { what: 'dict', from: Number(b.dictRev), to: fin.dictRev, rows: await this.staleRows(t, me, rctx, b, judged) } });
         }
       };
+      // ④ 보류 행 — 앞선 문서가 끝나면 worker가 wait_doc으로 찾는다(볼 수 없는 문서도 문서 ID). 쓰기는 결재 신청 뒤 1,000행씩(TP3103-R1-05 — 매개변수 한도 65,535)
+      const holds = (plan.hold as PlanRow[]).filter((h) => (h.st === 'waitDiff' ? !!h.waitDoc : !!h.word))
+        .map((h) => ({ batchId: b.id, n: h.n, reason: h.st as 'waitDiff' | 'pre', waitDoc: h.waitDoc, waitWord: h.st === 'pre' ? h.word : null }));
+      // ④-1 재판정 뒤(양보 · 결재 신청 쓰기 사이) 선행 문서가 끝났으면 409 — 이미 끝난 문서를 기다리는 보류를 남기지 않는다(TP3114-03, ①-1과 같은 뜻).
+      //     되돌려진 묶음은 ready라 worker의 보류 해제(releaseHoldsForDoc) 또는 다시 검증이 그 행을 푼다.
+      //     확인은 결재 신청의 문서 잠금 자리(docLock — §13.4 ④: 예약 · 실행자 행 뒤, 사전 행 · 세대 앞)에서 선행 문서 행을 FOR SHARE로 잡고 한다(F-1131):
+      //     확인 ~ 커밋 사이에 그 문서의 전이(승인 · 반려 · 회수 — 문서 행 FOR UPDATE)가 끼지 못하고 이 신청이 커밋할 때까지 기다린다.
+      //     전이는 문서 행 → 사전 행 · 세대 순이라, 사전 행 · 세대를 잡기 전에 문서를 기다리는 이 자리는 교착이 없다(④-1 자리였다면 세대 공유 잠금을 쥔 채 기다려 교착).
+      const waits = [...new Set(holds.map((h) => h.waitDoc).filter((x): x is string => !!x))];
+      const docLock = async (t: DbTx): Promise<void> => {
+        const ended = await endedWaitDocs(t, waits, { lock: true });
+        if (ended.size) {
+          throw fail('DICT_BATCH_CHANGED', undefined, { detail: { what: 'dict', from: Number(b.dictRev), to: basis.dictRev, rows: holds.filter((h) => h.waitDoc && ended.has(h.waitDoc)).map((h) => h.n).sort((x, y) => x - y) } });
+        }
+      };
       // ③-2 결재 재검사에서 막힐 항목(BH-excel-import-123 · T-P4-101): 결재 신청의 신청 검사(rules checkItem — 신청 목록 전체, 결재자가 돌리는 것과 같음)가
       //      막으면(400 VALIDATION_FORMAT field items) 문서를 만들지 않는다 — 신청 쓰기는 저장점(savepoint) 안이라 되돌리고, 그 항목의 행을 오류로 저장한 뒤
       //      (이 저장은 커밋) 트랜잭션 밖에서 409 CONFLICT_STATE(detail DictBatchRecheckBlocked)
@@ -675,7 +690,7 @@ export class DictBatchService {
         detail = await tx.transaction((sp) => this.approvals.createDict(actor, {
           type: 'dict', basket: b.no, title: dictBatchDocTitle(b.kind, n, b.no, items.length) /* 괄호 안 = 묶음 번호(F-1294) */, why: input.why, cc: input.cc, area: null,
           items: toRequestItems(b.kind, items, plan.sub.concat(plan.unuse) as PlanRow[], judged.ctx.codes ?? {}, judged.codeParents, judged.codeKept),
-        }, origin, { docKey: apprDocKey({ type: 'dict', batch: b.no, part: 0 }), dupLabel: '엑셀 일괄 신청', dupField: 'batch', batch: { id: b.id, part: 0, sub: { ...dictBatchDocSub(plan) } }, tx: sp, afterRowLock }));
+        }, origin, { docKey: apprDocKey({ type: 'dict', batch: b.no, part: 0 }), dupLabel: '엑셀 일괄 신청', dupField: 'batch', batch: { id: b.id, part: 0, sub: { ...dictBatchDocSub(plan) } }, tx: sp, afterRowLock, docLock }));
       } catch (e) {
         // ③-0 예약 잠금을 기다리는 사이 다른 신청이 같은 항목을 먼저 커밋했다(TP5002-05 · F-1575) — 결재 신청은 예약 잠금을 잡은 뒤 겹침을 보고 CONFLICT_DUPLICATE를 낸다.
         //      잠금을 잡은 뒤의 상태로 다시 판정해, 결재 대기로 바뀐 행이 있으면 ①-1과 같은 409 DICT_BATCH_CHANGED + detail.overlap(다른 신청 문서 번호는 싣지 않음)
@@ -689,16 +704,7 @@ export class DictBatchService {
         if (!hit) throw e;
         return { blocked: await this.saveRecheckBlocked(tx, me, rctx, b, hit) };
       }
-      // ④ 보류 행 — 앞선 문서가 끝나면 worker가 wait_doc으로 찾는다(볼 수 없는 문서도 문서 ID). 1,000행씩(TP3103-R1-05 — 매개변수 한도 65,535)
-      const holds = (plan.hold as PlanRow[]).filter((h) => (h.st === 'waitDiff' ? !!h.waitDoc : !!h.word))
-        .map((h) => ({ batchId: b.id, n: h.n, reason: h.st as 'waitDiff' | 'pre', waitDoc: h.waitDoc, waitWord: h.st === 'pre' ? h.word : null }));
-      // ④-1 재판정 뒤(양보 · 결재 신청 쓰기 사이) 선행 문서가 끝났으면 409 — 이미 끝난 문서를 기다리는 보류를 남기지 않는다(TP3114-03, ①-1과 같은 뜻).
-      //     되돌려진 묶음은 ready라 worker의 보류 해제(releaseHoldsForDoc) 또는 다시 검증이 그 행을 푼다
-      const waits = [...new Set(holds.map((h) => h.waitDoc).filter((x): x is string => !!x))];
-      const ended = await endedWaitDocs(tx, waits);
-      if (ended.size) {
-        throw fail('DICT_BATCH_CHANGED', undefined, { detail: { what: 'dict', from: Number(b.dictRev), to: basis.dictRev, rows: holds.filter((h) => h.waitDoc && ended.has(h.waitDoc)).map((h) => h.n).sort((x, y) => x - y) } });
-      }
+      // ④ 보류 행 쓰기(선행 문서 확인 · 잠금은 위 docLock — 커밋까지 그 문서가 끝나지 않는다)
       await tx.delete(HD).where(eq(HD.batchId, b.id));
       for (let i = 0; i < holds.length; i += 1000) await tx.insert(HD).values(holds.slice(i, i + 1000));
       const now = new Date();
