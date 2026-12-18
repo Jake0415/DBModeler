@@ -114,6 +114,22 @@ export class AreaLifeService {
       (tx, { a, t }) => fn(tx, a, t), dup ? () => dup() : undefined);
   }
 
+  /**
+   * F-1904 · D-196: 다시 사용 · 되살리기는 영역이 속한 시스템을 먼저 잠근다(공통 순서 시스템 → 영역 — 시스템 사용 중지와 엇갈려 '꺼진 시스템 아래 사용 중 영역'이 생기지 않게).
+   * 잠그기 전에 영역의 시스템 코드를 읽고(없으면 undefined — 영역 잠금이 NOT_FOUND), 잠근 뒤 ownSystem이 같은 시스템인지 다시 본다.
+   */
+  private async areaSystemCode(rawId: string): Promise<string | undefined> {
+    const id = areaIdOrNull(rawId);
+    if (!id) return undefined;
+    const [r] = await this.db.select({ code: AREA.systemCode }).from(AREA).where(eq(AREA.id, id));
+    return r?.code;
+  }
+  /** 잠근 시스템 → 판정 입력. 그 사이 영역이 다른 시스템으로 옮겨졌으면 낡은 요청(rev도 바뀜) */
+  private ownSystem(a: LockedArea, t: SysInfo | null): NonNullable<AreaLifeGateInput['system']> {
+    if (!t || t.code !== a.systemCode) throw fail('CONFLICT_STALE_REVISION');
+    return { name: t.name, state: areaLifeState(t) };
+  }
+
   private gateInput(a: LockedArea, use: AreaUse, extra: Partial<AreaLifeGateInput> = {}): AreaLifeGateInput {
     return { exists: true, state: areaLifeState(a), use, canManage: true, roleChanged: false, now: new Date(), purgeAt: a.purgeAt, name: a.name, ...extra };
   }
@@ -230,34 +246,40 @@ export class AreaLifeService {
   async restore(actor: Actor, rawId: string, ifMatch: string | undefined, body: unknown, origin: WriteOrigin): Promise<AreaLifeResult> {
     parseEmptyBody(body);
     const rev = parseIfMatch(ifMatch);
-    return this.notified(origin, this.manage(actor, origin, '업무 영역 다시 사용', rawId, async (tx, a) => {
+    this.manageGate(actor, '업무 영역 다시 사용');
+    const sysCode = await this.areaSystemCode(rawId);
+    return this.notified(origin, this.manage(actor, origin, '업무 영역 다시 사용', rawId, async (tx, a, t) => {
       if (a.rev !== rev) throw fail('CONFLICT_STALE_REVISION');
+      const system = this.ownSystem(a, t);
       const use = await areaUseOf(tx, a.id, EMPTY_GRAPH);
       const taken = !a.deletedAt && !!(await tx.select({ id: AREA.id }).from(AREA)
         .where(and(eq(AREA.systemCode, a.systemCode), eq(AREA.name, a.name), ne(AREA.id, a.id), isNull(AREA.deletedAt))).limit(1)).length;
-      this.check('restore', this.gateInput(a, use, { nameTaken: taken }));
+      this.check('restore', this.gateInput(a, use, { nameTaken: taken, system }));
       await tx.update(AREA).set({ off: false, offAt: null, offBy: null, offWhy: null, rev: a.rev + 1 }).where(eq(AREA.id, a.id));
       await this.audit(tx, actor, origin, { act: AREA_LIFE_AUDIT.restore, target: tgt(a), why: `사용 중지에서 다시 사용${a.offWhy ? ` · 중지 사유 ${a.offWhy}` : ''}`, sysCode: a.systemCode, before: { state: 'off' }, after: { state: 'live' } }, '다시 사용하');
       return { areaId: a.id, name: a.name, state: 'live', purgeDate: null, rev: a.rev + 1, message: areaLifeDone('restore', { name: a.name }) };
-    }, () => denyOf('name_taken_restore')));
+    }, () => denyOf('name_taken_restore'), sysCode));
   }
 
   async revive(actor: Actor, rawId: string, ifMatch: string | undefined, body: unknown, origin: WriteOrigin): Promise<AreaLifeResult> {
     parseEmptyBody(body);
     const rev = parseIfMatch(ifMatch);
     let name = '';
-    return this.notified(origin, this.manage(actor, origin, '업무 영역 되살리기', rawId, async (tx, a) => {
+    this.manageGate(actor, '업무 영역 되살리기');
+    const sysCode = await this.areaSystemCode(rawId);
+    return this.notified(origin, this.manage(actor, origin, '업무 영역 되살리기', rawId, async (tx, a, t) => {
       name = a.name;
       if (a.rev !== rev) throw fail('CONFLICT_STALE_REVISION');
+      const system = this.ownSystem(a, t);
       const use = await areaUseOf(tx, a.id, EMPTY_GRAPH);
       const taken = !!(await tx.select({ id: AREA.id }).from(AREA)
         .where(and(eq(AREA.systemCode, a.systemCode), eq(AREA.name, a.name), ne(AREA.id, a.id), isNull(AREA.deletedAt))).limit(1)).length;
-      this.check('revive', this.gateInput(a, use, { nameTaken: taken }));
+      this.check('revive', this.gateInput(a, use, { nameTaken: taken, system }));
       const pd = holdPurgeDate(a.purgeAt);
       await tx.update(AREA).set({ off: false, offAt: null, offBy: null, offWhy: null, deletedAt: null, deletedBy: null, purgeAt: null, rev: a.rev + 1 }).where(eq(AREA.id, a.id));
       await this.audit(tx, actor, origin, { act: AREA_LIFE_AUDIT.revive, target: tgt(a), why: `삭제(30일 보관)에서 되살림 · 예정일 ${pd}`, sysCode: a.systemCode, before: { state: 'deleted', purgeDate: pd }, after: { state: 'live' } }, '되살리');
       return { areaId: a.id, name: a.name, state: 'live', purgeDate: null, rev: a.rev + 1, message: areaLifeDone('revive', { name: a.name }) };
-    }, () => denyOf('name_taken_revive', `같은 이름 ‘${name}’의 업무 영역이 있어 되살릴 수 없습니다 — 그 영역 이름을 먼저 바꾸세요`)));
+    }, () => denyOf('name_taken_revive', `같은 이름 ‘${name}’의 업무 영역이 있어 되살릴 수 없습니다 — 그 영역 이름을 먼저 바꾸세요`), sysCode));
   }
 
   // ---- 영구 삭제(수동 · 자동 공통 절차)
