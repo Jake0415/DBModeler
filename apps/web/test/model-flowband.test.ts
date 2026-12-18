@@ -340,12 +340,13 @@ describe('판정 머리 다시 읽기 — 일시 오류 · 오래 걸리는 판�
   }, 10000);
 
   it('[BH-model-472] 판정을 만드는 중(building)이 30초를 넘어도 계속 다시 읽어, 끝나면 같은 화면에 띠가 나온다', async () => {
-    vi.useFakeTimers({ shouldAdvanceTime: true, toFake: ['setTimeout', 'clearTimeout', 'setInterval', 'clearInterval'] });
+    vi.useFakeTimers({ shouldAdvanceTime: true, toFake: ['setTimeout', 'clearTimeout', 'setInterval', 'clearInterval', 'Date'] });
     const { std, stdCalls } = open('/model?area=a1', 'tmod', { stdState: 'building' });
     await waitFor(() => expect(heads(stdCalls)).toBe(1));
     for (let i = 0; i < 45; i++) await act(() => vi.advanceTimersByTimeAsync(1000));
     expect(document.querySelector('.flowband')).toBeNull();
     const n = heads(stdCalls);
+    expect(n, '빠른 다시 읽기(3초 × 10번 = 30초)를 넘어서도 읽었다').toBeGreaterThan(11);
     std.state = 'fresh';
     for (let i = 0; i < 15 && !document.querySelector('.flowband'); i++) await act(() => vi.advanceTimersByTimeAsync(1000));
     expect(heads(stdCalls)).toBeGreaterThan(n);

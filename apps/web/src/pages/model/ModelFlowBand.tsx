@@ -4,7 +4,8 @@
  *   결재 중 제출본 열람 제한 reviewHidden · 판정 대기는 아님. 02-flows 433줄 · 목업 app.js 1862 · 1876줄 — TP705f-03).
  * - 숫자: ① 이 화면 모델(자기 엔터티 · 속성) ②③ 표준 맞추기 판정 수(std-align 머리 counts — 표준 맞추기 칩과 같은 수) ④ 모델 검증 막음 · 경고.
  *   판정을 만드는 중 · 실패면 숫자를 몰라 띠를 그리지 않는다(엔터티가 없으면 ①이라 판정 없이 그린다).
- *   문서가 바뀌어 서버에 반영되면(sig 변화 · 미저장 0) 머리를 다시 읽고, building · stale이면 표준 맞추기 목록처럼 POLL_MS마다 POLL_MAX번까지 다시 읽는다(TP705f-01).
+ *   문서가 바뀌어 서버에 반영되면(sig 변화 · 미저장 0) 머리를 다시 읽고, building · stale이면 표준 맞추기 목록처럼 POLL_MS마다 다시 읽고(TP705f-01), 30초가 넘으면 POLL_SLOW_MS마다 끝날 때까지 읽는다(T-P6-G6R3).
+ *   일시 오류(네트워크 · 503 등)는 간격을 늘리며 RETRY_MAX번 다시 읽는다(T-P6-G6R3).
  * - ④ [모델 검증] 링크(check=1)는 이 화면에서 누르면 주소를 바꾸지 않고 모델 검증 패널을 연다(목업 1490줄).
  * - 띠에 주 버튼이 실제로 보이는지를 onPrimary로 알린다 — 머리 [확정 신청]이 보조가 된다(BH-model-498 · 목업 model.html 492줄 — TP705f-02).
  */
@@ -23,6 +24,20 @@ import { modelBandSteps } from './flowBand';
 const ZERO: StdJudgeCounts = { ok: 0, okapply: 0, comb: 0, req: 0, unreg: 0, rule: 0, ex: 0, na: 0, total: 0, done: 0, todo: 0, left: 0 };
 const POLL_MS = 3000;
 const POLL_MAX = 10;
+/**
+ * 빠른 다시 읽기(POLL_MS × POLL_MAX = 30초) 뒤에도 building · stale이면 이 간격으로 계속 읽는다(T-P6-G6R3) — 진행 중이면 띠를 유지한다
+ * (02-flows ‘진행 띠’ · 목업 flowBand는 판정이 끝나면 그 수로 그린다 — 시간 한도 없음). 부하로 투영이 30초를 넘으면 예전에는 띠가 끝내 숨었다.
+ * 화면을 닫으면(조회가 사라지면) 멈춘다.
+ */
+const POLL_SLOW_MS = 10_000;
+/**
+ * 일시 오류(네트워크 · 시간 초과 408 · 502 · 503 요청 마감 · 504)는 같은 화면에서 다시 읽는다 — 1 · 2 · 4 · 8 · 16초 뒤(T-P6-G6R3).
+ * 다섯 번(합 31초)은 빠른 다시 읽기 창(30초)과 같은 크기 — 그 안에 돌아오지 않으면 띠를 그리지 않는다(숫자를 모름).
+ * 권한(401 · 403) · 없음(404) 등 그 밖의 오류는 다시 읽어도 같으므로 읽지 않는다.
+ */
+const RETRY_MAX = 5;
+const TRANSIENT = new Set([0, 408, 502, 503, 504]);
+class TransientHead extends Error {}
 /** 문서 변경 뒤 다시 읽기까지 기다림(연달아 바꾸는 동안 한 번만) */
 const RELOAD_MS = 600;
 
@@ -55,25 +70,32 @@ export function ModelFlowBand(p: Props) {
   const v = p.area.version;
   const shown = p.live && bandShown({ ...v, state: p.state }, p.area.off, closedNow || bandClosed(me.id, p.area.id));
   const enabled = shown && p.ents > 0;
-  const polls = useRef(0);
+  /**
+   * building · stale을 처음 본 시각 — 빠른 다시 읽기 창(POLL_MS × POLL_MAX)을 시각으로 잰다(T-P6-G6R3). 예전에는 refetchInterval 함수가
+   * 불린 횟수를 셌는데, 그 함수는 조회 한 번에도 여러 번 불려(관찰자 갱신마다) 30초보다 훨씬 일찍(조회 네 번 남짓) 다시 읽기를 멈췄다.
+   */
+  const pollSince = useRef<number | null>(null);
   const q = useQuery({
     queryKey: ['model-band-std', p.area.id, v.ver],
     enabled,
-    retry: false,
+    retry: (n, e) => e instanceof TransientHead && n < RETRY_MAX,
+    retryDelay: (n) => 1000 * 2 ** n,
     queryFn: async ({ signal }) => {
       const r = await listStd(api, p.area.id, v.ver, { limit: 1 }, signal);
-      return r.ok ? r.data.head : null;
+      if (r.ok) return r.data.head;
+      if (TRANSIENT.has(r.status)) throw new TransientHead(`판정 머리 일시 오류 ${r.status}`);
+      return null;
     },
-    // StandardizePage 131 ~ 138줄과 같은 규칙 — building · stale이면 다시 읽고(최대 POLL_MAX번), 끝나면 셈을 지운다
+    // StandardizePage 131 ~ 138줄과 같은 규칙 — building · stale이면 다시 읽고(처음 본 뒤 POLL_MS × POLL_MAX 동안 POLL_MS, 그 뒤 POLL_SLOW_MS), 끝나면 시작 시각을 지운다
     refetchInterval: (x) => {
       const h = x.state.data;
       if (!h || (h.state !== 'building' && !h.stale) || h.state === 'failed') {
-        polls.current = 0;
+        pollSince.current = null;
         return false;
       }
-      if (polls.current >= POLL_MAX) return false;
-      polls.current++;
-      return POLL_MS;
+      const now = Date.now();
+      pollSince.current ??= now;
+      return now - pollSince.current < POLL_MS * POLL_MAX ? POLL_MS : POLL_SLOW_MS;
     },
   });
   // 문서가 바뀌고 서버가 받았으면(미저장 0) 머리를 다시 읽는다 — 조회가 꺼져 있으면 지금 서명을 기준으로 삼는다(켜질 때 새로 읽음)
@@ -87,7 +109,7 @@ export function ModelFlowBand(p: Props) {
     if (seen.current === p.sig || p.unsaved > 0) return;
     const t = setTimeout(() => {
       seen.current = p.sig;
-      polls.current = 0;
+      pollSince.current = null;
       void refetch();
     }, RELOAD_MS);
     return () => clearTimeout(t);
