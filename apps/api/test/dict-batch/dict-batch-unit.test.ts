@@ -6,7 +6,7 @@ import {
   encodeListCursor, parseBasket, parseExport, parseFixes, parseListQuery, parseMapping, parseRevalidate, parseRowsQuery, parseSubmit,
 } from '../../src/dict-batch/dict-batch-input.js';
 import { dictUploadKey, displayName, editSheet, rowSig, sniffType } from '../../src/dict-batch/dict-batch-files.js';
-import { JS_TRIM_CHARS, batchToken, grpKey, judgementChanged, keepPick, toRequestItems, undoRestoresTop } from '../../src/dict-batch/dict-batch.service.js';
+import { JS_TRIM_CHARS, batchToken, domainRefsOf, grpKey, judgementChanged, keepPick, toRequestItems, undoRestoresTop } from '../../src/dict-batch/dict-batch.service.js';
 import type { RowRow } from '../../src/dict-batch/dict-batch.sql.js';
 import { attachment, colName, writeXlsx, xlsxParts } from '../../src/dict-batch/xlsx-write.js';
 import type { DictBatchCtx, DictRowInput, DictRowJudgement } from '@neodb/rules';
@@ -151,6 +151,18 @@ describe('결재 항목 → 신청 항목 · 고른 후보 · 토큰', () => {
       .toEqual([{ key: 'r2', kind: 'term', op: 'add', name: '고객번호', abbr: 'CUST_NO', dom: '번호V20', parts: ['고객', '번호'], after: {} }]);
     expect(toRequestItems('word', [{ key: 'rn9', kind: 'word', op: 'retire', id: 'W-9', ver: 4, name: '옛말', why: '안 씀', rows: [] }], [], {}))
       .toEqual([{ key: 'rn9', kind: 'word', op: 'retire', itemId: 'W-9', itemVer: 4, name: '옛말', abbr: '', after: { retireWhy: '안 씀' } }]);
+  });
+
+  it('[F-1205] 도메인그룹 칸 — 분류 이름이면 classId + 그 분류의 groupId, 그룹 이름이면 groupId(분류 연결은 끊음), 모르는 이름 · 쓰지 않는 분류 · 그룹은 싣지 않는다', () => {
+    const refs = domainRefsOf({
+      classes: [{ id: 'DC-1', name: '금액', fw: '금액', group: 'G-1', active: true }, { id: 'DC-2', name: '옛분류', fw: '', group: 'G-1', active: false }, { name: '아이디없음', fw: '', group: 'G-1', active: true }] as never,
+      groups: [{ id: 'G-1', name: '수치', active: true }, { id: 'G-2', name: '옛그룹', active: false }],
+    });
+    const after = (dg: string) => toRequestItems('domain', [{ key: 'r3', kind: 'domain', op: 'add', name: `${dg}N18,2`, rows: [3] }], [row(3, { dg, type: 'N', len: '18', scale: '2' })], {}, {}, {}, refs)[0]!.after;
+    expect(after('금액')).toEqual({ dataType: 'N', length: 18, scale: 2, classId: 'DC-1', groupId: 'G-1' });
+    expect(after('수치')).toEqual({ dataType: 'N', length: 18, scale: 2, classId: '', groupId: 'G-1' });
+    for (const dg of ['없는이름', '옛분류', '옛그룹', '아이디없음', '']) expect(after(dg), dg).toEqual({ dataType: 'N', length: 18, scale: 2 });
+    expect(domainRefsOf({})).toEqual({ classes: new Map(), groups: new Map() });
   });
 
   it('[T-P3-103][TP3101-04] 코드값 — 코드 그룹 하나 = 항목 하나, 값 목록 = 저장 값 + 파일 행 병합(반영은 목록을 통째로 바꾼다)', () => {

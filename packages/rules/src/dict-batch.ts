@@ -12,7 +12,7 @@ import {
   DICT_BATCH_VERIFY_ROWS_MAX, DICT_ROW_LABELS,
   type CheckDictEntry, type CheckOpenItem, type CheckPolicy, type CheckProblem, type DictBatchVerify, type DictBatchVerifyDiff, type DictBatchVerifyField, type DictItemOp,
 } from '@neodb/domain';
-import { codeSpecOf, codeValueFits, codeValueProblems, type CodeSpec } from './dict-code.js';
+import { CODE_NO_SPEC_WHY, codeHasSpec, codeSpecOf, codeValueFits, codeValueProblems, type CodeSpec } from './dict-code.js';
 import { checkItem, decomposeName, ruleProblems, scaleSepOf, type CheckCtxInput, type CheckItemP } from './dict-check.js';
 
 /* ---------- domain 사본(시험이 비교) ---------- */
@@ -590,6 +590,11 @@ function codeSelfErr(input: DictRowInput, ctx: DictBatchCtx, out: DictRowJudgeme
   const meta = ctx.codes?.[(input.values.grp ?? '').trim()];
   // 엑셀에는 영문 코드명 열이 없어 새 코드 그룹은 신청할 수 없다 — 신청에서 막히기 전에 검증에서 알린다(T-P3-111)
   if (!meta?.id) return err(out, 'X-CHECK', 'grp', '사전에 없는 코드입니다 — 새 코드는 [표준 신청]에서 먼저 신청하세요');
+  // 무규격 코드(도메인 · 자체 규격 · 길이 모두 없음)에 값을 더하거나 이름을 바꾸는 행은 막는다 — 사전 표와 같은 문구(F-1205 · F-1184). 바뀐 것 없는 행은 그대로 동일
+  if (!codeHasSpec(meta)) {
+    const was = storedVals(meta).get(v);
+    if (!was || String(was.nm) !== nm) return err(out, 'X-CHECK', 'grp', CODE_NO_SPEC_WHY);
+  }
   // 신청 검사(checkItem)와 같은 규격 · 같은 함수(T-P3-901). 꼭 맞는 길이의 문구만 목업 글을 쓴다
   const spec = metaSpec(meta);
   const bad = codeValueProblems([{ v, nm }], spec)[0];

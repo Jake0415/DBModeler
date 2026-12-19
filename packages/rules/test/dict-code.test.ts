@@ -3,7 +3,7 @@ import {
   attrCodeIdOf, checkPolicyBody, checkPolicyOf, codeGroupLevel, defaultCheckPolicy, defaultPolicyBody, policyBodyFrom, type CheckDictEntry, type CheckItem, type RuleLevel,
 } from '@neodb/domain';
 import {
-  allowedValuesOf, checkItem, codeGroupCandidates, codeSpecOf, codeSupplementProblems, codeValueProblems, codeValuesDiff, codeValuesFrom, dictAfterProblems, classifyDictRow, dictBatchVerify,
+  allowedValuesOf, checkItem, CODE_NO_SPEC_WHY, codeGroupCandidates, codeSpecOf, codeSupplementProblems, codeValueProblems, codeValuesDiff, codeValuesFrom, dictAfterProblems, classifyDictRow, dictBatchVerify,
   dictChangeFields, dictVerifySent, formatCodeLines, modelCheck, parseCodeLines, policyBodyHash, policyChanges, type CodeGroupRow, type DictCodeMeta, type DictPlanRow, type DictVerifyRow,
 } from '@neodb/rules';
 
@@ -158,9 +158,12 @@ describe('엑셀 일괄의 코드값 검사 — 신청과 같은 규격 · 같�
     expect(judge('1', { dom: '코드C2', len: 2 })).toBe(`err CV-LEN v 코드값 '1'는 1자리 — 도메인 코드C2은 2자리`);
   });
   it('[MD-31] 빈 값 · 빈 이름도 검증에서 알린다(신청에서 막히기 전에)', () => {
-    expect(judge('', {})).toBe('err X-CHECK v 값이 빈 코드값이 있음');
-    expect(judge('1', {}, ' ')).toBe('err X-CHECK nm 이름이 빈 코드값: 1');
-    expect(judge('', {}, '')).toBe('err X-CHECK v 값이 빈 코드값이 있음');
+    // 규격은 있는 코드(자체 규격) — 무규격 코드는 값 추가부터 막힌다(F-1205, 아래)
+    const own = { ownType: 'VARCHAR', ownLength: 10 };
+    expect(judge('', own)).toBe('err X-CHECK v 값이 빈 코드값이 있음');
+    expect(judge('1', own, ' ')).toBe('err X-CHECK nm 이름이 빈 코드값: 1');
+    expect(judge('', own, '')).toBe('err X-CHECK v 값이 빈 코드값이 있음');
+    expect(judge('1', {})).toBe(`err X-CHECK grp ${CODE_NO_SPEC_WHY}`);
   });
   it('[MD-31] 허용값에 없는 값 + 빈 이름 — 알리는 오류(허용값)의 칸에 표시한다', () => {
     expect(judge('C', { dom: '상태V5', len: 5, dataType: 'VARCHAR', allowed: 'A : 가, BB : 나' }, '')).toBe('err X-CHECK v 도메인 상태V5 허용값에 없는 값: C');

@@ -448,7 +448,7 @@ describe('[TP3101-05] 10만 행 — 같은 ID 반복 · 한 코드 그룹 몰림
   const run = (n: number) => {
     const t0 = performance.now();
     const a = classifyDictRows(sameId(n), CTX);
-    const c = classifyDictRows(oneGroup(n), { ...CTX, codes: { 상태: { id: 'C-9', len: null, vals: [] } } });
+    const c = classifyDictRows(oneGroup(n), { ...CTX, codes: { 상태: { id: 'C-9', len: null, ownType: 'VARCHAR', ownLength: 50, vals: [] } } });
     const items = dictBatchItems('code', dictBatchPlan(c.map((x) => asPlan(x))));
     const ms = performance.now() - t0;
     return { ms, a, c, items };
