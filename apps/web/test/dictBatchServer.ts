@@ -3,7 +3,7 @@
 import { DICT_BATCH_HEADER_SPECS, DICT_ROW_STATES, type DictBatchCounts, type DictBatchKind, type DictBatchMode } from '@neodb/domain';
 import { dictBatchDocSub, dictBatchItems, dictBatchPlan, mapHeaders, type HeaderSpec } from '@neodb/rules';
 import type { Me } from '@neodb/api-client';
-import type { DictBatch, DictBatchEdit, DictBatchFixes, DictBatchItem, DictBatchPlan, DictBatchRow, HeaderMapLite } from '../src/pages/excel-import/types';
+import type { DictBatch, DictBatchEdit, DictBatchFixes, DictBatchItem, DictBatchPlan, DictBatchRow, HeaderMap } from '../src/pages/excel-import/types';
 import { fakeAuth } from './authServer';
 import type { Responder } from './render';
 
@@ -14,7 +14,7 @@ type Answer = { status: number; body?: unknown; then?: (b: DictBatch | null) => 
  * 열 매핑 PUT — 실제 서버처럼 파일 머리글에 요청 overrides만 rules mapHeaders로 적용(계약 1136줄).
  * 복사 구현을 두지 않는다 — 중복 머리글 우선순위(수동 연결 우선) · 필수 열 해제 누락을 서버와 같게 계산(TP3104-R3-01).
  */
-function applyOverrides(kind: DictBatchKind, hm: HeaderMapLite, ov: Record<string, string | null>): HeaderMapLite {
+function applyOverrides(kind: DictBatchKind, hm: HeaderMap, ov: Record<string, string | null>): HeaderMap {
   const m = mapHeaders(
     hm.columns.map((c) => c.header),
     DICT_BATCH_HEADER_SPECS[kind] as unknown as HeaderSpec,
@@ -67,7 +67,7 @@ export function batchOf(o: Partial<DictBatch> = {}): DictBatch {
 }
 
 /** 종류별 머리글 매핑(목업 KC.map 예시) */
-export const HEADERS: Record<DictBatchKind, HeaderMapLite> = {
+export const HEADERS: Record<DictBatchKind, HeaderMap> = {
   term: {
     columns: [
       { index: 0, header: '용어명', key: 'name', status: 'auto' },
@@ -126,6 +126,8 @@ export const rowOf = (o: Partial<DictBatchRow> & { n: number }): DictBatchRow =>
   why: '신규',
   doc: null,
   warn: null,
+  // 생성 DictBatchRow의 필수 칸(서버는 늘 싣는다 — 값 없음 = null)
+  probs: null, word: null, old: null, three: null, cands: null, pick: null, choice: null, unuseWhy: null, fixed: null,
   ...o,
 });
 
@@ -152,7 +154,7 @@ export interface FakeBatches {
   /** 있으면 올리기 응답을 이 약속이 풀릴 때까지 늦춘다(늦은 응답 시험) */
   uploadGate: Promise<void> | null;
   /** 종류별 머리글 매핑을 바꿈(예: 필수 열 빠짐) — 열 매핑 PUT 뒤에는 고른 열을 반영한 매핑으로 */
-  headerMap: Partial<Record<DictBatchKind, HeaderMapLite>>;
+  headerMap: Partial<Record<DictBatchKind, HeaderMap>>;
   /**
    * 5단계 고치기 재판정(서버 rules classifyDictRow 흉내) — 값을 얹은 행을 받아 판정한 행을 돌려준다.
    * 없으면 기본: 오류 칸을 고치면 신규, 값이 'BAD'로 시작하면 오류(그 칸 · ‘규칙 위반 — …’)
@@ -193,7 +195,7 @@ function headersOf(init: RequestInit): Record<string, string> {
 export function fakeBatches(me: Me): FakeBatches {
   const auth = fakeAuth(me);
   /** 파일 머리글로 정한 처음 매핑(첫 열 매핑 PUT 때 붙잡음) — 매핑 PUT은 늘 이것에 요청 overrides만 적용 */
-  const baseMap: Partial<Record<DictBatchKind, HeaderMapLite>> = {};
+  const baseMap: Partial<Record<DictBatchKind, HeaderMap>> = {};
   const f: FakeBatches = {
     state: { batch: null, reads: 0 },
     upload: [],
@@ -366,7 +368,7 @@ export function fakeBatches(me: Me): FakeBatches {
         const ov = ((body as { overrides?: Record<string, string | null> } | undefined)?.overrides ?? {}) as Record<string, string | null>;
         // 계약(1136줄): 요청 overrides만 mapHeaders에 적용 — 이전 PUT의 선택에 덧씌우지 않고 파일 머리글(처음 매핑)에서 다시 계산(TP3104-R2-01)
         const base = (baseMap[b.kind] ??= f.headerMap[b.kind] ?? HEADERS[b.kind]);
-        let m: HeaderMapLite;
+        let m: HeaderMap;
         try {
           m = applyOverrides(b.kind, base, ov);
         } catch (e) {

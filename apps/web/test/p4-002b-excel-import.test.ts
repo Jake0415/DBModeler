@@ -5,15 +5,16 @@ import { abbrAfterEdit, dictAbbrMark, dictDomainSnap, dictUndoRestores, mapHeade
 import { DESC_APPEND_LABEL, appendable, mapNote, mapRows, mappingOverrides } from '../src/pages/excel-import/excelRules';
 import { idAction, idDoneToast, inverseEdit } from '../src/pages/excel-import/review';
 import { isRecheckBlocked } from '../src/pages/excel-import/submitRules';
-import type { DictBatchRow, HeaderMapLite } from '../src/pages/excel-import/types';
+import type { DictBatchRow, HeaderMap } from '../src/pages/excel-import/types';
 
 const spec = DICT_BATCH_HEADER_SPECS.word as unknown as HeaderSpec;
 const H = ['단어명', '영문약어', '영문명', '단어설명', '형식단어여부', '비고'];
-const lite = (ov: Record<number, string | null> = {}): HeaderMapLite => {
+const lite = (ov: Record<number, string | null> = {}): HeaderMap => {
   const m = mapHeaders(H, spec, ov);
   return { columns: m.columns, missing: m.missing, req: m.req, legacy: m.legacy };
 };
-const row = (o: Partial<DictBatchRow> & { n: number }): DictBatchRow => ({ r: o.n + 1, itemId: null, itemVer: null, values: {}, st: 'new', rule: null, bad: null, why: '', doc: null, warn: null, ...o });
+const row = (o: Partial<DictBatchRow> & { n: number }): DictBatchRow => ({ r: o.n + 1, itemId: null, itemVer: null, values: {}, st: 'new', rule: null, bad: null, why: '', doc: null, warn: null,
+  probs: null, word: null, old: null, three: null, cands: null, pick: null, choice: null, unuseWhy: null, fixed: null, ...o });
 
 describe('[BH-excel-import-033][F-1315] 열 매핑 ‘설명에 덧붙이기’', () => {
   it('[BH-excel-import-033] 선택지 — 설명 칸이 있는 양식만(코드값 없음), 값은 @desc+', () => {

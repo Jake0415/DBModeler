@@ -70,7 +70,7 @@ import {
   type FileProblem,
   type XStep,
 } from './excelRules';
-import type { DictBatch, DictBatchDetail, HeaderMapLite } from './types';
+import type { DictBatch, DictBatchDetail, HeaderMap } from './types';
 import { ReviewStep } from './ReviewStep';
 import { Rich, SubmitView, useSubmitData } from './SubmitStep';
 import {
@@ -221,7 +221,7 @@ export function ExcelImportPage() {
   const [file, setFile] = useState<File | null>(null);
   const [ferr, setFerr] = useState<FileProblem | null>(null);
   const [batch, setBatch] = useState<DictBatch | null>(null);
-  const [hm, setHm] = useState<HeaderMapLite | null>(null);
+  const [hm, setHm] = useState<HeaderMap | null>(null);
   const [ov, setOv] = useState<Record<number, string | null>>({});
   const [example, setExample] = useState<DictRowValues>({});
   /** 5단계 하단 안내(BH-093) — 결과 검토가 정한다 */
@@ -441,7 +441,7 @@ export function ExcelImportPage() {
     setCur(2);
   };
   /** failed 처리 — 필수 열 빠짐(HEADER_MISSING)은 매핑으로 고칠 수 있어 파일을 두고 3단계에서 고친다(계약 PUT mapping은 failed에서도 받음) */
-  const failed = (b: DictBatch, h: HeaderMapLite | null) => {
+  const failed = (b: DictBatch, h: HeaderMap | null) => {
     if (b.errorCode === 'HEADER_MISSING' && h) {
       setBatch(b);
       setHm(h);
@@ -503,10 +503,10 @@ export function ExcelImportPage() {
   const poll = useCallback(
     async (
       id: string,
-      until: (b: DictBatch, h: HeaderMapLite | null) => boolean,
-      onTick: (b: DictBatch, h: HeaderMapLite | null) => void,
+      until: (b: DictBatch, h: HeaderMap | null) => boolean,
+      onTick: (b: DictBatch, h: HeaderMap | null) => void,
       o: { retries?: number; signal?: AbortSignal; every?: number } = {},
-    ): Promise<{ b: DictBatch; h: HeaderMapLite | null } | null> => {
+    ): Promise<{ b: DictBatch; h: HeaderMap | null } | null> => {
       const gen = ++pollGen.current;
       const stop = () => !!o.signal?.aborted || gen !== pollGen.current || !live();
       let fails = 0;
@@ -1180,7 +1180,7 @@ export function ExcelImportPage() {
   const headers = hm?.columns.map((c) => c.header) ?? [];
   // 열 매핑 미리보기 — 공용 mapHeaders(서버와 같은 함수)로 고른 값까지 반영
   // 서버가 확정한 매핑(고른 열 = 머리글만으로 정해지는 연결과 다른 열)을 바탕으로, 그 위에 지금 고른 값(TP3104-R1-01)
-  const preview: HeaderMapLite | null = hm
+  const preview: HeaderMap | null = hm
     ? (() => {
         try {
           const m = mapHeaders(headers, DICT_BATCH_HEADER_SPECS[kind] as unknown as HeaderSpec, mappingOverrides(kind, hm, ov));

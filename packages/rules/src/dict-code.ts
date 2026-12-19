@@ -22,6 +22,14 @@ export interface CodeSpecInput {
 const size = (s: string): number => [...s].length;
 const fitOf = (t: string | undefined): CodeSpec['fit'] => (t === 'VARCHAR' ? 'max' : t === 'NUMERIC' ? 'digits' : 'exact');
 
+/** 규격이 없는 코드에 코드값을 더하거나 바꿀 때의 막는 문구 — 사전 표(dict-grid) · 엑셀 일괄 판정 · 신청 직전 검사가 같은 글(F-1184 · F-1205) */
+export const CODE_NO_SPEC_WHY = '도메인도 자체 규격도 없는 코드입니다 — 사전 화면의 변경 폼에서 도메인이나 자체 규격(타입 · 길이)을 먼저 정하세요';
+
+/** 코드에 규격 근거(도메인 · 자체 규격 타입 · 도메인 길이)가 하나라도 있나 — 모두 없으면 무규격 코드(F-1205) */
+export function codeHasSpec(m: { dom?: string | null; ownType?: string | null; len?: number | null }): boolean {
+  return !!((m.dom ?? '').trim() || m.ownType || m.len);
+}
+
 /** 길이도 허용값도 알 수 없으면 null */
 export function codeSpecOf(x: CodeSpecInput): CodeSpec | null {
   const dom = (x.dom ?? '').trim();

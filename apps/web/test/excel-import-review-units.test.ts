@@ -38,9 +38,10 @@ const row = (o: Partial<DictBatchRow> & { n: number }): DictBatchRow => ({
   why: '신규',
   doc: null,
   warn: null,
+  probs: null, word: null, old: null, three: null, cands: null, pick: null, choice: null, unuseWhy: null, fixed: null,
   ...o,
 });
-const C0 = { conflict: 0, missing: 0 };
+const C0 ={ conflict: 0, missing: 0 };
 
 describe('칸 형식 검사(preOk — 서버 재판정 전)', () => {
   it('[BH-excel-import-065] 빈 값은 저장하지 않는다', () => {

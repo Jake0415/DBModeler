@@ -404,7 +404,7 @@ describe('통합: 사전 엑셀 일괄 API(T-P3-103)', () => {
   });
 
   it('[T-P3-103][TP3101-04] 코드값 — 저장 값과 비교(같음 · 이름 변경 · 신규) · 한 코드 안 같은 값(CV-DUP) · 계획 항목은 코드 그룹 하나 = 항목 하나(id · ver)', async () => {
-    await pg.owner.db.insert(schema.codes).values({ id: 'C-1', src: 'org', name: '성별코드', chosung: '', ver: 2 } as never);
+    await pg.owner.db.insert(schema.codes).values({ id: 'C-1', src: 'org', name: '성별코드', chosung: '', ver: 2, ownType: 'VARCHAR', ownLength: 50 } as never);
     await pg.owner.db.insert(schema.codeValues).values([{ codeId: 'C-1', value: 'M', meaning: '남', sort: 1 }, { codeId: 'C-1', value: 'F', meaning: '여', sort: 2 }]);
     const { id } = await readyBatch('tmod', 'code', [
       { v: { grp: '성별코드', v: 'M', nm: '남', ord: '1' }, st: 'same' }, { v: { grp: '성별코드', v: 'F', nm: '여자', ord: '2' }, st: 'chg', old: { nm: '여' } },
@@ -512,7 +512,7 @@ describe('통합: 사전 엑셀 일괄 API(T-P3-103)', () => {
   });
 
   it('[T-P3-103][TP3103-02] 코드값 일부만 고치면 그 값만 — 사용 중 값만 병합 · 상위 코드값(parentValue) 보존 · 미사용 값은 되살리지 않는다', async () => {
-    await pg.owner.db.insert(schema.codes).values({ id: 'C-2', src: 'org', name: '지역코드', chosung: '' } as never);
+    await pg.owner.db.insert(schema.codes).values({ id: 'C-2', src: 'org', name: '지역코드', chosung: '', ownType: 'VARCHAR', ownLength: 50 } as never);
     await pg.owner.db.insert(schema.codeValues).values([
       { codeId: 'C-2', value: 'A', meaning: '가', sort: 1 }, { codeId: 'C-2', value: 'B', meaning: '나', sort: 2, parentValue: 'A' },
       { codeId: 'C-2', value: 'X', meaning: '엑스', sort: 3, status: 'retired' },
@@ -1047,7 +1047,7 @@ describe('통합: 사전 엑셀 일괄 API(T-P3-103)', () => {
   });
 
   it('[T-P3-111][MD-38] 사전에 없는 코드(새 코드 그룹)의 엑셀 — 검증에서 오류 행(코드 그룹 칸), 신청 대상이 아니다', async () => {
-    await pg.owner.db.insert(schema.codes).values({ id: 'C-111', src: 'org', name: '있는상태', chosung: '' } as never);
+    await pg.owner.db.insert(schema.codes).values({ id: 'C-111', src: 'org', name: '있는상태', chosung: '', ownType: 'VARCHAR', ownLength: 50 } as never);
     const u = await upload('tmod', { kind: 'code', mode: 'init' }, { name: 'code.csv', data: Buffer.from('코드명,코드값,코드값명,순서\n있는상태,A,가,1\n없는상태,A,가,1\n') });
     expect(u.status, JSON.stringify(u.body)).toBe(202);
     const id = u.body.id as string;
@@ -1060,7 +1060,7 @@ describe('통합: 사전 엑셀 일괄 API(T-P3-103)', () => {
   });
 
   it('[T-P3-117][MD-38] 이미 있는 코드 그룹 2개 × 값 5개 — 검증 · 계획이 같은 판정(같은 그룹 ID는 겹침이 아님), 신청 · 승인 · 반영까지. 같은 그룹 · 같은 값은 계속 CV-DUP', async () => {
-    await pg.owner.db.insert(schema.codes).values([{ id: 'C-117A', src: 'org', name: '진행상태', chosung: '' }, { id: 'C-117B', src: 'org', name: '접수경로', chosung: '' }] as never);
+    await pg.owner.db.insert(schema.codes).values([{ id: 'C-117A', src: 'org', name: '진행상태', chosung: '', ownType: 'VARCHAR', ownLength: 50 }, { id: 'C-117B', src: 'org', name: '접수경로', chosung: '', ownType: 'VARCHAR', ownLength: 50 }] as never);
     await pg.owner.db.insert(schema.codeValues).values([{ codeId: 'C-117A', value: 'A', meaning: '옛이름', sort: 1 }, { codeId: 'C-117B', value: 'A', meaning: '경로A', sort: 1 }]);
     const V = ['A', 'B', 'C', 'D', 'E'];
     const lines = [...V.map((v, i) => `진행상태,${v},상태${v},${i + 1}`), ...V.map((v, i) => `접수경로,${v},경로${v},${i + 1}`), '접수경로,E,또E,6'];
@@ -1088,7 +1088,7 @@ describe('통합: 사전 엑셀 일괄 API(T-P3-103)', () => {
   });
 
   it('[S-23][T-P3-G6F1] 파일에 없는 기존 코드값이 검수 기준(차단)을 어기면 — 검증에서 그 코드 행이 그룹 칸 오류(신청 400 전에), 칸 고치기로 그 값을 덮으면 풀리고, 모두 덮은 파일은 신청 201', async () => {
-    await pg.owner.db.insert(schema.codes).values({ id: 'C-G6F1', src: 'org', name: '글자상태', chosung: '' } as never);
+    await pg.owner.db.insert(schema.codes).values({ id: 'C-G6F1', src: 'org', name: '글자상태', chosung: '', ownType: 'VARCHAR', ownLength: 50 } as never);
     await pg.owner.db.insert(schema.codeValues).values([{ codeId: 'C-G6F1', value: 'A', meaning: '가', sort: 1 }, { codeId: 'C-G6F1', value: 'B', meaning: '옛 0-B', sort: 2 }]);
     const up = async (name: string, lines: string[]) => {
       const u = await upload('tmod', { kind: 'code', mode: 'init' }, { name, data: Buffer.from(`코드명,코드값,코드값명,순서\n${lines.join('\n')}\n`) });
@@ -1153,7 +1153,7 @@ describe('통합: 사전 엑셀 일괄 API(T-P3-103)', () => {
   const NO_DRIFT = { rows: [], changed: [] };
   /** 저장 값이 있는 코드 + 그 코드의 CSV 파일 올리기 · 검증(worker) */
   async function codeCase(id: string, name: string, vals: Array<[string, string]>, file: string, lines: string[]): Promise<string> {
-    await pg.owner.db.insert(schema.codes).values({ id, src: 'org', name, chosung: '' } as never);
+    await pg.owner.db.insert(schema.codes).values({ id, src: 'org', name, chosung: '', ownType: 'VARCHAR', ownLength: 50 } as never);
     await pg.owner.db.insert(schema.codeValues).values(vals.map(([value, meaning], i) => ({ codeId: id, value, meaning, sort: i + 1 })));
     const u = await upload('tmod', { kind: 'code', mode: 'init' }, { name: file, data: Buffer.from(`코드명,코드값,코드값명,순서\n${lines.join('\n')}\n`) });
     expect(u.status, JSON.stringify(u.body)).toBe(202);
@@ -1268,7 +1268,7 @@ describe('통합: 사전 엑셀 일괄 API(T-P3-103)', () => {
   });
 
   it('[T-P3-G6F1] 수정 3 · 측정 — 3만 행 코드 그룹 하나에서 한 행 칸 고치기(그룹 전체 재판정) 시간', async () => {
-    await pg.owner.db.insert(schema.codes).values({ id: 'C-G6F1-BIG', src: 'org', name: '큰그룹', chosung: '' } as never);
+    await pg.owner.db.insert(schema.codes).values({ id: 'C-G6F1-BIG', src: 'org', name: '큰그룹', chosung: '', ownType: 'VARCHAR', ownLength: 50 } as never);
     const N = 30_000;
     const rows: Fx[] = Array.from({ length: N }, (_, i) => ({ v: { grp: '큰그룹', v: `V${i}`, nm: `값${i}`, ord: String(i + 1) }, st: 'new', why: '새 코드값' }));
     const { id } = await bulkBatch('code', rows);
@@ -1280,7 +1280,7 @@ describe('통합: 사전 엑셀 일괄 API(T-P3-103)', () => {
   }, 300_000);
 
   it('[T-P3-117] 코드값 — 고치기 전 검증이 남긴 X-DUPID는 이어 가지 않고, 다른 종류의 X-DUPID는 그대로', async () => {
-    await pg.owner.db.insert(schema.codes).values({ id: 'C-117C', src: 'org', name: '옛중복', chosung: '' } as never);
+    await pg.owner.db.insert(schema.codes).values({ id: 'C-117C', src: 'org', name: '옛중복', chosung: '', ownType: 'VARCHAR', ownLength: 50 } as never);
     const dup = (v: DictRowValues, itemId: string): Fx => ({ v, st: 'err', rule: 'X-DUPID', bad: 'id', why: '같은 항목 ID', itemId });
     const judge = async (kind: 'code' | 'word', rows: Fx[]) => {
       const { id } = await readyBatch('tmod', kind, rows);
@@ -1294,7 +1294,7 @@ describe('통합: 사전 엑셀 일괄 API(T-P3-103)', () => {
   });
 
   it('[T-P3-117] 단어 · 용어 · 도메인은 같은 항목 ID 두 행이 재판정에서 계속 X-DUPID — 코드값만 아니다', async () => {
-    await pg.owner.db.insert(schema.codes).values({ id: 'C-117D', src: 'org', name: '겹침코드', chosung: '' } as never);
+    await pg.owner.db.insert(schema.codes).values({ id: 'C-117D', src: 'org', name: '겹침코드', chosung: '', ownType: 'VARCHAR', ownLength: 50 } as never);
     const { me, rctx } = await freshMe(pg.db, { id: 'tmod' } as never, ['dict.request']);
     // 저장된 규칙은 없다(st new) — 앞 판정을 이어 온 것이 아니라 재판정이 스스로 찾은 겹침만 본다
     const rules = async (kind: 'word' | 'term' | 'domain' | 'code', itemId: string, a: DictRowValues, b: DictRowValues) => {
@@ -1545,7 +1545,7 @@ describe('통합: 사전 엑셀 일괄 API(T-P3-103)', () => {
   });
 
   it('[T-P3-103][TP3103-R1-02] 옛 파일에 남은 미사용 코드값 — 신규로 판정 · 신청하지 않고(같은 이름 = 동일, 다른 이름 = 오류) 반영 뒤에도 미사용 그대로', async () => {
-    await pg.owner.db.insert(schema.codes).values({ id: 'C-7', src: 'org', name: '등급코드', chosung: '' } as never);
+    await pg.owner.db.insert(schema.codes).values({ id: 'C-7', src: 'org', name: '등급코드', chosung: '', ownType: 'VARCHAR', ownLength: 50 } as never);
     await pg.owner.db.insert(schema.codeValues).values([
       { codeId: 'C-7', value: 'A', meaning: '에이', sort: 1 }, { codeId: 'C-7', value: 'X', meaning: '엑스', sort: 2, status: 'retired' },
       { codeId: 'C-7', value: 'Y', meaning: '와이', sort: 3, status: 'retired' },
@@ -1579,7 +1579,7 @@ describe('통합: 사전 엑셀 일괄 API(T-P3-103)', () => {
   }
 
   it('[T-P3-103][TP3103-R1-03][TP3103-R2-02][§13.4] 잠금 순서 — 일괄 신청이 사전 행을 기다리는 동안 그 행을 바꾸는 반영(행 FOR UPDATE → 세대 올리기)이 교착 없이 끝나고 신청은 409 DICT_BATCH_CHANGED(rows = 그 행)', async () => {
-    await pg.owner.db.insert(schema.codes).values({ id: 'C-9', src: 'org', name: '상태코드', chosung: '' } as never);
+    await pg.owner.db.insert(schema.codes).values({ id: 'C-9', src: 'org', name: '상태코드', chosung: '', ownType: 'VARCHAR', ownLength: 50 } as never);
     await pg.owner.db.insert(schema.codeValues).values([{ codeId: 'C-9', value: 'A', meaning: '가', sort: 1 }] as never);
     const { id } = await readyBatch('tmod', 'code', [{ v: { grp: '상태코드', v: 'A', nm: '가가', ord: '1' }, st: 'chg', why: '코드값명 변경', old: { nm: '가' } }]);
     const plan = await req('GET', `/dict-batches/${id}/plan`, { who: 'tmod' });
@@ -2377,6 +2377,74 @@ describe('통합: 사전 엑셀 일괄 API(T-P3-103)', () => {
         expect.objectContaining({ field: 'dg', file: '왕복액', cur: '딴그룹' }), expect.objectContaining({ field: 'type', file: 'N', cur: 'VARCHAR' }),
         expect.objectContaining({ field: 'len', file: '18', cur: '10' }), expect.objectContaining({ field: 'scale', file: '2', cur: '4' }),
       ]);
+    });
+
+    it('[F-1205] 엑셀로 반영한 도메인은 도메인그룹 칸(분류 이름)대로 분류 · 그룹 연결을 저장하고, 연결을 모두 지우면 왕복 확인이 다르다', async () => {
+      const O = pg.owner.pool;
+      await O.query("insert into types.logical_types (ab, name, arg, kind) values ('N', '숫자', 'p,s', 'add') on conflict do nothing");
+      await O.query("insert into dict.domain_groups (id, src, name) values ('G-1205', 'org', '연결수치')");
+      await O.query("insert into dict.domain_classes (id, src, group_id, name) values ('DC-1205', 'org', 'G-1205', '연결액')");
+      const { id, doc } = await submitted('domain', ['도메인그룹', '데이터 타입', '길이', '소수점 길이', '설명'], [['연결액', 'N', '12', '0', '연결 금액']], 'f1205a');
+      await finish(doc);
+      // ① 승인 뒤 분류 · 그룹 연결이 파일의 도메인그룹(분류 이름)대로
+      expect((await O.query("select class_id, group_id from dict.domains where name like '연결액N12%'")).rows).toEqual([{ class_id: 'DC-1205', group_id: 'G-1205' }]);
+      expect((await verify(id)).body).toMatchObject({ total: 1, diff: 0 });
+      // ② 연결을 모두 지우면 이름 앞부분으로 대신 견주지 않는다 — 다름
+      await O.query("update dict.domains set class_id = null, group_id = null where name like '연결액N12%'");
+      expect(((await verify(id)).body.rows as Array<{ fields: J[] }>)[0]!.fields).toEqual([expect.objectContaining({ field: 'dg', file: '연결액', cur: '' })]);
+    });
+
+    it('[F-1205][TP6G7C1-01][TP6G7C1-02] 그룹 이름만 있는 도메인그룹 칸도 판정을 통과해 groupId만 저장하고, 반영본(분류 ≠ 그룹 이름 · 그룹만)을 그대로 다시 올리면 모두 동일', async () => {
+      const O = pg.owner.pool;
+      await O.query("insert into types.logical_types (ab, name, arg, kind) values ('N', '숫자', 'p,s', 'add') on conflict do nothing");
+      await O.query("insert into dict.domain_groups (id, src, name) values ('G-1205C', 'org', '이음수치'), ('G-1205D', 'org', '이음그룹')");
+      await O.query("insert into dict.domain_classes (id, src, group_id, name) values ('DC-1205C', 'org', 'G-1205C', '이음액')");
+      // ① 그룹만 있는 이름(이음그룹) — 판정 통과(신규) · 신청 · 승인 뒤 group_id만
+      const { id, doc } = await submitted('domain', ['도메인그룹', '데이터 타입', '길이', '소수점 길이', '설명'], [['이음액', 'N', '12', '0', '이음 금액'], ['이음그룹', 'N', '9', '0', '그룹만']], 'f1205c');
+      expect((await rowsOf(id)).items.map((r) => [r.values.dg, r.st])).toEqual([['이음액', 'new'], ['이음그룹', 'new']]);
+      await finish(doc);
+      expect((await O.query("select name, class_id, group_id from dict.domains where name like '이음%' order by group_id")).rows).toEqual([
+        { name: '이음액N12,0', class_id: 'DC-1205C', group_id: 'G-1205C' }, { name: '이음그룹N9,0', class_id: null, group_id: 'G-1205D' },
+      ]);
+      expect((await verify(id)).body).toMatchObject({ total: 2, diff: 0 });
+      // ①-2 엑셀 묶음이 아닌 일반 도메인 신청은 그룹 이름만으로 분류 검사를 건너뛰지 않는다(TP6G7C1-RR1-01 — 목업 app.js 1237): 그룹 id를 실어도 분류 누락 400
+      const gen = await req('POST', '/approvals', { who: 'tmod', idem: 'b-rr1-01', body: { type: 'dict', basket: 'b-rr1-01', title: 'b-rr1-01', why: '시험', items: [
+        { key: 'd', kind: 'domain', op: 'add', name: '이음그룹N7,0', abbr: '', after: { dataType: 'NUMERIC', length: 7, scale: 0, groupId: 'G-1205D', classId: '' } },
+      ] } });
+      expect(gen.status, gen.raw).toBe(400);
+      expect(gen.raw).toContain("도메인분류 '이음그룹'가 없음 — 분류를 같이 작성하세요");
+      // ② 반영본 — 도메인그룹 칸은 분류 이름(그룹 이름이 아니라) · 그룹만이면 그룹 이름. 그대로 다시 올리면 모두 동일
+      const ap = await api.app.inject({ method: 'GET', url: `/api/v1/dict-batches/${id}/files/applied`, cookies: { neodb_sid: ck.tmod! } });
+      expect(ap.statusCode, ap.body.slice(0, 300)).toBe(200);
+      const wb = new ExcelJS.Workbook();
+      await wb.xlsx.load(ap.rawPayload as never);
+      const sh = wb.worksheets[1]!;
+      const dgCol = (sh.getRow(1).values as unknown[]).findIndex((x) => typeof x === 'string' && x.replace(/\s/g, '') === '도메인그룹');
+      expect(dgCol, JSON.stringify(sh.getRow(1).values)).toBeGreaterThan(0);
+      expect([2, 3].map((r) => sh.getRow(r).getCell(dgCol).value).sort()).toEqual(['이음그룹', '이음액']);
+      const u = await upload('tmod', { kind: 'domain' }, { name: 'f1205c_반영본.xlsx', data: Buffer.from(ap.rawPayload) });
+      expect(u.status, u.raw).toBe(202);
+      expect(await work(u.body.id as string)).toBe('ready');
+      expect((await rowsOf(u.body.id as string)).items.map((r) => [r.values.name, r.st, r.why]).sort((a, b) => (String(a[0]) < String(b[0]) ? -1 : 1))).toEqual([
+        ['이음그룹N9,0', 'same', expect.any(String)], ['이음액N12,0', 'same', expect.any(String)],
+      ]);
+    });
+
+    it('[F-1205] 도메인도 자체 규격도 없는(무규격) 기존 코드에 값을 더하는 행은 판정에서 코드 그룹 칸 오류이고 신청되지 않는다', async () => {
+      const O = pg.owner.pool;
+      await O.query("insert into dict.codes (id, src, name, abbr, chosung) values ('C-1205', 'org', '무규격코드', 'NOSPEC_CD', '')");
+      await O.query("insert into dict.code_values (code_id, value, meaning, sort, parent_value, status) values ('C-1205', 'A', '가', 1, null, 'active')");
+      const u = await upload('tmod', { kind: 'code', mode: 'init' }, { name: 'f1205b.csv', data: Buffer.from('코드명,코드값,코드값명,순서\n무규격코드,A,가,1\n무규격코드,B,나,2\n') });
+      expect(u.status, u.raw).toBe(202);
+      const id = u.body.id as string;
+      expect(await work(id)).toBe('ready');
+      const why = '도메인도 자체 규격도 없는 코드입니다 — 사전 화면의 변경 폼에서 도메인이나 자체 규격(타입 · 길이)을 먼저 정하세요';
+      expect((await rowsOf(id)).items.map((r) => [r.st, r.bad ?? null, r.st === 'err' ? r.why : null])).toEqual([['same', null, null], ['err', 'grp', why]]);
+      const pl = await req('GET', `/dict-batches/${id}/plan`, { who: 'tmod' });
+      expect(pl.body).toMatchObject({ items: [], blocks: ['신청할 행이 없습니다'] });
+      const sb = await req('POST', `/dict-batches/${id}/submit`, { who: 'tmod', ifMatch: await batchRev(id), idem: 'f1205b', body: { token: pl.body.token, why: '무규격', ackWarn: true } });
+      expect(sb.status, sb.raw).not.toBe(201);
+      expect((await O.query("select value from dict.code_values where code_id = 'C-1205' order by value")).rows).toEqual([{ value: 'A' }]);
     });
 
     it('[BH-excel-import-075][F-1300] 도메인 길이를 고치면 다시 계산된 도메인명 · 영문약어명도 고친 칸(fixed = 파일 값)으로 남는다', async () => {

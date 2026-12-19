@@ -12,10 +12,10 @@ import { and, desc, eq, gt, inArray, or, sql, type SQL } from 'drizzle-orm';
 import { writeOutbox, type DbTx } from '@neodb/db';
 import {
   DICT_BATCH_CALC, DICT_BATCH_DRAFT_DAYS, DICT_BATCH_RECHECK_MAX, type DictBatchRecheckBlocked, ERRORS, apprDocKey, dictBatchDocTitle, dictBatchNo, dictBatchStale, dictBatchTokenBody, type Actor, type CheckPolicy, type DictBatchKind,
-  type DictRowValues, dictBatchOverlapRows,
+  type DictRowValues, dictBatchOverlapRows, type CheckGroup,
 } from '@neodb/domain';
 import {
-  canUser, codeSpecOf, codeValueProblems, codeValuesFrom, dictBatchDocSub, dictBatchRuleOf, abbrAfterEdit, domainNameOf, DICT_DOMAIN_NAME_PARTS, DICT_FIX_088, DICT_FIX_ID_VER, DICT_FIX_NAME_KEEP, dictAbbrMark, dictAbbrMarkSet, dictDomainSnap, dictEditUndoable, dictNameKept, dictUndoRestores, dictRow088, dictRowItem, dictRowNewItem, dictRowRuleField, dictBatchItems, dictBatchPlan, fileValuesOf, packThree, ruleProblems, unpackThree, type DictBatchItem,
+  canUser, CODE_NO_SPEC_WHY, domainRefOf, codeHasSpec, codeSpecOf, codeValueProblems, codeValuesFrom, dictBatchDocSub, dictBatchRuleOf, abbrAfterEdit, domainNameOf, DICT_DOMAIN_NAME_PARTS, DICT_FIX_088, DICT_FIX_ID_VER, DICT_FIX_NAME_KEEP, dictAbbrMark, dictAbbrMarkSet, dictDomainSnap, dictEditUndoable, dictNameKept, dictUndoRestores, dictRow088, dictRowItem, dictRowNewItem, dictRowRuleField, dictBatchItems, dictBatchPlan, fileValuesOf, packThree, ruleProblems, unpackThree, type DictBatchItem,
   type DictAbbrEdit, type DictAbbrMark, type DictBatchCtx, type DictCodeMeta, type DictPlanRow, type DictRowJudgement, type RulesCtx,
 } from '@neodb/rules';
 import { baseCtx } from '../auth/guards.js';
@@ -695,7 +695,7 @@ export class DictBatchService {
       try {
         detail = await tx.transaction((sp) => this.approvals.createDict(actor, {
           type: 'dict', basket: b.no, title: dictBatchDocTitle(b.kind, n, b.no, items.length) /* 괄호 안 = 묶음 번호(F-1294) */, why: input.why, cc: input.cc, area: null,
-          items: toRequestItems(b.kind, items, plan.sub.concat(plan.unuse) as PlanRow[], judged.ctx.codes ?? {}, judged.codeParents, judged.codeKept),
+          items: toRequestItems(b.kind, items, plan.sub.concat(plan.unuse) as PlanRow[], judged.ctx.codes ?? {}, judged.codeParents, judged.codeKept, domainRefsOf(judged.ctx)),
         }, origin, { docKey: apprDocKey({ type: 'dict', batch: b.no, part: 0 }), dupLabel: '엑셀 일괄 신청', dupField: 'batch', batch: { id: b.id, part: 0, sub: { ...dictBatchDocSub(plan) } }, tx: sp, afterRowLock, docLock }));
       } catch (e) {
         // ③-0 예약 잠금을 기다리는 사이 다른 신청이 같은 항목을 먼저 커밋했다(TP5002-05 · F-1575) — 결재 신청은 예약 잠금을 잡은 뒤 겹침을 보고 CONFLICT_DUPLICATE를 낸다.
@@ -1092,6 +1092,16 @@ async function otherNames(tx: DbTx, batchId: string, kind: DictBatchKind, except
   return new Set(rows.map((r) => rowName(kind, { name: r.name ?? undefined, dg: r.dg ?? undefined, type: r.type ?? undefined, len: r.len ?? undefined, scale: r.scale ?? undefined })));
 }
 
+/** 도메인그룹 칸 이름을 풀 분류(id 포함) · 그룹 목록 — 판정 문맥(loadCheckEnv classes · groups)에서. 이름 해석은 판정과 같은 rules domainRefOf(TP6G7C1-01 · 03) */
+type RefClass = { id: string; name: string; group: string; active: boolean };
+export interface DomainRefs { classes: readonly RefClass[]; groups: readonly CheckGroup[] }
+const NO_REFS: DomainRefs = { classes: [], groups: [] };
+export function domainRefsOf(ctx: Pick<DictBatchCtx, 'classes' | 'groups'>): DomainRefs {
+  // 문맥 분류는 DB 행(checkBaseFrom — id 포함)이다. 타입(CheckClass)에 id가 없어 있는 것만 쓴다
+  const classes = (ctx.classes ?? []).flatMap((c): RefClass[] => ('id' in c && typeof c.id === 'string' ? [{ id: c.id, name: c.name, group: c.group, active: c.active }] : []));
+  return { classes, groups: [...(ctx.groups ?? [])] };
+}
+
 /**
  * 결재 항목(rules dictBatchItems) → 결재 신청 항목(approvals DictRequestItemInput). after = 반영 때 사전 칸에 넣을 값(apply.sql pickAfter 키):
  * 단어 eng · description, 도메인 dataType · length · scale · description, 용어 description(+ dom · parts 항목 칸), 코드값 values(저장 값 + 파일 행 병합 — 반영은 목록을 통째로 바꾼다).
@@ -1101,7 +1111,7 @@ async function otherNames(tx: DbTx, batchId: string, kind: DictBatchKind, except
  * 미사용은 after.retireWhy에 사유(신청 기록 — 반영은 사용 중지만).
  */
 export function toRequestItems(kind: DictBatchKind, items: readonly DictBatchItem[], rows: readonly PlanRow[], codes: Readonly<Record<string, { vals: ReadonlyArray<{ v: string; nm: string; ord: number }> }>>,
-  parents: Readonly<Record<string, Readonly<Record<string, string | null>>>> = {}, kept: KeptParents = {},
+  parents: Readonly<Record<string, Readonly<Record<string, string | null>>>> = {}, kept: KeptParents = {}, refs: DomainRefs = NO_REFS,
 ): DictRequestItemInput[] {
   const byKey = new Map(rows.map((x) => [`r${x.r ?? `n${x.n}`}`, x]));
   return items.map((it) => {
@@ -1131,6 +1141,11 @@ export function toRequestItems(kind: DictBatchKind, items: readonly DictBatchIte
       const len = Number(v.len), sc = Number(v.scale);
       if (v.len && Number.isInteger(len) && len >= 0) after.length = len;
       if (v.scale && Number.isInteger(sc) && sc >= 0) after.scale = sc;
+      // 도메인그룹 칸 = 분류 이름(그 분류 + 분류의 그룹) 또는 그룹 이름(그룹만 — 분류 연결은 끊는다). 못 찾는 이름은 판정(checkItem 분류 · 그룹 검사)이 이미 막았다(F-1205)
+      const dg = (v.dg ?? '').trim();
+      const ref = domainRefOf(dg, refs.classes, refs.groups);
+      if (ref && 'cls' in ref) { after.classId = ref.cls.id; after.groupId = ref.cls.group; }
+      else if (ref) { after.classId = ''; after.groupId = ref.grp.id; }
     }
     if (it.dom) base.dom = it.dom;
     if (it.parts?.length) base.parts = [...it.parts];
@@ -1145,6 +1160,8 @@ function codeListBlocks(items: readonly DictRequestItemInput[], codes: Readonly<
     const m = codes[it.name];
     const vals = codeValuesFrom(it.after?.values);
     if (!m || !vals.ok) return [];
+    // 무규격 코드에는 값을 더할 수 없다 — 판정 codeSelfErr · 사전 표와 같은 규칙 · 같은 문구(F-1205)
+    if (!codeHasSpec(m)) return [`코드 '${it.name}' — ${CODE_NO_SPEC_WHY}`];
     const spec = codeSpecOf({ dom: m.dom, domain: { dataType: m.dataType, length: m.len, allowed: m.allowed }, ownType: m.ownType, ownLength: m.ownLength });
     // 검수 기준 글자 규칙(막는 것만 — 신청 검사 toCheckItem → itemRuleProblems와 같은 목록 · 같은 함수 · 같은 수준, T-P3-G6F1)
     const chars = pol

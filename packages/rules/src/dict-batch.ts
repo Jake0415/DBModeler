@@ -12,7 +12,7 @@ import {
   DICT_BATCH_VERIFY_ROWS_MAX, DICT_ROW_LABELS,
   type CheckDictEntry, type CheckOpenItem, type CheckPolicy, type CheckProblem, type DictBatchVerify, type DictBatchVerifyDiff, type DictBatchVerifyField, type DictItemOp,
 } from '@neodb/domain';
-import { codeSpecOf, codeValueFits, codeValueProblems, type CodeSpec } from './dict-code.js';
+import { CODE_NO_SPEC_WHY, codeHasSpec, codeSpecOf, codeValueFits, codeValueProblems, type CodeSpec } from './dict-code.js';
 import { checkItem, decomposeName, ruleProblems, scaleSepOf, type CheckCtxInput, type CheckItemP } from './dict-check.js';
 
 /* ---------- domain 사본(시험이 비교) ---------- */
@@ -590,6 +590,11 @@ function codeSelfErr(input: DictRowInput, ctx: DictBatchCtx, out: DictRowJudgeme
   const meta = ctx.codes?.[(input.values.grp ?? '').trim()];
   // 엑셀에는 영문 코드명 열이 없어 새 코드 그룹은 신청할 수 없다 — 신청에서 막히기 전에 검증에서 알린다(T-P3-111)
   if (!meta?.id) return err(out, 'X-CHECK', 'grp', '사전에 없는 코드입니다 — 새 코드는 [표준 신청]에서 먼저 신청하세요');
+  // 무규격 코드(도메인 · 자체 규격 · 길이 모두 없음)에 값을 더하거나 이름을 바꾸는 행은 막는다 — 사전 표와 같은 문구(F-1205 · F-1184). 바뀐 것 없는 행은 그대로 동일
+  if (!codeHasSpec(meta)) {
+    const was = storedVals(meta).get(v);
+    if (!was || String(was.nm) !== nm) return err(out, 'X-CHECK', 'grp', CODE_NO_SPEC_WHY);
+  }
   // 신청 검사(checkItem)와 같은 규격 · 같은 함수(T-P3-901). 꼭 맞는 길이의 문구만 목업 글을 쓴다
   const spec = metaSpec(meta);
   const bad = codeValueProblems([{ v, nm }], spec)[0];
@@ -722,7 +727,8 @@ export function classifyDictRow(input: DictRowInput, ctx: DictBatchCtx, codeDup:
     }
   }
 
-  const probs: CheckProblem[] = checkItem(rowItem(kind, values, cur, out.parts), { ...ctx, batch: input.peers ?? [], ...(cur ? { self: cur.id } : {}) });
+  // 엑셀 문맥(groupRef) — 도메인그룹 칸이 그룹 이름뿐이어도 통과(F-1205 · TP6G7C1-RR1-01). 그 묶음의 신청 · 반영 재검사도 같은 문맥으로 본다(api item-check)
+  const probs: CheckProblem[] = checkItem(rowItem(kind, values, cur, out.parts), { ...ctx, groupRef: true, batch: input.peers ?? [], ...(cur ? { self: cur.id } : {}) });
   const blocks = probs.filter((p) => p.lvl === 'block' && !NOT_BLOCK.test(p.msg));
   // 같은 항목 ID를 다른 신청이 고치는 중(수정 예약) — 결재 때 예약 충돌로 막히는 대신 보류(목업 rejudge 371 · 07 E2). 다른 막는 문제가 있으면 오류에 함께
   const ed = cur ? ctx.edits?.[cur.id] : undefined;

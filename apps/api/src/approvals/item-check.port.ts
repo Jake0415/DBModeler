@@ -26,10 +26,11 @@ export interface ItemCheckPort {
    * 막는 문제가 있는 항목만(없으면 빈 배열). 경고(📝 사유로 허용)만 있는 항목은 넣지 않는다.
    * me = 열람 판정할 실행자(재검사로 읽은 지금 DB 값) · ctx = 판정 입력 · excludeDocId = 다시 검사하는 문서 자신(반영 재검사) · policy = 검수 기준(없으면 지금 판)
    * common = 공통표준 신청(T-P3-602a) — 공통 항목만 바꿀 수 있고 기관의 형식 · 명명 규칙은 보지 않는다
+   * excel = 엑셀 일괄 묶음 문서(batch_id 있음)의 신청 · 조회 · 반영 재검사 — rules ctx.groupRef(그룹만 연결 허용, F-1205 · TP6G7C1-RR1-01). 일반 신청은 끔
    */
-  check(tx: DbTx, me: Actor, ctx: RulesCtx, items: readonly DictRequestItemInput[], excludeDocId?: string, policy?: CheckPolicy, common?: boolean): Promise<ItemCheckResult[]>;
+  check(tx: DbTx, me: Actor, ctx: RulesCtx, items: readonly DictRequestItemInput[], excludeDocId?: string, policy?: CheckPolicy, common?: boolean, excel?: boolean): Promise<ItemCheckResult[]>;
   /** 모든 항목의 문제 전부(막음 · 경고) — 신청이 경고를 문서에 남길 때 쓴다(T-P2-G6F11, 목업 dictionary.html 700줄 warnAtSubmit) */
-  checkAll(tx: DbTx, me: Actor, ctx: RulesCtx, items: readonly DictRequestItemInput[], excludeDocId?: string, policy?: CheckPolicy, common?: boolean): Promise<ItemCheckResult[]>;
+  checkAll(tx: DbTx, me: Actor, ctx: RulesCtx, items: readonly DictRequestItemInput[], excludeDocId?: string, policy?: CheckPolicy, common?: boolean, excel?: boolean): Promise<ItemCheckResult[]>;
 }
 
 const same = (c: CheckInput): CheckInput => c;
@@ -40,14 +41,16 @@ const withCommonRefs = (c: CheckInput, after?: Record<string, unknown> | null): 
 /** rules checkItem 구현 — 신청 · 반영 재검사 */
 @Injectable()
 export class RulesItemCheck implements ItemCheckPort {
-  async check(tx: DbTx, me: Actor, ctx: RulesCtx, items: readonly DictRequestItemInput[], excludeDocId?: string, policy?: CheckPolicy, common?: boolean): Promise<ItemCheckResult[]> {
-    return (await this.checkAll(tx, me, ctx, items, excludeDocId, policy, common)).filter((r) => hasBlocking(r.problems));
+  async check(tx: DbTx, me: Actor, ctx: RulesCtx, items: readonly DictRequestItemInput[], excludeDocId?: string, policy?: CheckPolicy, common?: boolean, excel?: boolean): Promise<ItemCheckResult[]> {
+    return (await this.checkAll(tx, me, ctx, items, excludeDocId, policy, common, excel)).filter((r) => hasBlocking(r.problems));
   }
-  async checkAll(tx: DbTx, me: Actor, ctx: RulesCtx, items: readonly DictRequestItemInput[], excludeDocId?: string, policy?: CheckPolicy, common = false): Promise<ItemCheckResult[]> {
+  async checkAll(tx: DbTx, me: Actor, ctx: RulesCtx, items: readonly DictRequestItemInput[], excludeDocId?: string, policy?: CheckPolicy, common = false, excel = false): Promise<ItemCheckResult[]> {
     const checks = items.map((it) => (common ? withCommonRefs : same)(toCheckItem({ ...it, itemId: it.itemId ?? null }), it.after));
     await fillCodeValues(tx, checks);
     const env = await loadCheckEnv(tx, me, ctx, checks, excludeDocId, policy);
     if (common) env.ctx.common = true;
+    // 엑셀 묶음 문서만 그룹만 연결을 허용한다(엑셀 판정과 같은 문맥 — TP6G7C1-RR1-01)
+    if (excel) env.ctx.groupRef = true;
     // 공통표준은 한 번에 수만 건이라 응답을 막지 않게 나눠 돈다
     const out = common ? await runChecksYielding(checks, env) : runChecks(checks, env);
     if (!items.some((it) => it.kind === 'class')) return out;

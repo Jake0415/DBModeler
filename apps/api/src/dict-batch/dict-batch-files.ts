@@ -363,8 +363,9 @@ async function loadOrgItems(db: Db, me: Actor, kind: DictBatchKind, q: string | 
   // 코드는 남의 시스템 전용을 뺀다(T-P3-902 · R-28 — 사전 목록 · 상세와 같은 기준)
   const hide = kind === 'code' ? await hiddenCodeSystems(db, (await freshMe(db, me, ['dict.view'])).rctx, me) : [];
   const base = sql`t.src = 'org' and t.status = 'active' and not (t.scope = 'system' and t.target_system = any(${sql.param(hide)}::text[]))`;
+  // 도메인그룹 칸 = 연결된 분류 이름 우선, 그룹만 연결이면 그룹 이름 — 다시 올리면 이 칸으로 도메인명을 계산하므로 반영본 그대로가 동일(07 §E4 · TP6G7C1-02)
   const qq = kind === 'word' ? sql`select t.id, t.ver, t.name, t.abbr, t.eng, t.description from dict.words t where ${base} and ${nameCond('t.name')} order by t.name, t.id`
-    : kind === 'domain' ? sql`select t.id, t.ver, t.name, t.abbr, t.description, g.name as dg, t.data_type, t.length, t.scale from dict.domains t left join dict.domain_groups g on g.id = t.group_id where ${base} and ${nameCond('t.name')} order by t.name, t.id`
+    : kind === 'domain' ? sql`select t.id, t.ver, t.name, t.abbr, t.description, coalesce(c.name, g.name) as dg, t.data_type, t.length, t.scale from dict.domains t left join dict.domain_classes c on c.id = t.class_id left join dict.domain_groups g on g.id = t.group_id where ${base} and ${nameCond('t.name')} order by t.name, t.id`
       : kind === 'term' ? sql`select t.id, t.ver, t.name, t.abbr, t.description, m.name as dom, t.domain_id as did from dict.terms t left join dict.domains m on m.id = t.domain_id where ${base} and ${nameCond('t.name')} order by t.name, t.id`
         : sql`select t.id, t.ver, t.name, t.abbr, v.value as v, v.meaning as nm, v.sort as ord from dict.codes t join dict.code_values v on v.code_id = t.id where ${base} and ${nameCond('t.name')} order by t.name, v.sort, v.value`;
   const rs = (await db.execute(qq)) as unknown as { rows: R[] };

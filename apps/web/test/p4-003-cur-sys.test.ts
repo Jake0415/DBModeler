@@ -31,7 +31,7 @@ function open(meId: string, areaSys: 'ERP' | 'MES') {
   fb.state.batch = batchOf({
     id: 'b-7', status: 'submitted', state: '신청됨', progress: 100, rowsDone: 5, rowsTotal: 5, rev: 3, fixRev: 1,
     counts: { new: 1, chg: 0, same: 0, waitSame: 0, waitDiff: 0, conflict: 0, pick: 0, pre: 0, err: 0, missing: 0 },
-    docs: [{ id: 'REQ-2026-0031', step: 'da', title: 't', part: 0, n: 2, sub: {} }],
+    docs: [{ id: 'REQ-2026-0031', step: 'da', title: 't', part: 0, n: 2, sub: { new: 0, chg: 0, pick: 0, conflict: 0, unuse: 0, hold: 0, ex: 0 } }],
   });
   const responder: Responder = (url, init) => {
     const p = new URL(url, 'http://x').pathname;

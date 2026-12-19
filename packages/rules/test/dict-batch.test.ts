@@ -249,6 +249,19 @@ describe('파일 단위 판정(classifyDictRows)', () => {
     expect(out[4]).toMatchObject({ rule: 'CV-LEN', bad: 'v', why: "코드값 'ZZ'는 2자리 — 도메인 길이는 1자리" });
   });
 
+  it('[F-1205] 도메인도 자체 규격도 없는(무규격) 기존 코드에 값을 더하거나 바꾸는 행은 코드 그룹 칸 오류(막음) — 바뀐 것 없는 행은 동일, 규격 있는 코드는 그대로', () => {
+    const code = (n: number, grp: string, v: string, nm: string): DictRowInput => ({ kind: 'code', n, r: n + 1, values: { grp, v, nm, ord: String(n) } });
+    const why = '도메인도 자체 규격도 없는 코드입니다 — 사전 화면의 변경 폼에서 도메인이나 자체 규격(타입 · 길이)을 먼저 정하세요';
+    const ctx: DictBatchCtx = { ...CTX, codes: {
+      무규격: { id: 'C-8', len: null, ownType: null, ownLength: null, vals: [{ v: 'A', nm: '가', ord: 1 }, { v: 'C', nm: '다', ord: 3 }] },
+      요구사항상태: { id: 'C-0006', len: 1, vals: [{ v: 'R', nm: '접수', ord: 1 }] },
+    } };
+    const out = classifyDictRows([code(1, '무규격', 'A', '가'), code(2, '무규격', 'B', '나'), code(3, '무규격', 'C', '씨'), code(4, '요구사항상태', 'A', '승인')], ctx);
+    expect(out.map((x) => x.st)).toEqual(['same', 'err', 'err', 'new']);
+    expect(out[1]).toMatchObject({ rule: 'X-CHECK', bad: 'grp', why });
+    expect(out[2]).toMatchObject({ rule: 'X-CHECK', bad: 'grp', why });
+  });
+
   it('[F-1178] 코드값 행은 X-DUPID가 없다 — 같은 코드(항목 ID)의 여러 값 행은 서로 복사가 아니다', () => {
     const code = (n: number, v: string, nm: string): DictRowInput => ({ kind: 'code', n, r: n + 1, itemId: 'C-0006', values: { grp: '요구사항상태', v, nm, ord: String(n) } });
     const ctx: DictBatchCtx = { ...CTX, codes: { 요구사항상태: { id: 'C-0006', len: 1, vals: [{ v: 'R', nm: '접수', ord: 1 }] } } };
@@ -435,7 +448,7 @@ describe('[TP3101-05] 10만 행 — 같은 ID 반복 · 한 코드 그룹 몰림
   const run = (n: number) => {
     const t0 = performance.now();
     const a = classifyDictRows(sameId(n), CTX);
-    const c = classifyDictRows(oneGroup(n), { ...CTX, codes: { 상태: { id: 'C-9', len: null, vals: [] } } });
+    const c = classifyDictRows(oneGroup(n), { ...CTX, codes: { 상태: { id: 'C-9', len: null, ownType: 'VARCHAR', ownLength: 50, vals: [] } } });
     const items = dictBatchItems('code', dictBatchPlan(c.map((x) => asPlan(x))));
     const ms = performance.now() - t0;
     return { ms, a, c, items };

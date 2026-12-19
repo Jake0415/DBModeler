@@ -218,7 +218,7 @@ describe('1단계 — 방식 · 종류', () => {
     const { f } = setup('tmod', '/excel-import', (x) => {
       x.recent = [
         batchOf({ id: 'b1', no: 'UP-2026-0009', state: '임시 저장', status: 'ready', rowsTotal: 14 }),
-        batchOf({ id: 'b2', no: 'UP-2026-0008', state: '보완', status: 'submitted', holdLeft: 2, docs: [{ id: 'REQ-2026-0016', step: 'rejected', title: '', part: 0, n: 3, sub: {} }] }),
+        batchOf({ id: 'b2', no: 'UP-2026-0008', state: '보완', status: 'submitted', holdLeft: 2, docs: [{ id: 'REQ-2026-0016', step: 'rejected', title: '', part: 0, n: 3, sub: { new: 0, chg: 0, pick: 0, conflict: 0, unuse: 0, hold: 0, ex: 0 } }] }),
         batchOf({ id: 'b3', no: 'UP-2026-0006', state: '반영됨', status: 'submitted', by: 'tda' }),
       ];
     });
