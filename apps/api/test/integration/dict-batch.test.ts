@@ -2394,6 +2394,35 @@ describe('통합: 사전 엑셀 일괄 API(T-P3-103)', () => {
       expect(((await verify(id)).body.rows as Array<{ fields: J[] }>)[0]!.fields).toEqual([expect.objectContaining({ field: 'dg', file: '연결액', cur: '' })]);
     });
 
+    it('[F-1205][TP6G7C1-01][TP6G7C1-02] 그룹 이름만 있는 도메인그룹 칸도 판정을 통과해 groupId만 저장하고, 반영본(분류 ≠ 그룹 이름 · 그룹만)을 그대로 다시 올리면 모두 동일', async () => {
+      const O = pg.owner.pool;
+      await O.query("insert into types.logical_types (ab, name, arg, kind) values ('N', '숫자', 'p,s', 'add') on conflict do nothing");
+      await O.query("insert into dict.domain_groups (id, src, name) values ('G-1205C', 'org', '이음수치'), ('G-1205D', 'org', '이음그룹')");
+      await O.query("insert into dict.domain_classes (id, src, group_id, name) values ('DC-1205C', 'org', 'G-1205C', '이음액')");
+      // ① 그룹만 있는 이름(이음그룹) — 판정 통과(신규) · 신청 · 승인 뒤 group_id만
+      const { id, doc } = await submitted('domain', ['도메인그룹', '데이터 타입', '길이', '소수점 길이', '설명'], [['이음액', 'N', '12', '0', '이음 금액'], ['이음그룹', 'N', '9', '0', '그룹만']], 'f1205c');
+      expect((await rowsOf(id)).items.map((r) => [r.values.dg, r.st])).toEqual([['이음액', 'new'], ['이음그룹', 'new']]);
+      await finish(doc);
+      expect((await O.query("select name, class_id, group_id from dict.domains where name like '이음%' order by name")).rows).toEqual([
+        { name: '이음그룹N9,0', class_id: null, group_id: 'G-1205D' }, { name: '이음액N12,0', class_id: 'DC-1205C', group_id: 'G-1205C' },
+      ]);
+      expect((await verify(id)).body).toMatchObject({ total: 2, diff: 0 });
+      // ② 반영본 — 도메인그룹 칸은 분류 이름(그룹 이름이 아니라) · 그룹만이면 그룹 이름. 그대로 다시 올리면 모두 동일
+      const ap = await api.app.inject({ method: 'GET', url: `/api/v1/dict-batches/${id}/files/applied`, cookies: { neodb_sid: ck.tmod! } });
+      expect(ap.statusCode, ap.body.slice(0, 300)).toBe(200);
+      const wb = new ExcelJS.Workbook();
+      await wb.xlsx.load(ap.rawPayload as never);
+      const sh = wb.worksheets[1]!;
+      const dgCol = (sh.getRow(1).values as unknown[]).indexOf('도메인그룹');
+      expect([2, 3].map((r) => sh.getRow(r).getCell(dgCol).value).sort()).toEqual(['이음그룹', '이음액']);
+      const u = await upload('tmod', { kind: 'domain' }, { name: 'f1205c_반영본.xlsx', data: Buffer.from(ap.rawPayload) });
+      expect(u.status, u.raw).toBe(202);
+      expect(await work(u.body.id as string)).toBe('ready');
+      expect((await rowsOf(u.body.id as string)).items.map((r) => [r.values.name, r.st, r.why])).toEqual([
+        ['이음그룹N9,0', 'same', expect.any(String)], ['이음액N12,0', 'same', expect.any(String)],
+      ]);
+    });
+
     it('[F-1205] 도메인도 자체 규격도 없는(무규격) 기존 코드에 값을 더하는 행은 판정에서 코드 그룹 칸 오류이고 신청되지 않는다', async () => {
       const O = pg.owner.pool;
       await O.query("insert into dict.codes (id, src, name, abbr, chosung) values ('C-1205', 'org', '무규격코드', 'NOSPEC_CD', '')");

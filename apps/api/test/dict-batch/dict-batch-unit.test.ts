@@ -155,14 +155,16 @@ describe('결재 항목 → 신청 항목 · 고른 후보 · 토큰', () => {
 
   it('[F-1205] 도메인그룹 칸 — 분류 이름이면 classId + 그 분류의 groupId, 그룹 이름이면 groupId(분류 연결은 끊음), 모르는 이름 · 쓰지 않는 분류 · 그룹은 싣지 않는다', () => {
     const refs = domainRefsOf({
-      classes: [{ id: 'DC-1', name: '금액', fw: '금액', group: 'G-1', active: true }, { id: 'DC-2', name: '옛분류', fw: '', group: 'G-1', active: false }, { name: '아이디없음', fw: '', group: 'G-1', active: true }] as never,
+      classes: [{ id: 'DC-1', name: '금액', fw: '금액', group: 'G-1', active: true }, { id: 'DC-2', name: '옛분류', fw: '', group: 'G-1', active: false }, { name: '아이디없음', fw: '', group: 'G-1', active: true },
+        // 같은 이름의 활성 분류가 다른 그룹에 또 있으면 판정(dict-check domainRefOf)과 같은 첫 분류(TP6G7C1-03)
+        { id: 'DC-3', name: '금액', fw: '금액', group: 'G-3', active: true }] as never,
       groups: [{ id: 'G-1', name: '수치', active: true }, { id: 'G-2', name: '옛그룹', active: false }],
     });
     const after = (dg: string) => toRequestItems('domain', [{ key: 'r3', kind: 'domain', op: 'add', name: `${dg}N18,2`, rows: [3] }], [row(3, { dg, type: 'N', len: '18', scale: '2' })], {}, {}, {}, refs)[0]!.after;
     expect(after('금액')).toEqual({ dataType: 'N', length: 18, scale: 2, classId: 'DC-1', groupId: 'G-1' });
     expect(after('수치')).toEqual({ dataType: 'N', length: 18, scale: 2, classId: '', groupId: 'G-1' });
     for (const dg of ['없는이름', '옛분류', '옛그룹', '아이디없음', '']) expect(after(dg), dg).toEqual({ dataType: 'N', length: 18, scale: 2 });
-    expect(domainRefsOf({})).toEqual({ classes: new Map(), groups: new Map() });
+    expect(domainRefsOf({})).toEqual({ classes: [], groups: [] });
   });
 
   it('[T-P3-103][TP3101-04] 코드값 — 코드 그룹 하나 = 항목 하나, 값 목록 = 저장 값 + 파일 행 병합(반영은 목록을 통째로 바꾼다)', () => {

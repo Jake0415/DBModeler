@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { defaultCheckPolicy, type CheckDictEntry, type CheckItem, type CheckPolicy } from '@neodb/domain';
-import { checkItem, decomposeName, josa, parseDomName, ruleProblems, type CheckCtxInput } from '@neodb/rules';
+import { checkItem, decomposeName, domainRefOf, josa, parseDomName, ruleProblems, type CheckCtxInput } from '@neodb/rules';
 import { MOCKUP_SOURCE, mockupCheck } from './mockup-check.js';
 
 /**
@@ -220,6 +220,19 @@ describe('checkItem — 문구 직접 확인(대조와 별개로 사양 문장 �
   it('변경은 자기 자신을 빼고 본다(ctx.self) — 바구니의 자기 행(같은 객체)도 뺀다', () => {
     const self = word('고객', 'CUST', { op: 'change', id: 'W-1' });
     expect(run(self, { self: 'W-1', batch: [self] })).toEqual([]);
+  });
+  it('[F-1205][TP6G7C1-01] 도메인명 앞부분이 활성 그룹 이름뿐(분류 없음)이면 분류 오류가 아니다 — 분류도 활성 그룹도 없으면 그대로 오류', () => {
+    const cls = (r: ReturnType<typeof run>) => r.filter((p) => p.msg.startsWith('도메인분류'));
+    expect(cls(run(dom('식별N10')))).toEqual([]);
+    expect(cls(run(dom('중지 그룹N10')))).toEqual([{ f: 'name', msg: "도메인분류 '중지 그룹'가 없음 — 분류를 같이 작성하세요", lvl: 'block' }]);
+    expect(cls(run(dom('없는것N10')))).toEqual([{ f: 'name', msg: "도메인분류 '없는것'가 없음 — 분류를 같이 작성하세요", lvl: 'block' }]);
+  });
+  it('[F-1205][TP6G7C1-01][TP6G7C1-03] domainRefOf — 판정 · 저장이 같은 이름 해석: 활성 분류(같은 이름이 여럿이면 첫 것) → 없으면 활성 그룹 → 없으면 null', () => {
+    const classes = [{ id: 'C1', name: '금액', group: 'g2', active: true }, { id: 'C2', name: '금액', group: 'g1', active: true }, { id: 'C3', name: '폐기분류', group: 'g1', active: false }];
+    const groups = BASE.groups!;
+    expect(domainRefOf('금액', classes, groups)).toEqual({ cls: classes[0] });
+    expect(domainRefOf('식별', classes, groups)).toEqual({ grp: groups[0] });
+    for (const n of ['폐기분류', '중지 그룹', '없음', '']) expect(domainRefOf(n, classes, groups), n).toBeNull();
   });
   it('입력 정책을 고치지 않는다(기본 정책은 호출마다 새 객체)', () => {
     const p = defaultCheckPolicy();
