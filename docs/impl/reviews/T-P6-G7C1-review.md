@@ -65,3 +65,9 @@
 
 치명 0 · 높음 0 · 중간 1 · 낮음 0
 - 조정자 판정: RR1-01 해결 → 통과 · 병합. RR2-01 → F-1966(중간).
+
+## 수정 3(Codex gpt-6.3-astra high, 2026-12-19) — 병합 뒤 G4 실패 1건
+
+- main G4(bbe621a7, 10:44) vitest 1 실패: packages/api-client/test/dict-check-context-fragment.test.ts:321 — 수정 2의 내부 전용 칸 CheckCtxInput.groupRef를 계약 키 일치 단언이 계약 밖 칸으로 잡음(작업자가 api-client 시험을 돌리지 않음).
+- 수정 3 bb5394c6(브랜치 Jake0415/t-p6-g7c1-g4): 제외 목록(batch · self · orig · common)에 groupRef 추가 + 근거 주석. RED 15/1/0 → GREEN 16/0/0, api-client · rules vitest 2259 통과, typecheck · lint 0.
+- 조정자 판정: 시험 한 줄 · 단언 약화 없음(서버 내부 문맥 칸은 원래 제외 대상) — 조정자가 diff를 직접 확인하고 별도 리뷰 없이 병합 → G4 다시.
