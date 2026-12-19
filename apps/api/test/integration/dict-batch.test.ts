@@ -2403,8 +2403,8 @@ describe('통합: 사전 엑셀 일괄 API(T-P3-103)', () => {
       const { id, doc } = await submitted('domain', ['도메인그룹', '데이터 타입', '길이', '소수점 길이', '설명'], [['이음액', 'N', '12', '0', '이음 금액'], ['이음그룹', 'N', '9', '0', '그룹만']], 'f1205c');
       expect((await rowsOf(id)).items.map((r) => [r.values.dg, r.st])).toEqual([['이음액', 'new'], ['이음그룹', 'new']]);
       await finish(doc);
-      expect((await O.query("select name, class_id, group_id from dict.domains where name like '이음%' order by name")).rows).toEqual([
-        { name: '이음그룹N9,0', class_id: null, group_id: 'G-1205D' }, { name: '이음액N12,0', class_id: 'DC-1205C', group_id: 'G-1205C' },
+      expect((await O.query("select name, class_id, group_id from dict.domains where name like '이음%' order by group_id")).rows).toEqual([
+        { name: '이음액N12,0', class_id: 'DC-1205C', group_id: 'G-1205C' }, { name: '이음그룹N9,0', class_id: null, group_id: 'G-1205D' },
       ]);
       expect((await verify(id)).body).toMatchObject({ total: 2, diff: 0 });
       // ② 반영본 — 도메인그룹 칸은 분류 이름(그룹 이름이 아니라) · 그룹만이면 그룹 이름. 그대로 다시 올리면 모두 동일
@@ -2413,12 +2413,13 @@ describe('통합: 사전 엑셀 일괄 API(T-P3-103)', () => {
       const wb = new ExcelJS.Workbook();
       await wb.xlsx.load(ap.rawPayload as never);
       const sh = wb.worksheets[1]!;
-      const dgCol = (sh.getRow(1).values as unknown[]).indexOf('도메인그룹');
+      const dgCol = (sh.getRow(1).values as unknown[]).findIndex((x) => typeof x === 'string' && x.replace(/\s/g, '') === '도메인그룹');
+      expect(dgCol, JSON.stringify(sh.getRow(1).values)).toBeGreaterThan(0);
       expect([2, 3].map((r) => sh.getRow(r).getCell(dgCol).value).sort()).toEqual(['이음그룹', '이음액']);
       const u = await upload('tmod', { kind: 'domain' }, { name: 'f1205c_반영본.xlsx', data: Buffer.from(ap.rawPayload) });
       expect(u.status, u.raw).toBe(202);
       expect(await work(u.body.id as string)).toBe('ready');
-      expect((await rowsOf(u.body.id as string)).items.map((r) => [r.values.name, r.st, r.why])).toEqual([
+      expect((await rowsOf(u.body.id as string)).items.map((r) => [r.values.name, r.st, r.why]).sort((a, b) => (String(a[0]) < String(b[0]) ? -1 : 1))).toEqual([
         ['이음그룹N9,0', 'same', expect.any(String)], ['이음액N12,0', 'same', expect.any(String)],
       ]);
     });

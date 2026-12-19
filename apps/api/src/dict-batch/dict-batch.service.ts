@@ -12,10 +12,10 @@ import { and, desc, eq, gt, inArray, or, sql, type SQL } from 'drizzle-orm';
 import { writeOutbox, type DbTx } from '@neodb/db';
 import {
   DICT_BATCH_CALC, DICT_BATCH_DRAFT_DAYS, DICT_BATCH_RECHECK_MAX, type DictBatchRecheckBlocked, ERRORS, apprDocKey, dictBatchDocTitle, dictBatchNo, dictBatchStale, dictBatchTokenBody, type Actor, type CheckPolicy, type DictBatchKind,
-  type DictRowValues, dictBatchOverlapRows,
+  type DictRowValues, dictBatchOverlapRows, type CheckGroup,
 } from '@neodb/domain';
 import {
-  canUser, CODE_NO_SPEC_WHY, codeHasSpec, codeSpecOf, codeValueProblems, codeValuesFrom, dictBatchDocSub, dictBatchRuleOf, abbrAfterEdit, domainNameOf, DICT_DOMAIN_NAME_PARTS, DICT_FIX_088, DICT_FIX_ID_VER, DICT_FIX_NAME_KEEP, dictAbbrMark, dictAbbrMarkSet, dictDomainSnap, dictEditUndoable, dictNameKept, dictUndoRestores, dictRow088, dictRowItem, dictRowNewItem, dictRowRuleField, dictBatchItems, dictBatchPlan, fileValuesOf, packThree, ruleProblems, unpackThree, type DictBatchItem,
+  canUser, CODE_NO_SPEC_WHY, domainRefOf, codeHasSpec, codeSpecOf, codeValueProblems, codeValuesFrom, dictBatchDocSub, dictBatchRuleOf, abbrAfterEdit, domainNameOf, DICT_DOMAIN_NAME_PARTS, DICT_FIX_088, DICT_FIX_ID_VER, DICT_FIX_NAME_KEEP, dictAbbrMark, dictAbbrMarkSet, dictDomainSnap, dictEditUndoable, dictNameKept, dictUndoRestores, dictRow088, dictRowItem, dictRowNewItem, dictRowRuleField, dictBatchItems, dictBatchPlan, fileValuesOf, packThree, ruleProblems, unpackThree, type DictBatchItem,
   type DictAbbrEdit, type DictAbbrMark, type DictBatchCtx, type DictCodeMeta, type DictPlanRow, type DictRowJudgement, type RulesCtx,
 } from '@neodb/rules';
 import { baseCtx } from '../auth/guards.js';
@@ -1092,14 +1092,14 @@ async function otherNames(tx: DbTx, batchId: string, kind: DictBatchKind, except
   return new Set(rows.map((r) => rowName(kind, { name: r.name ?? undefined, dg: r.dg ?? undefined, type: r.type ?? undefined, len: r.len ?? undefined, scale: r.scale ?? undefined })));
 }
 
-/** 도메인그룹 칸 이름 → 분류(id · 그룹 id) · 그룹 id(사용 중인 것만) — 판정 문맥(loadCheckEnv classes · groups)에서 */
-export interface DomainRefs { classes: ReadonlyMap<string, { id: string; group: string }>; groups: ReadonlyMap<string, string> }
-const NO_REFS: DomainRefs = { classes: new Map(), groups: new Map() };
+/** 도메인그룹 칸 이름을 풀 분류(id 포함) · 그룹 목록 — 판정 문맥(loadCheckEnv classes · groups)에서. 이름 해석은 판정과 같은 rules domainRefOf(TP6G7C1-01 · 03) */
+type RefClass = { id: string; name: string; group: string; active: boolean };
+export interface DomainRefs { classes: readonly RefClass[]; groups: readonly CheckGroup[] }
+const NO_REFS: DomainRefs = { classes: [], groups: [] };
 export function domainRefsOf(ctx: Pick<DictBatchCtx, 'classes' | 'groups'>): DomainRefs {
-  const classes = new Map<string, { id: string; group: string }>();
   // 문맥 분류는 DB 행(checkBaseFrom — id 포함)이다. 타입(CheckClass)에 id가 없어 있는 것만 쓴다
-  for (const c of ctx.classes ?? []) if (c.active && 'id' in c && typeof c.id === 'string') classes.set(c.name, { id: c.id, group: c.group });
-  return { classes, groups: new Map((ctx.groups ?? []).filter((g) => g.active).map((g) => [g.name, g.id])) };
+  const classes = (ctx.classes ?? []).flatMap((c): RefClass[] => ('id' in c && typeof c.id === 'string' ? [{ id: c.id, name: c.name, group: c.group, active: c.active }] : []));
+  return { classes, groups: [...(ctx.groups ?? [])] };
 }
 
 /**
@@ -1143,10 +1143,9 @@ export function toRequestItems(kind: DictBatchKind, items: readonly DictBatchIte
       if (v.scale && Number.isInteger(sc) && sc >= 0) after.scale = sc;
       // 도메인그룹 칸 = 분류 이름(그 분류 + 분류의 그룹) 또는 그룹 이름(그룹만 — 분류 연결은 끊는다). 못 찾는 이름은 판정(checkItem 분류 · 그룹 검사)이 이미 막았다(F-1205)
       const dg = (v.dg ?? '').trim();
-      const cls = dg ? refs.classes.get(dg) : undefined;
-      const grp = dg && !cls ? refs.groups.get(dg) : undefined;
-      if (cls) { after.classId = cls.id; after.groupId = cls.group; }
-      else if (grp) { after.classId = ''; after.groupId = grp; }
+      const ref = domainRefOf(dg, refs.classes, refs.groups);
+      if (ref && 'cls' in ref) { after.classId = ref.cls.id; after.groupId = ref.cls.group; }
+      else if (ref) { after.classId = ''; after.groupId = ref.grp.id; }
     }
     if (it.dom) base.dom = it.dom;
     if (it.parts?.length) base.parts = [...it.parts];

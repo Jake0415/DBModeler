@@ -323,6 +323,20 @@ const escRe = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/gu, '\\$&');
 export const entitySuffixes = (pol: CheckPolicy) => pol.model.entitySuffix.filter((x) => x.w);
 export const entitySuffixRe = (pol: CheckPolicy) => new RegExp(`(${entitySuffixes(pol).map((x) => escRe(x.w)).join('|') || '\\uFFFF'})$`, 'u');
 
+/**
+ * 도메인그룹 칸(= 도메인명 앞부분) 이름 → 연결할 분류 또는 그룹. 판정(checkItem)과 엑셀 반영 저장(api toRequestItems)이 같은 이 함수를 쓴다(F-1205 · TP6G7C1-01 · 03).
+ * 활성 분류가 먼저(같은 이름이 여럿이면 첫 것), 없으면 활성 그룹, 둘 다 없으면 null.
+ */
+export function domainRefOf<C extends { name: string; active: boolean }, G extends { name: string; active: boolean }>(
+  name: string, classes: readonly C[], groups: readonly G[],
+): { cls: C } | { grp: G } | null {
+  if (!name) return null;
+  const cls = classes.find((x) => x.active && x.name === name);
+  if (cls) return { cls };
+  const grp = groups.find((x) => x.active && x.name === name);
+  return grp ? { grp } : null;
+}
+
 /* ---------- checkItem ---------- */
 
 /**
@@ -425,7 +439,10 @@ export function checkItem(it: CheckItemP, ctx: CheckCtxInput): CheckProblem[] {
   if (k === 'domain') {
     const domainClass = (cls: string | undefined): void => {
       if (!cls) return;
-      const c: { group?: string } | undefined = classes.find((x) => x.name === cls && x.active) ?? batch.find((b) => b.kind === 'class' && b.name === cls);
+      // 이름 해석은 엑셀 반영 저장(api toRequestItems)과 같은 domainRefOf — 활성 분류 → (같이 쓰는 분류) → 활성 그룹(그룹만 연결, F-1205 · TP6G7C1-01)
+      const ref = domainRefOf(cls, classes, groups);
+      const c: { group?: string } | undefined = (ref && 'cls' in ref ? ref.cls : undefined) ?? batch.find((b) => b.kind === 'class' && b.name === cls);
+      if (!c && ref && 'grp' in ref) return;
       if (!c) B('name', `도메인분류 '${cls}'가 없음 — 분류를 같이 작성하세요`);
       else if (it.dg && c.group) {
         const g = groups.find((x) => x.id === c.group);
