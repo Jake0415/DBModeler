@@ -9,7 +9,7 @@ import type { PoolClient } from 'pg';
 import * as Y from 'yjs';
 import { insertAudit, readJudgeGens, schema, writeJudgeRows, type JudgeAttrRow, type JudgeEntityRow } from '@neodb/db';
 import { COLLAB_RPC_PREFIX, COLLAB_RPC_SECRET_HEADER, JUDGE_RULES_VER, defaultCheckPolicy, type Role } from '@neodb/domain';
-import { BATCH_HTTP, SCHEMA_VER, addEntity, addRelation, attrsOf, initDoc, parseBatchPath, parseBatchRequest, physSnapshotOf, reflectToPhys, relationsMap, setAttrStd, setEntityStd, type BatchErrorCode, type BatchRequest } from '@neodb/model-doc';
+import { BATCH_HTTP, SCHEMA_VER, addAttr, addEntity, addRelation, attrsOf, deleteAttr, initDoc, parseBatchPath, parseBatchRequest, physSnapshotOf, reflectToPhys, relationsMap, setAttrStd, setEntityStd, type BatchErrorCode, type BatchRequest } from '@neodb/model-doc';
 import { seedCatalogDefaults } from '../../../../packages/db/src/catalog-seed.js';
 import type { BulkAlignPayload } from '../../src/std-align/bulk-payload.js';
 import { MODEL_APPLY_PORT, type ModelApplyPort } from '../../src/model-imports/apply.js';
@@ -40,7 +40,9 @@ const ACCOUNTS: Record<string, MkUser> = {
   taud: { roles: ['auditor'], systems: ['ERP'], kind: 'aud' },
 };
 const SECRET = 'rpc-secret-503b';
-type Mode = { kind: 'ok' } | { kind: 'review'; ids: string[] } | { kind: 'unknownCommitted' } | { kind: 'unknownNone' } | { kind: 'unknownCbOnly' } | { kind: 'unknownCommitAs'; first: BatchRequest } | { kind: 'fail'; code: BatchErrorCode } | { kind: 'commit'; built?: boolean; cp?: boolean; record?: boolean; allReview?: boolean };
+type Mode = { kind: 'ok' } | { kind: 'review'; ids: string[] } | { kind: 'unknownCommitted' } | { kind: 'unknownNone' } | { kind: 'unknownCbOnly' } | { kind: 'unknownCommitAs'; first: BatchRequest } | { kind: 'fail'; code: BatchErrorCode } | { kind: 'commit'; built?: boolean; cp?: boolean; record?: boolean; allReview?: boolean }
+  /** F-1212 · TP6G7A2-04 — collab이 그 엔터티의 항목만 보류(재검토 — 속성 id만 돌려줌)하고 나머지는 실제로 씀(phys) · 멱등 근거 · 감사 행을 남김 */
+  | { kind: 'hold'; entityId: string };
 
 describe('통합: 표준 맞추기(T-P2-503b)', () => {
   let pg: TestPg;
@@ -153,6 +155,20 @@ describe('통합: 표준 맞추기(T-P2-503b)', () => {
           }
           if (mode.built) await writeProjection(at.areaId);
           return send(200, { seqFrom: seq, seqTo: seq, changeBatchId: id, createdIds: [], linkedRelIds: [], replayed: false, ...(mode.allReview ? { review, applied } : {}) });
+        }
+        if (mode.kind === 'hold') {
+          const at = parseBatchPath(COLLAB_RPC_PREFIX, rq.url!)!;
+          const held = mode.entityId;
+          const go = p.items.filter((x) => x.kind === 'attr' && x.entityId !== held);
+          const seq = await edit(at.areaId, (doc) => { for (const x of go) attrsOf(doc, x.entityId)!.get(x.itemId)!.set('phys', String(x.set.phys ?? 'APPLIED')); }, at.ver);
+          const review = p.items.filter((x) => x.entityId === held).map((x) => ({ id: x.itemId, kind: x.kind, why: 'changed' as const }));
+          const applied = p.items.length - review.length;
+          await pg.owner.db.transaction(async (tx) => {
+            await tx.insert(schema.changeBatches).values({ id, areaId: at.areaId, ver: at.ver, kind: 'bulk', by: r.actor.id, seqFrom: seq, seqTo: seq, requestKey: r.requestKey } as never);
+            await insertAudit(tx, { actor: { id: r.actor.id, name: r.actor.name }, ip: null, kind: 'work', act: r.audit.act, target: r.audit.target, why: r.audit.why, sysCode: r.audit.sysCode,
+              before: null, after: { ...(r.audit.after ?? {}), applied, review, changeBatchId: id, seqFrom: seq, seqTo: seq } as never });
+          });
+          return send(200, { seqFrom: seq, seqTo: seq, changeBatchId: id, createdIds: [], linkedRelIds: [], replayed: false, review, applied });
         }
         if (mode.kind === 'review') {
           const ids = mode.ids;
@@ -1654,5 +1670,73 @@ describe('통합: 표준 맞추기(T-P2-503b)', () => {
     const r3 = await apply('tmod', a, { basis: { ...(p.body.basis as Record<string, unknown>), srcSeq: await maxSeq(a) }, picks: [{ ...pk, was: ch[0]!.was }] });
     expect(r3.status, JSON.stringify(r3.body)).toBe(200);
     expect(r3.body.review).toEqual([{ itemId: 'dx', kind: 'attr', entityId: 'd2', why: 'changed', fields: { phys: { before: 'D2_X', after: 'D2_X2' } } }]);
+  });
+
+  it('[F-1212] 겹친 속성 id 두 개에 서로 다른 표준 표시가 저장돼 있으면 미리보기 was · 적용 요청 was · set이 각 엔터티 것(TP6G7A2-03)', async () => {
+    const a = (await req('POST', '/systems/ERP/areas', { who: 'tadm', body: { name: '속성id겹침표시1212' } })).body.id as string;
+    await edit(a, (doc) => {
+      initDoc(doc, { systemCode: 'ERP', area: a, ver: 1 });
+      addEntity(doc, { id: 'd1', name: '고객', phys: 'TB_D1', desc: '', attrs: [{ ...A('dx', '고객번호', 'D1_X'), term: 'T-OLD' }] });
+      addEntity(doc, { id: 'd2', name: '주문', phys: 'TB_D2', desc: '', attrs: [{ ...A('dx', '고객번호', 'D2_X'), reqDoc: 'TD-B' }] });
+    });
+    const picks = ['d1', 'd2'].map((entityId) => ({ itemId: 'dx', kind: 'attr', entityId, action: 'apply_term', termId: 'T-1' }));
+    const p = await preview('tmod', a, picks);
+    expect(p.status, JSON.stringify(p.body)).toBe(200);
+    const ch = p.body.changes as Array<{ entityId: string; was: Record<string, unknown>; fields: Record<string, { before: unknown; after: unknown }> }>;
+    expect(ch.map((c) => [c.entityId, c.was.term, c.was.doc])).toEqual([['d1', 'T-OLD', null], ['d2', null, 'TD-B']]);
+    expect(ch[1]!.fields.doc).toEqual({ before: 'TD-B', after: null });
+    const r = await apply('tmod', a, { basis: p.body.basis, picks: picks.map((x, i) => ({ ...x, was: ch[i]!.was })) });
+    expect(r.status, JSON.stringify(r.body)).toBe(200);
+    const sent = calls[calls.length - 1]!.payload.items;
+    expect(sent.map((x) => [x.entityId, x.was.term, x.was.doc, Object.hasOwn(x.set, 'doc') ? x.set.doc : 'none'])).toEqual([['d1', 'T-OLD', null, 'none'], ['d2', null, 'TD-B', null]]);
+  });
+
+  it('[F-1212] collab이 같은 id 두 속성 중 하나만 보류하면 재검토는 그 엔터티만 — 같은 멱등 키의 재응답도 같다(TP6G7A2-04)', async () => {
+    const a = (await req('POST', '/systems/ERP/areas', { who: 'tadm', body: { name: '속성id겹침보류1212' } })).body.id as string;
+    await edit(a, (doc) => {
+      initDoc(doc, { systemCode: 'ERP', area: a, ver: 1 });
+      addEntity(doc, { id: 'd1', name: '고객', phys: 'TB_D1', desc: '', attrs: [A('dx', '고객번호', 'D1_X')] });
+      addEntity(doc, { id: 'd2', name: '주문', phys: 'TB_D2', desc: '', attrs: [A('dx', '고객번호', 'D2_X')] });
+    });
+    const picks = ['d1', 'd2'].map((entityId) => ({ itemId: 'dx', kind: 'attr', entityId, action: 'apply_term', termId: 'T-1' }));
+    const p = await preview('tmod', a, picks);
+    expect(p.status, JSON.stringify(p.body)).toBe(200);
+    const ch = p.body.changes as Array<{ was: Record<string, unknown> }>;
+    const body = { basis: p.body.basis, picks: picks.map((x, i) => ({ ...x, was: ch[i]!.was })) };
+    mode = { kind: 'hold', entityId: 'd2' };
+    const key = `k-${randomUUID()}`;
+    const r = await apply('tmod', a, body, key);
+    expect(r.status, JSON.stringify(r.body)).toBe(200);
+    expect([r.body.applied, r.body.review]).toEqual([1, [{ itemId: 'dx', kind: 'attr', entityId: 'd2', why: 'changed' }]]);
+    // 재응답(멱등 — 감사 기록에서 복구) — 지금 작업본과 상관없이 같은 엔터티
+    await edit(a, (doc) => { addEntity(doc, { id: 'd3', name: '배송', phys: 'TB_D3', desc: '', attrs: [A('dx', '고객번호', 'D3_X')] }); });
+    const n = calls.length;
+    const again = await apply('tmod', a, body, key);
+    expect(again.status, JSON.stringify(again.body)).toBe(200);
+    expect(calls.length).toBe(n);
+    expect([again.body.applied, again.body.review]).toEqual([1, [{ itemId: 'dx', kind: 'attr', entityId: 'd2', why: 'changed' }]]);
+  });
+
+  it('[F-1212] entityId 없는 옛 요청 — 대상은 미리보기 순번의 작업본에서 정한다: 그사이 A의 속성이 지워지고 B에 같은 id · 같은 값이 생겨도 B는 바뀌지 않는다(TP6G7A2-05)', async () => {
+    const a = (await req('POST', '/systems/ERP/areas', { who: 'tadm', body: { name: '속성id옛요청1212' } })).body.id as string;
+    await edit(a, (doc) => {
+      initDoc(doc, { systemCode: 'ERP', area: a, ver: 1 });
+      addEntity(doc, { id: 'd1', name: '고객', phys: 'TB_D1', desc: '', attrs: [A('dx', '고객번호', 'SAME_X')] });
+      addEntity(doc, { id: 'd2', name: '주문', phys: 'TB_D2', desc: '', attrs: [A('dy', '주문번호', 'D2_Y')] });
+    });
+    const pk = { itemId: 'dx', kind: 'attr', action: 'apply_term', termId: 'T-1' };
+    const p = await preview('tmod', a, [pk]);
+    expect(p.status, JSON.stringify(p.body)).toBe(200);
+    const ch = p.body.changes as Array<{ entityId: string; was: Record<string, unknown> }>;
+    expect(ch.map((c) => c.entityId)).toEqual(['d1']);
+    await edit(a, (doc) => {
+      deleteAttr(doc, 'd1', 'dx', 'peer');
+      addAttr(doc, 'd2', { ...A('dx', '고객번호', 'SAME_X') });
+    });
+    const c0 = calls.length;
+    const r = await apply('tmod', a, { basis: p.body.basis, picks: [{ ...pk, was: ch[0]!.was }] });
+    expect(r.status, JSON.stringify(r.body)).toBe(200);
+    expect(calls.length).toBe(c0);
+    expect([r.body.applied, r.body.review]).toEqual([0, [{ itemId: 'dx', kind: 'attr', entityId: 'd1', why: 'gone' }]]);
   });
 });

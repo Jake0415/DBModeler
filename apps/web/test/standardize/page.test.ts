@@ -274,6 +274,24 @@ describe('미리보기 → 적용', () => {
     expect($('#ap-phys').textContent).toContain('물리명 변경은 운영 DB에 영향');
     expect(document.querySelector('#ap-reqf')).toBeNull();
   });
+  it('[F-1212] 같은 속성 id의 두 엔터티 행 중 하나만 고르면 — 미리보기 · 적용 요청에 그 엔터티만(값 · 용어 · was도 그 행 것)(TP6G7A2-01)', async () => {
+    const dup = (entityId: string, entityName: string, phys: string, termId: string) => row({
+      itemId: 'dx', entityId, entityName, name: '고객번호', phys, st: 'okapply', code: 'T-HAVE', reason: 'term_unset', s: 'comb', actions: ['apply_term', 'keep_ex', 'mark_na'],
+      proposal: { termId, name: '고객번호', phys: 'CUST_NO', domainId: 'D-0007' },
+    });
+    const { f } = await open('/standardize?area=a1', 'tmodin', (x) => { x.rows = [dup('E1', '고객기본', 'DX_1', 'T-A'), dup('E3', '주문기본', 'DX_3', 'T-B')]; });
+    const b1 = screen.getByLabelText<HTMLInputElement>('고객기본.고객번호 선택'), b3 = screen.getByLabelText<HTMLInputElement>('주문기본.고객번호 선택');
+    expect([b1.checked, b3.checked]).toEqual([true, true]);
+    fireEvent.click(b3);
+    expect([b1.checked, b3.checked]).toEqual([true, false]);
+    fireEvent.click($('#sd-apply'));
+    await waitFor(() => expect(document.querySelector('#mo-apply')).not.toBeNull());
+    expect(sentBody(f, 'preview').picks).toEqual([{ itemId: 'dx', kind: 'attr', entityId: 'E1', action: 'apply_term', termId: 'T-A' }]);
+    fireEvent.click($('#ap-go'));
+    await waitFor(() => expect(stdSentOf(f, 'apply')).toHaveLength(1));
+    const picks = (stdSentOf(f, 'apply')[0]!.body as { picks: Array<Record<string, unknown>> }).picks;
+    expect(picks).toEqual([{ itemId: 'dx', kind: 'attr', entityId: 'E1', action: 'apply_term', termId: 'T-A', was: { name: '고객번호', phys: 'DX_1', s: 'comb' } }]);
+  });
   it('[ST-R07][BH-standardize-042][BH-standardize-067] 적용 → 재미리보기 → stdAlignApply(basis · was · 키) → 돌아갈 주소 + 결과 토스트', async () => {
     const { f } = await open('/standardize?area=a1&back=%2Fstandardize%3Farea%3Da1%26f%3Dok');
     fireEvent.click($('#sd-apply'));

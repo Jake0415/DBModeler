@@ -5,7 +5,7 @@ import { alignAttrNow, alignChanges, alignActions, judgeCounts, lookupDenyCode, 
 import { AppError } from '../../src/common/errors.js';
 import { rulesCtx } from '../../src/model-imports/plan-context.js';
 import {
-  ALIGN_AUDIT_ACT, JUDGE_WAKE_CHANNEL, alignFailureError, alignFingerprint, estimateDomain, alignRequestKey, applyChanges, basisChangedError, bulkRequest, countsOf, domainModelType, headOf,
+  ALIGN_AUDIT_ACT, JUDGE_WAKE_CHANNEL, alignFailureError, alignFingerprint, estimateDomain, alignRequestKey, applyChanges, basisChangedError, bulkRequest, countsOf, domainModelType, headOf, heldEntities,
   judgeRowOf, listRowOf, mergeReview, modelChangesOf, modelOfSnapshot, proposalOf, resolvePicks, summaryOf, wakePayload, zeroCounts, type ProjRow,
 } from '../../src/std-align/std-align-calc.js';
 import { encodeCursor, parseApply, parseBasis, parseJudgeNames, parseListQuery, parsePreview, parseRebuild, parseVer, PICKS_MAX } from '../../src/std-align/std-align-input.js';
@@ -221,6 +221,23 @@ describe('[MD-52] 기준 비교 · 재검토(§13.1 316줄 — 필드 단위)', 
     ]);
   });
 
+  it('[F-1212] 보류한 엔터티 — 같은 id를 둘 이상에 보냈으면 묶음 직전 · 직후 작업본에서 바뀌지 않은(collab이 쓰지 않은) 엔터티만 · 가릴 수 없으면 보낸 엔터티 전부(TP6G7A2-04)', () => {
+    const snap = (d1: string, d2: string | null) => modelOfSnapshot({ entities: [
+      { id: 'd1', name: '고객', phys: 'TB_D1', desc: '', ord: 1, attrs: [{ ...at('dx', '고객번호', d1), ord: 1 }] },
+      { id: 'd2', name: '주문', phys: 'TB_D2', desc: '', ord: 2, attrs: d2 === null ? [] : [{ ...at('dx', '고객번호', d2), ord: 1 }] },
+    ] as unknown as EntitySnap[], relations: [] });
+    const pre = snap('D1_X', 'D2_X');
+    expect(heldEntities(['d1', 'd2'], 'dx', pre, snap('CUST_NO', 'D2_X'))).toEqual(['d2']);
+    expect(heldEntities(['d1', 'd2'], 'dx', pre, snap('D1_X', 'D2_X'))).toEqual(['d1', 'd2']);
+    // 직후에 사라진 속성(보류 gone)도 바뀌지 않은 쪽과 함께 보류
+    expect(heldEntities(['d1', 'd2'], 'dx', pre, snap('CUST_NO', null))).toEqual(['d2']);
+    // 모두 바뀌었거나 작업본이 없으면 가릴 수 없다 — 보낸 엔터티 전부(적용됐다고 하지 않는다)
+    expect(heldEntities(['d1', 'd2'], 'dx', pre, snap('CUST_NO', 'CUST_NO'))).toEqual(['d1', 'd2']);
+    expect(heldEntities(['d1', 'd2'], 'dx', null, null)).toEqual(['d1', 'd2']);
+    // 하나만 보냈으면 그 엔터티
+    expect(heldEntities(['d1'], 'dx', pre, snap('CUST_NO', 'D2_X'))).toEqual(['d1']);
+  });
+
   it('[MD-52] 재검토 합치기 — API 것 먼저 · 같은 대상은 하나 · collab 관계 · 다른 까닭은 버림 · collab id → itemId', () => {
     const api = [{ itemId: 'a1', kind: 'attr' as const, entityId: 'e1', why: 'changed' as const, fields: { name: { before: 'x', after: 'y' } } }];
     const collab: BatchReviewItem[] = [{ id: 'a1', kind: 'attr', why: 'changed' }, { id: 'a2', kind: 'attr', why: 'gone' }, { id: 'r1', kind: 'relation', why: 'gone' }, { id: 'e1', kind: 'entity', why: 'same-name' }, { id: 'e2', kind: 'entity', why: 'changed' },
@@ -345,6 +362,16 @@ describe('[MD-52] 투영 · 문서 → 계산 입력', () => {
     expect(dom(m)).toEqual(['D-Z', null, 'D-O']);
     const after = applyChanges(m, [{ itemId: 'k', kind: 'attr', entityId: 'o', action: 'relink', was: {}, fields: { domain: { before: 'D-O', after: 'D-NEW' } } }]);
     expect(dom(after)).toEqual(['D-Z', null, 'D-NEW']);
+  });
+
+  it('[F-1212] 같은 속성 id의 표준 표시(용어 · 상태 · 신청 문서 · 사유 · 후보)는 엔터티별로 싣는다 — extra.attrs(속성 id만)에는 없어도 (엔터티, 속성) 값이 맞다(TP6G7A2-03)', () => {
+    const m = modelOfSnapshot({ entities: [
+      { id: 'z', name: '무관', phys: 'TB_Z', desc: '', ord: 1, attrs: [{ ...at('k', '번호', 'NO'), ord: 1, term: 'T-Z', s: 'ok', cand: true }] },
+      { id: 'o', name: '주문', phys: 'TB_O', desc: '', ord: 2, attrs: [{ ...at('k', '번호', 'NO'), ord: 1, s: 'ex', exReason: '연계', reqDoc: 'TD-1' }] },
+    ] as unknown as EntitySnap[], relations: [] });
+    expect(m.extra?.attrs?.k).toBeUndefined();
+    expect(alignAttrNow(m, { entityId: 'z', itemId: 'k' })).toMatchObject({ term: 'T-Z', s: 'ok', cand: true, why: null, doc: null });
+    expect(alignAttrNow(m, { entityId: 'o', itemId: 'k' })).toMatchObject({ term: null, s: 'ex', cand: null, why: '연계', doc: 'TD-1' });
   });
 
   const P = (o: Partial<ProjRow>): ProjRow => ({

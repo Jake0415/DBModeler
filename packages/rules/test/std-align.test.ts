@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { defaultCheckPolicy, judgeIdKey, judgeNameKey, type CheckDictEntry, type StdAlignChange, type StdAlignPick } from '@neodb/domain';
 import {
-  alignActions, alignAttrOwners, alignChanges, alignItemNow, alignStale, alignStaleFields, judgeCounts, judgeRefs, stdJudge,
+  alignActions, alignAttrNow, alignAttrOwners, alignChanges, alignItemNow, alignStale, alignStaleFields, judgeCounts, judgeRefs, stdJudge,
   type ModelCheckAttr, type ModelCheckModel, type StdAlignDict, type StdJudgeRow,
 } from '@neodb/rules';
 
@@ -251,6 +251,18 @@ describe('[F-1212] 속성 id가 겹치는 두 엔터티 — (entityId, itemId) �
     expect(alignChanges(stdJudge(m, jdict, opts), m, adict, [pick('a3', 'mark_na', { entityId: 'e1', why: 'x' })])[0]!.skip).toBe('gone');
     const c = alignChanges(stdJudge(m, jdict, opts), m, adict, [pick('a3', 'mark_na', { entityId: 'e9', why: 'x' })])[0]!;
     expect([c.entityId, c.skip, c.fields.s]).toEqual(['e9', undefined, { before: null, after: 'na' }]);
+  });
+  it('[F-1212] 겹친 속성 id의 표준 표시는 엔터티별(attrsBy)로 읽는다 — extra.attrs(속성 id만)에 없어도 was · 지금 값이 그 엔터티 것(TP6G7A2-03)', () => {
+    const m: ModelCheckModel = { ...dup(), attrsBy: { e1: { a3: { term: 't-고객등급코드', s: 'ok' } }, e9: { a3: { s: 'ex', exReason: '연계 컬럼', reqDoc: 'TD-9' } } } };
+    expect(alignAttrNow(m, { entityId: 'e1', itemId: 'a3' })).toMatchObject({ term: 't-고객등급코드', s: 'ok', why: null, doc: null });
+    expect(alignAttrNow(m, { entityId: 'e9', itemId: 'a3' })).toMatchObject({ term: null, s: 'ex', why: '연계 컬럼', doc: 'TD-9' });
+    expect(alignItemNow(m, 'attr', 'a3', 'e9')).toMatchObject({ s: 'ex', doc: 'TD-9' });
+    // 미리보기 was(비교 칸)도 그 엔터티의 표준 표시 — null로 비우지 않는다
+    const c = alignChanges(stdJudge(m, jdict, opts), m, adict, [pick('a3', 'mark_na', { entityId: 'e9', why: 'x' })])[0]!;
+    expect(c.was).toMatchObject({ s: 'ex', why: '연계 컬럼' });
+    // 엔터티별 값이 없으면 예전처럼 extra.attrs
+    const m2: ModelCheckModel = { ...model(), extra: { attrs: { a1: { term: 't-고객번호' } } }, attrsBy: { e9: {} } };
+    expect(alignAttrNow(m2, { entityId: 'e1', itemId: 'a1' })).toMatchObject({ term: 't-고객번호' });
   });
 });
 
