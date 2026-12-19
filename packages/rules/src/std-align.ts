@@ -4,6 +4,7 @@ import {
   type StdAlignSkip, type StdAlignWizardAction, type StdAlignWizardChange, type StdAlignWizardPick, type StdAlignValue, type StdAlignValues, type StdJudgeCounts, type StdJudgeState,
 } from '@neodb/domain';
 import { decomposeName } from './dict-check.js';
+import { ownGet } from './own-keys.js';
 import type { ModelCheckModel } from './model-check.js';
 import type { StdJudgeDict, StdJudgeRow } from './std-judge.js';
 
@@ -67,10 +68,14 @@ export function alignItemNow(model: ModelCheckModel, kind: StdAlignItemKind, ite
     const a = e.attrs.find((y) => y.id === itemId);
     if (!a) continue;
     if (isDel(a)) return null;
-    return attrNow(a, ex.attrs?.[a.id]);
+    return attrNow(a, attrExtra(model, e.id, a.id));
   }
   return null;
 }
+
+/** 그 엔터티의 그 속성의 표준 칸 — 엔터티별 값(attrsBy — 겹친 속성 id)이 먼저, 없으면 extra.attrs(F-1212). 자기 키만 읽는다 */
+const attrExtra = (model: ModelCheckModel, entityId: string, attrId: string) =>
+  ownGet(ownGet(model.attrsBy, entityId), attrId) ?? ownGet(model.extra?.attrs, attrId);
 
 type ModelAttr = ModelCheckModel['entities'][number]['attrs'][number];
 const attrNow = (a: ModelAttr, x: NonNullable<NonNullable<ModelCheckModel['extra']>['attrs']>[string] | undefined): StdAlignValues => ({
@@ -82,7 +87,7 @@ const attrNow = (a: ModelAttr, x: NonNullable<NonNullable<ModelCheckModel['extra
 export function alignAttrNow(model: ModelCheckModel, r: AlignAttrRef): StdAlignValues | null {
   const e = model.entities.find((x) => x.id === r.entityId);
   const a = e && !isDel(e) && !e.ref ? e.attrs.find((y) => y.id === r.itemId) : undefined;
-  return a && !isDel(a) ? attrNow(a, model.extra?.attrs?.[a.id]) : null;
+  return a && !isDel(a) ? attrNow(a, attrExtra(model, r.entityId, a.id)) : null;
 }
 
 /**
@@ -260,7 +265,7 @@ function fkGraph(model: ModelCheckModel) {
     for (const a of e.attrs) {
       if (isDel(a)) continue;
       const ref = { entityId: e.id, itemId: a.id };
-      attrs.set(alignAttrKey(ref), { ...ref, now: attrNow(a, model.extra?.attrs?.[a.id]), fixed: !!e.ref });
+      attrs.set(alignAttrKey(ref), { ...ref, now: attrNow(a, attrExtra(model, e.id, a.id)), fixed: !!e.ref });
     }
   }
   const kids = new Map<string, string[]>(), parents = new Map<string, string[]>();

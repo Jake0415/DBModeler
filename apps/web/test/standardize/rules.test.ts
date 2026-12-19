@@ -17,6 +17,7 @@ import {
   listWasDiff,
 } from '../../src/pages/standardize/rules';
 import { ROWS, countsOf, row } from './stdServer';
+import { rowKey } from '../../src/pages/standardize/port';
 
 describe('주소 매개변수', () => {
   it('[SC-34][BH-standardize-001] area · ver · f · e · a · from · imp · redo · back 를 푼다', () => {
@@ -74,11 +75,13 @@ describe('칩 · 할 일 · 선택', () => {
 
 describe('일괄 줄 숫자(목업 352줄)', () => {
   it('[BH-standardize-024][BH-standardize-025] 모델 변경 · 결재 신청 · 후보 · 남는 미준수 · 물리명', () => {
+    // F-1212 — 고른 행 열쇠는 rowKey(종류, 엔터티, 항목)
+    const k = (itemId: string) => rowKey(ROWS.find((r) => r.itemId === itemId)!);
     const picks = new Map([
-      ['at1', { action: 'apply_term' as const }],
-      ['E2', { action: 'request_term' as const }],
-      ['at3', { action: 'cand_register' as const }],
-      ['at4', { action: 'keep_ex' as const, why: '외부' }],
+      [k('at1'), { action: 'apply_term' as const }],
+      [k('E2'), { action: 'request_term' as const }],
+      [k('at3'), { action: 'cand_register' as const }],
+      [k('at4'), { action: 'keep_ex' as const, why: '외부' }],
     ]);
     const s = barSummary(ROWS, picks);
     expect(s).toEqual({ n: 4, mod: 3, req: 1, cand: 1, left: 2, phys: 1 });

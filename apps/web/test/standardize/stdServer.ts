@@ -103,7 +103,8 @@ export function defaultPreview(f: FakeStd, picks: Array<{ itemId: string; kind: 
             : p.action === 'wait_term'
               ? { s: { before: r?.s ?? null, after: 'req' }, doc: { before: null, after: p.docId ?? null } }
               : {};
-    return { itemId: p.itemId, kind: p.kind, entityId: r?.entityId ?? '', action: p.action, fields, was, ...(r ? {} : { skip: 'gone' }) };
+    // 서버처럼 고름의 entityId를 그대로 돌려준다(사라진 행도 — 옛 고름은 행의 엔터티)
+    return { itemId: p.itemId, kind: p.kind, entityId: p.entityId ?? r?.entityId ?? '', action: p.action, fields, was, ...(r ? {} : { skip: 'gone' }) };
   });
   const phys = changes.filter((c) => 'phys' in c.fields && (c.fields as { phys: { before: string; after: string } }).phys.before !== (c.fields as { phys: { before: string; after: string } }).phys.after).length;
   const req = picks.filter((p) => p.action === 'request_term' || p.action === 'decompose_request').length;

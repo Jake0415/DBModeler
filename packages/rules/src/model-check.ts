@@ -33,7 +33,15 @@ export type ModelCheckAttr = DdlAttr;
 export type ModelCheckEntity = DdlEntity;
 /** 관계 — DdlRelation + 이름 · 자식 쪽 개수 · 부모 쪽 필수(동기화 서명) */
 export interface ModelCheckRelation extends DdlRelation { name?: string; card?: string; opt?: string }
-export interface ModelCheckModel extends DdlModel { relations: readonly ModelCheckRelation[]; extra?: DdlExtra }
+export interface ModelCheckModel extends DdlModel {
+  relations: readonly ModelCheckRelation[];
+  extra?: DdlExtra;
+  /**
+   * (선택 · F-1212) 엔터티 id → 속성 id → 표준 칸(extra.attrs와 같은 모양). 속성 id는 엔터티 안에서만 고유하다(D-057) — 엔터티끼리 겹친 id는
+   * extra.attrs(속성 id만)가 가릴 수 없어 뺀다. 표준 맞추기의 지금 값 · was(alignAttrNow)는 이것을 먼저 읽는다
+   */
+  attrsBy?: Readonly<Record<string, NonNullable<DdlExtra['attrs']>>>;
+}
 
 /** 속성 표준 판정(stdJudgeMap 결과) — s 표준 상태 · gone 연결한 용어가 사전에서 사라짐 · cand 승인 대기 단어 · xt 표준 외 타입 문구 */
 export interface StdAttrJudge { s: StdStatus; gone?: boolean; cand?: string | null; xt?: string | null }

@@ -11,7 +11,7 @@ import {
 } from '@neodb/domain';
 import { toDdlExtra, type BatchFailure, type BatchRequest, type BatchReviewItem, type EntitySnap, type RelationSnap, type TermSig } from '@neodb/model-doc';
 import {
-  alignActions, alignAttrOwners, attrRuleProblems, firstBlock, stdJudge, stdNaMatch, type AlignAttrRef,type CheckCtxInput, type JudgeDictInput, type ModelCheckModel, type StdAlignTerm, type StdAlignType, type StdJudgeRow,
+  alignActions, alignAttrNow, alignAttrOwners, attrRuleProblems, firstBlock, stdJudge, stdNaMatch, type AlignAttrRef,type CheckCtxInput, type JudgeDictInput, type ModelCheckModel, type StdAlignTerm, type StdAlignType, type StdJudgeRow,
 } from '@neodb/rules';
 import type { AppError } from '../common/errors.js';
 import { fail } from '../common/errors.js';
@@ -40,7 +40,15 @@ export function modelOfSnapshot(snap: Snap): ModelCheckModel {
   const extra = toDdlExtra(snap) as Mut<NonNullable<ModelCheckModel['extra']>>;
   const seen = new Set<string>(), dup = new Set<string>();
   for (const e of snap.entities) for (const a of e.attrs) (seen.has(a.id) ? dup : seen).add(a.id);
+  // F-1212 · TP6G7A2-03 — 겹친 id의 표준 표시(용어 · 상태 · 신청 문서 · 사유 · 후보)는 엔터티별로(엔터티 하나만 담아 toDdlExtra — collab bulk와 같은 읽기)
+  const attrsBy: Record<string, NonNullable<NonNullable<ModelCheckModel['extra']>['attrs']>> = Object.create(null) as Record<string, never>;
+  for (const e of snap.entities) {
+    if (!e.attrs.some((a) => dup.has(a.id))) continue;
+    const own = toDdlExtra({ entities: [e], relations: [] }).attrs;
+    if (own) attrsBy[e.id] = own as NonNullable<NonNullable<ModelCheckModel['extra']>['attrs']>;
+  }
   return {
+    ...(Object.keys(attrsBy).length ? { attrsBy } : {}),
     entities: snap.entities.map((e) => ({
       id: e.id, name: e.name, phys: e.phys, desc: e.desc, ref: e.ref ? { area: e.ref.area, id: e.ref.id } : null,
       attrs: e.attrs.map((a) => ({ id: a.id, name: a.name, phys: a.phys, type: a.type, len: a.len, scale: a.scale, pk: a.pk, nn: a.nn, desc: a.desc, ...(dup.has(a.id) ? { domain: a.dom ?? null } : {}) })),
@@ -255,6 +263,21 @@ export function mergeReview(
 }
 
 /**
+ * collab이 보류(재검토)한 속성 id의 엔터티(F-1212 · TP6G7A2-04) — collab 재검토 항목은 속성 id만 준다. ents = 그 id로 보낸 엔터티들.
+ * 하나면 그 엔터티. 둘 이상이면 묶음 직전(pre = seqFrom - 1) · 직후(post = seqTo) 작업본에서 그 속성이 바뀌지 않은(collab이 쓰지 않은 — 직후에 없으면 사라짐) 엔터티만.
+ * 작업본이 없거나 가릴 수 없으면(모두 바뀜 · 모두 그대로) 보낸 엔터티 전부 — 적용됐다고 하지 않는다. 같은 묶음이면 언제 불러도 같은 답(재응답이 같다)
+ */
+export function heldEntities(ents: readonly string[], itemId: string, pre: ModelCheckModel | null, post: ModelCheckModel | null): string[] {
+  if (ents.length < 2 || !pre || !post) return [...ents];
+  const same = (entityId: string) => {
+    const b = alignAttrNow(post, { entityId, itemId });
+    return !b || JSON.stringify(alignAttrNow(pre, { entityId, itemId })) === JSON.stringify(b);
+  };
+  const held = ents.filter(same);
+  return held.length && held.length < ents.length ? held : [...ents];
+}
+
+/**
  * 고름의 대상 엔터티를 정한다(F-1212) — entityId가 있으면 그대로, 엔터티 행은 자기 id. 없는 속성 고름(옛 web)은 그 속성 id를 가진 엔터티가
  * 하나면 그 엔터티 · 없으면 ''(뒤에서 gone) · 둘 이상이면 409 CONFLICT_STATE(field picks[i].entityId · detail { reason ambiguousItem, itemId, entityIds }) —
  * 조용히 첫 번째를 고르지 않는다.
@@ -340,12 +363,15 @@ export interface BulkRequestInput {
 export function bulkRequest(o: BulkRequestInput): BatchRequest<BulkAlignPayload> {
   const requestKey = alignRequestKey(o.areaId, o.ver, o.actor.id, o.idemKey);
   const payload = bulkPayload(o.basis, o.changes, o.wasOf, o.needs, o.source, o.sigs, o.termOf);
+  // F-1212 · TP6G7A2-04 — 보낸 속성 id → 엔터티들(감사 after.ents). collab 재검토(속성 id만)의 엔터티를 처음 응답 · 재응답이 같은 근거로 정한다
+  const ents: Record<string, string[]> = Object.create(null) as Record<string, string[]>;
+  for (const x of payload.items) if (x.kind === 'attr') (Object.hasOwn(ents, x.itemId) ? ents[x.itemId]! : (ents[x.itemId] = [])).push(x.entityId);
   return {
     kind: 'bulk', requestKey, baseSeq: o.basis.srcSeq ?? 0,
     expect: { importBatchId: null, importBatchRev: null },
     actor: { id: o.actor.id, name: o.actor.name, sessRev: o.origin.rev ?? 0 },
     origin: { ip: o.origin.ip, ua: o.origin.ua ?? null, requestId: o.origin.requestId ?? null },
-    audit: { act: ALIGN_ACTS[o.source ?? 'align'], kind: 'work', target: `${o.areaName} v${o.ver}`, why: `모델 변경 ${payload.items.length}건`, sysCode: o.sysCode, after: { requestKey, fp: o.fp, n: payload.items.length, apiReview: o.review.map((r) => ({ ...r })) } as Record<string, unknown> },
+    audit: { act: ALIGN_ACTS[o.source ?? 'align'], kind: 'work', target: `${o.areaName} v${o.ver}`, why: `모델 변경 ${payload.items.length}건`, sysCode: o.sysCode, after: { requestKey, fp: o.fp, n: payload.items.length, apiReview: o.review.map((r) => ({ ...r })), ents: { ...ents } } as Record<string, unknown> },
     payload,
   };
 }

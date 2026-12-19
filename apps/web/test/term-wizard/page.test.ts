@@ -660,7 +660,7 @@ describe('⑤ 모델 반영', () => {
     expect(trOf('attr:E1:a5').textContent).toContain('대상이 지워짐 — 반영할 수 없습니다');
   });
   it('[BH-term-wizard-085] 서버가 재검토로만 답하면 반영한 것으로 보지 않는다', async () => {
-    const { f } = await APPLY((x) => { x.termQueue.wizApply = [{ status: 200, body: { changeBatchId: null, seqFrom: null, seqTo: null, checkpointId: null, applied: 0, review: [{ itemId: 'a1', kind: 'attr', why: 'changed', fields: { name: { before: '고객번호', after: '다름' } } }, { itemId: 'a5', kind: 'attr', why: 'gone' }], counts: {} } }]; });
+    const { f } = await APPLY((x) => { x.termQueue.wizApply = [{ status: 200, body: { changeBatchId: null, seqFrom: null, seqTo: null, checkpointId: null, applied: 0, review: [{ itemId: 'a1', kind: 'attr', entityId: 'E1', why: 'changed', fields: { name: { before: '고객번호', after: '다름' } } }, { itemId: 'a5', kind: 'attr', entityId: 'E1', why: 'gone' }], counts: {} } }]; });
     click('#m-go');
     await has('반영하기 직전에 다시 보니 분석한 뒤에 바뀐 대상 2건이 있습니다');
     expect($('.tw-done')).toBeNull();

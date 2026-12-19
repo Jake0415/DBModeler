@@ -350,7 +350,7 @@ function Wizard({ area, system }: { area: Area; system: { code: string; name: st
       return null;
     }
     const L = l.data;
-    const types = new Map((L?.items ?? []).map((x) => [x.itemId, { t: x.t, len: x.len, scale: x.scale }]));
+    const types = new Map((L?.items ?? []).map((x) => [itemKey(x), { t: x.t, len: x.len, scale: x.scale }]));
     baseSeq.current = r.data.srcSeq;
     base.current = baseOf(r.data.rows, sameModel(L, r.data.srcSeq) ? types : null);
     okEdit.current = e;
@@ -805,10 +805,10 @@ function Wizard({ area, system }: { area: Area; system: { code: string; name: st
       return null;
     }
     if (l && sameModel(l.data, baseSeq.current)) {
-      const types = new Map(l.data!.items.map((x) => [x.itemId, x]));
+      const types = new Map(l.data!.items.map((x) => [itemKey(x), x]));
       for (const row of rows) {
         const b = base.current.get(row.key);
-        const x = types.get(row.itemId);
+        const x = types.get(itemKey(row));
         if (b && !b.typed && x) base.current.set(row.key, { ...b, typed: true, values: { ...b.values, t: x.t, len: x.len, scale: x.scale } });
       }
     }

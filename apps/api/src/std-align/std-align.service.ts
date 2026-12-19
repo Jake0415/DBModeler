@@ -34,7 +34,7 @@ import {
   alignTerms, basisNow, checkProposalDomains, checkWaitDocs, scopedJudgeInput, ctxOf, domainIdsByName, judgeInput, linkedDocsOf, liveVisibleDocs, loadAlignDict, loadWorkModel, loadWorkModelAt, openDocKey, openTermDocs, systemDbms, versionRow, type AlignDict, type VersionRow,
 } from './context.js';
 import {
-  ALIGN_ACTS, DOM_BY_LAST_NAMES, JUDGE_WAKE_CHANNEL, alignFailureError, alignInputPicks, alignFingerprint, alignRequestKey, applyChanges, domainEstimator, basisChangedError, bulkRequest, headOf, judgeRowsNow, listRowOf, ruleOf, mergeReview, modelChangesOf,
+  ALIGN_ACTS, DOM_BY_LAST_NAMES, JUDGE_WAKE_CHANNEL, alignFailureError, heldEntities, alignInputPicks, alignFingerprint, alignRequestKey, applyChanges, domainEstimator, basisChangedError, bulkRequest, headOf, judgeRowsNow, listRowOf, ruleOf, mergeReview, modelChangesOf,
   candOverlayName, candStOf, overlayCand, proposalOf, resolvePicks, summaryOf, wakePayload, type HeadRow, type ProjRow,
 } from './std-align-calc.js';
 import { areaIdOf, encodeCursor, parseApply, parseJudgeNames, parseListQuery, parsePreview, parseRebuild, parseVer, type AlignSource, type ApplyPick } from './std-align-input.js';
@@ -317,8 +317,11 @@ export class StdAlignService {
       const now = await basisNow(tx, seq);
       const changed = alignBasisChanged(was, now);
       if (changed.length) throw basisChangedError(changed, now);
-      // F-1212 — 대상 엔터티를 먼저 정한다(겹치는 옛 고름은 409 — collab에 보내지 않음)
-      const { review, keep: kept } = reviewPicks(model, resolvePicks(model, picks, '표준 맞추기 적용'));
+      // F-1212 — 대상 엔터티를 먼저 정한다(겹치는 옛 고름은 409 — collab에 보내지 않음). TP6G7A2-05 — entityId 없는 옛 고름은 미리보기 순번(srcSeq)의
+      // 작업본에서 소유 엔터티를 정한다: 그사이 그 엔터티의 속성이 지워지고 다른 엔터티에 같은 id가 생겨도 그쪽을 바꾸지 않는다(정한 엔터티에 없으면 재검토 gone)
+      const old = picks.some((p) => p.kind === 'attr' && p.entityId === undefined);
+      const then = old && was.srcSeq !== null && was.srcSeq < seq ? await loadWorkModelAt(tx, area.id, ver, was.srcSeq) : model;
+      const { review, keep: kept } = reviewPicks(model, resolvePicks(then, picks, '표준 맞추기 적용'));
       const keep = await this.checkPicks(tx, actor, model, kept, area);
       const ji = await this.inputFor(source, tx, model, area);
       const rows = await this.judge(tx, model, ji, dbms);
@@ -347,7 +350,7 @@ export class StdAlignService {
     let res: Committed;
     if (o.kind === 'ok') {
       const r = o.reply as BulkReply;
-      res = { changeBatchId: r.changeBatchId, seqFrom: r.seqFrom, seqTo: r.seqTo, applied: r.applied ?? null, review: r.review ?? [], fp, apiReview: out.review, n: out.n };
+      res = { changeBatchId: r.changeBatchId, seqFrom: r.seqFrom, seqTo: r.seqTo, applied: r.applied ?? null, review: r.review ?? [], fp, apiReview: out.review, n: out.n, ents: null };
     } else if (o.kind === 'unknown') {
       // 결과 불명(시간 초과 · 연결 끊김 · 503) — 그 요청의 감사 행(collab 묶음 트랜잭션이 같이 커밋)이 있으면 커밋된 것
       const done = await this.committed(out.req.requestKey);
@@ -435,14 +438,23 @@ export class StdAlignService {
     res: Committed, apiReview: readonly StdAlignReviewItem[], n: number, area: AreaRow, ver: number, dbms: Dbms, sent?: readonly { kind: string; itemId: string; entityId: string }[],
   ): Promise<StdAlignResult> {
     await this.markApplied(area.id, ver, res.seqTo);
-    // F-1212 — collab 재검토 항목(속성 id만)의 엔터티: 이번에 보낸 항목에서(같은 id를 두 엔터티에 보냈으면 둘 다). 보낸 목록이 없는 재응답(멱등 · 결과 불명 뒤)은
-    // 지금 작업본에서 그 속성 id를 가진 엔터티들
+    // F-1212 · TP6G7A2-04 — collab 재검토 항목(속성 id만)의 엔터티: 그 id로 보낸 엔터티(이번에 보낸 항목 · 재응답은 감사 after.ents — 같은 근거).
+    // 같은 id를 둘 이상에 보냈으면 묶음 직전 · 직후 작업본에서 collab이 쓰지 않은 엔터티만(heldEntities — 같은 묶음이면 늘 같은 답).
+    // ents가 없는 옛 감사 행만 예전대로 지금 작업본에서 그 속성 id를 가진 엔터티들
     let entsOf: (kind: StdAlignItemKind, id: string) => readonly string[] = () => [];
-    if (res.review.some((r) => r.kind === 'attr')) {
-      if (sent) {
-        const by = new Map<string, string[]>();
-        for (const x of sent) by.set(`${x.kind}:${x.itemId}`, [...new Set([...(by.get(`${x.kind}:${x.itemId}`) ?? []), x.entityId])]);
-        entsOf = (kind, id) => by.get(`${kind}:${id}`) ?? [];
+    const attrIds = [...new Set(res.review.filter((r) => r.kind === 'attr').map((r) => r.id))];
+    if (attrIds.length) {
+      const by = new Map<string, string[]>();
+      const pairs: Array<[string, string]> = sent
+        ? sent.filter((x) => x.kind === 'attr').map((x) => [x.itemId, x.entityId])
+        : Object.entries(res.ents ?? {}).flatMap(([id, es]) => es.map((e): [string, string] => [id, e]));
+      for (const [id, e] of pairs) by.set(id, [...new Set([...(by.get(id) ?? []), e])]);
+      if (sent || res.ents) {
+        const multi = attrIds.some((id) => (by.get(id)?.length ?? 0) > 1);
+        const at = multi && res.seqFrom !== null && res.seqTo !== null && res.seqFrom > 1
+          ? [await loadWorkModelAt(this.db, area.id, ver, res.seqFrom - 1), await loadWorkModelAt(this.db, area.id, ver, res.seqTo)] as const : null;
+        const held = new Map(attrIds.map((id) => [id, heldEntities(by.get(id) ?? [], id, at?.[0] ?? null, at?.[1] ?? null)]));
+        entsOf = (kind, id) => (kind === 'attr' ? held.get(id) ?? [] : []);
       } else {
         const { model } = await loadWorkModel(this.db, area.id, ver);
         entsOf = (_kind, id) => alignAttrOwners(model, id);
@@ -496,7 +508,12 @@ export class StdAlignService {
     }) : [];
     // API가 남긴 지문 · 재검토 · 보낸 수(감사 after — collab이 그대로 합쳐 씀)
     const apiReview = Array.isArray(after.apiReview) ? (after.apiReview as StdAlignReviewItem[]).filter((r) => typeof r?.itemId === 'string') : [];
-    const extra = { fp: typeof after.fp === 'string' ? after.fp : null, apiReview, n: num(after.n) ?? 0 };
+    // F-1212 · TP6G7A2-04 — 보낸 속성 id → 엔터티들(문자열 배열만 — 옛 행 · 형식이 틀리면 null)
+    const rawEnts = after.ents;
+    const ents = rawEnts && typeof rawEnts === 'object' && !Array.isArray(rawEnts)
+      ? Object.fromEntries(Object.entries(rawEnts as Record<string, unknown>).map(([id, es]) => [id, Array.isArray(es) ? es.filter((e): e is string => typeof e === 'string') : []]))
+      : null;
+    const extra = { fp: typeof after.fp === 'string' ? after.fp : null, apiReview, n: num(after.n) ?? 0, ents };
     if (cb) return { changeBatchId: cb.id, seqFrom: cb.seqFrom, seqTo: cb.seqTo, applied: num(after.applied), review, ...extra };
     return { changeBatchId: after.changeBatchId as string, seqFrom: num(after.seqFrom), seqTo: num(after.seqTo), applied: num(after.applied), review, ...extra };
   }
@@ -622,6 +639,8 @@ interface Committed {
   changeBatchId: string; seqFrom: number | null; seqTo: number | null; applied: number | null; review: BatchReviewItem[];
   /** 그 요청의 지문(감사 after.fp — 감사 행이 없거나 옛 행이면 null = 견줄 수 없음 → 다른 본문으로 봄) · API 재검토 · 보낸 수 */
   fp: string | null; apiReview: StdAlignReviewItem[]; n: number;
+  /** 보낸 속성 id → 엔터티들(감사 after.ents — F-1212). 옛 행 · 응답에서 만든 것은 null */
+  ents: Readonly<Record<string, readonly string[]>> | null;
 }
 
 /** 판정 행 보조 사유(@neodb/domain stdReasonOf) */

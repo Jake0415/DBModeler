@@ -8,7 +8,7 @@ import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { Link, Navigate, useLocation, useNavigate } from 'react-router';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { canUser, inScope } from '@neodb/rules';
-import { POLICY_NA_FIELD, type StdAlignAction, type StdAlignValues } from '@neodb/domain';
+import { POLICY_NA_FIELD, type StdAlignAction, type StdAlignItemKind, type StdAlignValues } from '@neodb/domain';
 import { newIdemKey } from '../../lib/idempotency';
 import { propose } from '../rules/policyPort';
 import { naRuleToast, sendNaRule } from './naRule';
@@ -31,7 +31,7 @@ import { ME_QUERY_KEY } from '../../session/sessionIdentity';
 import { CATALOG_KEY, CatalogError, useAreas, useSystems } from '../system/useCatalog';
 import { bridgeState, leaveTree, publishTree, setTreeHandler, type TreeEvent } from '../../shell/treeCmdBus';
 import type { EntitySnap } from '@neodb/model-doc';
-import { applyStd, createTermRequest, domainName, listStdAll, previewStd, searchTerms, type StdAlignList, type StdAlignPick, type StdAlignPreview, type StdAlignRow } from './port';
+import { applyStd, createTermRequest, domainName, listStdAll, previewStd, rowKey, searchTerms, type StdAlignList, type StdAlignPick, type StdAlignPreview, type StdAlignRow } from './port';
 import { candItems } from './candReg';
 import { CAND_KEY, candRegistration, registerFailText } from '../candidates/candPort';
 import { CHIPS, HOLD_TEXT, analyzedText, applyFlash, barSummary, chipCount, chipCountsWith, keepAudit, lockText, verTopic, defaultChecked, emptyText, excludedAll, firstAction, isRequest, parseStdSearch, rowMatches, stateFailure, termRequestItems, urlF, type ChipKey, type Sel } from './rules';
@@ -292,13 +292,14 @@ function StdScreen({ forced }: { forced: ForcedRO }) {
   const impShown = impWant && impWon.get(impWant) ? (data?.import ?? null) : null;
   const rows = useMemo(() => data?.items ?? [], [data]);
   const head = data?.head;
-  const rowsById = useMemo(() => new Map(rows.map((r) => [r.itemId, r])), [rows]);
+  /** 행 열쇠(rowKey — 종류 · 엔터티 · 항목, F-1212 · TP6G7A2-01) → 행. 화면 상태(선택 · 처리 · 기록 · 용어 입력 · 적용 창)는 모두 이 열쇠 */
+  const rowsById = useMemo(() => new Map(rows.map((r) => [rowKey(r), r])), [rows]);
 
   // ---- 화면 상태(처리 고르기 — 서버에 저장하지 않음) ----
   const [chip, setChip] = useState<ChipKey>(search.f);
   /** 사용자가 바꾼 체크(없으면 기본 체크 — BH-standardize-016). 다시 읽어도 고른 것은 그대로(BH-053) */
   const [touched, setTouched] = useState<Map<string, boolean>>(new Map());
-  const isChecked = (r: StdAlignRow) => touched.get(r.itemId) ?? defaultChecked(r);
+  const isChecked = (r: StdAlignRow) => touched.get(rowKey(r)) ?? defaultChecked(r);
   const setMany = (ids: readonly string[], on: boolean) => setTouched((m) => new Map([...m, ...ids.map((id) => [id, on] as const)]));
   const [acts, setActs] = useState<Map<string, StdAlignAction>>(new Map());
   const [recorded, setRecorded] = useState<Map<string, Recorded>>(new Map());
@@ -347,23 +348,23 @@ function StdScreen({ forced }: { forced: ForcedRO }) {
     void nav(href);
   };
 
-  const visible = (r: StdAlignRow) => rowMatches(recorded.has(r.itemId) ? { st: recorded.get(r.itemId)!.st } : r, chip);
-  const actOf = (r: StdAlignRow): StdAlignAction | null => acts.get(r.itemId) ?? firstAction(r, canRequest);
-  const selectable = (r: StdAlignRow) => !readOnly && !recorded.has(r.itemId) && !!firstAction(r, canRequest);
+  const visible = (r: StdAlignRow) => rowMatches(recorded.has(rowKey(r)) ? { st: recorded.get(rowKey(r))!.st } : r, chip);
+  const actOf = (r: StdAlignRow): StdAlignAction | null => acts.get(rowKey(r)) ?? firstAction(r, canRequest);
+  const selectable = (r: StdAlignRow) => !readOnly && !recorded.has(rowKey(r)) && !!firstAction(r, canRequest);
   const chosen = rows.filter((r) => isChecked(r) && selectable(r));
   const chosenVis = chosen.filter(visible);
   const hiddenN = chosen.length - chosenVis.length;
-  const recRows = rows.filter((r) => recorded.has(r.itemId));
-  /** 적용 대상 = 보이는 체크 행(처리 = 고른 것) + 화면에서 기록한 예외 · 비대상 */
+  const recRows = rows.filter((r) => recorded.has(rowKey(r)));
+  /** 적용 대상 = 보이는 체크 행(처리 = 고른 것) + 화면에서 기록한 예외 · 비대상 — 열쇠 rowKey */
   const picksMap = (() => {
     const m = new Map<string, Sel>();
     for (const r of chosenVis) {
       const a = actOf(r);
-      if (a) m.set(r.itemId, { action: a });
+      if (a) m.set(rowKey(r), { action: a });
     }
     for (const r of recRows) {
-      const rec = recorded.get(r.itemId)!;
-      m.set(r.itemId, { action: rec.st === 'ex' ? 'keep_ex' : 'mark_na', why: rec.why });
+      const rec = recorded.get(rowKey(r))!;
+      m.set(rowKey(r), { action: rec.st === 'ex' ? 'keep_ex' : 'mark_na', why: rec.why });
     }
     return m;
   })();
@@ -686,7 +687,7 @@ function StdScreen({ forced }: { forced: ForcedRO }) {
   /** 남은 행이 0건이라 요청을 보내지 않았을 때 — 빠진 행 이름 · 까닭(TP2504-R4-01) */
   const tellEmpty = (s: ApplySet, st: FlowState, all: readonly StdAlignPick[]) => {
     const ex = excludedOf(st, all, new Set()).map((x) => {
-      const r = rowOf(s, x.itemId);
+      const r = rowOf(s, rowKey(x));
       return { label: r ? rowLabel(r) : x.itemId, why: x.why };
     });
     toast(emptyText(ex), 'info');
@@ -725,7 +726,7 @@ function StdScreen({ forced }: { forced: ForcedRO }) {
     const st = flowRef.current;
     const gone = [...s.sels.keys()].filter((id) => !rowsNow.current.has(id) && st.review.get(id)?.why !== 'gone');
     if (!gone.length) return false;
-    markGone(st, gone.map((id) => ({ itemId: id, kind: s.rows.get(id)!.kind })));
+    markGone(st, gone.map((id) => s.rows.get(id)!));
     return true;
   };
   useEffect(() => {
@@ -743,8 +744,8 @@ function StdScreen({ forced }: { forced: ForcedRO }) {
    * 받은 목록에 보관한 승인 행(ids) 중 하나라도 없으면(0건 목록 포함) 보관값을 버린다 — 그 행이 다시 나타나면 다시 받는다(TP3018-R3-01)
    */
   const doneWas = useRef<{ key: string; ids: readonly string[]; of: StdAlignList; bad: boolean; p: Promise<ReadonlyMap<string, StdAlignValues> | null> } | null>(null);
-  const doneId = (r: StdAlignRow) => `${r.itemId}\u0000${r.kind}`;
-  const doneKey = (rs: Iterable<StdAlignRow>) => JSON.stringify([areaId, ver, [...rs].map((r) => [r.itemId, r.kind, r.proposal?.termId ?? null, r.name, r.phys, r.t, r.len, r.scale])]);
+  const doneId = (r: StdAlignRow) => rowKey(r);
+  const doneKey = (rs: Iterable<StdAlignRow>) => JSON.stringify([areaId, ver, [...rs].map((r) => [r.itemId, r.kind, r.entityId, r.proposal?.termId ?? null, r.name, r.phys, r.t, r.len, r.scale])]);
   /** [반영]을 누른 때의 승인 행(rs)과 같은 key로 받아 둔 원본 값 — 없거나 key가 다르면 null(닫힌 쪽 — 확인으로) */
   const doneBase = (rs: ReadonlyMap<string, StdAlignRow>) => {
     const w = doneWas.current;
@@ -764,13 +765,13 @@ function StdScreen({ forced }: { forced: ForcedRO }) {
       live.of = data;
       return;
     }
-    const picks = pinPicks(pinRows(done.map((r) => [r.itemId, { row: r, input: inputOf(r.itemId, { action: 'apply_term' }) }] as const), ''));
+    const picks = pinPicks(pinRows(done.map((r) => [rowKey(r), { row: r, input: inputOf(rowKey(r), { action: 'apply_term' }) }] as const), ''));
     const run: NonNullable<typeof doneWas.current> = { key, ids: done.map(doneId), of: data, bad: false, p: Promise.resolve(null) };
     const fail = () => {
       run.bad = true;
       return null;
     };
-    run.p = previewStd(api, areaId, ver, picks).then((r) => (r.ok ? new Map(r.data.changes.filter((c) => c.skip !== 'gone').map((c) => [c.itemId, c.was] as const)) : fail()), fail);
+    run.p = previewStd(api, areaId, ver, picks).then((r) => (r.ok ? new Map(r.data.changes.filter((c) => c.skip !== 'gone').map((c) => [rowKey(c), c.was] as const)) : fail()), fail);
     doneWas.current = run;
   });
   const openApply = async (m: ReadonlyMap<string, Sel> = picksMap, src: ApplySet['src'] = 'screen') => {
@@ -903,14 +904,14 @@ function StdScreen({ forced }: { forced: ForcedRO }) {
     switch (out.kind) {
       case 'done': {
         // 후보 등록으로 고른 행 중 빠지지 않은 것을 실제로 등록한다(BH-060 · 목업 464줄). 실패해도 모델 적용은 끝났으므로 따로 알린다
-        const drop = new Set(out.excluded.map((x) => x.itemId));
-        const candRows = picks.filter((p) => p.action === 'cand_register' && !drop.has(p.itemId)).flatMap((p) => set.rows.get(p.itemId) ?? []);
+        const drop = new Set(out.excluded.map(rowKey));
+        const candRows = picks.filter((p) => p.action === 'cand_register' && !drop.has(rowKey(p))).flatMap((p) => set.rows.get(rowKey(p)) ?? []);
         const candN = candRows.length ? await registerCands(candRows) : 0;
         void qc.invalidateQueries({ queryKey: STD_KEY });
         const c = out.result.counts;
         // TP2504-03: 완료로 넘어가도 빠진 행과 까닭이 결과 알림에 보인다
         const excluded = out.excluded.map((x) => {
-          const r = set.rows.get(x.itemId) ?? rowsById.get(x.itemId);
+          const r = set.rows.get(rowKey(x)) ?? rowsById.get(rowKey(x));
           return { label: r ? rowLabel(r) : x.itemId, why: x.why };
         });
         const text = applyFlash({ applied: out.result.applied, kept: out.kept, confirmed: out.confirmed, requested: out.requested, docId: out.docId, cand: candN, excluded });
@@ -945,12 +946,13 @@ function StdScreen({ forced }: { forced: ForcedRO }) {
       case 'skip': {
         // 신청 행이 새로 ‘고를 수 없는 처리’가 됨 = 같은 용어가 그사이 다른 신청에 들어감(목업 456 res.conflict — BH-standardize-044):
         // 창을 닫고 겹친 용어를 알린다. 아무것도 보내지 않았다(신청 · 적용 전)
-        const firstSkip = new Map(preview.changes.map((c) => [c.itemId, c.skip] as const));
-        const dup = out.preview.changes.filter((c) => c.skip === 'not_allowed' && firstSkip.get(c.itemId) !== 'not_allowed' && isRequest(picks.find((p) => p.itemId === c.itemId)?.action ?? 'keep_ex'));
+        const firstSkip = new Map(preview.changes.map((c) => [rowKey(c), c.skip] as const));
+        const pickOf = (c: { kind: StdAlignItemKind; itemId: string; entityId?: string }) => picks.find((p) => rowKey(p) === rowKey(c));
+        const dup = out.preview.changes.filter((c) => c.skip === 'not_allowed' && firstSkip.get(rowKey(c)) !== 'not_allowed' && isRequest(pickOf(c)?.action ?? 'keep_ex'));
         if (dup.length) {
           setPreview(null);
           setApplySet(null);
-          const names = [...new Set(dup.map((c) => picks.find((p) => p.itemId === c.itemId)?.proposal?.name ?? set.rows.get(c.itemId)?.name ?? c.itemId))].join(', ');
+          const names = [...new Set(dup.map((c) => pickOf(c)?.proposal?.name ?? set.rows.get(rowKey(c))?.name ?? c.itemId))].join(', ');
           toast(`이미 진행 중인 신청과 겹칩니다 — ${names}. 그 행은 선택에서 빼고 다시 적용하세요`, 'danger');
           return;
         }
@@ -1024,9 +1026,9 @@ function StdScreen({ forced }: { forced: ForcedRO }) {
     const list = chosenVis.filter((r) => r.actions.includes(act));
     setDlg(null);
     if (!list.length) return;
-    setRecorded((m) => new Map([...m, ...list.map((r) => [r.itemId, { st, why }] as const)]));
+    setRecorded((m) => new Map([...m, ...list.map((r) => [rowKey(r), { st, why }] as const)]));
     // 기록한 행은 체크를 푼다 — [실행 취소]로 되돌아와도 고르지 않은 채(목업 395 draw: 기록 행은 체크 칸이 꺼져 있어 이전 체크를 이어받지 않음 — BH-031)
-    setMany(list.map((r) => r.itemId), false);
+    setMany(list.map(rowKey), false);
     setTimeout(() => document.getElementById('sd-apply')?.focus(), 0);
     toast(`${list.length}건을 ${st === 'ex' ? '예외로 기록' : '비대상으로 지정'}했습니다. 아래 줄의 [적용]을 누르면 사유와 함께 모델에 반영됩니다`, 'info', [
       {
@@ -1034,7 +1036,7 @@ function StdScreen({ forced }: { forced: ForcedRO }) {
         fn: () => {
           setRecorded((m) => {
             const n = new Map(m);
-            list.forEach((r) => n.delete(r.itemId));
+            list.forEach((r) => n.delete(rowKey(r)));
             return n;
           });
           toast(`${list.length}건을 되돌렸습니다`, 'info');
@@ -1162,7 +1164,7 @@ function StdScreen({ forced }: { forced: ForcedRO }) {
               onClick={() => {
                 // TP2504-07: 그 행만 용어 적용으로 골라 같은 적용 흐름(서버 권한 · 잠금 재확인 → 미리보기 → 적용 · 재검토)으로
                 // TP2504-R1-02: 승인 행만 적용 창에 따로 넘긴다 — 다른 행의 선택 · 예외 · 비대상 기록은 건드리지 않음
-                void openApply(new Map(doneRows.map((r) => [r.itemId, { action: 'apply_term' as const }])), 'band');
+                void openApply(new Map(doneRows.map((r) => [rowKey(r), { action: 'apply_term' as const }])), 'band');
               }}
             >
               반영
@@ -1308,10 +1310,10 @@ function StdScreen({ forced }: { forced: ForcedRO }) {
               readOnly={readOnly}
               canRequest={canRequest}
               areaId={areaId}
-              checked={new Set(rows.filter(isChecked).map((r) => r.itemId))}
+              checked={new Set(rows.filter(isChecked).map(rowKey))}
               acts={acts}
               recorded={recorded}
-              hl={new Set((treeEnt ? rows.filter((r) => r.entityId === treeEnt && visible(r)) : ctxHit).map((r) => r.itemId))}
+              hl={new Set((treeEnt ? rows.filter((r) => r.entityId === treeEnt && visible(r)) : ctxHit).map(rowKey))}
               building={head?.state === 'building'}
               loading={!head}
               hidden={hidden}
@@ -1322,7 +1324,7 @@ function StdScreen({ forced }: { forced: ForcedRO }) {
                 setActs((m) => new Map(m).set(id, a));
                 setMany([id], true);
               }}
-              onCheckAll={(on) => setMany(rows.filter((r) => visible(r) && selectable(r)).map((r) => r.itemId), on)}
+              onCheckAll={(on) => setMany(rows.filter((r) => visible(r) && selectable(r)).map(rowKey), on)}
               onClearFilter={() => changeChip('')}
               links={links}
               termOpts={termOpts}
@@ -1396,7 +1398,7 @@ function StdScreen({ forced }: { forced: ForcedRO }) {
                   </div>
                 )}
               </span>
-              <button className="btn sm ghost" id="sd-clear" disabled={!chosen.length} onClick={() => setMany(rows.map((r) => r.itemId), false)}>
+              <button className="btn sm ghost" id="sd-clear" disabled={!chosen.length} onClick={() => setMany(rows.map(rowKey), false)}>
                 선택 해제
               </button>
             </div>

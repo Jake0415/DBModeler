@@ -18,7 +18,7 @@
  */
 import type { ApprovalCreate } from '@neodb/api-client';
 import type { StdAlignItemKind, StdAlignValues } from '@neodb/domain';
-import type { PortResult, StdAlignApplyPick, StdAlignPick, StdAlignPreview, StdAlignResult, StdAlignRow, JudgeBasis } from './port';
+import { rowKey, type PortResult, type StdAlignApplyPick, type StdAlignPick, type StdAlignPreview, type StdAlignResult, type StdAlignRow, type JudgeBasis } from './port';
 import { isRequest, listWasDiff, termRequestItems, wasDiff } from './rules';
 import { identityEpochNow } from '../../session/sessionIdentity';
 
@@ -39,12 +39,14 @@ export type ReviewFields = Partial<Record<keyof StdAlignValues, { before: unknow
 export interface ReviewEntry {
   itemId: string;
   kind: StdAlignItemKind;
+  /** F-1212 — 대상 엔터티(속성 id는 엔터티 안에서만 고유). 상태 맵 열쇠는 rowKey(종류, 엔터티, 항목) */
+  entityId: string;
   why: 'changed' | 'gone';
   fields?: ReviewFields;
   sig: string;
 }
 
-/** 한 적용 창 동안 이어지는 상태 */
+/** 한 적용 창 동안 이어지는 상태 — 행 맵의 열쇠는 모두 rowKey(종류, 엔터티, 항목 — F-1212 · TP6G7A2-01) */
 export interface FlowState {
   /** 신청한 행 → 접수 문서 id */
   docs: Map<string, string>;
@@ -78,6 +80,7 @@ export function dropStaleKeys(st: FlowState): void {
 export interface Excluded {
   itemId: string;
   kind: StdAlignItemKind;
+  entityId?: string;
   why: string;
 }
 
@@ -103,13 +106,15 @@ export type FlowOutcome =
 export const sigOf = (v: unknown): string => JSON.stringify(v, (_k, x: unknown) => (x && typeof x === 'object' && !Array.isArray(x) ? Object.fromEntries(Object.keys(x).sort().map((k) => [k, (x as Record<string, unknown>)[k]])) : x));
 
 /** 사라진 대상을 재검토(gone)에 올린다 — 확인할 수 없고 보내지도 않는다(TP2504-R2-01 목록에서 사라진 행도 여기로) */
-export function markGone(st: FlowState, items: ReadonlyArray<{ itemId: string; kind: StdAlignItemKind }>): void {
+export function markGone(st: FlowState, items: ReadonlyArray<{ itemId: string; kind: StdAlignItemKind; entityId?: string }>): void {
   for (const x of items) {
-    st.review.set(x.itemId, { itemId: x.itemId, kind: x.kind, why: 'gone', sig: 'gone' });
-    st.confirmed.delete(x.itemId);
-    st.skips.delete(x.itemId);
+    const id = rowKey(x);
+    st.review.set(id, { itemId: x.itemId, kind: x.kind, entityId: entityOf(x), why: 'gone', sig: 'gone' });
+    st.confirmed.delete(id);
+    st.skips.delete(id);
   }
 }
+const entityOf = (x: { itemId: string; kind: StdAlignItemKind; entityId?: string }): string => (x.kind === 'entity' ? x.itemId : (x.entityId ?? ''));
 
 /** 모든 미리보기가 지나는 곳 — 사라진 대상(review · skip gone)은 재검토(gone)로, 그 밖의 건너뜀은 까닭(skips)으로 맞춘다(TP2504-03) */
 export function seedReview(st: FlowState, p: StdAlignPreview): void {
@@ -117,8 +122,8 @@ export function seedReview(st: FlowState, p: StdAlignPreview): void {
   markGone(st, p.changes.filter((c) => c.skip === 'gone'));
   for (const c of p.changes) {
     if (c.skip === 'gone') continue;
-    if (c.skip) st.skips.set(c.itemId, c.skip);
-    else st.skips.delete(c.itemId);
+    if (c.skip) st.skips.set(rowKey(c), c.skip);
+    else st.skips.delete(rowKey(c));
   }
 }
 
@@ -161,13 +166,15 @@ export function confirmRow(st: FlowState, id: string, on: boolean): void {
  * 재검토 칸을 올리는 유일한 곳 — 이미 올린 칸은 덮지 않고 합친다(같은 칸이면 처음 전 값 → 지금 값). 칸마다 서명이 그대로면 그 칸 확인은 남고,
  * 달라진 칸만 미확인이 된다(확인은 칸 서명에 묶여 있으므로). 새로 바뀐 칸이 있으면 true
  */
-function putChanged(st: FlowState, id: string, kind: StdAlignItemKind, d: ReviewFields): boolean {
+function putChanged(st: FlowState, x: { itemId: string; kind: StdAlignItemKind; entityId?: string }, d: ReviewFields): boolean {
+  const id = rowKey(x);
+  const head = { itemId: x.itemId, kind: x.kind, entityId: entityOf(x) };
   const e = st.review.get(id);
   if (e?.why === 'gone') return false;
   // 어느 칸이 바뀌었는지 모르면(서버가 칸 없이 ‘바뀜’만 줌) 그 행의 칸을 모두 다시 확인받는다 — 칸 단위로 가를 근거가 없으므로
   if (!Object.keys(d).length) {
     st.confirmed.delete(id);
-    if (e?.why !== 'changed') st.review.set(id, { itemId: id, kind, why: 'changed', sig: sigOf({}) });
+    if (e?.why !== 'changed') st.review.set(id, { ...head, why: 'changed', sig: sigOf({}) });
     return true;
   }
   const prev: ReviewFields = e?.why === 'changed' ? (e.fields ?? {}) : {};
@@ -175,20 +182,20 @@ function putChanged(st: FlowState, id: string, kind: StdAlignItemKind, d: Review
   for (const [k, v] of Object.entries(d) as Array<[keyof ReviewFields, { before: unknown; after: unknown }]>) merged[k] = prev[k] ? { before: prev[k]!.before, after: v.after } : v;
   const sig = sigOf(merged);
   if (e?.why === 'changed' && e.sig === sig) return false;
-  st.review.set(id, { itemId: id, kind, why: 'changed', fields: merged, sig });
+  st.review.set(id, { ...head, why: 'changed', fields: merged, sig });
   return true;
 }
 
 /** base(첫 미리보기) 대비 next에서 바뀐 대상을 재검토에 올린다 — 같은 차이(같은 서명)면 확인 상태를 그대로 둔다. 새로 올린 수 */
 function compare(st: FlowState, base: StdAlignPreview, next: StdAlignPreview): number {
   seedReview(st, next);
-  const by = new Map(base.changes.map((c) => [c.itemId, c]));
+  const by = new Map(base.changes.map((c) => [rowKey(c), c]));
   let fresh = 0;
   for (const c of next.changes) {
     if (c.skip === 'gone') continue;
-    const f = by.get(c.itemId);
+    const f = by.get(rowKey(c));
     const d = f ? wasDiff(f.was, c.was) : null;
-    if (d && putChanged(st, c.itemId, c.kind, d)) fresh++;
+    if (d && putChanged(st, c, d)) fresh++;
   }
   return fresh;
 }
@@ -205,13 +212,13 @@ export function seedListDiff(st: FlowState, rows: ReadonlyMap<string, StdAlignRo
   let n = 0;
   for (const c of p.changes) {
     if (c.skip === 'gone') continue;
-    const r = rows.get(c.itemId);
-    const b = base?.get(c.itemId);
+    const r = rows.get(rowKey(c));
+    const b = base?.get(rowKey(c));
     const dl = r ? listWasDiff(r, c.was) : null;
     const same = !!r && !!b && !listWasDiff(r, b);
     const db = same ? wasDiff(b!, c.was) : null;
     const d = dl || db ? { ...db, ...dl } : same ? null : {};
-    if (d && putChanged(st, c.itemId, c.kind, d)) n++;
+    if (d && putChanged(st, c, d)) n++;
   }
   return n;
 }
@@ -219,11 +226,11 @@ export function seedListDiff(st: FlowState, rows: ReadonlyMap<string, StdAlignRo
 /** 고른 행 중 적용되지 않은 행과 까닭 — 재검토(gone · 확인 안 한 변경) · 미리보기 건너뜀(skips)에서 읽는다(TP2504-03) */
 export function excludedOf(st: FlowState, picks: readonly StdAlignPick[], applied: ReadonlySet<string>): Excluded[] {
   return picks
-    .filter((p) => !applied.has(p.itemId))
+    .filter((p) => !applied.has(rowKey(p)))
     .map((p) => {
-      const e = st.review.get(p.itemId);
-      const why = e?.why === 'gone' ? 'gone' : (st.skips.get(p.itemId) ?? 'changed');
-      return { itemId: p.itemId, kind: p.kind, why };
+      const e = st.review.get(rowKey(p));
+      const why = e?.why === 'gone' ? 'gone' : (st.skips.get(rowKey(p)) ?? 'changed');
+      return { itemId: p.itemId, kind: p.kind, ...(p.entityId !== undefined ? { entityId: p.entityId } : {}), why };
     });
 }
 
@@ -239,7 +246,7 @@ export function rebase(st: FlowState, first: StdAlignPreview, next: StdAlignPrev
 const included = (st: FlowState, id: string): boolean => !st.review.has(id) || isConfirmed(st, id);
 const isGone = (st: FlowState, id: string): boolean => st.review.get(id)?.why === 'gone';
 /** 사라진 대상(재검토 gone)을 뺀 picks — 보내는 모든 경로(창 열기 미리보기 · 적용 순서 · 기준 바뀜 자동 재미리보기)가 이 함수를 지난다(TP2504-R2-01) */
-export const livePicks = <T extends { itemId: string }>(st: FlowState, picks: readonly T[]): T[] => picks.filter((p) => !isGone(st, p.itemId));
+export const livePicks = <T extends { itemId: string; kind: StdAlignItemKind; entityId?: string }>(st: FlowState, picks: readonly T[]): T[] => picks.filter((p) => !isGone(st, rowKey(p)));
 
 const failOf = (stage: 'request' | 'preview' | 'apply', r: Fail): FlowOutcome => ({ kind: 'fail', stage, status: r.status, error: r.error, retry: r.status === 0 || r.status >= 500 });
 const reqRow = (p: StdAlignPick) => ({ kind: p.kind, name: p.proposal?.name ?? '', phys: p.proposal?.phys ?? '', domainId: p.proposal?.domainId ?? null });
@@ -262,11 +269,11 @@ function afterApply(st: FlowState, r: PortResult<StdAlignResult>, preview: StdAl
   // 서버 재검토도 같은 곳(markGone · putChanged)으로 — 재미리보기 · 409 rebase와 같이 바뀐 칸만 미확인이 된다(TP2504-05, 행 전체 확인을 따로 지우지 않음)
   for (const x of res.review) {
     if (x.why === 'gone') markGone(st, [x]);
-    else putChanged(st, x.itemId, x.kind, x.fields ?? {});
+    else putChanged(st, x, x.fields ?? {});
   }
   if (!res.applied && res.review.length && preview) return { kind: 'review', fresh: res.review.length, preview };
-  const back = new Set(res.review.map((x) => x.itemId));
-  const applied = new Set(sent.map((p) => p.itemId).filter((id) => !back.has(id)));
+  const back = new Set(res.review.map(rowKey));
+  const applied = new Set(sent.map(rowKey).filter((id) => !back.has(id)));
   return { kind: 'done', result: res, kept: all.length - applied.size, confirmed, requested: st.requested, docId: docIdsOf(st), excluded: excludedOf(st, all, applied) };
 }
 
@@ -279,7 +286,7 @@ export async function runApply(
   if (st.pending) {
     const p = st.pending;
     const r = await sendApply(deps, st, p.basis, p.picks, p.key, p.preview ?? null);
-    const confirmed = p.picks.filter((x) => st.review.get(x.itemId)?.why === 'changed').length;
+    const confirmed = p.picks.filter((x) => st.review.get(rowKey(x))?.why === 'changed').length;
     // TP2504-R1-01: 재시도 응답이 적용 0건 + review여도 재검토로(보관한 미리보기로 창 유지)
     return afterApply(st, r, p.preview ?? input.first, input.picks, p.picks, confirmed);
   }
@@ -297,7 +304,7 @@ export async function runApply(
   // 사라진 대상(미리보기 gone · 목록에서 사라짐)은 보내지 않는다 — 재검토로 남고 완료 결과에 사유로 보인다
   if (!livePicks(st, input.picks).length) return { kind: 'nothing', kept: input.picks.length };
   // ⓪ 신청 필수값
-  const reqs = livePicks(st, input.picks).filter((p) => isRequest(p.action) && !st.docs.has(p.itemId));
+  const reqs = livePicks(st, input.picks).filter((p) => isRequest(p.action) && !st.docs.has(rowKey(p)));
   if (reqs.length) {
     // F-659: 신청 항목 dom은 사전 도메인 이름 — 제안 도메인 id를 한 번씩 이름으로 바꾼다(못 얻으면 그 행은 noDom)
     const domNames = new Map<string, string>();
@@ -308,7 +315,7 @@ export async function runApply(
     // TPFC1-02: 이름을 기다리는 사이 바뀐 행은 다시 고르기(stale) · 사라진 행은 뺀 뒤, 살아 있는 신청 행만 검증한다(T-P2-504r 행 고정 규칙)
     const cur = gate();
     if (out(cur)) return cur;
-    const chk = termRequestItems(cur.filter((p) => isRequest(p.action) && !st.docs.has(p.itemId)).map(reqRow), domNames);
+    const chk = termRequestItems(cur.filter((p) => isRequest(p.action) && !st.docs.has(rowKey(p))).map(reqRow), domNames);
     if (chk.blank || chk.noDom.length) return { kind: 'invalid', blank: chk.blank, noDom: chk.noDom };
     // ① 신청 전 최신 미리보기로 대상 확인
     const pre = await deps.preview(cur);
@@ -316,14 +323,14 @@ export async function runApply(
     const fresh = compare(st, input.first, pre.data);
     if (fresh) return { kind: 'review', fresh, preview: pre.data };
     // TP2504-03: 최신 미리보기에서 건너뛴(skip — gone · not_allowed 등) 행은 모두 신청에서 뺀다. 새로 건너뛴 신청 행이 있으면 사유를 보이려고 멈춘다
-    const skipped = new Set(pre.data.changes.filter((c) => c.skip).map((c) => c.itemId));
-    const firstSkip = new Map(input.first.changes.map((c) => [c.itemId, c.skip] as const));
-    const newSkip = reqs.filter((p) => { const c = pre.data.changes.find((x) => x.itemId === p.itemId); return !!c?.skip && c.skip !== 'gone' && firstSkip.get(p.itemId) !== c.skip; });
+    const skipped = new Set(pre.data.changes.filter((c) => c.skip).map(rowKey));
+    const firstSkip = new Map(input.first.changes.map((c) => [rowKey(c), c.skip] as const));
+    const newSkip = reqs.filter((p) => { const c = pre.data.changes.find((x) => rowKey(x) === rowKey(p)); return !!c?.skip && c.skip !== 'gone' && firstSkip.get(rowKey(p)) !== c.skip; });
     if (newSkip.length) return { kind: 'skip', n: newSkip.length, preview: pre.data };
     // ② 남은 신청 행만 접수 — 접수 직전 문을 지난 사본 picks에서 고른다(R5-02: 미리보기 대기 중 제안이 바뀌었으면 문이 멈춤)
     const now = gate();
     if (out(now)) return now;
-    const send = now.filter((p) => isRequest(p.action) && !st.docs.has(p.itemId) && included(st, p.itemId) && !skipped.has(p.itemId));
+    const send = now.filter((p) => isRequest(p.action) && !st.docs.has(rowKey(p)) && included(st, rowKey(p)) && !skipped.has(rowKey(p)));
     if (send.length) {
       const { items } = termRequestItems(send.map(reqRow), domNames);
       const body: ApprovalCreate = { type: 'dict', basket: input.basket, area: input.area, title: input.title, why: input.reqWhy.trim(), items };
@@ -332,7 +339,7 @@ export async function runApply(
       st.keys.set(sig, key);
       const r = await deps.request(body, key);
       if (!r.ok) return failOf('request', r);
-      for (const p of send) st.docs.set(p.itemId, r.data.id);
+      for (const p of send) st.docs.set(rowKey(p), r.data.id);
       st.requested += items.length;
     }
   }
@@ -341,7 +348,7 @@ export async function runApply(
   if (out(live)) return live;
   const picks = live.flatMap((p): StdAlignPick[] => {
     if (!isRequest(p.action)) return [p];
-    const doc = st.docs.get(p.itemId);
+    const doc = st.docs.get(rowKey(p));
     return doc ? [{ itemId: p.itemId, kind: p.kind, ...(p.entityId !== undefined ? { entityId: p.entityId } : {}), action: 'wait_term', docId: doc, ...(p.proposal ? { proposal: p.proposal } : {}) }] : [];
   });
   if (!picks.length) return { kind: 'nothing', kept: input.picks.length };
@@ -353,15 +360,15 @@ export async function runApply(
   // ④ 적용 — 보내기 직전 마지막 문(R5-03: 재미리보기 대기 중 행이 바뀌었으면 멈춤). 본문은 ③에서 사본으로 만든 picks + 최신 미리보기 was
   const last = gate();
   if (out(last)) return last;
-  const byId = new Map(picks.map((p) => [p.itemId, p]));
-  const go = pv.changes.filter((c) => !c.skip && byId.has(c.itemId) && included(st, c.itemId));
+  const byId = new Map(picks.map((p) => [rowKey(p), p]));
+  const go = pv.changes.filter((c) => !c.skip && byId.has(rowKey(c)) && included(st, rowKey(c)));
   const kept = input.picks.length - go.length;
   if (!go.length) return { kind: 'nothing', kept };
-  const applyPicks: StdAlignApplyPick[] = go.map((c) => ({ ...byId.get(c.itemId)!, was: c.was }));
+  const applyPicks: StdAlignApplyPick[] = go.map((c) => ({ ...byId.get(rowKey(c))!, was: c.was }));
   const sig = sigOf({ basis: pv.basis, picks: applyPicks });
   const key = st.keys.get(sig) ?? input.newKey();
   st.keys.set(sig, key);
   const r = await sendApply(deps, st, pv.basis, applyPicks, key, pv);
-  const confirmed = go.filter((c) => st.review.get(c.itemId)?.why === 'changed').length;
+  const confirmed = go.filter((c) => st.review.get(rowKey(c))?.why === 'changed').length;
   return afterApply(st, r, pv, input.picks, applyPicks, confirmed);
 }

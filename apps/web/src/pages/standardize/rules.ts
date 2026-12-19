@@ -5,7 +5,7 @@
  */
 import { STD_JUDGE_LABEL, STD_JUDGE_TODO, type StdAlignAction, type StdAlignValues, type StdJudgeCounts, type StdJudgeState } from '@neodb/domain';
 import type { DictRequestItem } from '@neodb/api-client';
-import type { StdAlignRow } from './port';
+import { rowKey, type StdAlignRow } from './port';
 import { actorRefused } from '../../session/actor';
 
 export type ChipKey = '' | 'todo' | StdJudgeState;
@@ -123,7 +123,7 @@ export function barSummary(rows: readonly StdAlignRow[], picks: ReadonlyMap<stri
   let phys = 0;
   let resolved = 0;
   for (const r of rows) {
-    const p = picks.get(r.itemId);
+    const p = picks.get(rowKey(r));
     if (!p) continue;
     if (MODEL_ACTS.includes(p.action)) {
       mod++;
@@ -253,11 +253,11 @@ export function verTopic(ver: number): string {
  * 화면에서 기록한 예외 · 비대상을 반영한 칩 수(BH-standardize-053 · 목업 287줄 ‘chip counts from the same rows’) — 서버 head.counts에서
  * 기록한 행의 원래 상태를 빼고 새 상태를 더한다(할 일 수도). 판정은 서버 것 그대로 — 기록은 아직 저장 전이라 화면에서만 센다
  */
-export function chipCountsWith(c: StdJudgeCounts, rows: readonly Pick<StdAlignRow, 'itemId' | 'st'>[], rec: ReadonlyMap<string, { st: 'ex' | 'na' }>): StdJudgeCounts {
+export function chipCountsWith(c: StdJudgeCounts, rows: readonly Pick<StdAlignRow, 'itemId' | 'kind' | 'entityId' | 'st'>[], rec: ReadonlyMap<string, { st: 'ex' | 'na' }>): StdJudgeCounts {
   if (!rec.size) return c;
   const out = { ...c };
   for (const r of rows) {
-    const x = rec.get(r.itemId);
+    const x = rec.get(rowKey(r));
     if (!x || x.st === r.st) continue;
     out[r.st] -= 1;
     out[x.st] += 1;

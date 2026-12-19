@@ -5,7 +5,7 @@
 import { Link } from 'react-router';
 import { STD_ALIGN_ACTION_LABEL, STD_JUDGE_LABEL, type StdAlignAction } from '@neodb/domain';
 import { dxText, unregWord } from './dx';
-import type { StdAlignRow } from './port';
+import { rowKey, type StdAlignRow } from './port';
 import { ST_LOOK, actionDim, firstAction, isTodo, type ChipKey } from './rules';
 import './standardize.css';
 
@@ -75,9 +75,9 @@ export interface StdTableProps {
 
 export function StdTable(p: StdTableProps) {
   const vis = p.rows.filter(p.visible);
-  const can = (r: StdAlignRow) => !p.readOnly && !p.recorded.has(r.itemId) && !!firstAction(r, p.canRequest);
+  const can = (r: StdAlignRow) => !p.readOnly && !p.recorded.has(rowKey(r)) && !!firstAction(r, p.canRequest);
   const visCan = vis.filter(can);
-  const on = visCan.filter((r) => p.checked.has(r.itemId)).length;
+  const on = visCan.filter((r) => p.checked.has(rowKey(r))).length;
   const cols = p.readOnly ? 6 : 8;
   return (
     <>
@@ -139,18 +139,18 @@ export function StdTable(p: StdTableProps) {
           </tr>
         )}
         {vis.map((r) => {
-          const rec = p.recorded.get(r.itemId);
+          const rec = p.recorded.get(rowKey(r));
           const st = rec ? rec.st : r.st;
           const look = ST_LOOK[st];
           const entRow = r.kind === 'entity';
           const label = `${r.entityName}.${r.name}`;
           const ok = can(r);
-          const act = p.acts.get(r.itemId) ?? firstAction(r, p.canRequest);
+          const act = p.acts.get(rowKey(r)) ?? firstAction(r, p.canRequest);
           return (
-            <tr key={r.itemId} className={[look.row, p.hl.has(r.itemId) ? 'thl' : ''].filter(Boolean).join(' ')} data-id={r.itemId} data-f={`${st}${isTodo({ st }) ? ' todo' : ''}`}>
+            <tr key={rowKey(r)} className={[look.row, p.hl.has(rowKey(r)) ? 'thl' : ''].filter(Boolean).join(' ')} data-id={r.itemId} data-f={`${st}${isTodo({ st }) ? ' todo' : ''}`}>
               {!p.readOnly && (
                 <td>
-                  <input type="checkbox" aria-label={`${label} 선택`} disabled={!ok} checked={ok && p.checked.has(r.itemId)} onChange={(e) => p.onCheck(r.itemId, e.target.checked)} />
+                  <input type="checkbox" aria-label={`${label} 선택`} disabled={!ok} checked={ok && p.checked.has(rowKey(r))} onChange={(e) => p.onCheck(rowKey(r), e.target.checked)} />
                 </td>
               )}
               <td>
@@ -169,7 +169,7 @@ export function StdTable(p: StdTableProps) {
               <td className="mono">{r.proposal?.domainId ?? ''}</td>
               {!p.readOnly && (
                 <td>
-                  <Proc r={r} rec={rec} act={act} canRequest={p.canRequest} areaId={p.areaId} label={label} toModel={p.toModel ?? ((h) => h)} onAct={(a) => p.onAct(r.itemId, a)} />
+                  <Proc r={r} rec={rec} act={act} canRequest={p.canRequest} areaId={p.areaId} label={label} toModel={p.toModel ?? ((h) => h)} onAct={(a) => p.onAct(rowKey(r), a)} />
                   {act === 'relink' && !rec && (
                     <input
                       className="input sd-term u-mt-4"
@@ -177,10 +177,10 @@ export function StdTable(p: StdTableProps) {
                       list="sd-terms"
                       placeholder="연결할 유효 용어"
                       aria-label={`${label} 연결할 용어`}
-                      defaultValue={p.links.get(r.itemId)?.name ?? ''}
-                      onChange={(e) => p.onTermQuery(r.itemId, e.target.value)}
-                      onBlur={(e) => p.onTermPick(r.itemId, e.target.value)}
-                      onKeyDown={(e) => e.key === 'Enter' && p.onTermPick(r.itemId, e.currentTarget.value)}
+                      defaultValue={p.links.get(rowKey(r))?.name ?? ''}
+                      onChange={(e) => p.onTermQuery(rowKey(r), e.target.value)}
+                      onBlur={(e) => p.onTermPick(rowKey(r), e.target.value)}
+                      onKeyDown={(e) => e.key === 'Enter' && p.onTermPick(rowKey(r), e.currentTarget.value)}
                     />
                   )}
                 </td>

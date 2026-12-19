@@ -3,7 +3,7 @@
 import { describe, expect, it } from 'vitest';
 import { newFlowState } from '../../src/pages/standardize/flow';
 import { checkPin, pinExWhy, pinGate, pinPicks, pinRows, type Pin, type PinInput, type PinNow } from '../../src/pages/standardize/pin';
-import type { StdAlignRow } from '../../src/pages/standardize/port';
+import { rowKey, type StdAlignRow } from '../../src/pages/standardize/port';
 import { row } from './stdServer';
 
 const W = row({ itemId: 'w1', name: '주문일자', phys: 'ORD_DT', st: 'req', code: 'T-WAIT', s: 'req', actions: ['wait_term', 'keep_ex'], proposal: { termId: null, name: '주문일자', phys: 'ORD_DT', domainId: 'D-0002' } });
@@ -114,10 +114,11 @@ describe('흐름 행 고정 규칙(T-P2-504r)', () => {
     const { pin, cur, now } = setup([W, X], { w1: inp({ action: 'wait_term' }), x1: inp({ action: 'keep_ex', why: '외부 연계' }) });
     cur.rows.delete('w1');
     cur.picked = ['x1'];
-    expect(checkPin(pin, now())).toEqual({ kind: 'ok', gone: [{ itemId: 'w1', kind: 'attr' }] });
+    expect(checkPin(pin, now())).toEqual({ kind: 'ok', gone: [{ itemId: 'w1', kind: 'attr', entityId: 'E1' }] });
     const st = newFlowState();
     expect(pinGate(st, pin, now())).toBeNull();
-    expect(st.review.get('w1')?.why).toBe('gone');
+    // F-1212 — 재검토 열쇠는 rowKey(종류, 엔터티, 항목)
+    expect(st.review.get(rowKey({ kind: 'attr', entityId: 'E1', itemId: 'w1' }))?.why).toBe('gone');
   });
 
   it('[TP2504-R5-04] 판정 생성 중(building — 빈 목록)이면 hold — 삭제 판정을 하지 않고 재검토(gone)에 올리지 않음', () => {
