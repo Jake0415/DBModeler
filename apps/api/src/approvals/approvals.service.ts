@@ -452,7 +452,7 @@ export class ApprovalsService {
     const live = items.filter((x) => (pick ? pick.has(x.key) : x.status !== 'rejected'));
     // 오늘의 검수 기준으로(조각 rulesVer) — 승인 재검사(apply.service)와 같은 판
     const pol = await loadCheckPolicy(q);
-    const res = live.length ? await this.itemCheck.checkAll(q as DbTx, me, ctx, live.map(recheckInputOf), d.id, pol, !!d.commonBatchId) : [];
+    const res = live.length ? await this.itemCheck.checkAll(q as DbTx, me, ctx, live.map(recheckInputOf), d.id, pol, !!d.commonBatchId, !!d.batchId) : [];
     const by = new Map(res.map((r) => [r.key, r.problems]));
     return { rulesVer: pol.ver, items: live.map((x) => ({ key: x.key, problems: (by.get(x.key) ?? []).map(problemOf) })) };
   }
@@ -615,7 +615,7 @@ export class ApprovalsService {
         const archived = new Set(input.items.filter((x) => x.op !== 'add' && lives.get(`${x.kind}:${x.itemId}`) === 'archived').map((x) => x.key));
         // 검수 기준은 한 번만 읽어 검사와 기록(check_ver)이 같은 판이게 한다
         const checkPolicy = await loadCheckPolicy(tx);
-        const checked = (await this.itemCheck.checkAll(tx, me, ctx, input.items, undefined, checkPolicy, !!o.common)).map((r) => (archived.has(r.key) ? { ...r, problems: [...r.problems, ARCHIVED_PROBLEM] } : r));
+        const checked = (await this.itemCheck.checkAll(tx, me, ctx, input.items, undefined, checkPolicy, !!o.common, !!o.batch)).map((r) => (archived.has(r.key) ? { ...r, problems: [...r.problems, ARCHIVED_PROBLEM] } : r));
         const blocked = checked.filter((r) => r.problems.some((p) => p.lvl === 'block'));
         // 형식 · 규칙 막음(‘같은 항목 신청 중’이 아닌 막음)이 하나라도 있으면 400 — 예약 겹침이 함께 있어도(TPG6F11-04)
         //   이때 예약만 겹친 항목(수정 대상 — 신청 검사에는 안 잡힌다)도 같은 400의 항목 목록에 ‘다른 신청이 먼저’ 이유로 싣는다(TPG6F11-R1-02 — 화면이 항목마다 이유를 보인다)
@@ -1058,7 +1058,7 @@ export class ApprovalsService {
         return { recheck: problems, ...(vers ? { rulesVerAtSubmit: vers.submit, rulesVer: vers.now } : {}) };
       };
       const applyInput = () => ({
-        doc: { id: d.id, type: d.type, rev: Number(d.rev), req: d.req, policyVer: d.policyVer },
+        doc: { id: d.id, type: d.type, rev: Number(d.rev), req: d.req, policyVer: d.policyVer, ...(d.batchId ? { excel: true } : {}) },
         items: items.map((x) => ({ key: x.key, seq: x.seq, kind: x.kind, op: x.op, itemId: x.itemId, itemVer: x.itemVer, name: x.name, abbr: x.abbr, dep: [...x.dep], after: publicAfter(x.after), status: x.status, why: x.why })),
         actor: me, ctx, forId: r.forId, ip: origin.ip, now: new Date(),
       });

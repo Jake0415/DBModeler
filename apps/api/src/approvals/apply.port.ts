@@ -31,6 +31,8 @@ export interface ApplyDoc {
   req: string;
   /** 결재 정책 판(신청 당시 스냅샷) */
   policyVer: number;
+  /** 엑셀 일괄 묶음 문서(batch_id 있음) — 반영 재검사도 엑셀 판정과 같은 문맥(그룹만 연결 허용, TP6G7C1-RR1-01). 없으면 일반 신청 */
+  excel?: boolean;
 }
 
 /** 반영할 항목 — 의존 순서(seq)대로, 항목별 반려(rejected)된 항목도 함께 준다(포트는 pending만 반영) */

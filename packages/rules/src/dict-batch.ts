@@ -727,7 +727,8 @@ export function classifyDictRow(input: DictRowInput, ctx: DictBatchCtx, codeDup:
     }
   }
 
-  const probs: CheckProblem[] = checkItem(rowItem(kind, values, cur, out.parts), { ...ctx, batch: input.peers ?? [], ...(cur ? { self: cur.id } : {}) });
+  // 엑셀 문맥(groupRef) — 도메인그룹 칸이 그룹 이름뿐이어도 통과(F-1205 · TP6G7C1-RR1-01). 그 묶음의 신청 · 반영 재검사도 같은 문맥으로 본다(api item-check)
+  const probs: CheckProblem[] = checkItem(rowItem(kind, values, cur, out.parts), { ...ctx, groupRef: true, batch: input.peers ?? [], ...(cur ? { self: cur.id } : {}) });
   const blocks = probs.filter((p) => p.lvl === 'block' && !NOT_BLOCK.test(p.msg));
   // 같은 항목 ID를 다른 신청이 고치는 중(수정 예약) — 결재 때 예약 충돌로 막히는 대신 보류(목업 rejudge 371 · 07 E2). 다른 막는 문제가 있으면 오류에 함께
   const ed = cur ? ctx.edits?.[cur.id] : undefined;

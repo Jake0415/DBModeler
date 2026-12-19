@@ -89,7 +89,7 @@ export class ApplyService implements ApprApplyPort {
     // 신청 검사(미리 검사 · 신청 검사와 같은 규칙 · 같은 문구) — 실행자 = 최종 승인자, ctx = 반영 시점 판정 입력, 이 문서는 결재 중 항목에서 뺀다(excludeDocId)
     // 검수 기준은 최신(31 §5) — 조회 재검사와 같은 판. 신청의 check_ver는 ‘신청 vA · 판정 vB’ 기록으로만
     const policy = await loadCheckPolicy(tx);
-    const blocked = await this.itemCheck.check(tx, actor, input.ctx, [...itemCheckInputs(ordered, finals, facts), ...classes.map(recheckInputOfClass)], doc.id, policy);
+    const blocked = await this.itemCheck.check(tx, actor, input.ctx, [...itemCheckInputs(ordered, finals, facts), ...classes.map(recheckInputOfClass)], doc.id, policy, false, !!doc.excel);
     return { all, rows, classRows: cls.rows, finals, impacts, rulesVer: policy.ver, problems: mergeCheckProblems([...cls.problems, ...rechecked], blocked) as ApplyProblem[] };
   }
 

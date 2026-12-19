@@ -62,6 +62,11 @@ export interface CheckCtxInput {
   orig?: { scope?: DictScope; targetSystem?: string | null };
   /** 공통표준 새 판 신청의 검사(T-P3-601) — 기관 규칙을 빼고 본다 */
   common?: boolean;
+  /**
+   * 엑셀 문맥(F-1205 · TP6G7C1-RR1-01) — 엑셀 판정(dict-batch)과 그 엑셀 묶음에서 나온 신청 · 조회 · 반영 재검사만 켠다.
+   * 켜면 도메인 분류 이름이 활성 그룹 이름뿐이어도(그룹만 연결) 분류 누락이 아니다. 기본(꺼짐) = 일반 신청 — 활성 분류나 같이 쓰는 분류가 있어야 한다(목업 app.js 1237)
+   */
+  groupRef?: boolean;
 }
 
 /* ---------- 문구 도우미 ---------- */
@@ -439,10 +444,11 @@ export function checkItem(it: CheckItemP, ctx: CheckCtxInput): CheckProblem[] {
   if (k === 'domain') {
     const domainClass = (cls: string | undefined): void => {
       if (!cls) return;
-      // 이름 해석은 엑셀 반영 저장(api toRequestItems)과 같은 domainRefOf — 활성 분류 → (같이 쓰는 분류) → 활성 그룹(그룹만 연결, F-1205 · TP6G7C1-01)
+      // 이름 해석은 엑셀 반영 저장(api toRequestItems)과 같은 domainRefOf — 활성 분류 → (같이 쓰는 분류) → 활성 그룹(그룹만 연결, F-1205 · TP6G7C1-01).
+      // 그룹만 연결은 엑셀 문맥(ctx.groupRef)에서만 — 일반 신청은 분류 검사 그대로(TP6G7C1-RR1-01)
       const ref = domainRefOf(cls, classes, groups);
       const c: { group?: string } | undefined = (ref && 'cls' in ref ? ref.cls : undefined) ?? batch.find((b) => b.kind === 'class' && b.name === cls);
-      if (!c && ref && 'grp' in ref) return;
+      if (!c && ctx.groupRef && ref && 'grp' in ref) return;
       if (!c) B('name', `도메인분류 '${cls}'가 없음 — 분류를 같이 작성하세요`);
       else if (it.dg && c.group) {
         const g = groups.find((x) => x.id === c.group);
