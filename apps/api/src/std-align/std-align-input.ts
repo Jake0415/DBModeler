@@ -64,7 +64,7 @@ export function parseListQuery(raw: Record<string, unknown>): ListQuery {
   };
 }
 
-const PICK_KEYS = new Set(['itemId', 'kind', 'action', 'termId', 'docId', 'proposal', 'why', 'was']);
+const PICK_KEYS = new Set(['itemId', 'kind', 'entityId', 'action', 'termId', 'docId', 'proposal', 'why', 'was']);
 
 function parseWas(v: unknown, at: string): StdAlignValues {
   const o = obj(v);
@@ -102,6 +102,11 @@ function parsePick(v: unknown, i: number, source: AlignSource): StdAlignWizardPi
   const known = (STD_ALIGN_ACTIONS as readonly unknown[]).includes(o.action) || (source === 'wizard' && o.action === 'name_only');
   if (!known) throw fmt(`${at}.action`, '처리');
   const pick: StdAlignWizardPick = { itemId: o.itemId, kind: o.kind as StdAlignItemKind, action: o.action as StdAlignWizardAction };
+  // F-1212 — 대상 엔터티(있으면 그대로 · 없으면 칸도 두지 않는다 — 옛 요청 지문이 바뀌지 않게). 엔터티 행은 자기 id만
+  if (o.entityId !== undefined) {
+    if (typeof o.entityId !== 'string' || o.entityId.length === 0 || o.entityId.length > 64 || (o.kind === 'entity' && o.entityId !== o.itemId)) throw fmt(`${at}.entityId`, '대상 엔터티');
+    pick.entityId = o.entityId;
+  }
   const termId = optStr(o, 'termId', 64, at);
   const docId = optStr(o, 'docId', 64, at);
   const why = optStr(o, 'why', 1000, at);

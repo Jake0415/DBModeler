@@ -83,9 +83,10 @@ export interface FakeStd extends FakeCatalog {
 
 const json = (init: RequestInit): unknown => (typeof init.body === 'string' ? (JSON.parse(init.body) as unknown) : undefined);
 
-export function defaultPreview(f: FakeStd, picks: Array<{ itemId: string; kind: 'entity' | 'attr'; action: string; why?: string; docId?: string }>): StdAlignPreview {
+export function defaultPreview(f: FakeStd, picks: Array<{ itemId: string; kind: 'entity' | 'attr'; entityId?: string; action: string; why?: string; docId?: string }>): StdAlignPreview {
   const changes = picks.map((p) => {
-    const r = f.rows.find((x) => x.itemId === p.itemId);
+    // F-1212 — 서버처럼 (entityId, itemId) 쌍으로 찾는다(entityId 없는 옛 고름은 첫 행)
+    const r = f.rows.find((x) => x.itemId === p.itemId && x.kind === p.kind && (p.entityId === undefined || x.entityId === p.entityId));
     // 승인 용어 행의 ‘용어 적용’ was = 그 처리가 쓰는 칸 전부의 지금 원본 값(실제 서버 형태 — 승인 대기 연결 s 'req' · 신청 문서 ID). 그 밖 행은 예전 그대로
     const was: StdAlignValues = !r
       ? {}
@@ -102,7 +103,8 @@ export function defaultPreview(f: FakeStd, picks: Array<{ itemId: string; kind: 
             : p.action === 'wait_term'
               ? { s: { before: r?.s ?? null, after: 'req' }, doc: { before: null, after: p.docId ?? null } }
               : {};
-    return { itemId: p.itemId, kind: p.kind, entityId: r?.entityId ?? '', action: p.action, fields, was, ...(r ? {} : { skip: 'gone' }) };
+    // 서버처럼 고름의 entityId를 그대로 돌려준다(사라진 행도 — 옛 고름은 행의 엔터티)
+    return { itemId: p.itemId, kind: p.kind, entityId: p.entityId ?? r?.entityId ?? '', action: p.action, fields, was, ...(r ? {} : { skip: 'gone' }) };
   });
   const phys = changes.filter((c) => 'phys' in c.fields && (c.fields as { phys: { before: string; after: string } }).phys.before !== (c.fields as { phys: { before: string; after: string } }).phys.after).length;
   const req = picks.filter((p) => p.action === 'request_term' || p.action === 'decompose_request').length;
@@ -112,7 +114,7 @@ export function defaultPreview(f: FakeStd, picks: Array<{ itemId: string; kind: 
     basis: BASIS,
     changes: changes as StdAlignPreview['changes'],
     summary: { modelChanges: mod, dictRequests: req, candidates: cand, left: 2, physChanges: phys },
-    review: changes.filter((c) => 'skip' in c).map((c) => ({ itemId: c.itemId, kind: c.kind, why: 'gone' as const })),
+    review: changes.filter((c) => 'skip' in c).map((c) => ({ itemId: c.itemId, kind: c.kind, entityId: c.entityId, why: 'gone' as const })),
   };
 }
 

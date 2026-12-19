@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-// 공식 ERD 인쇄 전용 경로(T-P3-503 · D-095 ③ · D-096) — /print/erd/:exportId?rt= 는 셸 · 세션 없이 렌더 입력(render-input, 일회 토큰)만 받아 그린다.
+// 공식 ERD 인쇄 전용 경로(T-P3-503 · D-095 ③ · D-096) — /print/erd/:exportId#rt=(fragment — F-1054) 는 셸 · 세션 없이 렌더 입력(render-input, 일회 토큰)만 받아 그린다.
 // 가짜 서버는 501 계약 조각 exportsRenderInput 모양(+ D-096 model 칸) · 오류(401 missing · signature / 404 / 409 consumed · notRunning).
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { cleanup, screen, waitFor } from '@testing-library/react';
@@ -62,7 +62,7 @@ function serve(setup: (f: FakeOutputs) => void) {
   return f;
 }
 const RT = 'tok.n.1.sig';
-const PATH = `/print/erd/${uuidOf(5)}?rt=${RT}`;
+const PATH = `/print/erd/${uuidOf(5)}#rt=${RT}`;
 
 describe('공식 ERD 인쇄 — 배치(순수)', () => {
   it('[OUT-R04] 선택한 테이블(entityIds)만 · 두 끝이 다 있는 관계선만 · 논리 표기 = 이름', () => {
@@ -105,7 +105,7 @@ describe('공식 ERD 인쇄 — 배치(순수)', () => {
   });
 });
 
-describe('공식 ERD 인쇄 — 화면(/print/erd/:exportId?rt=)', () => {
+describe('공식 ERD 인쇄 — 화면(/print/erd/:exportId#rt=)', () => {
   it('[OUT-R04] 셸 · 로그인 없이 렌더 입력을 한 번 받아 그림 · 표제란 · @page 용지 → window.__erdReady = 메타', async () => {
     const f = serve((g) => {
       g.renders[uuidOf(5)] = { rt: RT, input: inputOf({ entityIds: ['e1', 'e2'] }), state: 'running' };
@@ -152,28 +152,44 @@ describe('공식 ERD 인쇄 — 화면(/print/erd/:exportId?rt=)', () => {
     cleanup();
     expect(document.adoptedStyleSheets.flatMap((s) => [...s.cssRules].map((r) => r.cssText)).join('\n')).not.toContain('@page');
   });
-  it('[TP3503-01] 토큰 노출 막기 — 읽은 즉시 주소 · 기록에서 rt를 지우고, render-input은 no-referrer · 문서 referrer 정책 no-referrer', async () => {
+  it('[TP3503-01][F-1054] 토큰 노출 막기 — rt는 주소 fragment(#rt=)에서 읽고 즉시 주소 · 기록에서 지우며, render-input은 헤더 X-NeoDB-Render-Token(쿼리 없음) · no-referrer · 문서 referrer 정책 no-referrer', async () => {
     const f = serve((g) => {
       g.renders[uuidOf(5)] = { rt: RT, input: inputOf(), state: 'running' };
     });
-    window.history.replaceState(null, '', PATH);
-    expect(window.location.search).toContain('rt=');
+    window.history.replaceState(null, '', `${PATH.replace('#', '?keep=1#')}&x=1`);
+    expect(window.location.hash).toBe(`#rt=${RT}&x=1`);
     const spy = vi.fn(globalThis.fetch);
     vi.stubGlobal('fetch', spy);
     renderApp(PATH, f.responder);
     await waitFor(() => expect(w().__erdReady).toBeTruthy());
-    expect(window.location.search).not.toContain('rt=');
     expect(window.location.href).not.toContain(RT);
+    expect(window.location.hash).toBe('#x=1');
+    // 다른 쿼리 · fragment 값은 그대로
+    expect(window.location.search).toBe('?keep=1');
     expect(window.location.pathname).toBe(`/print/erd/${uuidOf(5)}`);
     const call = spy.mock.calls.find((c) => String(c[0]).includes('/render-input'))!;
+    expect(String(call[0])).toBe(`/api/v1/exports/${uuidOf(5)}/render-input`);
     expect(call[1]).toMatchObject({ referrerPolicy: 'no-referrer', credentials: 'omit', cache: 'no-store' });
+    expect(new Headers(call[1]!.headers).get('X-NeoDB-Render-Token')).toBe(RT);
     expect(document.querySelector<HTMLMetaElement>('meta[name="referrer"]')!.content).toBe('no-referrer');
+    window.history.replaceState(null, '', '/');
+  });
+  it('[F-1054] 옛 쿼리 주소(?rt=)는 토큰으로 쓰지 않는다 — 401 missing(요청 안 함) · 주소에서 지운다', async () => {
+    const f = serve((g) => {
+      g.renders[uuidOf(5)] = { rt: RT, input: inputOf(), state: 'running' };
+    });
+    const old = `/print/erd/${uuidOf(5)}?rt=${RT}`;
+    window.history.replaceState(null, '', old);
+    renderApp(old, f.responder);
+    await waitFor(() => expect(w().__erdError).toEqual({ status: 401, reason: 'missing' }));
+    expect(f.sent.filter((s) => s.url.includes('/render-input'))).toHaveLength(0);
+    expect(window.location.href).not.toContain(RT);
     window.history.replaceState(null, '', '/');
   });
   it.each([
     ['rt 없음 → 401 missing(요청 안 함)', `/print/erd/${uuidOf(5)}`, 401, 'missing', 0],
-    ['서명 틀림 → 401 signature', `/print/erd/${uuidOf(5)}?rt=bad`, 401, 'signature', 1],
-    ['없는 산출물 → 404', `/print/erd/${uuidOf(6)}?rt=${RT}`, 404, 'notFound', 1],
+    ['서명 틀림 → 401 signature', `/print/erd/${uuidOf(5)}#rt=bad`, 401, 'signature', 1],
+    ['없는 산출물 → 404', `/print/erd/${uuidOf(6)}#rt=${RT}`, 404, 'notFound', 1],
   ] as const)('%s — 화면 문구 · window.__erdError(그리지 않음)', async (_n, path, status, reason, calls) => {
     const f = serve((g) => {
       g.renders[uuidOf(5)] = { rt: RT, input: inputOf(), state: 'running' };
@@ -195,7 +211,7 @@ describe('공식 ERD 인쇄 — 화면(/print/erd/:exportId?rt=)', () => {
     expect(screen.getByRole('alert').textContent).toBe('이미 그렸거나 만드는 중이 아닌 산출물입니다 — 산출물 화면에서 다시 만드세요');
     cleanup();
     delete w().__erdError;
-    renderApp(`/print/erd/${uuidOf(7)}?rt=${RT}`, f.responder);
+    renderApp(`/print/erd/${uuidOf(7)}#rt=${RT}`, f.responder);
     await waitFor(() => expect(w().__erdError).toEqual({ status: 409, reason: 'notRunning' }));
   });
   it('[F-1785] 렌더 입력 크기 초과(500 response_too_large — F-1747) → 초과 전용 문구 · 그리지 않음 · 다시 부르지 않음', async () => {

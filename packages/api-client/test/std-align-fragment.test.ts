@@ -97,6 +97,23 @@ describe('std-align 계약 조각 — operation · x-perm · x-errors', () => {
     expect(S.StdAlignPick!.required).toEqual(['itemId', 'kind', 'action']);
   });
 
+  it('[F-1212] 고른 행 · 적용 행 · 재검토 항목에 entityId — 속성 id는 엔터티 안에서만 고유하므로 (entityId, itemId) 쌍으로 대상을 찾는다', () => {
+    // 요청 쪽은 더하기(옛 web 요청은 entityId 없이도 받음 — 속성 id가 문서에 하나일 때만, 겹치면 409)
+    for (const n of ['StdAlignPick', 'StdAlignApplyPick'] as const) {
+      expect(S[n]!.properties!.entityId, n).toMatchObject({ type: 'string', minLength: 1, maxLength: 64 });
+      expect(S[n]!.required, n).not.toContain('entityId');
+    }
+    expect(S.StdAlignPick!.description).toMatch(/entityId/);
+    // 응답 재검토 항목은 늘 채운다
+    expect(S.StdAlignReviewItem!.required).toEqual(['itemId', 'kind', 'entityId', 'why']);
+    expect(S.StdAlignReviewItem!.properties!.entityId).toMatchObject({ type: 'string' });
+    // 겹침 거절 — 미리보기 · 적용 모두 409 CONFLICT_STATE detail.reason ambiguousItem 예시
+    for (const id of ['stdAlignPreview', 'stdAlignApply']) {
+      const ex = Object.values(op(id).responses['409']!.content!['application/json']!.examples!).map((e) => e.value as { code: string; field?: string; detail?: { reason?: string } });
+      expect(ex.filter((v) => v.detail?.reason === 'ambiguousItem').map((v) => [v.code, v.field]), id).toEqual([['CONFLICT_STATE', 'picks[0].entityId']]);
+    }
+  });
+
   it('[ARCH-13.3] 목록 — 투영 조회용 · building 빈 목록 예시 · 칩 st(+ todo) · importId 요약 · 행 = 투영 칸 + 처리 + 제안', () => {
     const l = op('stdAlignList');
     expect(l.parameters!.map((x) => x.name ?? x.$ref)).toEqual(expect.arrayContaining(['st', 'entityId', 'importId', 'q', '#/components/parameters/Cursor', '#/components/parameters/Limit']));

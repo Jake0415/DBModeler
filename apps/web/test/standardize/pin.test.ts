@@ -3,7 +3,7 @@
 import { describe, expect, it } from 'vitest';
 import { newFlowState } from '../../src/pages/standardize/flow';
 import { checkPin, pinExWhy, pinGate, pinPicks, pinRows, type Pin, type PinInput, type PinNow } from '../../src/pages/standardize/pin';
-import type { StdAlignRow } from '../../src/pages/standardize/port';
+import { rowKey, type StdAlignRow } from '../../src/pages/standardize/port';
 import { row } from './stdServer';
 
 const W = row({ itemId: 'w1', name: '주문일자', phys: 'ORD_DT', st: 'req', code: 'T-WAIT', s: 'req', actions: ['wait_term', 'keep_ex'], proposal: { termId: null, name: '주문일자', phys: 'ORD_DT', domainId: 'D-0002' } });
@@ -114,10 +114,11 @@ describe('흐름 행 고정 규칙(T-P2-504r)', () => {
     const { pin, cur, now } = setup([W, X], { w1: inp({ action: 'wait_term' }), x1: inp({ action: 'keep_ex', why: '외부 연계' }) });
     cur.rows.delete('w1');
     cur.picked = ['x1'];
-    expect(checkPin(pin, now())).toEqual({ kind: 'ok', gone: [{ itemId: 'w1', kind: 'attr' }] });
+    expect(checkPin(pin, now())).toEqual({ kind: 'ok', gone: [{ itemId: 'w1', kind: 'attr', entityId: 'E1' }] });
     const st = newFlowState();
     expect(pinGate(st, pin, now())).toBeNull();
-    expect(st.review.get('w1')?.why).toBe('gone');
+    // F-1212 — 재검토 열쇠는 rowKey(종류, 엔터티, 항목)
+    expect(st.review.get(rowKey({ kind: 'attr', entityId: 'E1', itemId: 'w1' }))?.why).toBe('gone');
   });
 
   it('[TP2504-R5-04] 판정 생성 중(building — 빈 목록)이면 hold — 삭제 판정을 하지 않고 재검토(gone)에 올리지 않음', () => {
@@ -138,7 +139,7 @@ describe('흐름 행 고정 규칙(T-P2-504r)', () => {
     src.doc = 'REQ-8';
     src.proposal!.name = '주문일시';
     input.action = 'keep_ex';
-    expect(pinPicks(pin)).toEqual([{ itemId: 'w1', kind: 'attr', action: 'wait_term', docId: 'REQ-7', proposal: { name: '주문일자', phys: 'ORD_DT', domainId: 'D-0002' } }]);
+    expect(pinPicks(pin)).toEqual([{ itemId: 'w1', kind: 'attr', entityId: 'E1', action: 'wait_term', docId: 'REQ-7', proposal: { name: '주문일자', phys: 'ORD_DT', domainId: 'D-0002' } }]);
   });
 
   it('[TP2504-01] 본문 — apply_term은 사본 제안의 termId, relink는 고른 용어, 신청은 제안(도메인 없으면 뺌), 행 사유 우선', () => {
@@ -159,11 +160,18 @@ describe('흐름 행 고정 규칙(T-P2-504r)', () => {
       '공통',
     );
     expect(pinPicks(pin)).toEqual([
-      { itemId: 'a1', kind: 'attr', action: 'apply_term', termId: 'T-1' },
-      { itemId: 'g1', kind: 'attr', action: 'relink', termId: 'T-500' },
-      { itemId: 'e1', kind: 'entity', action: 'request_term', proposal: { name: '배송기본', phys: 'DLV_M' } },
-      { itemId: 'x1', kind: 'attr', action: 'keep_ex', why: '행 사유' },
+      { itemId: 'a1', kind: 'attr', entityId: 'E1', action: 'apply_term', termId: 'T-1' },
+      { itemId: 'g1', kind: 'attr', entityId: 'E1', action: 'relink', termId: 'T-500' },
+      { itemId: 'e1', kind: 'entity', entityId: 'e1', action: 'request_term', proposal: { name: '배송기본', phys: 'DLV_M' } },
+      { itemId: 'x1', kind: 'attr', entityId: 'E1', action: 'keep_ex', why: '행 사유' },
     ]);
+  });
+
+  it('[F-1212] 본문에 행의 entityId — 같은 속성 id가 다른 엔터티에 있어도 서버가 (entityId, itemId)로 대상을 찾는다(엔터티 행은 자기 id)', () => {
+    const a = row({ itemId: 'a1', entityId: 'E7', actions: ['keep_ex'] });
+    const e = row({ itemId: 'E3', kind: 'entity', entityId: 'E3', actions: ['keep_ex'] });
+    const pin = pinRows([['a1', { row: a, input: inp({ action: 'keep_ex', why: '사유' }) }], ['E3', { row: e, input: inp({ action: 'keep_ex', why: '사유' }) }]], '');
+    expect(pinPicks(pin).map((p) => [p.itemId, p.entityId])).toEqual([['a1', 'E7'], ['E3', 'E3']]);
   });
 });
 

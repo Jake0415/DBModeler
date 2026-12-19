@@ -1,6 +1,6 @@
 /**
  * 공식 ERD 렌더 일회 토큰(T-P3-502 · D-095 ③ · TP3501-01) — 서명 · 검사. 발급은 worker(apps/worker/src/outputs/erd-render.ts — 같은 규칙),
- * 사용은 렌더 입력 API(GET /api/v1/exports/{id}/render-input?rt=). 토큰 모양 · 서명 문자열 · 수명은 @neodb/domain(erdRenderSigningInput 등) 한 곳.
+ * 사용은 렌더 입력 API(GET /api/v1/exports/{id}/render-input — 요청 헤더 X-NeoDB-Render-Token, F-1054). 토큰 모양 · 서명 문자열 · 수명은 @neodb/domain(erdRenderSigningInput 등) 한 곳.
  * 비밀 값은 로그 · 응답 · 오류 문구에 싣지 않는다.
  */
 import { createHash, createHmac, timingSafeEqual } from 'node:crypto';

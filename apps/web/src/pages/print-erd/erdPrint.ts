@@ -1,10 +1,10 @@
 /**
- * 공식 ERD 인쇄(T-P3-503 · D-095 ③ · D-096) — worker가 헤드리스 Chromium으로 여는 /print/erd/:exportId?rt= 화면의 순수 부분.
- * 렌더 입력(GET /api/v1/exports/{id}/render-input?rt= — 세션 없음 · 일회 토큰)의 model(사본 본문, 거르지 않은 원본)을 entityIds로 거르고,
+ * 공식 ERD 인쇄(T-P3-503 · D-095 ③ · D-096) — worker가 헤드리스 Chromium으로 여는 /print/erd/:exportId#rt= 화면의 순수 부분.
+ * 렌더 입력(GET /api/v1/exports/{id}/render-input — 세션 없음 · 일회 토큰은 헤더 X-NeoDB-Render-Token, F-1054)의 model(사본 본문, 거르지 않은 원본)을 entityIds로 거르고,
  * 표기(논리 · 물리) · 배치(논리 = 보기 all, 물리 = 예약 보기 phys — 모델 화면 positionsOf 그대로)로 상자 · 관계선을 놓은 뒤
  * 용지(ISO 216 · 방향)의 그림 칸에 맞춰 줄인다(키우지 않음). 표제란은 입력의 titleBlock 그대로. 결과 메타(ErdRenderMeta)는 worker가 기다리는 window.__erdReady.
  */
-import { ERD_RENDERER_VER, ERD_RENDER_TOKEN_PARAM, erdPageMm, type ErdRenderInput, type ErdRenderMeta, type ErdRenderModel, type ErdRenderTokenReject } from '@neodb/domain';
+import { ERD_RENDERER_VER, ERD_RENDER_TOKEN_HEADER, ERD_RENDER_TOKEN_PARAM, erdPageMm, type ErdRenderInput, type ErdRenderMeta, type ErdRenderModel, type ErdRenderTokenReject } from '@neodb/domain';
 import type { EntitySnap, LiveItems, RelationSnap, ViewSnap } from '@neodb/model-doc';
 import { typeStr } from '@neodb/rules';
 import type { Box } from '../model/canvas/lod';
@@ -179,7 +179,10 @@ export function isPrintInput(v: unknown): v is PrintErdInput {
 export async function fetchRenderInput(exportId: string, rt: string, f: typeof fetch = fetch): Promise<{ ok: true; data: PrintErdInput } | { ok: false; error: ErdPrintError }> {
   let r: Response;
   try {
-    r = await f(`/api/v1/exports/${encodeURIComponent(exportId)}/render-input?${ERD_RENDER_TOKEN_PARAM}=${encodeURIComponent(rt)}`, { method: 'GET', headers: { accept: 'application/json' }, credentials: 'omit', cache: 'no-store', referrerPolicy: 'no-referrer' });
+    // 토큰은 요청 헤더로만(F-1054 · D-098) — 요청 줄 · 접근 로그에 남지 않는다. 쿼리 rt는 API가 400으로 거절한다
+    r = await f(`/api/v1/exports/${encodeURIComponent(exportId)}/render-input`, {
+      method: 'GET', headers: { accept: 'application/json', [ERD_RENDER_TOKEN_HEADER]: rt }, credentials: 'omit', cache: 'no-store', referrerPolicy: 'no-referrer',
+    });
   } catch {
     return { ok: false, error: { status: 0, reason: 'network' } };
   }
@@ -206,12 +209,25 @@ export function applyPageSheet(doc: Document, widthMm: number, heightMm: number)
   };
 }
 
-/** 주소에서 인쇄 토큰(rt)을 지운다 — 기록 · 이후 요청의 Referer에 남지 않게(TP3503-01). 지웠으면 true */
+/** 주소 fragment(#rt=<토큰>&…)에서 인쇄 토큰을 읽는다(F-1054 — worker erdPrintUrl). 없으면 null. 쿼리 rt는 읽지 않는다 */
+export function renderTokenOf(hash: string): string | null {
+  const v = new URLSearchParams(hash.replace(/^#/, '')).get(ERD_RENDER_TOKEN_PARAM);
+  return v ? v : null;
+}
+
+/**
+ * 주소에서 인쇄 토큰(rt)을 지운다 — 기록 · 화면 안 이후 요청에 남지 않게(TP3503-01 · F-1054). fragment(#rt=)와 옛 쿼리(?rt=) 둘 다 지우고
+ * 다른 쿼리 · fragment 값은 그대로 둔다. 지웠으면 true
+ */
 export function stripRenderToken(w: Window): boolean {
   const u = new URL(w.location.href);
-  if (!u.searchParams.has(ERD_RENDER_TOKEN_PARAM)) return false;
+  const h = new URLSearchParams(u.hash.replace(/^#/, ''));
+  const inHash = h.has(ERD_RENDER_TOKEN_PARAM), inQuery = u.searchParams.has(ERD_RENDER_TOKEN_PARAM);
+  if (!inHash && !inQuery) return false;
   u.searchParams.delete(ERD_RENDER_TOKEN_PARAM);
-  w.history.replaceState(w.history.state, '', `${u.pathname}${u.search}${u.hash}`);
+  h.delete(ERD_RENDER_TOKEN_PARAM);
+  const rest = h.toString();
+  w.history.replaceState(w.history.state, '', `${u.pathname}${u.search}${inHash ? (rest ? `#${rest}` : '') : u.hash}`);
   return true;
 }
 

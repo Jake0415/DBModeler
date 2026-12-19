@@ -1,7 +1,7 @@
 import { Body, Controller, Get, HttpCode, Param, Post, Query, Req, Res } from '@nestjs/common';
 import { ApiAcceptedResponse, ApiBody, ApiHeader, ApiOkResponse, ApiOperation, ApiParam, ApiQuery } from '@nestjs/swagger';
 import type { FastifyReply, FastifyRequest } from 'fastify';
-import type { Actor } from '@neodb/domain';
+import { ERD_RENDER_TOKEN_HEADER, ERD_RENDER_TOKEN_PARAM, type Actor } from '@neodb/domain';
 import { Can, CurrentActor } from '../auth/guards.js';
 import { Public } from '../auth/perm-meta.js';
 import { Errors } from '../common/error-meta.js';
@@ -69,17 +69,23 @@ export class ExportsController {
     return f.body;
   }
 
-  /** 렌더 입력(D-095 ③ · D-096) — 세션 없이 일회 토큰(?rt=)만으로. worker가 여는 web 인쇄 전용 화면이 부른다. 응답은 저장하지 않는다(no-store) */
+  /**
+   * 렌더 입력(D-095 ③ · D-096) — 세션 없이 일회 토큰만으로. worker가 여는 web 인쇄 전용 화면이 부른다. 응답은 저장하지 않는다(no-store).
+   * 토큰은 요청 헤더 X-NeoDB-Render-Token으로만(F-1054 · D-098) — 쿼리 rt는 받지 않는다(400 tokenInQuery: worker · web · api는 함께 배포되므로 옛 주소를 받을 까닭이 없고,
+   * 요청 줄에 드러난 토큰은 쓰지 않는다).
+   */
   @Public()
   @Errors('AUTH_REQUIRED', 'NOT_FOUND', 'CONFLICT_STATE', 'VALIDATION_MALFORMED', 'SERVER_INTERNAL')
   @ApiOperation({ tags: ['outputs'], summary: OPS.exportsRenderInput.summary, description: OPS.exportsRenderInput.description })
   @ApiParam(OPS.exportsRenderInput.params.id)
-  @ApiQuery(OPS.exportsRenderInput.params.rt)
+  @ApiHeader(OPS.exportsRenderInput.params['X-NeoDB-Render-Token'])
   @ApiOkResponse({ description: OPS.exportsRenderInput.ok.description, schema: ref('ErdRenderInput') })
   @Get('exports/:id/render-input')
-  async renderInput(@Param('id') id: string, @Query('rt') rt: unknown, @Req() req: FastifyRequest, @Res({ passthrough: true }) reply: FastifyReply) {
+  async renderInput(@Param('id') id: string, @Req() req: FastifyRequest, @Res({ passthrough: true }) reply: FastifyReply) {
     void reply.header('Cache-Control', 'no-store');
+    const q = req.query as Record<string, unknown> | undefined;
+    const tok = req.headers[ERD_RENDER_TOKEN_HEADER.toLowerCase()];
     // 사본 본문이 큰 모델(수 MB ~ 10MB대)은 gzip으로 보낸다(F-1036 — 본문 JSON은 같고 전송만 줄인다)
-    return maybeGzipJson(await this.svc.renderInput(id, rt), req.headers['accept-encoding'], reply);
+    return maybeGzipJson(await this.svc.renderInput(id, tok, q !== undefined && q !== null && Object.hasOwn(q, ERD_RENDER_TOKEN_PARAM)), req.headers['accept-encoding'], reply);
   }
 }

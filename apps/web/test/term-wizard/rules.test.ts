@@ -5,6 +5,7 @@ import { parseTermDraft, type StdAlignWizardChange, type TermAlt, type TermPart,
 import { STD_NA_RULES, termPicks } from '@neodb/rules';
 import { applyRows, baseOf, draftOf, editWords, formOf, handoffKeys, modelSum, optionsOf, parseWizSearch, regList, regSum, staleOf, typeLabel, whyOf, wizBandSteps } from '../../src/pages/term-wizard/rules';
 import { HANDOFF_KEY, noDictTargets, wizardHandoff } from '../../src/pages/term-wizard/handoff';
+import { itemKey } from '../../src/pages/term-wizard/port';
 import { bandSteps } from '../../src/pages/standardize/band';
 import { row as stdRow } from '../standardize/stdServer';
 
@@ -134,12 +135,25 @@ describe('⑤ 모델 반영', () => {
       change('c', 'apply_term', { phys: { before: '', after: 'CUST_NO' }, t: { before: 'V', after: 'C' }, len: { before: 20, after: 10 } }),
       change('d', 'wait_term', { doc: { before: null, after: 'REQ-1' } }),
       change('a', 'name_only', {}),
-    ].map((c) => [`attr:${c.itemId}`, c]));
-    const A = applyRows(R, picks, ch, new Map([['c', { t: 'V', len: 20, scale: null }]]));
+    ].map((c) => [itemKey(c), c]));
+    const A = applyRows(R, picks, ch, new Map([[itemKey(R[2]!), { t: 'V', len: 20, scale: null }]]));
     expect(A.map((x) => [x.row.itemId, x.label, x.phys, x.type])).toEqual([
       ['c', '표준', { cur: '', next: 'CUST_NO' }, { cur: 'V(20)', next: 'C(10)' }],
       ['d', '신청 중 · REQ-1', { cur: '', next: '' }, { cur: '', next: '' }],
     ]);
+  });
+  it('[F-1212] 같은 속성 id의 두 엔터티 행 — 미리보기 변경 · 지금 타입은 (종류, 엔터티, 속성) 열쇠로 그 행 것만(TP6G7A2-02)', () => {
+    const rs = ['E1', 'E2'].map((entityId) => row('x', { entityId, name: '고객번호', state: 'std', alts: [alt([part('고객', 'CUST'), part('번호', 'NO')], { termId: 'T-1' })] }));
+    const picks = termPicks(rs);
+    expect(picks.map((p) => p.pick.entityId)).toEqual(['E1', 'E2']);
+    expect(itemKey(picks[0]!.pick)).not.toBe(itemKey(picks[1]!.pick));
+    const ch = new Map([
+      change('x', 'apply_term', { phys: { before: 'P1', after: 'CUST_NO' } }, { entityId: 'E1' }),
+      change('x', 'apply_term', { phys: { before: 'P2', after: 'CUST_NO2' }, t: { before: 'N', after: 'C' } }, { entityId: 'E2' }),
+    ].map((c) => [itemKey(c), c]));
+    const types = new Map([[itemKey({ kind: 'attr', entityId: 'E1', itemId: 'x' }), { t: 'V', len: 20, scale: null }], [itemKey({ kind: 'attr', entityId: 'E2', itemId: 'x' }), { t: 'N', len: 5, scale: null }]]);
+    const A = applyRows(rs, picks, ch, types);
+    expect(A.map((x) => [x.row.entityId, x.phys.next, x.type.cur])).toEqual([['E1', 'CUST_NO', 'V(20)'], ['E2', 'CUST_NO2', 'N(5)']]);
   });
   it('[BH-term-wizard-063] ‘이름만 맞춤’은 처음 해제 · 요약 수', () => {
     const rs = [R[2]!, row('e', { alts: [alt([part('고객', 'CUST')])] }), row('n', { state: 'na', auto: true, rule: '*_TMP' })];
@@ -149,7 +163,7 @@ describe('⑤ 모델 반영', () => {
     expect(modelSum(A, (x) => x.on, () => false)).toEqual({ on: 2, ok: 1, req: 0, name: 0, na: 1, skip: 1, kept: 0 });
   });
   it('[BH-term-wizard-084] 분석 때 값과 다르면 그사이 바뀜(쓰는 칸만) · 없어진 대상', () => {
-    const base = baseOf([R[2]!], new Map([['c', { t: 'V', len: 20, scale: null }]])).get(R[2]!.key)!;
+    const base = baseOf([R[2]!], new Map([[itemKey(R[2]!), { t: 'V', len: 20, scale: null }]])).get(R[2]!.key)!;
     expect(staleOf(base, change('c', 'apply_term', {}, { was: { name: '고객번호', phys: '', t: 'V', len: 20, scale: null, s: 'comb' } }))).toBeNull();
     const d = staleOf(base, change('c', 'apply_term', {}, { was: { name: '거래처번호', phys: '', t: 'V', len: 30, scale: null, s: 'comb' } }))!;
     expect(d.fields.map((f) => [f.label, f.was, f.now])).toEqual([['논리명', '고객번호', '거래처번호'], ['길이', '20', '30']]);

@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import {
-  ERD_NOTATIONS, ERD_ORIENTS, ERD_PAPERS, ERROR_CODES, EXPORT_AUDIT_OPS, EXPORT_FORMATS, ERD_RENDER_INPUT_PATH, ERD_RENDER_TOKEN_PARAM, ERD_RENDER_TOKEN_REJECTS, EXPORT_KINDS, EXPORT_KIND_SPECS, EXPORT_PICK_MAX,
+  ERD_NOTATIONS, ERD_ORIENTS, ERD_PAPERS, ERROR_CODES, EXPORT_AUDIT_OPS, EXPORT_FORMATS, ERD_RENDER_INPUT_PATH, ERD_RENDER_TOKEN_HEADER, ERD_RENDER_TOKEN_PARAM, ERD_RENDER_TOKEN_REJECTS, EXPORT_KINDS, EXPORT_KIND_SPECS, EXPORT_PICK_MAX,
   EXPORT_REASON_MAX, EXPORT_SCOPES, checkExportCreate, type ExportCreateInput,
 } from '@neodb/domain';
 import { PACKAGE_ROOT } from '../src/cli/shared.js';
@@ -111,16 +111,28 @@ describe('[D-095 ③][TP3501-01] 렌더 입력 API — 세션 없이 일회 토�
   type RIOp = Op & { 'x-perm': unknown; security?: unknown[]; parameters?: Array<{ name?: string; in?: string; required?: boolean; schema?: Schema; $ref?: string }> };
   const ri = () => doc.paths[ERD_RENDER_INPUT_PATH]?.get as RIOp | undefined;
 
-  it('GET /api/v1/exports/{id}/render-input — operationId exportsRenderInput · @public(세션 없음) · security 비움 · rt 쿼리 필수', () => {
+  it('[F-1054] GET /api/v1/exports/{id}/render-input — operationId exportsRenderInput · @public(세션 없음) · security 비움 · 토큰은 요청 헤더(쿼리 rt 없음)', () => {
     const o = ri()!;
     expect(o.operationId).toBe('exportsRenderInput');
     expect(o['x-perm']).toBe('@public');
     expect(o.security).toEqual([]);
     expect(o.description).toMatch(/세션 쿠키를 보지 않/);
     expect(o.description).toMatch(/consumeErdRenderNonce/);
-    const rt = o.parameters!.find((p) => p.name === ERD_RENDER_TOKEN_PARAM)!;
-    expect(rt).toMatchObject({ in: 'query', required: true });
+    // D-098 · F-1054 — 토큰은 접근 로그(요청 줄) · Referer에 남지 않게 헤더로만 받는다. 인쇄 주소는 #rt=(fragment)
+    expect(ERD_RENDER_TOKEN_HEADER).toBe('X-NeoDB-Render-Token');
+    const h = o.parameters!.find((p) => p.name === ERD_RENDER_TOKEN_HEADER)!;
+    expect(h).toMatchObject({ in: 'header', required: true });
+    expect(o.parameters!.some((p) => p.in === 'query')).toBe(false);
+    expect(o.parameters!.some((p) => p.name === ERD_RENDER_TOKEN_PARAM)).toBe(false);
+    expect(o.description).toMatch(/#rt=/);
+    expect(o.description).not.toMatch(/\?rt=/);
     expect(o.parameters!.some((p) => p.$ref === '#/components/parameters/ExportId')).toBe(true);
+  });
+
+  it('[F-1054] 쿼리에 rt가 실려 오면 400 VALIDATION_MALFORMED detail.reason tokenInQuery(ERD_RENDER_TOKEN_REJECTS) — 예시가 있다', () => {
+    expect(ERD_RENDER_TOKEN_REJECTS).toMatchObject({ tokenInQuery: { status: 400, code: 'VALIDATION_MALFORMED' } });
+    const got = examples('exportsRenderInput', '400').filter(([, v]) => v.detail?.reason !== undefined).map(([, v]) => [v.code, v.detail!.reason]);
+    expect(got).toEqual([['VALIDATION_MALFORMED', 'tokenInQuery']]);
   });
 
   it('200 = ErdRenderInput(domain 칸과 같다) · 오류 401 · 404 · 409, 예시 detail.reason = ERD_RENDER_TOKEN_REJECTS 키', () => {

@@ -9,7 +9,7 @@
  */
 import type { StdAlignAction, StdAlignItemKind } from '@neodb/domain';
 import { markGone, sigOf, type FlowGate, type FlowState } from './flow';
-import type { StdAlignPick, StdAlignRow } from './port';
+import { rowKey, type StdAlignPick, type StdAlignRow } from './port';
 import { isRequest } from './rules';
 
 /** 한 행의 사용자 입력 — 처리 방법 · 행 사유(기록한 예외 · 비대상) · 다른 용어로 연결의 고른 용어와 입력 글 */
@@ -29,6 +29,7 @@ export interface PinRow extends PinEntry {
   docId: string | null;
 }
 export interface Pin {
+  /** 열쇠 = rowKey(종류, 엔터티, 항목 — F-1212) */
   rows: ReadonlyMap<string, PinRow>;
   /** ‘예외로 유지’ 공통 사유(ap-exwhy) */
   exWhy: string;
@@ -48,8 +49,10 @@ const usesExWhy = (i: PinInput): boolean => i.action === 'keep_ex' && !i.why;
 
 /** 보낼 picks — 보내는 본문은 언제나 고정 사본에서 만든다(최신 목록 · 지금 입력에서 다시 만들지 않음) */
 export function pinPicks(pin: Pin): StdAlignPick[] {
-  return [...pin.rows].map(([id, { row: r, input: i, docId }]) => {
-    const pk: StdAlignPick = { itemId: id, kind: r.kind, action: i.action };
+  return [...pin.rows.values()].map(({ row: r, input: i, docId }) => {
+    // F-1212 — 대상 엔터티를 늘 싣는다(속성 id는 엔터티 안에서만 고유 — 서버는 (entityId, itemId) 쌍으로 찾는다). 엔터티 행은 자기 id.
+    // 사본 열쇠는 rowKey — 항목 id · 엔터티는 사본 행에서 읽는다(TP6G7A2-01)
+    const pk: StdAlignPick = { itemId: r.itemId, kind: r.kind, entityId: r.kind === 'entity' ? r.itemId : r.entityId, action: i.action };
     if (i.action === 'apply_term' && r.proposal?.termId) pk.termId = r.proposal.termId;
     if (i.action === 'relink' && i.link) pk.termId = i.link.id;
     if (i.action === 'wait_term' && docId) pk.docId = docId;
@@ -72,17 +75,17 @@ export interface PinNow {
   picked: Iterable<string> | null;
   exWhy: string;
 }
-export type PinCheck = { kind: 'ok'; gone: Array<{ itemId: string; kind: StdAlignItemKind }> } | Exclude<FlowGate, null>;
+export type PinCheck = { kind: 'ok'; gone: Array<{ itemId: string; kind: StdAlignItemKind; entityId: string }> } | Exclude<FlowGate, null>;
 
 /** 사본 ↔ 지금 깊은 비교 — 판정 생성 중이면 hold, 행 · 입력이 하나라도 다르거나 새로 고른 행이 있으면 stale, 아니면 사라진 행 목록 */
 export function checkPin(pin: Pin, now: PinNow): PinCheck {
   if (now.building) return { kind: 'hold' };
-  const gone: Array<{ itemId: string; kind: StdAlignItemKind }> = [];
+  const gone: Array<{ itemId: string; kind: StdAlignItemKind; entityId: string }> = [];
   const bad = new Set<string>();
   for (const [id, p] of pin.rows) {
     const row = now.rows.get(id);
     if (!row) {
-      gone.push({ itemId: id, kind: p.row.kind });
+      gone.push({ itemId: p.row.itemId, kind: p.row.kind, entityId: p.row.entityId });
       continue;
     }
     const input = now.input(id);
@@ -97,6 +100,6 @@ export function checkPin(pin: Pin, now: PinNow): PinCheck {
 export function pinGate(st: FlowState, pin: Pin, now: PinNow): FlowGate {
   const c = checkPin(pin, now);
   if (c.kind !== 'ok') return c;
-  markGone(st, c.gone.filter((x) => st.review.get(x.itemId)?.why !== 'gone'));
+  markGone(st, c.gone.filter((x) => st.review.get(rowKey(x))?.why !== 'gone'));
   return null;
 }

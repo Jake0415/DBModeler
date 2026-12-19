@@ -25,6 +25,13 @@ import type {
 
 export type { JudgeBasis, StdAlignAction, StdAlignChange, StdAlignPick, StdAlignApplyPick, StdAlignResult, StdAlignReviewItem, StdAlignSummary, StdJudgeCounts };
 
+/**
+ * 행 열쇠 — (종류, 엔터티, 항목)(F-1212 · TP6G7A2-01: 속성 id는 엔터티 안에서만 고유). 화면 상태(선택 · 처리 · 기록 · 고정 행 · 미리보기 · 재검토)는 모두 이것으로 잇는다.
+ * 엔터티 행은 자기 id. entityId 없는 속성(옛 응답)은 빈 엔터티
+ */
+export const rowKey = (x: { kind: StdAlignItemKind; itemId: string; entityId?: string }): string =>
+  JSON.stringify([x.kind, x.kind === 'entity' ? x.itemId : (x.entityId ?? ''), x.itemId]);
+
 /** 제안(목업 행 아랫줄) — 사전에 있는 용어면 termId, 신청할 용어면 null */
 export interface StdAlignProposal {
   termId: string | null;

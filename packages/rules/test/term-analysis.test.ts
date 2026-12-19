@@ -133,7 +133,9 @@ describe('[BH-term-wizard-062][BH-term-wizard-063] ⑤ 표준 맞추기 고름',
     const rows = analyzeTerms([T('제출일', { st: 'comb', code: 'T-COMB' }), T('검수일'), T('산출물제출', { phys: 'X', st: 'comb', code: 'T-COMB' }), T('쿠키 제출'), T('임시', { phys: 'X_TMP' }), T('제출일자', { st: 'ok', code: 'OK' })], opt({ range: 'all' }), lex);
     const p = termPicks(rows);
     expect(p.map((x) => [x.pick.action, x.on])).toEqual([['apply_term', true], ['wait_term', true], ['name_only', false], ['name_only', false], ['mark_na', true]]);
-    expect(p[0]!.pick).toEqual({ itemId: 'A-제출일', kind: 'attr', action: 'apply_term', termId: 'T1' });
+    // [F-1212] 고름에는 늘 entityId(행의 엔터티) — 서버는 (entityId, itemId) 쌍으로 대상을 찾는다
+    expect(p[0]!.pick).toEqual({ itemId: 'A-제출일', kind: 'attr', entityId: 'E1', action: 'apply_term', termId: 'T1' });
+    expect(p.every((x) => x.pick.entityId === 'E1')).toBe(true);
     expect(p[1]!.pick).toMatchObject({ docId: 'REQ-2', proposal: { name: '검수일자', phys: 'INSP_YMD', domainId: 'D1' } });
     expect(p[3]!.pick.proposal).toEqual({ name: '쿠키제출' });
     expect(p[4]!.pick.why).toBe('비대상 규칙 *_TMP 일치');

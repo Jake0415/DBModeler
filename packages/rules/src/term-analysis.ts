@@ -275,7 +275,8 @@ export function termPicks(rows: readonly TermRow[], docOf: Readonly<Record<strin
   const out: Array<{ key: string; pick: StdAlignWizardPick; on: boolean }> = [];
   for (const r of rows) {
     if (!r.actionable) continue;
-    const base = { itemId: r.itemId, kind: r.kind };
+    // F-1212 — 서버가 (entityId, itemId) 쌍으로 대상을 찾게 행의 엔터티를 늘 싣는다
+    const base = { itemId: r.itemId, kind: r.kind, entityId: r.entityId };
     const push = (pick: Omit<StdAlignWizardPick, 'itemId' | 'kind'>, on = true) => out.push({ key: r.key, pick: { ...base, ...pick }, on });
     if (r.state === 'na') { push({ action: 'mark_na', why: `비대상 규칙 ${r.rule} 일치` }); continue; }
     const a = r.alts[0];
