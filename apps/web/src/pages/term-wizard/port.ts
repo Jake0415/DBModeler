@@ -19,7 +19,12 @@ export interface WizardApply {
 }
 /** 계약 — 미리보기 · 적용 한 번의 행 한도 */
 export const MAX_PICKS = 2000;
-export const itemKey = (x: { kind: StdAlignItemKind; itemId: string }): string => `${x.kind}:${x.itemId}`;
+/**
+ * 행 조회 열쇠 — (종류, 엔터티, 속성)(F-1212 · TP6G7A2-02: 속성 id는 엔터티 안에서만 고유 — 미리보기 · 반영 · 재검토 · 지금 타입을 이것으로 잇는다).
+ * 엔터티 행은 자기 id. entityId가 없는 속성(옛 응답)은 빈 엔터티
+ */
+export const itemKey = (x: { kind: StdAlignItemKind; itemId: string; entityId?: string }): string =>
+  JSON.stringify([x.kind, x.kind === 'entity' ? x.itemId : (x.entityId ?? ''), x.itemId]);
 
 const DRAFT = '/api/v1/areas/{areaId}/term-draft';
 const ALIGN = '/api/v1/areas/{areaId}/versions/{ver}/std-align';

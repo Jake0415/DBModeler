@@ -302,17 +302,20 @@ export function exportFileName(o: { model: string; kind: ExportKind; ver: number
 
 /**
  * 공식 ERD 렌더(T-P3-502 worker · 503 web) — worker가 헤드리스 Chromium(playwright-core)으로 web 인쇄 전용 경로를 열어 PDF · PNG · SVG를 만든다.
- * 경로 = ERD_PRINT_PATH(exportId 자리) + ?rt=<일회 토큰>. 인쇄 화면은 세션 없이 토큰으로 렌더 입력(ErdRenderInput)을 받아 그린 뒤
+ * 경로 = ERD_PRINT_PATH(exportId 자리) + #rt=<일회 토큰>(fragment — F-1054 · D-098: 서버 · 접근 로그 · Referer로 가지 않는다). 인쇄 화면은 세션 없이 토큰으로 렌더 입력(ErdRenderInput)을 받아 그린 뒤
  * window.__erdReady = ErdRenderMeta(쪽 수 등)를 세운다 — worker는 그것을 기다려 page.pdf · screenshot · SVG 직렬화.
  * 토큰(D-095 ③ · TP3501-01): HMAC-SHA256(서버 비밀)으로 서명한 { exportId, nonce, exp } — 일회 = 첫 사용 때 DB에서 원자적으로 소비.
  *  1. 발급(worker, queued → running으로 바꾸는 같은 UPDATE): 무작위 nonce(ERD_RENDER_NONCE_BYTES 바이트, base64url)를 outputs.exports.render_nonce에 넣고,
- *     formatErdRenderToken({ exportId, nonce, exp = 지금 + ERD_RENDER_TOKEN_TTL_SEC }, 서명(erdRenderSigningInput))을 인쇄 경로 ?rt=에 붙인다.
- *  2. 사용(GET /api/v1/exports/{id}/render-input?rt= — 세션 없음): parseErdRenderToken → 서명 검사(시간 일정 비교) → checkErdRenderClaims(경로 id · 만료)
+ *     formatErdRenderToken({ exportId, nonce, exp = 지금 + ERD_RENDER_TOKEN_TTL_SEC }, 서명(erdRenderSigningInput))을 인쇄 경로 #rt=에 붙인다.
+ *  2. 사용(GET /api/v1/exports/{id}/render-input — 세션 없음 · 토큰은 요청 헤더 ERD_RENDER_TOKEN_HEADER, 쿼리 rt는 400 tokenInQuery): parseErdRenderToken → 서명 검사(시간 일정 비교) → checkErdRenderClaims(경로 id · 만료)
  *     → @neodb/db consumeErdRenderNonce(id, nonce)가 1행일 때만 렌더 입력을 돌려준다(그 UPDATE 한 줄이 render_nonce를 비운다 — 같은 토큰 두 번째는 0행 = 409).
  *  거절 응답은 ERD_RENDER_TOKEN_REJECTS.
  */
 export const ERD_PRINT_PATH = '/print/erd/:exportId';
+/** 인쇄 주소 fragment(#rt=)의 토큰 키 — 렌더 입력 API는 이 이름의 쿼리를 받지 않는다(400 tokenInQuery, F-1054) */
 export const ERD_RENDER_TOKEN_PARAM = 'rt';
+/** 렌더 입력 API가 토큰을 받는 요청 헤더(F-1054 · D-098 — 요청 줄 · 접근 로그 · Referer에 남지 않게). 이름 규칙은 X-NeoDB-Actor와 같다 */
+export const ERD_RENDER_TOKEN_HEADER = 'X-NeoDB-Render-Token';
 export const ERD_RENDER_TOKEN_TTL_SEC = 120;
 /** 렌더 입력 API 경로(계약 operation exportsRenderInput) */
 export const ERD_RENDER_INPUT_PATH = '/api/v1/exports/{id}/render-input';
@@ -361,8 +364,12 @@ export function checkErdRenderClaims(c: ErdRenderTokenClaims, pathExportId: stri
   return null;
 }
 
-/** 렌더 입력 API 거절 → 응답(detail.reason = 키). 토큰 문제는 모두 401(어느 단계에서 틀렸는지 응답 코드로 가르지 않는다) */
+/**
+ * 렌더 입력 API 거절 → 응답(detail.reason = 키). 토큰 문제는 모두 401(어느 단계에서 틀렸는지 응답 코드로 가르지 않는다).
+ * tokenInQuery = 쿼리에 rt가 실려 옴(옛 인쇄 화면 · 잘못 만든 요청 — 토큰이 요청 줄에 드러났으므로 쓰지 않고 소비하지도 않는다, F-1054). 400
+ */
 export const ERD_RENDER_TOKEN_REJECTS = {
+  tokenInQuery: { status: 400, code: 'VALIDATION_MALFORMED' },
   missing: { status: 401, code: 'AUTH_REQUIRED' },
   malformed: { status: 401, code: 'AUTH_REQUIRED' },
   signature: { status: 401, code: 'AUTH_REQUIRED' },

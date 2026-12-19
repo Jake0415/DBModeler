@@ -3,6 +3,7 @@ import { describe, expect, it } from 'vitest';
 import { STD_JUDGE_TODO } from '@neodb/domain';
 import { analyzedText, chipCountsWith, keepAudit, lockText, verTopic } from '../../src/pages/standardize/rules';
 import { countsOf, row } from './stdServer';
+import { rowKey } from '../../src/pages/standardize/port';
 
 describe('사전 기준 문구 · 버전 조사', () => {
   it('[BH-standardize-019] ‘분석 <시각> · 사전 기준 현재(제정 N차 + 승인 반영분)’ — 판을 못 읽으면 차수 없이', () => {
@@ -23,7 +24,8 @@ describe('기록 반영 칩 수', () => {
   it('[BH-standardize-053] 화면에서 기록한 예외 · 비대상만큼 원래 상태 칩에서 빼고 새 상태 칩 · 할 일 수를 다시 센다', () => {
     const rows = [row({ itemId: 'a', st: 'unreg' }), row({ itemId: 'b', st: 'unreg' }), row({ itemId: 'c', st: 'ok' }), row({ itemId: 'd', st: 'ex' })];
     const c0 = countsOf(rows);
-    const c = chipCountsWith(c0, rows, new Map([['a', { st: 'ex' as const }], ['b', { st: 'na' as const }]]));
+    // F-1212 — 기록 열쇠는 rowKey(종류, 엔터티, 항목)
+    const c = chipCountsWith(c0, rows, new Map([[rowKey(rows[0]!), { st: 'ex' as const }], [rowKey(rows[1]!), { st: 'na' as const }]]));
     expect(c.unreg).toBe(c0.unreg - 2);
     expect(c.ex).toBe(c0.ex + 1);
     expect(c.na).toBe(c0.na + 1);

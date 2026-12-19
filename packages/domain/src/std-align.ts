@@ -261,9 +261,12 @@ export type StdAlignSkip = (typeof STD_ALIGN_SKIPS)[number];
  * termId = 용어 적용 · 다른 용어로 연결에서 고른 용어(없으면 제안 용어), docId = 신청 중 용어로 맞춤의 신청 문서(approvalsCreate 결과 · 진행 중 문서),
  * proposal = 신청할 · 신청 중인 용어 이름 · 물리명 · 도메인(제안값), why = 예외 · 비대상 사유,
  * was = 미리보기 응답 change.was 그대로(적용 요청에서 필수 — 그사이 바뀐 대상을 가린다, 미리보기 요청에서는 생략).
+ * entityId(F-1212) = 대상의 엔터티(속성이면 소속 엔터티, 엔터티면 자기 id) — 속성 id는 엔터티 안에서만 고유하므로 (entityId, itemId) 쌍으로 찾는다.
+ *   web은 늘 보낸다. 없으면(옛 web) 속성 id가 문서에 하나일 때만 그 엔터티로 처리하고, 둘 이상이면 409 CONFLICT_STATE detail.reason STD_ALIGN_AMBIGUOUS.
  */
 export interface StdAlignPick {
   itemId: string;
+  entityId?: string;
   kind: StdAlignItemKind;
   action: StdAlignAction;
   termId?: string;
@@ -277,11 +280,16 @@ export interface StdAlignPick {
 export type StdAlignWizardPick = Omit<StdAlignPick, 'action'> & { action: StdAlignWizardAction };
 export type StdAlignWizardChange = Omit<StdAlignChange, 'action'> & { action: StdAlignWizardAction };
 
+/** entityId 없는 고름의 속성 id가 문서에서 둘 이상의 엔터티에 있을 때(F-1212) — 409 CONFLICT_STATE detail.reason. 조용히 첫 번째를 고르지 않는다 */
+export const STD_ALIGN_AMBIGUOUS = 'ambiguousItem';
+
 /** 재검토로 남긴 대상 — changed 그사이 비교 필드가 바뀜 · gone 지워짐(403b BatchReviewItem why 중 같은 두 값) */
 export const STD_ALIGN_REVIEW_WHY = ['changed', 'gone'] as const;
 export type StdAlignReviewWhy = (typeof STD_ALIGN_REVIEW_WHY)[number];
 export interface StdAlignReviewItem {
   itemId: string;
+  /** 대상의 엔터티(F-1212 — 늘 채움). 엔터티 id를 모르는 옛 요청(entityId 없음)에서 사라진 속성이면 '' */
+  entityId: string;
   kind: StdAlignItemKind;
   why: StdAlignReviewWhy;
   /** changed일 때 바뀐 필드와 미리보기 → 지금 값(목업 drawRev ‘그사이 바뀐 값’) */

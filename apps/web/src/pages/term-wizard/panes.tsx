@@ -7,6 +7,7 @@ import type { Area } from '@neodb/api-client';
 import type { TermAlt, TermOptions, TermPart, TermRow, TermState } from '@neodb/domain';
 import { Dialog } from '../../shell/Dialog';
 import { Icon } from '../../shell/icons';
+import { itemKey } from './port';
 import { altList, partLook, regSum, STATE, statesOf, typeLabel, whyOf, type ApplyRow, type ItemType, type RegItem, type Stale, type WizForm, type modelSum } from './rules';
 
 /** 초점 — 그린 뒤에 */
@@ -454,7 +455,7 @@ export function WordsPane(p: {
 function Detail(p: Parameters<typeof WordsPane>[0] & { r: TermRow }) {
   const { r, options: o } = p;
   const c = r.alts[0];
-  const t = p.types.get(r.itemId);
+  const t = p.types.get(itemKey(r));
   const type = r.kind === 'attr' && t ? typeLabel(t.t, t.len, t.scale) : '';
   const ep = c && p.edit.at !== null ? c.parts[p.edit.at] : undefined;
   const close = () => {

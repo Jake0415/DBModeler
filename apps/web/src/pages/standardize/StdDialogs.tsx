@@ -7,7 +7,7 @@ import { Link } from 'react-router';
 import { STD_ALIGN_ACTION_LABEL, type StdAlignAction } from '@neodb/domain';
 import { FormDialog } from '../system/FormDialog';
 import { fieldConfirmed, isConfirmed, type FlowState } from './flow';
-import type { StdAlignPreview, StdAlignRow } from './port';
+import { rowKey, type StdAlignPreview, type StdAlignRow } from './port';
 import { isRequest } from './rules';
 
 /** 서버가 건너뛴 까닭(change.skip — gone은 재검토 표) — TP2504-01 · BH-standardize-068 */
@@ -25,7 +25,7 @@ function Badges({ rows }: { rows: readonly StdAlignRow[] }) {
   return (
     <div className="caption u-mb-8">
       {rows.map((r) => (
-        <span key={r.itemId} className="badge">
+        <span key={rowKey(r)} className="badge">
           {labelOf(r)}
         </span>
       ))}
@@ -166,8 +166,8 @@ export function ApplyDialog(p: {
   const out = (id: string) => p.flow.review.has(id) && !isConfirmed(p.flow, id);
   // 서버가 건너뛴 행(미리보기마다 seedReview가 맞춘 flow.skips — TP2504-03) — 예외 사유는 이 창에서 받으므로(ap-exwhy) 사유 없음 건너뜀은 빼고 센다
   const skipOf = p.flow.skips;
-  const skipped = p.picks.filter((x) => { const k = skipOf.get(x.row.itemId); return !!k && !(k === 'no_why' && x.action === 'keep_ex' && !x.why); });
-  const live = p.picks.filter((x) => !out(x.row.itemId) && !skipped.includes(x));
+  const skipped = p.picks.filter((x) => { const k = skipOf.get(rowKey(x.row)); return !!k && !(k === 'no_why' && x.action === 'keep_ex' && !x.why); });
+  const live = p.picks.filter((x) => !out(rowKey(x.row)) && !skipped.includes(x));
   const n = (f: (x: ApplyPickView) => boolean) => live.filter(f).length;
   const apply = n((x) => x.action === 'apply_term' || x.action === 'relink');
   const req = n((x) => isRequest(x.action));
@@ -176,7 +176,7 @@ export function ApplyDialog(p: {
   const na = n((x) => x.action === 'mark_na');
   const cand = n((x) => x.action === 'cand_register');
   const mod = apply + req + wait + ex + na;
-  const kept = rev.filter((e) => out(e.itemId)).length;
+  const kept = rev.filter((e) => out(rowKey(e))).length;
   const s = p.preview.summary;
   const exNeed = live.filter((x) => x.action === 'keep_ex' && !x.why);
   const needs = (req > 0 && !p.reqWhy.trim()) || (exNeed.length > 0 && !p.exWhy.trim());
@@ -280,18 +280,20 @@ export function ApplyDialog(p: {
             </thead>
             <tbody>
               {rev.map((e) => {
-                const r = p.rowsById.get(e.itemId);
+                // F-1212 — 재검토 · 확인 · 고른 행은 rowKey(종류, 엔터티, 항목)로 잇는다(같은 속성 id의 다른 엔터티 행과 섞이지 않게)
+                const id = rowKey(e);
+                const r = p.rowsById.get(id);
                 const g = e.why === 'gone';
-                const on = !g && isConfirmed(p.flow, e.itemId);
+                const on = !g && isConfirmed(p.flow, id);
                 const fs = Object.entries(e.fields ?? {});
                 // TP2504-05: 확인은 칸 단위 — 확인한 칸과 새로 바뀐 칸이 섞이면 칸마다 표시
-                const mixed = !g && fs.some(([k]) => fieldConfirmed(p.flow, e.itemId, k)) && !on;
-                const pk = p.picks.find((x) => x.row.itemId === e.itemId);
+                const mixed = !g && fs.some(([k]) => fieldConfirmed(p.flow, id, k)) && !on;
+                const pk = p.picks.find((x) => rowKey(x.row) === id);
                 const tgt = r ? labelOf(r) : e.itemId;
                 return (
-                  <tr key={e.itemId} className={on ? '' : 'row-mute'}>
+                  <tr key={id} className={on ? '' : 'row-mute'}>
                     <td>
-                      <input type="checkbox" data-wc={e.itemId} checked={on} disabled={g} aria-describedby={g ? `wcg-${e.itemId}` : undefined} aria-label={`${tgt} 바뀐 값을 확인했고 제안대로 적용`} onChange={(ev) => p.onConfirm(e.itemId, ev.target.checked)} />
+                      <input type="checkbox" data-wc={e.itemId} checked={on} disabled={g} aria-describedby={g ? `wcg-${e.itemId}` : undefined} aria-label={`${tgt} 바뀐 값을 확인했고 제안대로 적용`} onChange={(ev) => p.onConfirm(id, ev.target.checked)} />
                     </td>
                     <td>{tgt}</td>
                     <td className="caption">
@@ -301,7 +303,7 @@ export function ApplyDialog(p: {
                         fs.map(([k, v]) => (
                           <div key={k} data-wf={k}>
                             {FIELD_LABEL[k] ?? k} <s>{show(v?.before)}</s> → <b>{show(v?.after)}</b>
-                            {mixed && <span className="faint">{fieldConfirmed(p.flow, e.itemId, k) ? ' · 확인함' : ' · 새로 바뀜'}</span>}
+                            {mixed && <span className="faint">{fieldConfirmed(p.flow, id, k) ? ' · 확인함' : ' · 새로 바뀜'}</span>}
                           </div>
                         ))
                       )}
@@ -322,8 +324,8 @@ export function ApplyDialog(p: {
           <div>
             <b>적용하지 않는 행 {skipped.length}건</b>
             {skipped.map((x) => (
-              <div key={x.row.itemId} className="caption">
-                {labelOf(x.row)} — {SKIP_TEXT[skipOf.get(x.row.itemId)!] ?? skipOf.get(x.row.itemId)}
+              <div key={rowKey(x.row)} className="caption">
+                {labelOf(x.row)} — {SKIP_TEXT[skipOf.get(rowKey(x.row))!] ?? skipOf.get(rowKey(x.row))}
               </div>
             ))}
           </div>

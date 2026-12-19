@@ -245,7 +245,7 @@ const SKIP_WHY: Readonly<Record<string, string>> = { not_allowed: '지금은 이
 const str = (v: StdAlignValue | undefined) => (v == null ? '' : String(v));
 const num = (v: StdAlignValue | undefined) => (typeof v === 'number' ? v : null);
 
-/** 포함한 행 중 모델이 바뀌는 것. changes = 미리보기(읽기 전 · 조회 전용이면 null — 제안값으로 보인다) */
+/** 포함한 행 중 모델이 바뀌는 것. changes = 미리보기(읽기 전 · 조회 전용이면 null — 제안값으로 보인다). changes · types 열쇠 = itemKey(종류, 엔터티, 속성 — F-1212) */
 export function applyRows(rows: readonly TermRow[], picks: readonly Pick1[], changes: ReadonlyMap<string, StdAlignWizardChange> | null, types: ReadonlyMap<string, ItemType>): ApplyRow[] {
   const by = new Map(rows.map((r) => [r.key, r]));
   return picks.flatMap((p): ApplyRow[] => {
@@ -265,7 +265,7 @@ export function applyRows(rows: readonly TermRow[], picks: readonly Pick1[], cha
       return f ? { cur: str(f.before), next: str(f.after) } : { cur, next: c ? cur : guess };
     };
     const na = p.pick.action === 'mark_na';
-    const t0 = types.get(row.itemId);
+    const t0 = types.get(itemKey(row));
     const now = (k: 't' | 'len' | 'scale') => c?.fields[k]?.before ?? t0?.[k] ?? null;
     const next = (k: 't' | 'len' | 'scale') => { const f = c?.fields[k]; return f ? f.after : now(k); };
     const type = (g: typeof now) => (row.kind === 'entity' ? '' : typeLabel(str(g('t')), num(g('len')), num(g('scale'))));
@@ -300,7 +300,7 @@ export interface Base {
 export interface Stale { gone: boolean; fields: Array<{ key: StdAlignField; label: string; was: string; now: string }>; sig: string }
 export function baseOf(rows: readonly TermRow[], types: ReadonlyMap<string, ItemType> | null): Map<string, Base> {
   return new Map(rows.map((r) => {
-    const t = r.kind === 'attr' ? types?.get(r.itemId) : undefined;
+    const t = r.kind === 'attr' ? types?.get(itemKey(r)) : undefined;
     return [r.key, { st: r.st, typed: r.kind !== 'attr' || !!t, values: { name: r.name, phys: r.phys, ...(t ? { t: t.t, len: t.len, scale: t.scale } : {}) } }];
   }));
 }

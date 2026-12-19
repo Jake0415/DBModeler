@@ -14,6 +14,7 @@ import { SCHEMA_VER } from '@neodb/model-doc';
 import { seedCatalogDefaults } from '../../../../packages/db/src/catalog-seed.js';
 import { loadDomainSecurity } from '../../src/dict/domain-security.js';
 import { runTableDefQueue } from '../../../worker/src/outputs/table-def.js';
+import { erdPrintUrl } from '../../../worker/src/outputs/erd-render.js';
 import { PW, addUser, appUrl, startApi, type TestApi } from './api.js';
 import { startMigratedPg, type TestPg } from './pg.js';
 
@@ -45,10 +46,10 @@ const M_PII = body([ent('p1', 'CUST', [attr('c1', 'CUST_NO', { type: 'N', pk: tr
 const PRINT = `<!doctype html><html lang="ko"><head><meta charset="utf-8"></head><body><script>
 (async () => {
   try {
-    const id = location.pathname.split('/').pop(), rt = new URLSearchParams(location.search).get('rt');
-    const u = '/api/v1/exports/' + id + '/render-input?rt=' + encodeURIComponent(rt);
-    const r = await fetch(u); const inp = await r.json(); if (!r.ok) throw { status: r.status, reason: inp.detail && inp.detail.reason || inp.code };
-    const again = await fetch(u); window.__again = again.status + ' ' + (await again.json()).detail.reason;
+    const id = location.pathname.split('/').pop(), rt = new URLSearchParams(location.hash.slice(1)).get('rt');
+    const u = '/api/v1/exports/' + id + '/render-input', h = { headers: { 'X-NeoDB-Render-Token': rt || '' } };
+    const r = await fetch(u, h); const inp = await r.json(); if (!r.ok) throw { status: r.status, reason: inp.detail && inp.detail.reason || inp.code };
+    const again = await fetch(u, h); window.__again = again.status + ' ' + (await again.json()).detail.reason;
     const ents = inp.model.entities.filter((e) => !inp.entityIds || inp.entityIds.includes(e.id));
     const t = (s) => String(s).replace(/[&<>]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;' })[c]);
     document.body.innerHTML = '<svg data-erd-root xmlns="http://www.w3.org/2000/svg" width="640" height="320"><text x="10" y="24">' + t(inp.titleBlock[0][1]) + '</text>'
@@ -66,6 +67,13 @@ describe('통합: 산출물 나머지 · 렌더 입력 · 공식 ERD(T-P3-502)',
   let srvUrl = '';
   /** 시험 인쇄 화면이 부른 렌더 입력 응답(상태 · detail.reason · 200이면 Cache-Control) */
   const calls: string[] = [];
+  /** 시험 인쇄 서버가 받은 요청 줄 · Referer */
+  const lines: string[] = [];
+  /** 렌더 입력 — 토큰은 헤더(X-NeoDB-Render-Token), query는 옛 쿼리 rt 실험용 */
+  const renderInput = (id: string, o: { tok?: string; query?: string; enc?: string } = {}) => api.app.inject({
+    method: 'GET', url: `/api/v1/exports/${id}/render-input${o.query !== undefined ? `?rt=${encodeURIComponent(o.query)}` : ''}`,
+    headers: { ...(o.tok !== undefined ? { 'x-neodb-render-token': o.tok } : {}), ...(o.enc !== undefined ? { 'accept-encoding': o.enc } : {}) },
+  });
   const ck: Record<string, string> = {};
   const A: Record<string, string> = {};
 
@@ -76,7 +84,7 @@ describe('통합: 산출물 나머지 · 렌더 입력 · 공식 ERD(T-P3-502)',
     return { status: res.statusCode, body: b, headers: res.headers as Record<string, string>, raw: res.rawPayload };
   }
   const create = (who: string, areaId: string, b: Record<string, unknown>) => req('POST', `/areas/${areaId}/exports`, { who, body: b, idem: `p3-${randomUUID()}` });
-  const run = () => runTableDefQueue({ db: pg.db, filesDir: files, env: process.env, erdUrl: (id, rt) => `${srvUrl}/print/erd/${id}?rt=${encodeURIComponent(rt)}` });
+  const run = () => runTableDefQueue({ db: pg.db, filesDir: files, env: process.env, erdUrl: (id, rt) => `${srvUrl}/print/erd/${id}#rt=${encodeURIComponent(rt)}` });
   async function made(who: string, areaId: string, b: Record<string, unknown>) {
     const c = await create(who, areaId, b);
     expect(c.status, JSON.stringify(c.body)).toBe(202);
@@ -153,9 +161,12 @@ describe('통합: 산출물 나머지 · 렌더 입력 · 공식 ERD(T-P3-502)',
     srv = http.createServer((rq, rs) => {
       void (async () => {
         const u = new URL(rq.url ?? '/', 'http://x');
+        // 서버가 받은 요청 줄 · Referer(접근 로그에 남는 것 — F-1054: 토큰이 없어야 한다)
+        lines.push(`${rq.url ?? ''} ${rq.headers.referer ?? ''}`);
         if (u.pathname.startsWith('/print/erd/')) { rs.writeHead(200, { 'content-type': 'text/html; charset=utf-8' }); rs.end(PRINT); return; }
         if (u.pathname.startsWith('/api/')) {
-          const r = await api.app.inject({ method: 'GET', url: `${u.pathname}${u.search}` });
+          const tok = rq.headers['x-neodb-render-token'];
+          const r = await api.app.inject({ method: 'GET', url: `${u.pathname}${u.search}`, headers: typeof tok === 'string' ? { 'x-neodb-render-token': tok } : {} });
           let reason = '';
           try { reason = (r.json() as { detail?: { reason?: string } }).detail?.reason ?? ''; } catch { /* 본문 없음 */ }
           calls.push(`${r.statusCode}${reason ? ` ${reason}` : ''}${r.statusCode === 200 ? ` ${r.headers['cache-control'] ?? ''}` : ''}`);
@@ -345,7 +356,10 @@ describe('통합: 산출물 나머지 · 렌더 입력 · 공식 ERD(T-P3-502)',
     const nonce = 'AAAAAAAAAAAAAAAAAAAAAA';
     const sign = (c: { exportId: string; nonce: string; exp: number }, k = SECRET) => formatErdRenderToken(c, createHmac('sha256', k).update(erdRenderSigningInput(c)).digest('base64url'));
     const exp = Math.floor(Date.now() / 1000) + 60;
-    const get = (pid: string, rt?: string) => req('GET', `/exports/${pid}/render-input${rt !== undefined ? `?rt=${encodeURIComponent(rt)}` : ''}`);
+    const get = async (pid: string, rt?: string) => {
+      const r = await renderInput(pid, rt !== undefined ? { tok: rt } : {});
+      return { status: r.statusCode, body: r.json() as Record<string, unknown> };
+    };
     const r0 = await get(id);
     expect([r0.status, r0.body.code, (r0.body.detail as { reason: string }).reason]).toEqual([401, 'AUTH_REQUIRED', 'missing']);
     expect((await get(id, sign({ exportId: id, nonce, exp }, 'x'.repeat(40)))).body.detail).toEqual({ reason: 'signature' });
@@ -354,6 +368,31 @@ describe('통합: 산출물 나머지 · 렌더 입력 · 공식 ERD(T-P3-502)',
     expect([nf.status, (nf.body.detail as { reason: string }).reason]).toEqual([404, 'notFound']);
     const mal = await get(id, 'a.b');
     expect([mal.status, (mal.body.detail as { reason: string }).reason]).toEqual([401, 'malformed']);
+    const expired = await get(id, sign({ exportId: id, nonce, exp: Math.floor(Date.now() / 1000) - 5 }));
+    expect([expired.status, (expired.body.detail as { reason: string }).reason]).toEqual([401, 'expired']);
+  });
+
+  it('[F-1054][R-14] 렌더 입력 토큰은 헤더로만 — 쿼리 rt는 400 tokenInQuery(헤더가 함께 있어도 · 토큰을 소비하지 않음), 헤더 토큰은 200', async () => {
+    const c = await create('tmod', A.p, { kind: 'erd', format: 'svg' });
+    expect(c.status, JSON.stringify(c.body)).toBe(202);
+    const id = c.body.id as string;
+    const nonce = randomUUID().replace(/-/g, '').slice(0, 22);
+    await pg.owner.pool.query("update outputs.exports set status = 'running', render_nonce = $2 where id = $1", [id, nonce]);
+    const cl = { exportId: id, nonce, exp: Math.floor(Date.now() / 1000) + 60 };
+    const rt = formatErdRenderToken(cl, createHmac('sha256', SECRET).update(erdRenderSigningInput(cl)).digest('base64url'));
+    try {
+      const q = await renderInput(id, { query: rt });
+      expect([q.statusCode, q.json().code, q.json().detail]).toEqual([400, 'VALIDATION_MALFORMED', { reason: 'tokenInQuery' }]);
+      const both = await renderInput(id, { query: rt, tok: rt });
+      expect([both.statusCode, both.json().detail]).toEqual([400, { reason: 'tokenInQuery' }]);
+      const [row] = await pg.db.select({ nonce: X.renderNonce }).from(X).where(eq(X.id, id));
+      expect(row!.nonce).toBe(nonce);
+      const ok = await renderInput(id, { tok: rt });
+      expect([ok.statusCode, ok.headers['cache-control']]).toEqual([200, 'no-store']);
+      expect((ok.json() as { exportId: string }).exportId).toBe(id);
+    } finally {
+      await pg.owner.pool.query("update outputs.exports set status = 'failed', render_nonce = null where id = $1", [id]);
+    }
   });
 
   it('[OUT-R04][R-14] 공식 ERD — 만들기 202 → worker가 일회 토큰으로 인쇄 화면을 열어 렌더 입력(모델 본문 포함)을 받고 PDF · PNG · SVG + render_meta → done', async () => {
@@ -378,19 +417,24 @@ describe('통합: 산출물 나머지 · 렌더 입력 · 공식 ERD(T-P3-502)',
     expect(row).toEqual({ nonce: null, status: 'done' });
   }, 180_000);
 
-  it('[R-14] 렌더 입력 일회성 — 인쇄 화면이 같은 토큰을 두 번째 쓰면 409 consumed, 끝난 행의 토큰은 409 notRunning, 200 응답은 no-store', async () => {
+  it('[R-14][F-1054] 렌더 입력 일회성 — 인쇄 화면이 같은 토큰을 두 번째 쓰면 409 consumed, 끝난 행의 토큰은 409 notRunning, 200 응답은 no-store · 서버가 받은 요청 줄 · Referer에 토큰 없음', async () => {
     let seen = '';
     const c = await create('tmod', A.p, { kind: 'erd', format: 'svg' });
     expect(c.status).toBe(202);
     calls.length = 0;
+    lines.length = 0;
     const r = await runTableDefQueue({
       db: pg.db, filesDir: files, env: process.env,
-      erdUrl: (id, rt) => { seen = rt; return `${srvUrl}/print/erd/${id}?rt=${encodeURIComponent(rt)}`; },
+      // worker의 실제 인쇄 주소(#rt= fragment)
+      erdUrl: (id, rt) => { seen = rt; return erdPrintUrl({ ERD_PRINT_ORIGIN: srvUrl }, id, rt); },
     });
     expect(r.done).toBe(1);
     expect(calls).toEqual(['200 no-store', '409 consumed']);
-    const fin = await req('GET', `/exports/${c.body.id as string}/render-input?rt=${encodeURIComponent(seen)}`);
-    expect([fin.status, fin.body.code, (fin.body.detail as { reason: string }).reason]).toEqual([409, 'CONFLICT_STATE', 'notRunning']);
+    expect(seen.length).toBeGreaterThan(20);
+    expect(lines.some((l) => l.startsWith(`/print/erd/${c.body.id as string}`))).toBe(true);
+    expect(lines.filter((l) => l.includes(seen) || l.includes(encodeURIComponent(seen)) || /[?&#]rt=/.test(l))).toEqual([]);
+    const fin = await renderInput(c.body.id as string, { tok: seen });
+    expect([fin.statusCode, fin.json().code, fin.json().detail.reason]).toEqual([409, 'CONFLICT_STATE', 'notRunning']);
     // 렌더 입력에는 모델 본문(D-096)이 실렸다 — 인쇄 화면이 그린 svg에 엔터티가 있다
     const f = await req('GET', `/exports/${c.body.id as string}/file`, { who: 'tmod' });
     expect(f.raw.toString('utf8')).toContain('CUST표 CUST');
@@ -401,7 +445,7 @@ describe('통합: 산출물 나머지 · 렌더 입력 · 공식 ERD(T-P3-502)',
     expect(c.status, JSON.stringify(c.body)).toBe(202);
     const id = c.body.id as string;
     const sign = (cl: { exportId: string; nonce: string; exp: number }) => formatErdRenderToken(cl, createHmac('sha256', SECRET).update(erdRenderSigningInput(cl)).digest('base64url'));
-    const get = (rt: string, enc: string) => api.app.inject({ method: 'GET', url: `/api/v1/exports/${id}/render-input?rt=${encodeURIComponent(rt)}`, headers: { 'accept-encoding': enc } });
+    const get = (rt: string, enc: string) => renderInput(id, { tok: rt, enc });
     const arm = async () => {
       const nonce = randomUUID().replace(/-/g, '').slice(0, 22);
       await pg.owner.pool.query("update outputs.exports set status = 'running', render_nonce = $2 where id = $1", [id, nonce]);
@@ -431,7 +475,7 @@ describe('통합: 산출물 나머지 · 렌더 입력 · 공식 ERD(T-P3-502)',
   it('[OUT-R04] ERD 인쇄 화면 오류(렌더 입력 거절 등)면 failed · 파일 없음 · nonce 비움', async () => {
     const c = await create('tmod', A.p, { kind: 'erd' });
     // 인쇄 화면이 다른 export id 경로로 열리면 토큰 경로 id가 달라 401 → __erdError
-    const r = await runTableDefQueue({ db: pg.db, filesDir: files, env: process.env, erdUrl: (_id, rt) => `${srvUrl}/print/erd/${randomUUID()}?rt=${encodeURIComponent(rt)}` });
+    const r = await runTableDefQueue({ db: pg.db, filesDir: files, env: process.env, erdUrl: (_id, rt) => `${srvUrl}/print/erd/${randomUUID()}#rt=${encodeURIComponent(rt)}` });
     expect(r).toMatchObject({ done: 0, failed: 1 });
     const g = await req('GET', `/exports/${c.body.id as string}`, { who: 'tmod' });
     expect(g.body).toMatchObject({ status: 'failed', fileSha256: null, renderMeta: null });

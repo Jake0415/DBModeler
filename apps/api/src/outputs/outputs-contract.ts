@@ -1566,7 +1566,7 @@ export const OUTPUTS_OPS = {
   },
   "exportsRenderInput": {
     "summary": "공식 ERD 렌더 입력(worker 헤드리스 인쇄 화면 전용 — 일회 토큰)",
-    "description": "세션 없이 부른다(D-095 ③): 세션 쿠키를 보지 않고 쿼리 rt(일회 렌더 토큰)만으로 인증한다 — security 비움 · x-perm @public(허용 목록 사유: 토큰 전용). 사용자 · 브라우저가 부르는 경로가 아니다: worker가 queued → running으로 바꾸는 UPDATE에서 outputs.exports.render_nonce를 넣고, HMAC-SHA256(서버 비밀) 서명 { exportId, nonce, exp }(@neodb/domain erdRenderSigningInput · formatErdRenderToken, 수명 ERD_RENDER_TOKEN_TTL_SEC 120초)을 인쇄 경로 /print/erd/:exportId?rt=에 붙여 헤드리스 Chromium으로 연다. 검사 순서: parseErdRenderToken(없음 · 모양 → 401 missing · malformed) → 서명 시간 일정 비교(401 signature) → checkErdRenderClaims(경로 id와 다름 → 401 mismatch · 만료 → 401 expired) → @neodb/db consumeErdRenderNonce(id, nonce) — UPDATE 한 줄로 nonce를 비워 첫 사용만 1행. 0행이면 행을 다시 읽어 없음 404 notFound · running 아님 409 notRunning · 그 밖 409 consumed(@neodb/domain ERD_RENDER_TOKEN_REJECTS). 감사 없음(만들기 · 내려받기 감사가 남는다). 응답은 no-store",
+    "description": "세션 없이 부른다(D-095 ③): 세션 쿠키를 보지 않고 요청 헤더 X-NeoDB-Render-Token(일회 렌더 토큰 — @neodb/domain ERD_RENDER_TOKEN_HEADER)만으로 인증한다(F-1054 · D-098: 토큰이 요청 줄 · 접근 로그 · Referer에 남지 않게 쿼리로 받지 않는다) — security 비움 · x-perm @public(허용 목록 사유: 토큰 전용). 사용자 · 브라우저가 부르는 경로가 아니다: worker가 queued → running으로 바꾸는 UPDATE에서 outputs.exports.render_nonce를 넣고, HMAC-SHA256(서버 비밀) 서명 { exportId, nonce, exp }(@neodb/domain erdRenderSigningInput · formatErdRenderToken, 수명 ERD_RENDER_TOKEN_TTL_SEC 120초)을 인쇄 경로 /print/erd/:exportId#rt=(fragment — 서버로 가지 않는다)에 붙여 헤드리스 Chromium으로 연다. 인쇄 화면은 fragment에서 토큰을 읽어 곧바로 주소 · 기록에서 지우고 이 API를 헤더로 부른다(no-referrer). 검사 순서: 쿼리에 rt가 있으면 토큰을 쓰지도 소비하지도 않고 400 VALIDATION_MALFORMED detail.reason tokenInQuery(헤더가 함께 와도) → parseErdRenderToken(없음 · 모양 → 401 missing · malformed) → 서명 시간 일정 비교(401 signature) → checkErdRenderClaims(경로 id와 다름 → 401 mismatch · 만료 → 401 expired) → @neodb/db consumeErdRenderNonce(id, nonce) — UPDATE 한 줄로 nonce를 비워 첫 사용만 1행. 0행이면 행을 다시 읽어 없음 404 notFound · running 아님 409 notRunning · 그 밖 409 consumed(@neodb/domain ERD_RENDER_TOKEN_REJECTS). 감사 없음(만들기 · 내려받기 감사가 남는다). 응답은 no-store",
     "params": {
       "id": {
         "name": "id",
@@ -1578,15 +1578,15 @@ export const OUTPUTS_OPS = {
         },
         "description": "outputs.exports.id"
       },
-      "rt": {
-        "name": "rt",
-        "in": "query",
+      "X-NeoDB-Render-Token": {
+        "name": "X-NeoDB-Render-Token",
+        "in": "header",
         "required": true,
         "schema": {
           "type": "string",
           "maxLength": 512
         },
-        "description": "일회 렌더 토큰 <exportId>.<nonce>.<exp>.<서명>(@neodb/domain ERD_RENDER_TOKEN_PARAM · parseErdRenderToken). 빠지면 401 detail.reason missing"
+        "description": "일회 렌더 토큰 <exportId>.<nonce>.<exp>.<서명>(@neodb/domain ERD_RENDER_TOKEN_HEADER · parseErdRenderToken — F-1054). 빠지면 401 detail.reason missing. 쿼리 rt로 보내면 400 detail.reason tokenInQuery"
       }
     },
     "ok": {

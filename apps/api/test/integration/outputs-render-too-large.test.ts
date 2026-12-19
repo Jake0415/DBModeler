@@ -55,7 +55,7 @@ describe('통합: 렌더 입력 크기 초과 → 같은 토큰 409 consumed(F-1
     await pg.owner.pool.query("update outputs.exports set status = 'running', render_nonce = $2 where id = $1", [id, nonce]);
     return sign({ exportId: id, nonce, exp: Math.floor(Date.now() / 1000) + 60 });
   };
-  const renderInput = (id: string, rt: string) => api.app.inject({ method: 'GET', url: `/api/v1/exports/${id}/render-input?rt=${encodeURIComponent(rt)}`, headers: { 'accept-encoding': 'gzip' } });
+  const renderInput = (id: string, rt: string) => api.app.inject({ method: 'GET', url: `/api/v1/exports/${id}/render-input`, headers: { 'accept-encoding': 'gzip', 'x-neodb-render-token': rt } });
   const erdExport = async (areaId: string) => {
     const c = await req('POST', `/areas/${areaId}/exports`, { who: 'tmod', body: { kind: 'erd', format: 'svg' }, idem: `big-${randomUUID()}` });
     expect(c.status, JSON.stringify(c.body)).toBe(202);
