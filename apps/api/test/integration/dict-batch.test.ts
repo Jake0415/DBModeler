@@ -2408,7 +2408,7 @@ describe('통합: 사전 엑셀 일괄 API(T-P3-103)', () => {
       ]);
       expect((await verify(id)).body).toMatchObject({ total: 2, diff: 0 });
       // ①-2 엑셀 묶음이 아닌 일반 도메인 신청은 그룹 이름만으로 분류 검사를 건너뛰지 않는다(TP6G7C1-RR1-01 — 목업 app.js 1237): 그룹 id를 실어도 분류 누락 400
-      const gen = await req('POST', '/approvals', { who: 'tmod', body: { type: 'dict', basket: 'b-rr1-01', title: 'b-rr1-01', why: '시험', items: [
+      const gen = await req('POST', '/approvals', { who: 'tmod', idem: 'b-rr1-01', body: { type: 'dict', basket: 'b-rr1-01', title: 'b-rr1-01', why: '시험', items: [
         { key: 'd', kind: 'domain', op: 'add', name: '이음그룹N7,0', abbr: '', after: { dataType: 'NUMERIC', length: 7, scale: 0, groupId: 'G-1205D', classId: '' } },
       ] } });
       expect(gen.status, gen.raw).toBe(400);
