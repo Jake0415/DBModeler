@@ -50,6 +50,15 @@ const SYS = 'ERP';
 const key = () => ({ 'idempotency-key': randomUUID() });
 const ctxs: APIRequestContext[] = [];
 const pages: Page[] = [];
+/** 시험 안에서 연 화면 — 그 시험이 끝나면 닫는다(G6 P6 붕괴: 파일 끝까지 쌓이면 렌더러 · 작업 프로세스가 죽는다). beforeAll에서 연 공용 화면만 afterAll에서 닫는다 */
+const testPages: Page[] = [];
+let inTest = false;
+const trackPage = (p: Page): void => void (inTest ? testPages : pages).push(p);
+test.beforeEach(() => { inTest = true; });
+test.afterEach('시험에서 연 컨텍스트 닫기', async () => {
+  inTest = false;
+  for (const p of testPages.splice(0)) await p.context().close().catch(() => undefined);
+});
 let area = '';
 
 async function api(baseURL: string, id: string): Promise<APIRequestContext> {
@@ -59,7 +68,7 @@ async function api(baseURL: string, id: string): Promise<APIRequestContext> {
 }
 async function page(browser: Browser, baseURL: string, id: string): Promise<Page> {
   const p = await pageAs(browser, baseURL, id);
-  pages.push(p);
+  trackPage(p);
   return p;
 }
 test.afterAll(async () => {

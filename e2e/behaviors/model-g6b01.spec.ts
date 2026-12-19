@@ -23,6 +23,14 @@ const BASE = `http://localhost:${process.env.WEB_PORT || 5173}`;
 let collab: CollabHandle | null = null;
 let adm: APIRequestContext | null = null;
 const contexts: BrowserContext[] = [];
+/** 시험 안에서 연 컨텍스트 — 그 시험이 끝나면 닫는다(G6 P6 붕괴: 파일 끝까지 쌓이면 렌더러 · 작업 프로세스가 죽는다). beforeAll에서 연 공용 컨텍스트만 afterAll에서 닫는다 */
+const testContexts: BrowserContext[] = [];
+let inTest = false;
+test.beforeEach(() => { inTest = true; });
+test.afterEach('시험에서 연 컨텍스트 닫기', async () => {
+  inTest = false;
+  for (const c of testContexts.splice(0)) await c.close().catch(() => undefined);
+});
 
 // afterAll은 등록 순서대로 돈다 — collab 종료를 DB 복원(resetScenarioBeforeAll의 afterAll)보다 먼저 등록한다(s05 TP2407-01)
 test.afterAll('collab 끄기 · 컨텍스트 닫기', async () => {
@@ -111,7 +119,7 @@ async function mkArea(code: string, name: string): Promise<string> {
 /** 로그인 상태(쿠키)만 가진 컨텍스트 — 로그인 화면 자체는 이 파일의 대상이 아니다. route = collab WebSocket 가로채기(저장 상태 묶음) */
 async function openCtx(browser: Browser, id: string, route?: (ctx: BrowserContext) => Promise<void>): Promise<Page> {
   const ctx = await browser.newContext({ baseURL: BASE, viewport: { width: 1600, height: 1000 } });
-  contexts.push(ctx);
+  (inTest ? testContexts : contexts).push(ctx);
   const r = await ctx.request.post('/api/v1/auth/login', { data: { id, password: testPassword() } });
   expect(r.status(), `${id} 로그인 상태 만들기`).toBe(200);
   if (route) await route(ctx);

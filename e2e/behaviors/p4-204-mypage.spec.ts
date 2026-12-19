@@ -39,6 +39,21 @@ test.beforeAll('collab 띄우기', async () => {
 
 const ctxs: APIRequestContext[] = [];
 const pages: Page[] = [];
+/** 시험 안에서 연 화면 — 그 시험이 끝나면 닫는다(G6 P6 붕괴: 파일 끝까지 쌓이면 렌더러 · 작업 프로세스가 죽는다). beforeAll에서 연 공용 화면만 afterAll에서 닫는다 */
+const testPages: Page[] = [];
+let inTest = false;
+const track = (p: Page): void => void (inTest ? testPages : pages).push(p);
+/** 다음 시험에 넘기는 화면 — 시험 끝에 닫지 않고 파일 끝(afterAll)까지 둔다 */
+const keep = (p: Page): Page => {
+  const i = testPages.indexOf(p);
+  if (i >= 0) pages.push(...testPages.splice(i, 1));
+  return p;
+};
+test.beforeEach(() => { inTest = true; });
+test.afterEach('시험에서 연 컨텍스트 닫기', async () => {
+  inTest = false;
+  for (const p of testPages.splice(0)) await p.context().close().catch(() => undefined);
+});
 async function api(baseURL: string, id: string): Promise<APIRequestContext> {
   const c = await apiLogin(baseURL, id);
   ctxs.push(c);
@@ -46,7 +61,7 @@ async function api(baseURL: string, id: string): Promise<APIRequestContext> {
 }
 async function as(browser: Browser, baseURL: string, id: string, url = '/mypage'): Promise<Page> {
   const p = await pageAs(browser, baseURL, id);
-  pages.push(p);
+  track(p);
   await p.goto(url);
   await p.waitForLoadState('networkidle');
   return p;
@@ -670,7 +685,7 @@ test('[BH-mypage-067][BH-mypage-072] 사본이 없을 때 안내 · 들어올 �
 
 test('[BH-mypage-066][BH-mypage-068][BH-mypage-071] 표 — 같은 버전 사본 i/n(최신 순) · 바뀐 항목 · 상태 배지 · 글자로만 · [모델에서 열기] = 고른 사본의 키', async ({ browser, baseURL }) => {
   const p = await as(browser, baseURL!, 'tmod', '/mypage#recovery');
-  rcPage = p;
+  rcPage = keep(p);
   const now = Date.now();
   const kOld = await putCopy(p, { user: 'tmod', area: rcArea, areaName: rcName, ver: 1, at: now - 3600_000, load: 'A', why: '연결 끊김', emptyBase: true });
   const kNew = await putCopy(p, { user: 'tmod', area: rcArea, areaName: rcName, ver: 1, at: now - 60_000, load: 'B', why: '서버 저장 실패' });

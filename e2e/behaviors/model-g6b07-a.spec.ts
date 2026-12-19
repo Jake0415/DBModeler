@@ -34,6 +34,15 @@ let adm: APIRequestContext | null = null;
 // 표준 판정(std-align) 투영을 짓는 worker — 없으면 모델 검증 ‘표준’ 묶음이 늘 ‘판정 준비 중’(453 · Playwright webServer에는 worker가 없다)
 let worker: ChildProcess | null = null;
 const pages: Page[] = [];
+/** 시험 안에서 연 화면 — 그 시험이 끝나면 닫는다(G6 P6 붕괴: 파일 끝까지 쌓이면 렌더러 · 작업 프로세스가 죽는다). beforeAll에서 연 공용 화면만 afterAll에서 닫는다 */
+const testPages: Page[] = [];
+let inTest = false;
+const track = (p: Page): void => void (inTest ? testPages : pages).push(p);
+test.beforeEach(() => { inTest = true; });
+test.afterEach('시험에서 연 컨텍스트 닫기', async () => {
+  inTest = false;
+  for (const p of testPages.splice(0)) await p.context().close().catch(() => undefined);
+});
 
 // afterAll은 등록 순서대로 — collab 종료 · 컨텍스트 닫기를 DB 복원(resetScenarioBeforeAll의 afterAll)보다 먼저 등록한다
 test.afterAll('collab 끄기 · 컨텍스트 닫기', async () => {
@@ -91,7 +100,7 @@ async function newPage(browser: Browser, id: string): Promise<Page> {
   const r = await ctx.request.post('/api/v1/auth/login', { data: { id, password: testPassword() } });
   expect(r.status(), `${id} 로그인 상태 만들기`).toBe(200);
   const p = await ctx.newPage();
-  pages.push(p);
+  track(p);
   return p;
 }
 /** 공동 편집 쓰기(그 세션 WS) — 서버 저장 ACK까지 */
@@ -321,7 +330,7 @@ test.describe('작성 상태(작업 전 · 작업 중 · 작업 완료)', () => 
       net.routes.push({ ws, srv: ws.connectToServer() });
     });
     const p = await ctx.newPage();
-    pages.push(p);
+    track(p);
     const eid = `e-ws-${RUN}`;
     await seedDoc(p, a2, (d) => seedEntities(d, [{ id: eid, name: '미저장', phys: 'UNSV', desc: '미저장을 관리한다', attrs: [A('a-ws1', '미저장번호', 'UNSV_NO', 'V', 10, { pk: true, nn: true })] }]));
     await openModel(p, a2);
@@ -796,7 +805,7 @@ test.describe('보관본 만료 정리', () => {
       net.routes.push({ ws, srv: ws.connectToServer() });
     });
     const p = await ctx.newPage();
-    pages.push(p);
+    track(p);
     let ids = { p: '', c: '' };
     await seedDoc(p, area, (d) => (ids = cleanModel(d, k)));
     await openModel(p, area);
@@ -819,12 +828,12 @@ test.describe('보관본 만료 정리', () => {
   test('[BH-model-511] 결재 중인 버전의 보관본은 정리하지 않고 비교만 — 확정된 버전의 보관본은 30일 전이라도 열 때 정리', async ({ browser }) => {
     const { area, ctx } = await copyOn(browser, 'G6B07 보관결재', 'RC');
     const api = await ctx.newPage();
-    pages.push(api);
+    track(api);
     const s = await submitRaw(api, area, 'G6B07 보관본 결재 중');
     expect(s.status, `확정 신청 — ${s.text.slice(0, 200)}`).toBe(201);
     // 결재 중 — 보관본은 남고(‘보관본 있음’) 비교만: [적용] 없음 · [비교] 있음
     const p1 = await ctx.newPage();
-    pages.push(p1);
+    track(p1);
     await openModel(p1, area);
     // 결재 중에는 머리 저장 상태가 잠금 표시(‘검토 중 · 조회 전용’)라 ‘ · 보관본 있음’ 꼬리를 붙이지 않는다(목업 model.html 2273 — 저장 상태가 ok일 때만).
     // 보관본이 남았는지는 복구 띠(#ban-rec — 결재 중 · 비교만)로 본다.
@@ -837,7 +846,7 @@ test.describe('보관본 만료 정리', () => {
     // 확정(결재선 끝까지 승인) — 30일 전이지만 열면 정리
     expect(await approveAllModel(api, s.docId!), '확정').toBe('done');
     const p2 = await ctx.newPage();
-    pages.push(p2);
+    track(p2);
     await openModel(p2, area);
     // 확정 뒤 다음 작업 버전을 열지 않았으니 확정본 조회 전용으로 열린다(‘v1 확정본 · 조회 전용’) — 저장됨(서버)를 기다리지 않고 그 표시를 기다림
     await expect(p2.locator('#savest')).toContainText('확정본', { timeout: 30_000 });
@@ -858,7 +867,7 @@ test.describe('보관본 만료 정리', () => {
       net.routes.push({ ws, srv: ws.connectToServer() });
     });
     const p = await ctx.newPage();
-    pages.push(p);
+    track(p);
     const eid = `e-rc-${RUN}`;
     await seedDoc(p, area, (d) => seedEntities(d, [{ id: eid, name: '보관', phys: 'KEEP', desc: '보관을 관리한다', attrs: [A('a-rc1', '보관번호', 'KEEP_NO', 'V', 10, { pk: true, nn: true })] }]));
     await openModel(p, area);
@@ -878,19 +887,19 @@ test.describe('보관본 만료 정리', () => {
     net.off = false;
     // 30일 안 — 다시 열면 보관본이 남음
     const p2 = await ctx.newPage();
-    pages.push(p2);
+    track(p2);
     await openModel(p2, area);
     await expect(p2.locator('#savest'), '30일 안 — 보관본이 남음').toContainText('보관본 있음', { timeout: 30_000 });
     // 31일 뒤 — 모델을 열면 만료(30일 지남) 보관본을 정리
     const p3 = await ctx.newPage();
-    pages.push(p3);
+    track(p3);
     await p3.clock.install({ time: new Date(Date.now() + 31 * 864e5) });
     await openModel(p3, area);
     await waitSaved(p3);
     await expect(p3.locator('#savest'), '만료 보관본이 정리됨').not.toContainText('보관본 있음');
     // 실제 시각으로 다시 열어도 없음(저장소에서 지워짐 — 숨긴 것이 아님)
     const p4 = await ctx.newPage();
-    pages.push(p4);
+    track(p4);
     await openModel(p4, area);
     await waitSaved(p4);
     await expect(p4.locator('#savest')).not.toContainText('보관본 있음');
