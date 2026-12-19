@@ -3,7 +3,7 @@
 // - 사용처: tadm이 시스템을 만들고 tmod가 엑셀 정의서 가져오기(새 영역)로 작업 모델을 만든 뒤, worker 판정 투영이 사용처를 잡을 때까지 기다린다.
 // 이 파일 이름에 .spec. · .test.을 쓰지 않는다(F-080 — Playwright가 시험으로 모으지 않게).
 import { randomUUID } from 'node:crypto';
-import { expect, request, type APIRequestContext, type Browser, type Page } from '@playwright/test';
+import { expect, request, type APIRequestContext, type Browser, type BrowserContext, type Page } from '@playwright/test';
 import { TEST_ACCOUNTS } from '../../packages/domain/src/test-accounts';
 import { testPassword } from './dict-data';
 import { XLSX_MIME, defXlsx, type DefRow } from './model-def-data';
@@ -156,8 +156,10 @@ export const acct = (id: string) => {
   return a;
 };
 /** 새 브라우저 문맥(다른 계정)으로 로그인한 화면 */
-export async function pageAs(browser: Browser, baseURL: string, id: string): Promise<Page> {
+/** onContext — 컨텍스트를 만든 직후 부른다(로그인이 실패해도 부른 쪽이 닫을 수 있게) */
+export async function pageAs(browser: Browser, baseURL: string, id: string, onContext?: (c: BrowserContext) => void): Promise<Page> {
   const ctx = await browser.newContext({ baseURL, viewport: { width: 1920, height: 1080 } });
+  onContext?.(ctx);
   const p = await ctx.newPage();
   await p.goto('/login');
   await p.getByLabel('ID', { exact: true }).fill(id);

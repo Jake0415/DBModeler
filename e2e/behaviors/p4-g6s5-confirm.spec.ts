@@ -6,7 +6,7 @@
 // - 실제 API · 화면. 자료는 API로만(DB 직접 쓰기 없음). 파일 시작에 DB를 시드 TEMPLATE으로 되돌리고(resetScenarioBeforeAll),
 //   이 파일이 중지한 기관 담당자는 종료 정리의 시드 복원이 되돌린다(뒤 시험이 기관 담당자 상태에 기대지 않게).
 import { randomUUID } from 'node:crypto';
-import { expect, type APIRequestContext, type Browser, type Page } from '@playwright/test';
+import { expect, type APIRequestContext, type Browser, type BrowserContext, type Page } from '@playwright/test';
 import { test } from '../fixtures/account-auth';
 import { apiLogin, makeSystem, ok, pageAs, requestDict } from '../fixtures/p3cov-data';
 import { resetScenarioBeforeAll } from '../fixtures/scenario-db';
@@ -19,7 +19,11 @@ resetScenarioBeforeAll();
 const RUN = randomUUID().slice(0, 4).toUpperCase().replace(/[^A-Z]/g, 'Q');
 const key = () => ({ 'idempotency-key': randomUUID() });
 const ctxs: APIRequestContext[] = [];
-const pages: Page[] = [];
+/** 시험 안에서 연 컨텍스트 — 만든 직후 등록하고 그 시험이 끝나면 닫는다(G6 P6 붕괴: 파일 끝까지 쌓이면 렌더러 · 작업 프로세스가 죽는다. 로그인 실패 때도 닫힘) */
+const testCtxs: BrowserContext[] = [];
+test.afterEach('시험에서 연 컨텍스트 닫기', async () => {
+  for (const c of testCtxs.splice(0)) await c.close().catch(() => undefined);
+});
 
 async function api(baseURL: string, id: string): Promise<APIRequestContext> {
   const c = await apiLogin(baseURL, id);
@@ -27,9 +31,7 @@ async function api(baseURL: string, id: string): Promise<APIRequestContext> {
   return c;
 }
 async function page(browser: Browser, baseURL: string, id: string): Promise<Page> {
-  const p = await pageAs(browser, baseURL, id);
-  pages.push(p);
-  return p;
+  return pageAs(browser, baseURL, id, (c) => void testCtxs.push(c));
 }
 type Req = { id: string; rev: number; status: string; requester: string };
 type User = { id: string; roles: string[]; pendingRoles?: string[]; systems: string[]; status: string };
@@ -59,7 +61,6 @@ const gapRow = (p: Page) => p.locator('#home table.todo tbody tr').filter({ has:
 test.afterAll(async () => {
   // 이 파일이 중지한 기관 담당자(town) · 겸임 역할 · 담당은 종료 정리(resetScenarioBeforeAll)의 시드 복원이 되돌리고 지문을 검사한다
   // (F-1510 — 시드 복원 뒤에 도는 재개 요청은 중복이라 두지 않는다)
-  for (const p of pages.splice(0)) await p.context().close().catch(() => undefined);
   for (const c of ctxs.splice(0)) await c.dispose().catch(() => undefined);
 });
 

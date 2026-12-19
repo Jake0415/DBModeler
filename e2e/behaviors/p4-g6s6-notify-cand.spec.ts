@@ -6,7 +6,7 @@
 // - 실제 브라우저 · 실제 API · worker · DB. 자료는 API · 화면으로만(DB 직접 쓰기 없음). 파일 시작에 DB를 시드 TEMPLATE으로 되돌린다.
 import type { ChildProcess } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
-import { expect, type APIRequestContext, type Page } from '@playwright/test';
+import { expect, type APIRequestContext, type BrowserContext, type Page } from '@playwright/test';
 import { test } from '../fixtures/account-auth';
 import { mkArea, mkSystem } from '../fixtures/area-admin-data';
 import { startImportWorker, stopImportWorkerAndWait } from '../fixtures/import-worker';
@@ -21,14 +21,18 @@ test.describe.configure({ mode: 'serial', timeout: 180_000 });
 
 let worker: ChildProcess | null = null;
 const ctxs = new Map<string, APIRequestContext>();
-const pages: Page[] = [];
+/** 시험 안에서 연 컨텍스트 — 만든 직후 등록하고 그 시험이 끝나면 닫는다(G6 P6 붕괴: 파일 끝까지 쌓이면 렌더러 · 작업 프로세스가 죽는다. 로그인 실패 때도 닫힘) */
+const testCtxs: BrowserContext[] = [];
+const track = (c: BrowserContext): void => void testCtxs.push(c);
+test.afterEach('시험에서 연 컨텍스트 닫기', async () => {
+  for (const c of testCtxs.splice(0)) await c.close().catch(() => undefined);
+});
 let base = '';
 const as = async (id: string): Promise<APIRequestContext> => {
   if (!ctxs.has(id)) ctxs.set(id, await apiLogin(base, id));
   return ctxs.get(id)!;
 };
 test.afterAll('worker · 세션 정리', async () => {
-  for (const p of pages.splice(0)) await p.context().close().catch(() => undefined);
   for (const c of ctxs.values()) await c.dispose().catch(() => undefined);
   ctxs.clear();
   // 다음 파일의 DB 되돌리기 전에 worker가 정말 끝났는지 기다린다(TP4G6S6-07 — 시나리오 정리 계약)
@@ -140,8 +144,7 @@ test('[MD-27] 앱 알림 — 신청하면 지금 차례 결재자 전원에게 �
   for (const id of [...FINAL_TURN, ...OUTSIDE]) expect(await titlesOf(id, doc.id), `${id} — 아직 차례가 아니거나 결재선 밖`).toEqual([]);
 
   // 화면 — 결재자(tda2): 결재함 대기 배지 · 알림 센터 ‘결재’ 칩에 그 요청, 누르면 그 문서
-  const p = await pageAs(browser, base, 'tda2');
-  pages.push(p);
+  const p = await pageAs(browser, base, 'tda2', track);
   await gotoIdle(p, '/');
   const pend = ((await ok<{ items: unknown[] }>(await (await as('tda2')).get('/api/v1/approvals?box=queue&limit=200'), 'tda2 대기함')).items).length;
   expect(pend, 'tda2 대기함').toBeGreaterThan(0);
@@ -163,8 +166,7 @@ test('[MD-27] 앱 알림 — 승인하면 다음 차례 결재자에게 요청 �
   await eventually(() => titlesOf('tmod', doc.id), (t) => t.includes(res), '신청자 결과 알림');
   for (const id of OUTSIDE) expect(await titlesOf(id, doc.id), `${id} — 결재선 밖`).toEqual([]);
   // 화면 — 신청자(tmod) 알림 센터에 결과
-  const p = await pageAs(browser, base, 'tmod');
-  pages.push(p);
+  const p = await pageAs(browser, base, 'tmod', track);
   await gotoIdle(p, '/');
   await p.locator('#btn-bell').click();
   const bell = p.getByRole('dialog', { name: '알림', exact: true });
@@ -228,8 +230,7 @@ test('[MD-43] DA가 후보 큐에서 승인(단어 신청으로 전환) → 같�
   candId = r.items[0]!.candidate.id;
 
   // DA(tda) — 후보 큐에서 [단어 신청으로 전환] → 단어 폼 → 신청
-  const p = await pageAs(browser, base, 'tda');
-  pages.push(p);
+  const p = await pageAs(browser, base, 'tda', track);
   await gotoIdle(p, `/candidates?c=${candId}`);
   await expect(p.locator('#cd-name')).toHaveText(CAND);
   await p.locator('#cd-foot').getByRole('link', { name: '단어 신청으로 전환' }).click();
@@ -273,8 +274,7 @@ test('[MD-43] 반영 뒤 후보가 나온 업무 영역의 모델러에게 ‘�
   // 영역을 편집할 수 없는 사람(DA · 기관 담당 · 조회 · 감사 · 관리자)에게는 없다
   for (const id of ['tda', 'tda2', 'town', 'tview', 'taud', 'tadm']) expect((await notices(id)).filter((x) => x.title.endsWith('재검토 가능')).map((x) => x.title), `${id} — 재검토 알림 없음`).not.toContain(want);
   // 화면 — 알림 센터에 보이고 누르면 그 영역 표준 맞추기
-  const p = await pageAs(browser, base, 'tmod');
-  pages.push(p);
+  const p = await pageAs(browser, base, 'tmod', track);
   await gotoIdle(p, '/');
   await p.locator('#btn-bell').click();
   const bell = p.getByRole('dialog', { name: '알림', exact: true });

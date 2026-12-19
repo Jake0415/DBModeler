@@ -4,7 +4,7 @@
 //   F-1688 감사 화면 보안 값 — 직접 지정 · 도메인으로 되돌림 행의 내용 칸(BH-model-557 · 558).
 // 자료는 모두 API · 공동 편집 접속으로 만든다(DB 직접 넣기 없음). DB는 시나리오 훅이 시드 TEMPLATE에서 되돌린다.
 import { randomUUID } from 'node:crypto';
-import { expect, test, type APIRequestContext, type Browser, type Page } from '@playwright/test';
+import { expect, test, type APIRequestContext, type Browser, type BrowserContext, type Page } from '@playwright/test';
 import { ATTR_SECURITY_AUDIT } from '../../packages/domain/src/index';
 import { addEntity, addView, setAttr, transactAtomic, type AttrInput } from '../../packages/model-doc/src/index';
 import { apiAs } from '../fixtures/dict-changes-data';
@@ -22,11 +22,15 @@ const TAG = `S8${Math.floor(Math.random() * 9000 + 1000)}`;
 let collab: CollabHandle | null = null;
 let adm: APIRequestContext | null = null;
 let mod: Page | null = null;
-const pages: Page[] = [];
+/** 시험 안에서 연 컨텍스트 — 만든 직후 등록하고 그 시험이 끝나면 닫는다(G6 P6 붕괴: 파일 끝까지 쌓이면 렌더러 · 작업 프로세스가 죽는다. 로그인 실패 때도 닫힘). beforeAll의 공용 화면(mod)만 afterAll에서 닫는다 */
+const testCtxs: BrowserContext[] = [];
+test.afterEach('시험에서 연 컨텍스트 닫기', async () => {
+  for (const c of testCtxs.splice(0)) await c.close().catch(() => undefined);
+});
 
 test.afterAll('collab 끄기 · 컨텍스트 닫기(DB는 시나리오 훅이 되돌린다)', async () => {
   try {
-    for (const p of [...pages, mod]) await p?.context().close();
+    await mod?.context().close();
     await adm?.dispose();
   } finally {
     const h = collab;
@@ -62,9 +66,7 @@ async function mkArea(name: string): Promise<string> {
   return (await ok<{ id: string }>(await adm!.post('/api/v1/systems/ERP/areas', { headers: key(), data: { name } }), `영역 ${name}`, [201])).id;
 }
 async function newPage(browser: Browser, who: string): Promise<Page> {
-  const p = await openAs(browser, BASE, who);
-  pages.push(p);
-  return p;
+  return openAs(browser, BASE, who, (c) => void testCtxs.push(c));
 }
 const toastWith = (p: Page, t: string | RegExp) => p.locator('#toasts .toast').filter({ hasText: t });
 const X = { s: 'ex' as const, exReason: '408 시험 — 표준 예외' };
