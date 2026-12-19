@@ -4,7 +4,7 @@ import { randomBytes } from 'node:crypto';
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { relative, resolve } from 'node:path';
 import { parseEnv } from 'node:util';
-import { expect, request, type APIResponse, type Browser, type Locator, type Page, type Request, type Response } from '@playwright/test';
+import { expect, request, type APIResponse, type Browser, type BrowserContext, type Locator, type Page, type Request, type Response } from '@playwright/test';
 import { stopCollab, type CollabHandle } from './collab-server';
 
 /** 목업 assets/app.js 41줄 ROLE_NAME */
@@ -66,8 +66,11 @@ export async function expect403Screen(page: Page, what: string, need: string, ro
 // 기대 근거: 목업 dictionary.html(바구니 · 신청 rq-go) · approvals.html(바닥 702 ~ 712 · MO-22 ~ 25) · settings.html(기관 › 결재).
 
 /** 역할별 브라우저 컨텍스트 — 로그인 화면을 실제로 한 번 거친다 */
-export async function openAs(browser: Browser, baseURL: string | undefined, id: string): Promise<Page> {
-  const page = await (await browser.newContext({ baseURL })).newPage();
+/** onContext — 컨텍스트를 만든 직후 부른다(로그인 · 화면 확인이 실패해도 부른 쪽이 닫을 수 있게) */
+export async function openAs(browser: Browser, baseURL: string | undefined, id: string, onContext?: (c: BrowserContext) => void): Promise<Page> {
+  const ctx = await browser.newContext({ baseURL });
+  onContext?.(ctx);
+  const page = await ctx.newPage();
   expect((await loginWith(page, id, testPassword())).status(), `${id} 로그인`).toBe(200);
   await expect(page.getByRole('navigation', { name: '주 메뉴' })).toBeVisible();
   return page;

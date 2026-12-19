@@ -8,7 +8,7 @@
 //   목업의 ‘예전 저장 방식(엔터티.속성 키)’ 분석은 제품에 생길 수 없다 — 시험은 서버가 형식 표시 없는 · 예전 열쇠 분석을 받지 않아
 //   [이어서]로 열릴 예전 분석이 남지 않는 것을 본다(되살림 띠는 생길 자리가 없음 — 보고서에 면제 제안).
 import { randomUUID } from 'node:crypto';
-import { expect, type APIRequestContext, type Browser, type Page } from '@playwright/test';
+import { expect, type APIRequestContext, type Browser, type BrowserContext, type Page } from '@playwright/test';
 import { test } from '../fixtures/account-auth';
 import { apiLogin, ok, pageAs } from '../fixtures/p3cov-data';
 import { resetScenarioBeforeAll } from '../fixtures/scenario-db';
@@ -21,19 +21,20 @@ resetScenarioBeforeAll();
 const RUN = randomUUID().slice(0, 6).toUpperCase();
 const actor = (id: string) => ({ 'X-NeoDB-Actor': id });
 const ctxs: APIRequestContext[] = [];
-const pages: Page[] = [];
+/** 시험 안에서 연 컨텍스트 — 만든 직후 등록하고 그 시험이 끝나면 닫는다(G6 P6 붕괴: 파일 끝까지 쌓이면 렌더러 · 작업 프로세스가 죽는다. 로그인 실패 때도 닫힘) */
+const testCtxs: BrowserContext[] = [];
+test.afterEach('시험에서 연 컨텍스트 닫기', async () => {
+  for (const c of testCtxs.splice(0)) await c.close().catch(() => undefined);
+});
 async function api(baseURL: string, id: string): Promise<APIRequestContext> {
   const c = await apiLogin(baseURL, id);
   ctxs.push(c);
   return c;
 }
 async function page(browser: Browser, baseURL: string, id: string): Promise<Page> {
-  const p = await pageAs(browser, baseURL, id);
-  pages.push(p);
-  return p;
+  return pageAs(browser, baseURL, id, (c) => void testCtxs.push(c));
 }
 test.afterAll(async () => {
-  for (const p of pages.splice(0)) await p.context().close().catch(() => undefined);
   for (const c of ctxs.splice(0)) await c.dispose().catch(() => undefined);
 });
 

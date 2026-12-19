@@ -31,11 +31,23 @@ let collab: CollabHandle | null = null;
 let adm: APIRequestContext | null = null;
 let page: Page | null = null;
 let areaId = '';
+/** 시험 안에서 연 화면(other · 공용 컨텍스트의 새 탭) — 그 시험이 끝나면 닫는다(afterEach) */
 const extra: Page[] = [];
+/**
+ * 시험에서 연 화면을 닫는다 — 따로 연 컨텍스트(other)는 컨텍스트째, 공용 화면(page)의 컨텍스트에 연 새 탭은 그 탭만.
+ * G6(P6) 1 · 2회차 붕괴: afterAll에서만 닫아 파일 끝까지 모델 화면이 쌓였고 model-g6b06:1412에서 Target crashed → 작업 프로세스 0xC0000142.
+ */
+async function closeExtra(): Promise<void> {
+  for (const x of extra.splice(0)) {
+    if (page && x.context() === page.context()) await x.close().catch(() => undefined);
+    else await x.context().close().catch(() => undefined);
+  }
+}
+test.afterEach('시험에서 연 화면 닫기', closeExtra);
 
 test.afterAll('collab 끄기 · 컨텍스트 닫기', async () => {
   try {
-    for (const x of extra) await x.context().close().catch(() => undefined);
+    await closeExtra();
     await page?.context().close();
     await adm?.dispose();
   } finally {

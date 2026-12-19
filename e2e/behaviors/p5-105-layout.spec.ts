@@ -18,6 +18,15 @@ let collab: CollabHandle | null = null;
 let adm: APIRequestContext | null = null;
 let area = '';
 const pages: Page[] = [];
+/** 시험 안에서 연 화면 — 그 시험이 끝나면 닫는다(G6 P6 붕괴: 파일 끝까지 쌓이면 렌더러 · 작업 프로세스가 죽는다). beforeAll에서 연 공용 화면만 afterAll에서 닫는다 */
+const testPages: Page[] = [];
+let inTest = false;
+const track = (p: Page): void => void (inTest ? testPages : pages).push(p);
+test.beforeEach(() => { inTest = true; });
+test.afterEach('시험에서 연 컨텍스트 닫기', async () => {
+  inTest = false;
+  for (const p of testPages.splice(0)) await p.context().close().catch(() => undefined);
+});
 
 resetScenarioBeforeAll();
 test.afterAll(async () => {
@@ -36,7 +45,7 @@ async function newPage(browser: Browser, id: string): Promise<Page> {
   const r = await ctx.request.post('/api/v1/auth/login', { data: { id, password: testPassword() } });
   expect(r.status(), `${id} 로그인`).toBe(200);
   const p = await ctx.newPage();
-  pages.push(p);
+  track(p);
   return p;
 }
 async function editVer(p: Page): Promise<number> {

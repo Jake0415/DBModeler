@@ -644,11 +644,31 @@ test.describe('확정 신청 패널', () => {
     });
   });
 
+  /**
+   * [확정 신청 계속]이 눌릴 수 있을 때까지 기다린다 — 흐리면 그 이유 · 서버 판정 투영 머리를 실패 메시지에 남긴다.
+   * G6(P6) 2회차 BH-model-347: 막음 0(성공 띠)인데 5초 동안 흐림 — 막 저장한 작업본의 표준 판정(worker)을 기다리는 동안은 흐린 것이 사양(TPG6F02-02 judgeNone).
+   * 부하가 큰 관문에서 판정이 늦게 오면 5초로는 모자란다(F-1280 회수 시험과 같은 대기).
+   */
+  async function waitGo(pg: Page, a = area): Promise<void> {
+    const go = pg.locator('#pn-check #ck-go');
+    await expect
+      .poll(
+        async () => {
+          if ((await go.getAttribute('aria-disabled')) !== 'true') return '누를 수 있음';
+          const h = await pg.request.get(`/api/v1/areas/${a}/versions/1/std-align?limit=1`);
+          return `흐림: ${await pg.locator('#ck-go-why').textContent()} · 투영 ${h.status()} ${JSON.stringify(((await h.json()) as { head?: unknown }).head ?? null)}`;
+        },
+        { message: '[확정 신청 계속]', timeout: 30_000 },
+      )
+      .toBe('누를 수 있음');
+  }
+
   /** 검증 패널(막음 0) → [확정 신청 계속] → 확정 신청 패널 */
   async function openConfirm(pg: Page, a = area): Promise<Locator> {
     await openModel(pg, a, '&check=1');
     const pn = pg.locator('#pn-check');
     await expect(pn).toBeVisible();
+    await waitGo(pg, a);
     await pn.locator('#ck-go').click();
     const cf = pg.locator('#pn-confirm');
     await expect(cf).toBeVisible();
@@ -662,6 +682,7 @@ test.describe('확정 신청 패널', () => {
     await expect(pn.locator('.banner.success')).toContainText('막음이 없습니다 — 확정 신청을 이어서 할 수 있습니다.');
     const go = pn.locator('#ck-go');
     await expect(go).toHaveText('확정 신청 계속');
+    await waitGo(p);
     await expect(go).not.toHaveClass(/disabled/);
     await go.click();
     await expect(p.locator('#pn-confirm #cf-t')).toHaveText('모델 확정 신청');

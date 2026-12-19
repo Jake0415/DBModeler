@@ -11,7 +11,7 @@
 //   화면의 기한 만료 잠금 안내(모델 편집기 lockNow('expired'))는 이 시험에서 보이지 않는다 — 화면은 SSE bye로 로그인 화면으로 가므로 편집기에 머물지 않는다.
 import type { ChildProcess } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
-import { expect, request, type APIRequestContext, type Page, type Route } from '@playwright/test';
+import { expect, request, type APIRequestContext, type BrowserContext, type Page, type Route } from '@playwright/test';
 import { EXPIRY_JOBS } from '../../packages/domain/src/expiry';
 import { test } from '../fixtures/account-auth';
 import { startFixedCollab } from '../fixtures/area-admin-data';
@@ -34,6 +34,11 @@ let collab: CollabHandle | null = null;
 const clients: CollabClient[] = [];
 const probes: SseProbe[] = [];
 const ctxs: APIRequestContext[] = [];
+/** 시험 안에서 연 화면 컨텍스트 — 만든 직후 등록하고 그 시험이 끝나면 닫는다(전에는 닫는 경로가 없었다 — TP6G6R4-01) */
+const testCtxs: BrowserContext[] = [];
+test.afterEach('시험에서 연 컨텍스트 닫기', async () => {
+  for (const c of testCtxs.splice(0)) await c.close().catch(() => undefined);
+});
 // afterAll은 등록 순서대로 — worker · collab을 끈 뒤 DB 복원(resetScenarioBeforeAll의 afterAll)
 test.afterAll('worker · collab 끄기', async () => {
   for (const c of clients.splice(0)) c.destroy();
@@ -85,7 +90,7 @@ test('사용 기한이 지난 뒤 만료 작업 실행 — 감사 ‘사용 기�
   const open = await CollabClient.tryOpen({ url: collab!.url, name, sid: s.sid });
   expect(open.denied, '만료 전 공동 편집 접속').toBeNull();
   clients.push(open.client);
-  const page: Page = await pageAs(browser, baseURL!, USER);
+  const page: Page = await pageAs(browser, baseURL!, USER, (c) => void testCtxs.push(c));
   await page.goto('/');
   await expect(page.getByRole('banner')).toBeVisible();
   await expect(page.locator('#btn-user')).toHaveAttribute('aria-label', /시험 기한 만료 예정/);

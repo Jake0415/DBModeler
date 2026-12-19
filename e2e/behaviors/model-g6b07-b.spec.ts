@@ -37,6 +37,21 @@ let collab: CollabHandle | null = null;
 let worker: ChildProcess | null = null;
 let adm: APIRequestContext | null = null;
 const pages: Page[] = [];
+/** 시험 안에서 연 화면 — 그 시험이 끝나면 닫는다(G6 P6 붕괴: 파일 끝까지 쌓이면 렌더러 · 작업 프로세스가 죽는다). beforeAll에서 연 공용 화면만 afterAll에서 닫는다 */
+const testPages: Page[] = [];
+let inTest = false;
+const track = (p: Page): void => void (inTest ? testPages : pages).push(p);
+/** 다음 시험에 넘기는 화면 — 시험 끝에 닫지 않고 파일 끝(afterAll)까지 둔다 */
+const keep = (p: Page): Page => {
+  const i = testPages.indexOf(p);
+  if (i >= 0) pages.push(...testPages.splice(i, 1));
+  return p;
+};
+test.beforeEach(() => { inTest = true; });
+test.afterEach('시험에서 연 컨텍스트 닫기', async () => {
+  inTest = false;
+  for (const p of testPages.splice(0)) await p.context().close().catch(() => undefined);
+});
 const apis: APIRequestContext[] = [];
 
 test.afterAll('collab · 가져오기 작업자 끄기 · 컨텍스트 닫기', async () => {
@@ -91,7 +106,7 @@ async function newPage(browser: Browser, id: string): Promise<Page> {
   const r = await ctx.request.post('/api/v1/auth/login', { data: { id, password: testPassword() } });
   expect(r.status(), `${id} 로그인 상태 만들기`).toBe(200);
   const p = await ctx.newPage();
-  pages.push(p);
+  track(p);
   return p;
 }
 async function seedDoc(p: Page, area: string, fn: (d: Y.Doc) => void): Promise<void> {
@@ -581,7 +596,7 @@ test.describe('지운 항목 완전히 지우기', () => {
       fk: !!attrsOf(d, C)?.has('a-w3'),
     })), { timeout: 20_000 }).toEqual({ ent: false, rel: false, fk: false });
     await expect.poll(async () => (await auditRows(p, '지운 항목 완전히 지우기')).some((x) => x.act === '지운 항목 완전히 지우기')).toBe(true);
-    purged = { p, area: a2, id: P };
+    purged = { p: keep(p), area: a2, id: P };
   });
   let purged: { p: Page; area: string; id: string } | null = null;
   // 앞 시험에 이어서 — collab edit/trash.ts가 지운 엔터티의 보기 배치(views.pos)도 없앤다(T-P3-053)
@@ -1207,7 +1222,7 @@ test.describe('사전에서 삭제된 용어', () => {
     await mod.locator('#rp tr[data-a="a-term-w"]').click();
     await expect.soft(mod.locator('.ag-det'), '상세 설명').toContainText('표준 맞추기에서 다른 용어로 다시 연결하거나 예외로 둡니다');
     // 서버 준수율 미준수 +1 · 확정 신청 422는 아래 시험(앞 시험에 이어서)
-    gone536 = { mod, area: aWork, bad: c0.bad };
+    gone536 = { mod: keep(mod), area: aWork, bad: c0.bad };
     // 모델 검증 막음 + 확정 신청 막힘
     await openModel(mod, aWork, '&check=1');
     const pn = mod.locator('#pn-check');

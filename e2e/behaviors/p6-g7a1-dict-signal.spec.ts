@@ -4,7 +4,7 @@
 // 데이터: tadm이 API로 시스템 · 영역을 만들고, 사전 신청 · 승인은 tda · town 세션 API(DB 직접 쓰기 없음), 모델 내용은 tmod 세션의 공동 편집(collab WS) 쓰기.
 // 신청자는 tda — 모델러 tmod는 신청자 · 결재선 · 참조가 아니라 그 결재 문서를 볼 수 없다(결재 changed 신호를 받지 못함).
 import { randomUUID } from 'node:crypto';
-import { expect, test, type APIRequestContext, type Browser, type Page } from '@playwright/test';
+import { expect, test, type APIRequestContext, type Browser, type BrowserContext, type Page } from '@playwright/test';
 import type * as Y from 'yjs';
 import { addAttr, addEntity, addView, transactAtomic, type AttrInput } from '../../packages/model-doc/src/index';
 import { apiAs } from '../fixtures/dict-changes-data';
@@ -19,12 +19,15 @@ const SYS = 'ERP';
 const RUN = randomUUID().slice(0, 6).toUpperCase();
 let collab: CollabHandle | null = null;
 let adm: APIRequestContext | null = null;
-const pages: Page[] = [];
+/** 시험 안에서 연 컨텍스트 — 만든 직후 등록하고 그 시험이 끝나면 닫는다(G6 P6 붕괴: 파일 끝까지 쌓이면 렌더러 · 작업 프로세스가 죽는다. 로그인 실패 때도 닫힘) */
+const testCtxs: BrowserContext[] = [];
+test.afterEach('시험에서 연 컨텍스트 닫기', async () => {
+  for (const c of testCtxs.splice(0)) await c.close().catch(() => undefined);
+});
 const apis: APIRequestContext[] = [];
 
 test.afterAll('collab 끄기 · 컨텍스트 닫기', async () => {
   try {
-    for (const p of pages.splice(0)) await p.context().close().catch(() => undefined);
     for (const a of apis.splice(0)) await a.dispose().catch(() => undefined);
     await adm?.dispose();
     adm = null;
@@ -55,11 +58,10 @@ async function as(who: string): Promise<APIRequestContext> {
 }
 async function newPage(browser: Browser, id: string): Promise<Page> {
   const ctx = await browser.newContext({ baseURL: BASE, viewport: { width: 1600, height: 1000 } });
+  testCtxs.push(ctx);
   const r = await ctx.request.post('/api/v1/auth/login', { data: { id, password: testPassword() } });
   expect(r.status(), `${id} 로그인 상태 만들기`).toBe(200);
-  const p = await ctx.newPage();
-  pages.push(p);
-  return p;
+  return ctx.newPage();
 }
 type Doc = { id: string; rev: number; step: string };
 async function dictReq(api: APIRequestContext, title: string, items: Array<Record<string, unknown>>): Promise<Doc> {
