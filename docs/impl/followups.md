@@ -1961,3 +1961,6 @@
 | F-1960 | T-P6-G7A2 재리뷰 1 | TP6G7A2-RR1-01 | 중간(조정자가 높음 → 중간) | apps/api/src/std-align/std-align-calc.ts:259 | [속도] 같은 속성 id 두 행이 서로 다른 이유로 함께 보류되면 mergeReview가 첫 행 이유(gone 등)를 두 행에 복제 — 묶음 직전 작업본에서 행별 존재로 gone · changed 구분, 처음 응답 · 감사 재생 같게 | 열림 · [속도] 처리 시점 P6 G7 |
 | F-1961 | T-P6-G7A2 재리뷰 1 | TP6G7A2-RR1-02 | 중간 | apps/api/src/std-align/std-align.service.ts:468 | [속도] 공용 멱등 기록 없이 감사 기록으로 재응답할 때 counts를 최신 작업본에서 다시 계산 — 처음 응답 counts 복구 · 멱등 기록 지운 뒤 본문 전체 비교 시험 | 열림 · [속도] 처리 시점 P6 G7 |
 | F-1962 | T-P6-G7A2 재리뷰 1 | TP6G7A2-RR1-03 | 중간 | apps/api/src/std-align/std-align.service.ts:323 | [속도] entityId 없는 옛 요청이 srcSeq null · 현재보다 큰 값이면 최신 작업본에서 소유 엔터티를 찾음 — 유효 순번 없으면 다시 미리보기 요구 | 열림 · [속도] 처리 시점 P6 G7 |
+| F-1963 | T-P6-G7C1 리뷰 1 | TP6G7C1-03 | 중간 | apps/api/src/dict-batch/dict-batch.service.ts:1102 | [속도] 동명 활성 분류가 여러 그룹에 있으면 판정(find 첫 분류)과 변환(Map.set 마지막 분류)이 달라 다른 분류 · 그룹 저장 가능 — 이름 해석 공용화 · 후보 여럿 처리 시험 | 열림 · [속도] 처리 시점 P6 G7 |
+| F-1964 | T-P6-G7C1 리뷰 1 | TP6G7C1-04 | 중간 | apps/api/src/dict-batch/dict-batch-verify.ts:73 | [속도] 배포 전 정상 반영된 도메인(연결 null, 이름 앞부분 = dg)이 새 왕복 확인에서 ‘다름’ — 반영 이력으로 옛 행 식별해 호환 처리 한정 | 열림 · [속도] 처리 시점 P6 G7 |
+| F-1965 | T-P6-G7C1 리뷰 1 | TP6G7C1-05 | 중간 | packages/rules/src/dict-batch.ts:966 | [속도] 설명만 바꾼 도메인도 classId · groupId를 싣지만 왕복 확인은 old 키만 비교 — 연결을 지워도 놓침. 비교 칸을 실제 저장 참조와 맞추기 | 열림 · [속도] 처리 시점 P6 G7 |
