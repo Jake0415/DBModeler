@@ -1964,3 +1964,4 @@
 | F-1963 | T-P6-G7C1 리뷰 1 | TP6G7C1-03 | 중간 | apps/api/src/dict-batch/dict-batch.service.ts:1102 | [속도] 동명 활성 분류가 여러 그룹에 있으면 판정(find 첫 분류)과 변환(Map.set 마지막 분류)이 달라 다른 분류 · 그룹 저장 가능 — 이름 해석 공용화 · 후보 여럿 처리 시험 | 열림 · [속도] 처리 시점 P6 G7 |
 | F-1964 | T-P6-G7C1 리뷰 1 | TP6G7C1-04 | 중간 | apps/api/src/dict-batch/dict-batch-verify.ts:73 | [속도] 배포 전 정상 반영된 도메인(연결 null, 이름 앞부분 = dg)이 새 왕복 확인에서 ‘다름’ — 반영 이력으로 옛 행 식별해 호환 처리 한정 | 열림 · [속도] 처리 시점 P6 G7 |
 | F-1965 | T-P6-G7C1 리뷰 1 | TP6G7C1-05 | 중간 | packages/rules/src/dict-batch.ts:966 | [속도] 설명만 바꾼 도메인도 classId · groupId를 싣지만 왕복 확인은 old 키만 비교 — 연결을 지워도 놓침. 비교 칸을 실제 저장 참조와 맞추기 | 열림 · [속도] 처리 시점 P6 G7 |
+| F-1966 | T-P6-G7C1 재리뷰 2 | TP6G7C1-RR2-01 | 중간 | apps/api/test/integration/dict-batch.test.ts:2403 | [속도] 엑셀 그룹만 행의 결재 문서 조회 recheck 결과를 시험이 보지 않음 — 조회 경로 !!d.batchId 전달이 빠져도 통과. 승인 전 문서 조회 · 재검사에 분류 누락 없음 단언 | 열림 · [속도] 처리 시점 P6 G7 |
