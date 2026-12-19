@@ -133,7 +133,8 @@ describe('통합: 엑셀 가져오기 기준본 · 범위(T-P4-002)', () => {
   it('[BH-excel-import-052][TP4002-01] 코드값 — 범위 밖 행은 파일 값 판정 입력(fileVals)에 넣지 않는다: 범위 밖 행이 덮는 막힌 기존 값은 범위 안 새 행의 그룹 오류로 남고(worker 판정 = API 계획)', async () => {
     await pg.owner.db.insert(schema.codes).values([
       { id: 'C-SCA', src: 'org', name: '범위코드', chosung: '' },
-      { id: 'C-SCB', src: 'org', name: '밖코드', chosung: '' },
+      // 자체 규격(CHAR 1)을 둔다 — 무규격 코드면 값 추가가 F-1205(X-CHECK)로 먼저 막혀 이 시험이 보려는 그룹 글자 규칙 오류까지 가지 않는다(G6 2회차)
+      { id: 'C-SCB', src: 'org', name: '밖코드', chosung: '', ownType: 'CHAR', ownLength: 1 },
     ] as never);
     await pg.owner.db.insert(schema.codeValues).values([
       { codeId: 'C-SCA', value: 'A', meaning: '가', sort: 1 },
