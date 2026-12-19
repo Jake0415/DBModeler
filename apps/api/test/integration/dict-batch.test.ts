@@ -2407,6 +2407,12 @@ describe('통합: 사전 엑셀 일괄 API(T-P3-103)', () => {
         { name: '이음액N12,0', class_id: 'DC-1205C', group_id: 'G-1205C' }, { name: '이음그룹N9,0', class_id: null, group_id: 'G-1205D' },
       ]);
       expect((await verify(id)).body).toMatchObject({ total: 2, diff: 0 });
+      // ①-2 엑셀 묶음이 아닌 일반 도메인 신청은 그룹 이름만으로 분류 검사를 건너뛰지 않는다(TP6G7C1-RR1-01 — 목업 app.js 1237): 그룹 id를 실어도 분류 누락 400
+      const gen = await req('POST', '/approvals', { who: 'tmod', body: { type: 'dict', basket: 'b-rr1-01', title: 'b-rr1-01', why: '시험', items: [
+        { key: 'd', kind: 'domain', op: 'add', name: '이음그룹N7,0', abbr: '', after: { dataType: 'NUMERIC', length: 7, scale: 0, groupId: 'G-1205D', classId: '' } },
+      ] } });
+      expect(gen.status, gen.raw).toBe(400);
+      expect(gen.raw).toContain("도메인분류 '이음그룹'가 없음 — 분류를 같이 작성하세요");
       // ② 반영본 — 도메인그룹 칸은 분류 이름(그룹 이름이 아니라) · 그룹만이면 그룹 이름. 그대로 다시 올리면 모두 동일
       const ap = await api.app.inject({ method: 'GET', url: `/api/v1/dict-batches/${id}/files/applied`, cookies: { neodb_sid: ck.tmod! } });
       expect(ap.statusCode, ap.body.slice(0, 300)).toBe(200);
