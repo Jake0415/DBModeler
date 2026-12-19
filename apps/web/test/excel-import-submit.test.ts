@@ -849,13 +849,13 @@ describe('들어온 길 — 이어서 작업 · 신청된 묶음 · 다른 사�
   });
 
   it('[BH-excel-import-127] 반려된 묶음(보완)은 ‘… 반려됨: 보완해서 다시 신청하면 새 신청번호가 만들어집니다’', async () => {
-    setup('tmod', undefined, (f) => (f.state.batch = ready({ state: '보완', docs: [{ id: 'REQ-2026-0031', step: 'rejected', title: 't', part: 0, n: 2, sub: {} }] })));
+    setup('tmod', undefined, (f) => (f.state.batch = ready({ state: '보완', docs: [{ id: 'REQ-2026-0031', step: 'rejected', title: 't', part: 0, n: 2, sub: { new: 0, chg: 0, pick: 0, conflict: 0, unuse: 0, hold: 0, ex: 0 } }] })));
     await waitFor(() => expect(banner()).toContain('이어서 작업 — REQ-2026-0031 반려됨: 보완해서 다시 신청하면 새 신청번호가 만들어집니다'));
     expect($('#resume-banner .banner')!.className).toContain('warning');
   });
 
   it('[MS-excel-import-3][BH-excel-import-128][BH-excel-import-139] ?resume={결재 중} — 조회 전용(고치기 · 신청 불가) + 모델 편집 권한이면 다음 단계 안내', async () => {
-    setup('tmod', undefined, (f) => (f.state.batch = ready({ status: 'submitted', state: '신청됨', docs: [{ id: 'REQ-2026-0031', step: 'da', title: 't', part: 0, n: 2, sub: {} }] })));
+    setup('tmod', undefined, (f) => (f.state.batch = ready({ status: 'submitted', state: '신청됨', docs: [{ id: 'REQ-2026-0031', step: 'da', title: 't', part: 0, n: 2, sub: { new: 0, chg: 0, pick: 0, conflict: 0, unuse: 0, hold: 0, ex: 0 } }] })));
     await waitFor(() => expect(onStep()).toBe('5'));
     expect(banner()).toContain('UP-2026-0007 · 요구사항관리_용어_2차.xlsx — REQ-2026-0031 DA 승인. 신청된 묶음은 조회 전용입니다(결재 문서 내용을 바꾸지 않음). 보완하려면 반려·회수 뒤에 다시 여세요.');
     expect(banner()).toContain('사전이 준비되면(승인 뒤) 모델을 가져오세요.');
@@ -866,7 +866,7 @@ describe('들어온 길 — 이어서 작업 · 신청된 묶음 · 다른 사�
   });
 
   it('[BH-excel-import-139] 모델 편집 권한이 없으면(기관 담당자) 다음 단계 줄을 숨긴다', async () => {
-    setup('town', undefined, (f) => (f.state.batch = ready({ by: 'town', status: 'submitted', state: '반영됨', docs: [{ id: 'REQ-2026-0031', step: 'done', title: 't', part: 0, n: 2, sub: {} }] })));
+    setup('town', undefined, (f) => (f.state.batch = ready({ by: 'town', status: 'submitted', state: '반영됨', docs: [{ id: 'REQ-2026-0031', step: 'done', title: 't', part: 0, n: 2, sub: { new: 0, chg: 0, pick: 0, conflict: 0, unuse: 0, hold: 0, ex: 0 } }] })));
     await waitFor(() => expect(banner()).toContain('REQ-2026-0031 완료. 신청된 묶음은 조회 전용입니다'));
     expect(banner()).not.toContain('모델을 가져오세요');
     expect($('#resume-banner a[href="/import-excel"]')).toBeNull();
@@ -875,7 +875,7 @@ describe('들어온 길 — 이어서 작업 · 신청된 묶음 · 다른 사�
   it('[BH-excel-import-139] 지금 시스템이 담당 밖이면(다른 시스템만 담당하는 모델러) 다음 단계 줄을 숨긴다(TP4003-04)', async () => {
     systems = ['MES', 'ERP'];
     localStorage.setItem('neodb-tree3-tmod', JSON.stringify({ sys: 'MES' }));
-    setup('tmod', undefined, (f) => (f.state.batch = ready({ status: 'submitted', state: '신청됨', docs: [{ id: 'REQ-2026-0031', step: 'da', title: 't', part: 0, n: 2, sub: {} }] })));
+    setup('tmod', undefined, (f) => (f.state.batch = ready({ status: 'submitted', state: '신청됨', docs: [{ id: 'REQ-2026-0031', step: 'da', title: 't', part: 0, n: 2, sub: { new: 0, chg: 0, pick: 0, conflict: 0, unuse: 0, hold: 0, ex: 0 } }] })));
     await waitFor(() => expect(banner()).toContain('REQ-2026-0031 DA 승인. 신청된 묶음은 조회 전용입니다'));
     await act(async () => new Promise((r) => setTimeout(r, 50)));
     expect(banner()).not.toContain('모델을 가져오세요');
@@ -968,7 +968,7 @@ describe('다시 검증 · 반영본 확인 · 예시 · 조회 전용', () => {
   });
 
   it('[MS-excel-import-4][BH-excel-import-133] ?verify={아직 반영 안 된 묶음} — ‘아직 반영 완료된 묶음이 아닙니다({단계})’, 행 없음', async () => {
-    setup('tmod', '/excel-import?verify=b-7', (f) => (f.state.batch = ready({ status: 'submitted', state: '신청됨', docs: [{ id: 'REQ-2026-0031', step: 'final', title: 't', part: 0, n: 2, sub: {} }] })));
+    setup('tmod', '/excel-import?verify=b-7', (f) => (f.state.batch = ready({ status: 'submitted', state: '신청됨', docs: [{ id: 'REQ-2026-0031', step: 'final', title: 't', part: 0, n: 2, sub: { new: 0, chg: 0, pick: 0, conflict: 0, unuse: 0, hold: 0, ex: 0 } }] })));
     await waitFor(() => expect(banner()).toBe('UP-2026-0007는 아직 반영 완료된 묶음이 아닙니다(최종 승인) — 반영본 확인은 최종 승인 뒤에 할 수 있습니다.'));
     expect($('#resume-banner .banner')!.className).toContain('danger');
     expect(onStep()).toBe('5');
@@ -978,7 +978,7 @@ describe('다시 검증 · 반영본 확인 · 예시 · 조회 전용', () => {
 
   /** 반영본 확인(POST verify) 응답을 끼운다 — calls에 보낸 멱등 키를 남긴다 */
   const withVerify = (status: number, body: unknown, calls: Array<string | null> = [], o: Partial<DictBatch> = {}) => (f: FakeBatches) => {
-    f.state.batch = ready({ status: 'submitted', state: '반영됨', docs: [{ id: 'REQ-2026-0031', step: 'done', title: 't', part: 0, n: 12, sub: {} } as never], ...o });
+    f.state.batch = ready({ status: 'submitted', state: '반영됨', docs: [{ id: 'REQ-2026-0031', step: 'done', title: 't', part: 0, n: 12, sub: { new: 0, chg: 0, pick: 0, conflict: 0, unuse: 0, hold: 0, ex: 0 } } as never], ...o });
     const next = f.responder;
     f.responder = (url, init) => {
       if (!new URL(url, 'http://x').pathname.endsWith('/b-7/verify')) return next(url, init);
@@ -1066,14 +1066,14 @@ describe('다시 검증 · 반영본 확인 · 예시 · 조회 전용', () => {
 
   it('[TP3106-02] ?verify={반영 완료} — [반영본 내려받기]는 files/applied를 받는다(반영 전이면 단추 없음)', async () => {
     vi.spyOn(URL, 'createObjectURL').mockImplementation(() => 'blob:x');
-    const f = setup('tmod', '/excel-import?verify=b-7', (x) => (x.state.batch = ready({ status: 'submitted', state: '반영됨', roundTripAt: '2026-11-20T00:00:00Z', docs: [{ id: 'REQ-2026-0031', step: 'done', title: 't', part: 0, n: 12, sub: {} }] })));
+    const f = setup('tmod', '/excel-import?verify=b-7', (x) => (x.state.batch = ready({ status: 'submitted', state: '반영됨', roundTripAt: '2026-11-20T00:00:00Z', docs: [{ id: 'REQ-2026-0031', step: 'done', title: 't', part: 0, n: 12, sub: { new: 0, chg: 0, pick: 0, conflict: 0, unuse: 0, hold: 0, ex: 0 } }] })));
     fireEvent.click(await findEl('#dl-applied'));
     await waitFor(() => expect(sentTo(f, 'GET', /\/files\/applied$/).length).toBe(1));
     await waitFor(() => expect(toasts()).toContain('내려받았습니다 — 반영된 새 버전 · ID가 들어간 편집용 엑셀'));
   });
 
   it('[TP3106-02] ?verify={반영 전} — [반영본 내려받기] 없음', async () => {
-    setup('tmod', '/excel-import?verify=b-7', (f) => (f.state.batch = ready({ status: 'submitted', state: '신청됨', docs: [{ id: 'REQ-2026-0031', step: 'final', title: 't', part: 0, n: 2, sub: {} }] })));
+    setup('tmod', '/excel-import?verify=b-7', (f) => (f.state.batch = ready({ status: 'submitted', state: '신청됨', docs: [{ id: 'REQ-2026-0031', step: 'final', title: 't', part: 0, n: 2, sub: { new: 0, chg: 0, pick: 0, conflict: 0, unuse: 0, hold: 0, ex: 0 } }] })));
     await waitFor(() => expect(banner()).toContain('아직 반영 완료된 묶음이 아닙니다'));
     expect($('#dl-applied')).toBeNull();
   });

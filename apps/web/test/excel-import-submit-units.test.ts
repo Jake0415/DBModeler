@@ -150,7 +150,7 @@ describe('바구니 · 실패 문구', () => {
 });
 
 describe('들어온 길 배너 · 조회 전용 이유', () => {
-  const doc = (step: DictBatch['docs'][number]['step']) => ({ id: 'REQ-2026-0031', step, title: 't', part: 0, n: 12, sub: {} });
+  const doc = (step: DictBatch['docs'][number]['step']) => ({ id: 'REQ-2026-0031', step, title: 't', part: 0, n: 12, sub: { new: 0, chg: 0, pick: 0, conflict: 0, unuse: 0, hold: 0, ex: 0 } });
   const b = (o: Partial<DictBatch> = {}) => batchOf({ status: 'ready', state: '임시 저장', ...o });
   it('찾을 수 없음 · 예시', () => {
     const m = entryBanner({ kind: 'missing', id: 'UP-9999-0001' }, false)!;

@@ -7,7 +7,7 @@
  * - 도메인분류 탭(T-P3-048): 새 분류만 쓴다 — 고치기는 도메인 그룹 · 분류 화면에서.
  */
 import { CODE_TYPE_CHOICES, DEFAULT_LOGICAL_TYPES, type CheckDictEntry, type CheckPolicy, type DictCodeValueIn } from '@neodb/domain';
-import { CODE_NO_SPEC_WHY, codeValueProblems, decomposeName, parseDomName, entitySuffixes, scaleSepOf } from '@neodb/rules';
+import { codeValueProblems, decomposeName, parseDomName, entitySuffixes, scaleSepOf } from '@neodb/rules';
 import type { DictItemDetail } from '@neodb/api-client';
 import { orderRows, newRowKey, type BasketRow, type FieldChange } from '../dictionary/request/basket';
 import { chgFields, SEC_OPTIONS } from '../dictionary/request/change';
@@ -851,7 +851,7 @@ export function editProbs(r: EditRow, ps: readonly Prob[], dict?: readonly Check
   if (r.k === 'code') {
     out.push(...noSys(r.cur['적용 범위'], r.cur['대상 시스템']));
     // 원래 규격이 없던 코드 — 이 표에는 규격 칸이 없다(F-1184)
-    if (ch.includes('코드값') && !(r.spec ?? r.dom)) out.push({ f: 'vals', lvl: 'block', msg: CODE_NO_SPEC_WHY });
+    if (ch.includes('코드값') && !(r.spec ?? r.dom)) out.push({ f: 'vals', lvl: 'block', msg: '도메인도 자체 규격도 없는 코드입니다 — 사전 화면의 변경 폼에서 도메인이나 자체 규격(타입 · 길이)을 먼저 정하세요' });
     if (!judged && ch.includes('코드값') && !out.some((p) => p.f === 'vals')) out.push(...valsProbs(r.vals, r.valBase, r.spec ?? r.dom, out, dict));
   }
   if (ch.includes(nameL) && t(r.cur[nameL])) out.push({ f: 'name', lvl: 'warn', msg: `과거 이름으로 남습니다 · 사용처 ${r.use}곳 재검토` });

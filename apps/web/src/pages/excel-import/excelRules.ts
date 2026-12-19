@@ -21,7 +21,7 @@ import {
   type DictRowValues,
 } from '@neodb/domain';
 import { mapHeaders, type HeaderSpec } from '@neodb/rules';
-import type { HeaderMapLite } from './types';
+import type { HeaderMap } from './types';
 import { fmtAt } from '../uploads/uploadsRules';
 import { blankFileName } from '../dictionary/exportPort';
 
@@ -35,7 +35,7 @@ import { blankFileName } from '../dictionary/exportPort';
  * 서버가 override로 돌려준 열은 그대로 override, ignored인데 머리글로는 연결되는 열은 null, 키가 머리글 연결과 다른 열은 그 키.
  * 지금 고른 키를 확정 매핑의 다른 열이 쥐고 있으면 그 열의 확정은 푼다 — 지금 고른 열이 앞선다(mapHeaders 수동 연결 우선과 같은 결과).
  */
-export function mappingOverrides(kind: DictBatchKind, hm: HeaderMapLite, picked: Record<number, string | null>): Record<number, string | null> {
+export function mappingOverrides(kind: DictBatchKind, hm: HeaderMap, picked: Record<number, string | null>): Record<number, string | null> {
   const spec = DICT_BATCH_HEADER_SPECS[kind] as unknown as HeaderSpec;
   const auto = mapHeaders(
     hm.columns.map((c) => c.header),
@@ -242,7 +242,7 @@ export interface MapRow {
 
 const HIDDEN = new Set<string>(DICT_BATCH_HIDDEN_KEYS);
 
-export function mapRows(kind: DictBatchKind, hm: HeaderMapLite, example: DictRowValues): MapRow[] {
+export function mapRows(kind: DictBatchKind, hm: HeaderMap, example: DictRowValues): MapRow[] {
   const spec = DICT_BATCH_HEADER_SPECS[kind];
   const labels = spec.labels as Record<string, string>;
   const req = spec.required as readonly string[];
