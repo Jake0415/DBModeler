@@ -302,7 +302,8 @@ describe('생성 형 ↔ CheckCtxInput — 조각과 domain 형이 같은 모양
         'const e5 = (x: CheckGroup): El<DictCheckContext["groups"]> => x;',
         'const e6 = (x: CheckType): El<DictCheckContext["types"]> => x;',
         // T-P2-G6F15 — 결재선 미리보기(linePreview)만 CheckCtxInput 밖의 선택 칸(수 · 여부만). 그 밖의 칸은 그대로 CheckCtxInput
-        'const k: Eq<Exclude<keyof Body, "linePreview">, Exclude<keyof CheckCtxInput, "batch" | "self" | "orig" | "common">> = true;',
+        // F-1205 · TP6G7C1-RR1-01 — groupRef는 엑셀 검사와 재검사 때 호출자가 넣는 서버 내부 문맥이므로 응답 키 비교에서 뺀다.
+        'const k: Eq<Exclude<keyof Body, "linePreview">, Exclude<keyof CheckCtxInput, "batch" | "self" | "orig" | "common" | "groupRef">> = true;',
         'const lp: Eq<Body["linePreview"], { da: number; final: boolean; finalN: number } | undefined> = true;',
         'export { isCtx, e1, e2, e2h, e2u, hk, hd, vd, e3, e4, e5, e6, k, lp };',
         '',
